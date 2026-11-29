@@ -10,7 +10,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Settings,
-  Lock
+  Lock,
+  Plus,
+  X
 } from 'lucide-react';
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
 import { isSafeUrl, checkMaliciousContent } from '../../utils/security';
@@ -103,6 +105,7 @@ export const AdminSettings: React.FC = () => {
   const [duitkuEnv, setDuitkuEnv] = useState<'sandbox' | 'production'>('sandbox');
   const [duitkuSandboxWhitelist, setDuitkuSandboxWhitelist] = useState('');
   const [adminIpWhitelist, setAdminIpWhitelist] = useState('');
+  const [ipSlots, setIpSlots] = useState<string[]>(['', '', '']);
 
   // Email Gateway non-secret preferences
   const [emailProvider, setEmailProvider] = useState<'auto' | 'freeresend' | 'smtp'>('smtp');
@@ -149,7 +152,14 @@ export const AdminSettings: React.FC = () => {
         }
         if (data.success && data.data) {
           setDuitkuSandboxWhitelist(data.data.duitkuSandboxWhitelist || '');
-          setAdminIpWhitelist(data.data.adminIpWhitelist || '');
+          const loadedWhitelist = String(data.data.adminIpWhitelist || '');
+          setAdminIpWhitelist(loadedWhitelist);
+          const parsedLoaded = loadedWhitelist
+            .split(',')
+            .map((s: string) => s.trim())
+            .filter(Boolean)
+            .slice(0, 3);
+          setIpSlots([parsedLoaded[0] || '', parsedLoaded[1] || '', parsedLoaded[2] || '']);
           if (data.data.emailProvider) setEmailProvider(data.data.emailProvider);
           if (data.data.emailFrom) setEmailFrom(data.data.emailFrom);
           if (data.data.emailOtpEnabled !== undefined) setEmailOtpEnabled(Boolean(data.data.emailOtpEnabled));
@@ -218,10 +228,32 @@ export const AdminSettings: React.FC = () => {
       }
     }
 
+    const remainingForDb = Math.max(0, 3 - envStatus.adminIpWhitelistIps.slice(0, 3).length);
+    const cleanedDashboardIps = Array.from(
+      new Set(
+        ipSlots
+          .slice(0, remainingForDb)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    const normalizedAdminIpWhitelist = cleanedDashboardIps.join(', ');
+
+    if (sectionId === 'security') {
+      const totalUnique = Array.from(new Set([...envStatus.adminIpWhitelistIps.slice(0, 3), ...cleanedDashboardIps]));
+      if (totalUnique.length > 3) {
+        setMessages((prev) => ({
+          ...prev,
+          [sectionId]: { type: 'error', text: 'Maksimal hanya 3 IP yang dapat diisi pada Admin IP Whitelist.' },
+        }));
+        return false;
+      }
+    }
+
     try {
       const payload = {
         duitkuSandboxWhitelist,
-        adminIpWhitelist,
+        adminIpWhitelist: normalizedAdminIpWhitelist,
         emailProvider,
         emailFrom: emailFrom.trim(),
         emailOtpEnabled,
@@ -1084,95 +1116,170 @@ export const AdminSettings: React.FC = () => {
             </div>
           )}
 
-          <div className="space-y-6">
-            <div className="p-4 rounded-xl bg-stone-950 border border-stone-800 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {(() => {
+            const maxIps = 3;
+            const envIps = envStatus.adminIpWhitelistIps.slice(0, maxIps);
+            const remainingDashboardSlots = Math.max(0, maxIps - envIps.length);
+            const slots = Array.from({ length: remainingDashboardSlots }, (_, idx) => ipSlots[idx] || '');
+            const currentDashboardIps = Array.from(new Set(slots.map((s) => s.trim()).filter(Boolean)));
+            const totalUniqueIps = Array.from(new Set([...envIps, ...currentDashboardIps])).slice(0, maxIps);
+            const isFull = totalUniqueIps.length >= maxIps;
+            const isCurrentIpAlreadyAdded = Boolean(detectedClientIp && totalUniqueIps.includes(detectedClientIp));
+
+            const updateSlot = (slotIdx: number, value: string) => {
+              const next = [...ipSlots];
+              next[slotIdx] = value;
+              setIpSlots(next);
+              setAdminIpWhitelist(
+                next
+                  .slice(0, remainingDashboardSlots)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .join(', ')
+              );
+            };
+
+            const addMyIpToNextSlot = () => {
+              if (!detectedClientIp || isFull || isCurrentIpAlreadyAdded) return;
+              const emptyIdx = slots.findIndex((v) => !v.trim());
+              if (emptyIdx >= 0) {
+                updateSlot(emptyIdx, detectedClientIp);
+              }
+            };
+
+            return (
+              <div className="space-y-6">
+                <div className="p-4 rounded-xl bg-stone-950 border border-stone-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-stone-200">Admin IP Whitelist (ENV Server)</div>
+                      <div className="text-[11px] font-mono text-stone-500">
+                        ENV: ADMIN_IP_WHITELIST (maksimal {maxIps} IP, pisahkan koma)
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          isFull
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-stone-900 text-stone-300 border-stone-700'
+                        }`}
+                      >
+                        {totalUniqueIps.length} / {maxIps} IP Terpakai
+                      </span>
+                      <EnvStatusBadge
+                        active={envStatus.adminIpWhitelist}
+                        labelActive="AKTIF DI ENV"
+                        labelInactive="Belum diset di ENV"
+                      />
+                    </div>
+                  </div>
+
+                  {envIps.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {envIps.map((ip, idx) => (
+                        <span
+                          key={ip}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-mono text-[11px]"
+                        >
+                          Slot #{idx + 1} (ENV): {ip}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-stone-400">
+                      Tambahkan <code className="text-amber-300">ADMIN_IP_WHITELIST=&quot;{detectedClientIp || 'IP_ANDA'}&quot;</code> pada file <code className="text-amber-300">.env</code> server (maks. {maxIps} IP) atau isi langsung pada slot di bawah ini.
+                    </p>
+                  )}
+
+                  {detectedClientIp && (
+                    <div className="pt-2 border-t border-stone-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div className="text-stone-400">
+                        IP Anda saat ini: <span className="font-mono text-amber-300 font-bold">{detectedClientIp}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(detectedClientIp, 'clientIp')}
+                          className="px-2.5 py-1 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg text-[11px] font-bold"
+                        >
+                          {copiedUrl === 'clientIp' ? 'IP Tersalin!' : 'Salin IP'}
+                        </button>
+                        {remainingDashboardSlots > 0 && (
+                          <button
+                            type="button"
+                            disabled={isFull || isCurrentIpAlreadyAdded}
+                            onClick={addMyIpToNextSlot}
+                            className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Plus className="w-3 h-3" />
+                            {isCurrentIpAlreadyAdded
+                              ? 'IP Sudah Terdaftar'
+                              : isFull
+                              ? 'Slot Penuh (3/3)'
+                              : 'Tambah IP Saya'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div>
-                  <div className="text-xs font-bold text-stone-200">Admin IP Whitelist (ENV Server)</div>
-                  <div className="text-[11px] font-mono text-stone-500">ENV: ADMIN_IP_WHITELIST (pisahkan koma)</div>
+                  <label className="block text-sm font-bold text-stone-300 mb-1">
+                    Slot IP Whitelist Tambahan (Maksimal {maxIps} IP Total)
+                  </label>
+                  <p className="text-xs text-stone-500 mb-3">
+                    Digabungkan dengan <code className="text-amber-300">ADMIN_IP_WHITELIST</code> di ENV hingga maksimal {maxIps} IP. IP lokal (127.0.0.1, localhost) otomatis diizinkan. Kosongkan semua slot (ENV &amp; sini) jika ingin mengizinkan semua IP.
+                  </p>
+
+                  {remainingDashboardSlots === 0 ? (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200">
+                      Seluruh {maxIps} slot IP Whitelist sudah terisi di Environment Variable (<code className="text-amber-300">ADMIN_IP_WHITELIST</code>).
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {slots.map((slotVal, idx) => (
+                        <div key={idx} className="space-y-1.5">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                            IP Whitelist #{envIps.length + idx + 1}
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={slotVal}
+                              onChange={(e) => updateSlot(idx, e.target.value)}
+                              placeholder={`Contoh: 114.79.20.${150 + idx}`}
+                              className="w-full bg-stone-950 border border-stone-800 rounded-xl pl-3.5 pr-9 py-2.5 text-sm font-mono text-stone-200 focus:outline-none focus:border-amber-500 transition-colors"
+                            />
+                            {slotVal && (
+                              <button
+                                type="button"
+                                onClick={() => updateSlot(idx, '')}
+                                title="Hapus IP dari slot ini"
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-500 hover:text-rose-400 p-0.5 transition-colors"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <EnvStatusBadge
-                  active={envStatus.adminIpWhitelist}
-                  labelActive="AKTIF DI ENV"
-                  labelInactive="Belum diset di ENV"
-                />
+
+                <div className="flex justify-end border-t border-stone-800 pt-6">
+                  <button
+                    onClick={() => handleSaveSection('security', 'Pengaturan Keamanan Admin berhasil diperbarui!')}
+                    className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors text-sm"
+                  >
+                    <Save className="w-4 h-4" /> Simpan Keamanan Admin
+                  </button>
+                </div>
               </div>
-
-              {envStatus.adminIpWhitelistIps.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {envStatus.adminIpWhitelistIps.map((ip) => (
-                    <span
-                      key={ip}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-mono text-[11px]"
-                    >
-                      {ip}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[11px] text-stone-400">
-                  Tambahkan <code className="text-amber-300">ADMIN_IP_WHITELIST=&quot;{detectedClientIp || 'IP_ANDA'}&quot;</code> pada file <code className="text-amber-300">.env</code> server untuk mengunci akses login Admin dari IP tertentu via ENV.
-                </p>
-              )}
-
-              {detectedClientIp && (
-                <div className="pt-2 border-t border-stone-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div className="text-stone-400">
-                    IP Anda saat ini: <span className="font-mono text-amber-300 font-bold">{detectedClientIp}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(detectedClientIp, 'clientIp')}
-                      className="px-2.5 py-1 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg text-[11px] font-bold"
-                    >
-                      {copiedUrl === 'clientIp' ? 'IP Tersalin!' : 'Salin IP'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const existing = adminIpWhitelist
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        if (!existing.includes(detectedClientIp)) {
-                          setAdminIpWhitelist([...existing, detectedClientIp].join(', '));
-                        }
-                      }}
-                      className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold"
-                    >
-                      + Tambah IP ke Daftar Bawah
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-bold text-stone-300 mb-2">
-                Admin IP Whitelist Tambahan (Dashboard)
-              </label>
-              <p className="text-xs text-stone-500 mb-2">
-                Digabungkan dengan <code className="text-amber-300">ADMIN_IP_WHITELIST</code> di ENV. Pisahkan dengan koma (contoh: 114.79.20.150, 192.168.1.1). IP lokal (127.0.0.1, localhost) otomatis diizinkan. Kosongkan keduanya (ENV &amp; sini) jika ingin mengizinkan semua IP.
-              </p>
-              <input
-                type="text"
-                value={adminIpWhitelist}
-                onChange={(e) => setAdminIpWhitelist(e.target.value)}
-                placeholder="114.79.20.150"
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500 transition-colors"
-              />
-            </div>
-
-            <div className="flex justify-end border-t border-stone-800 pt-6">
-              <button
-                onClick={() => handleSaveSection('security', 'Pengaturan Keamanan Admin berhasil diperbarui!')}
-                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors text-sm"
-              >
-                <Save className="w-4 h-4" /> Simpan Keamanan Admin
-              </button>
-            </div>
-          </div>
+            );
+          })()}
         </div>
 
         <div className="bg-stone-900 border border-rose-500/20 rounded-2xl p-6 shadow-sm">

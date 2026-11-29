@@ -2,26 +2,40 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { ActiveTab, ThemeMode, formatRupiah, Bill, Transaction, BudgetCategory, NotificationSettings } from '../types';
-import { getUserSubscription, getRemainingTimeDisplay } from '../utils/subscription';
-import { 
-  LayoutDashboard, 
-  Calculator, 
-  ReceiptText, 
-  CalendarDays, 
-  Target, 
-  CreditCard, 
-  TrendingUp, 
-  DollarSign, 
-  PieChart, 
-  BookOpen, 
-  Plus, 
-  Sparkles, 
-  HardDrive, 
+import { getUserProfile, getUserSubscription, getRemainingTimeDisplay } from '../utils/subscription';
+import { CURATED_THEMES, normalizeThemeMode } from '../utils/theme';
+import {
+  LayoutDashboard,
+  Calculator,
+  ReceiptText,
+  CalendarDays,
+  Target,
+  CreditCard,
+  TrendingUp,
+  DollarSign,
+  PieChart,
+  BookOpen,
+  Plus,
+  Sparkles,
   Download,
   RotateCcw,
-  Palette,
   Settings,
-  User, Bell, AlertTriangle, Calendar, Info, X, Clock, Zap, Crown } from 'lucide-react';
+  User,
+  Bell,
+  AlertTriangle,
+  Calendar,
+  Info,
+  X,
+  Clock,
+  Zap,
+  Crown,
+  Wallet,
+  ChevronRight,
+  BarChart3,
+  Palette,
+  LayoutGrid,
+  Check,
+} from 'lucide-react';
 
 interface NavbarProps {
   isStandalone?: boolean;
@@ -50,7 +64,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onResetData,
   unassignedCash,
   hasDueBills = false,
-  isCloudSyncing,
   bills = [],
   transactions = [],
   budgetCategories = [],
@@ -62,58 +75,72 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { settings } = useGlobalSettings();
   const navigate = useNavigate();
   const currentPath = location.pathname;
-  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
-  const themeRef = useRef<HTMLDivElement>(null);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
+
+  const normalizedTheme = normalizeThemeMode(themeMode);
 
   const [sub, setSub] = useState(() => getUserSubscription());
+  const [profile, setProfile] = useState(() => getUserProfile());
+
   useEffect(() => {
     setSub(getUserSubscription());
+    setProfile(getUserProfile());
+    setIsMobileSheetOpen(false);
   }, [location.pathname]);
 
   const remaining = getRemainingTimeDisplay(sub.expiresAt);
+  const firstName = (profile?.name || 'Member').trim().split(' ')[0] || 'Member';
+  const initials = (profile?.name || 'PU').trim().slice(0, 2).toUpperCase();
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
         setIsNotificationsOpen(false);
       }
-      if (themeRef.current && !themeRef.current.contains(event.target as Node)) {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(event.target as Node)) {
         setIsThemeMenuOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  
   const notifications = React.useMemo(() => {
-    const notifs = [];
+    const notifs: {
+      id: number;
+      title: string;
+      desc: string;
+      type: 'danger' | 'warning' | 'info';
+      icon: React.ReactNode;
+      time: string;
+      path: string;
+    }[] = [];
     const today = new Date();
     const reminderDays = notificationSettings?.dueReminderDays || 3;
     let notifId = 1;
 
-    // 1. Cek Tagihan (Bills)
     const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
-    bills.forEach(bill => {
+    bills.forEach((bill) => {
       if (bill.isPaid) return;
-      
-      // Hitung tanggal jatuh tempo bulan ini
+
       const due = new Date(today.getFullYear(), today.getMonth(), bill.dueDate);
       const diffTime = due.getTime() - todayMidnight.getTime();
       const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-      
+
       if (diffDays <= reminderDays && diffDays >= 0) {
         notifs.push({
           id: notifId++,
           title: diffDays === 0 ? 'Jatuh Tempo Hari Ini' : 'Waktunya Bayar',
           desc: `Tagihan ${bill.name} sebesar Rp ${bill.amount.toLocaleString('id-ID')} jatuh tempo ${diffDays === 0 ? 'hari ini' : `dalam ${diffDays} hari`}.`,
           type: diffDays === 0 ? 'danger' : 'warning',
-          icon: diffDays === 0 ? <AlertTriangle className="w-4 h-4 text-rose-400" /> : <Calendar className="w-4 h-4 text-amber-400" />,
+          icon: diffDays === 0 ? <AlertTriangle className="w-4 h-4 text-rose-600" /> : <Calendar className="w-4 h-4 text-amber-600" />,
           time: diffDays === 0 ? 'Hari ini' : `${diffDays} hari lagi`,
-          path: '/app/bills'
+          path: '/app/bills',
         });
       } else if (diffDays < 0) {
         const lateDays = Math.abs(diffDays);
@@ -122,394 +149,677 @@ export const Navbar: React.FC<NavbarProps> = ({
           title: 'Tagihan Terlewat',
           desc: `Tagihan ${bill.name} sebesar Rp ${bill.amount.toLocaleString('id-ID')} telah lewat jatuh tempo (Telat ${lateDays} hari).`,
           type: 'danger',
-          icon: <AlertTriangle className="w-4 h-4 text-rose-400" />,
+          icon: <AlertTriangle className="w-4 h-4 text-rose-600" />,
           time: `Telat ${lateDays} hari`,
-          path: '/app/bills'
+          path: '/app/bills',
         });
       }
     });
 
-    // 2. Cek Anggaran Berlebih (Overbudget)
-    budgetCategories.forEach(cat => {
+    budgetCategories.forEach((cat) => {
+      if (cat.group === 'Pemasukan') return;
       const spent = transactions
-        .filter(t => t.category === cat.id && t.type === 'expense')
+        .filter((t) => (t.category === cat.name || t.category === cat.id) && t.type === 'expense')
         .reduce((sum, t) => sum + t.amount, 0);
-        
+
       if (spent > cat.planned && cat.planned > 0) {
         notifs.push({
           id: notifId++,
-          title: 'Anggaran Berlebih',
-          desc: `Kategori ${cat.name} melebihi batas (${Math.round((spent/cat.planned)*100)}%).`,
+          title: 'Anggaran Melebihi Batas',
+          desc: `Kategori ${cat.name} telah mencapai ${Math.round((spent / cat.planned) * 100)}% dari rencana.`,
           type: 'danger',
-          icon: <AlertTriangle className="w-4 h-4 text-rose-400" />,
-          time: 'Baru saja',
-          path: '/app/budget'
+          icon: <AlertTriangle className="w-4 h-4 text-rose-600" />,
+          time: 'Bulan ini',
+          path: '/app/budget',
         });
       }
     });
 
-    // 3. Mock Langganan (karena tidak ada di data, kita munculkan sesuai preferensi hari)
-    if (reminderDays >= 3) {
+    if (remaining.isUrgent) {
       notifs.push({
         id: notifId++,
-        title: 'Perpanjang Langganan',
-        desc: `Waktunya perpanjang langganan Premium Pro dalam ${reminderDays} hari.`,
+        title: 'Masa Aktif Paket',
+        desc: `Paket ${sub.planName} tersisa ${remaining.text}. Perpanjang agar akses tetap lancar.`,
         type: 'info',
-        icon: <Info className="w-4 h-4 text-blue-400" />,
-        time: 'Baru saja',
-        path: '/app/settings'
+        icon: <Info className="w-4 h-4 text-blue-600" />,
+        time: remaining.text,
+        path: '/app/profile',
       });
     }
 
     return notifs;
-  }, [bills, transactions, budgetCategories, notificationSettings]);
+  }, [bills, transactions, budgetCategories, notificationSettings, remaining.isUrgent, remaining.text, sub.planName]);
 
-
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const timeout = setTimeout(() => {
-      if (scrollContainerRef.current) {
-        const activeEl = scrollContainerRef.current.querySelector('[data-active="true"]') as HTMLElement;
-        if (activeEl) {
-          const container = scrollContainerRef.current;
-          const containerRect = container.getBoundingClientRect();
-          const activeRect = activeEl.getBoundingClientRect();
-          
-          const scrollPos = container.scrollLeft + activeRect.left - containerRect.left - (containerRect.width / 2) + (activeRect.width / 2);
-          
-          container.scrollTo({ left: scrollPos, behavior: 'smooth' });
-        }
-      }
-    }, 50);
-    return () => clearTimeout(timeout);
-  }, [currentPath]);
-
-      const themeOptions: { id: ThemeMode; label: string; badge: string; color: string }[] = [
-    { id: 'amber_dark', label: 'Warm Amber Dark', badge: 'Monochrome', color: 'bg-amber-500' },
-    { id: 'wordpress_blue', label: 'Deep Navy Blue', badge: 'Biru Navy', color: 'bg-blue-800' },
-    { id: 'aurora_finance', label: 'Aurora Finance', badge: 'Glassmorphism', color: 'bg-cyan-400' },
-    { id: 'wealth_elite', label: 'Wealth Elite', badge: 'Hitam-Emas', color: 'bg-yellow-500' },
-    { id: 'cyber_matrix', label: 'Cyber Matrix', badge: 'Cyberpunk', color: 'bg-lime-400' },
-    { id: 'mono_matrix', label: 'Mono Matrix', badge: 'Black & White', color: 'bg-white' },
-    { id: 'retro_pixel', label: 'Retro Pixel Pink', badge: 'Arcade Pink', color: 'bg-pink-500' },
+  const navSections: {
+    title: string;
+    items: { id: ActiveTab; path: string; label: string; icon: React.ReactNode }[];
+  }[] = [
+    {
+      title: 'Utama',
+      items: [
+        { id: 'dashboard', path: '/app/dashboard', label: 'Beranda', icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
+        { id: 'transactions', path: '/app/transactions', label: 'Transaksi', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
+        { id: 'zero_based', path: '/app/budget', label: 'Anggaran Nol', icon: <Calculator className="w-[18px] h-[18px]" /> },
+        { id: 'accounts_debt', path: '/app/accounts', label: 'Dompet & Hutang', icon: <CreditCard className="w-[18px] h-[18px]" /> },
+      ],
+    },
+    {
+      title: 'Perencanaan',
+      items: [
+        { id: 'bills', path: '/app/bills', label: 'Kalender Tagihan', icon: <CalendarDays className="w-[18px] h-[18px]" /> },
+        { id: 'sinking_funds', path: '/app/goals', label: 'Pos Tabungan', icon: <Target className="w-[18px] h-[18px]" /> },
+        { id: 'investments', path: '/app/investments', label: 'Investasi', icon: <TrendingUp className="w-[18px] h-[18px]" /> },
+        { id: 'payday', path: '/app/payday', label: 'Perencana Gajian', icon: <DollarSign className="w-[18px] h-[18px]" /> },
+      ],
+    },
+    {
+      title: 'Analitik & Sistem',
+      items: [
+        { id: 'net_worth', path: '/app/net-worth', label: 'Kekayaan Bersih', icon: <Wallet className="w-[18px] h-[18px]" /> },
+        { id: 'reports', path: '/app/reports', label: 'Laporan Finansial', icon: <PieChart className="w-[18px] h-[18px]" /> },
+        { id: 'guide', path: '/app/guide', label: 'Panduan', icon: <BookOpen className="w-[18px] h-[18px]" /> },
+        { id: 'settings', path: '/app/settings', label: 'Pengaturan', icon: <Settings className="w-[18px] h-[18px]" /> },
+      ],
+    },
   ];
 
-  const navItems: { id: ActiveTab; path: string; label: string; icon: React.ReactNode }[] = [
-    { id: 'dashboard', path: '/app/dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'zero_based', path: '/app/budget', label: 'Anggaran Berbasis Nol', icon: <Calculator className="w-4 h-4" /> },
-    { id: 'transactions', path: '/app/transactions', label: 'Transaksi', icon: <ReceiptText className="w-4 h-4" /> },
-    { id: 'bills', path: '/app/bills', label: 'Kalender Tagihan', icon: <CalendarDays className="w-4 h-4" /> },
-    { id: 'sinking_funds', path: '/app/goals', label: 'Pos Sinking Fund', icon: <Target className="w-4 h-4" /> },
-    { id: 'accounts_debt', path: '/app/accounts', label: 'Rekening & Hutang', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'investments', path: '/app/investments', label: 'Investasi', icon: <TrendingUp className="w-4 h-4" /> },
-    { id: 'net_worth', path: '/app/net-worth', label: 'Kekayaan Bersih', icon: <TrendingUp className="w-4 h-4" /> },
-    { id: 'payday', path: '/app/payday', label: 'Perencana Gajian', icon: <DollarSign className="w-4 h-4" /> },
-    { id: 'reports', path: '/app/reports', label: 'Laporan Finansial', icon: <PieChart className="w-4 h-4" /> },
-    { id: 'guide', path: '/app/guide', label: 'Panduan', icon: <BookOpen className="w-4 h-4" /> },
+  const mobileSheetModules = [
+    { path: '/app/reports', label: 'Statistik', icon: BarChart3, badge: false },
+    { path: '/app/accounts', label: 'Dompet', icon: CreditCard, badge: false },
+    { path: '/app/bills', label: 'Tagihan', icon: CalendarDays, badge: hasDueBills },
+    { path: '/app/goals', label: 'Tabungan', icon: Target, badge: false },
+    { path: '/app/investments', label: 'Investasi', icon: TrendingUp, badge: false },
+    { path: '/app/payday', label: 'Gajian', icon: DollarSign, badge: false },
+    { path: '/app/net-worth', label: 'Kekayaan', icon: Wallet, badge: false },
+    { path: '/app/guide', label: 'Panduan', icon: BookOpen, badge: false },
+    { path: '/app/settings', label: 'Pengaturan', icon: Settings, badge: false },
+    { path: '/app/profile', label: 'Profil', icon: User, badge: false },
   ];
+
+  const pageTitleMap: { prefix: string; title: string; subtitle: string }[] = [
+    { prefix: '/app/dashboard', title: `Halo, ${firstName}`, subtitle: 'Ringkasan finansial & arus kas kamu' },
+    { prefix: '/app/transactions', title: 'Riwayat Transaksi', subtitle: 'Catat dan pantau seluruh arus uang masuk & keluar' },
+    { prefix: '/app/budget', title: 'Anggaran Berbasis Nol', subtitle: 'Pastikan setiap rupiah memiliki tugas yang jelas' },
+    { prefix: '/app/accounts', title: 'Dompet, Rekening & Hutang', subtitle: 'Kelola saldo rekening dan simulasi pelunasan' },
+    { prefix: '/app/bills', title: 'Kalender Tagihan', subtitle: 'Pantau tagihan rutin agar bebas denda keterlambatan' },
+    { prefix: '/app/goals', title: 'Pos Tabungan Target', subtitle: 'Sinking fund untuk rencana penting kamu' },
+    { prefix: '/app/investments', title: 'Portofolio Investasi', subtitle: 'Saham BEI, logam mulia, reksadana, dan obligasi' },
+    { prefix: '/app/payday', title: 'Perencana Gajian', subtitle: 'Bagi otomatis penghasilan begitu gajian cair' },
+    { prefix: '/app/net-worth', title: 'Kekayaan Bersih', subtitle: 'Rekam pertumbuhan aset dikurangi kewajiban' },
+    { prefix: '/app/reports', title: 'Statistik & Laporan', subtitle: 'Analisis perbandingan anggaran dan arus kas' },
+    { prefix: '/app/guide', title: 'Panduan Finansial', subtitle: 'Strategi lengkap mengelola keuangan pribadi' },
+    { prefix: '/app/settings', title: 'Pengaturan & Tema', subtitle: 'Pilih mode warna, Bot Telegram & PWA' },
+    { prefix: '/app/profile', title: 'Profil & Langganan', subtitle: 'Informasi keanggotaan, invois, dan keamanan' },
+  ];
+
+  const activePageMeta = pageTitleMap.find((p) => currentPath.startsWith(p.prefix)) || pageTitleMap[0];
+
+  const isBalancedZero = Math.abs(unassignedCash) < 1;
+  const isSheetModuleActive = mobileSheetModules.some((m) => currentPath.startsWith(m.path));
 
   return (
-    <header className="bg-stone-900 text-stone-100 border-b border-stone-800 sticky top-0 z-40 shadow-md no-print">
-      {/* Top Banner */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
-        {/* Brand */}
-        <Link to="/app/dashboard" className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer">
-          <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 font-bold text-xl shadow-inner">
-            PU
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-extrabold text-lg tracking-tight text-stone-100">{settings.appName}</h1>
-              <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center gap-1">
-                <HardDrive className="w-3 h-3" /> Cloud Database
-              </span>
+    <>
+      {/* DESKTOP FIXED LEFT SIDEBAR */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200/80 z-30 no-print">
+        {/* Brand Header */}
+        <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100 shrink-0">
+          <Link to="/app/dashboard" className="flex items-center gap-3 group">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] flex items-center justify-center text-white font-display font-extrabold text-sm shadow-md shadow-blue-600/20 group-hover:scale-105 transition-transform">
+              PU
             </div>
-            <p className="text-xs text-stone-400 hidden sm:block">Aplikasi Manajemen Keuangan & Anggaran Berbasis Nol</p>
-          </div>
-        </Link>
+            <div>
+              <div className="font-display font-extrabold text-[15px] text-slate-900 leading-tight">
+                {settings.appName || 'Portal Uang'}
+              </div>
+              <div className="text-[11px] font-medium text-slate-400">Personal Finance</div>
+            </div>
+          </Link>
+        </div>
 
-        {/* Action Buttons & Quick Stats */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {/* Zero-Based Status Pill */}
-          <button
-            onClick={() => navigate('/app/budget')}
-            className={`text-xs px-3 py-1.5 rounded-lg border font-medium flex items-center gap-1.5 transition-all ${
-              Math.abs(unassignedCash) < 1
-                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/60'
-                : unassignedCash > 0
-                ? 'bg-amber-950/60 border-amber-700/60 text-amber-300 hover:bg-amber-900/60'
-                : 'bg-rose-950/60 border-rose-700/60 text-rose-300 hover:bg-rose-900/60'
-            }`}
-            title="Status Anggaran Berbasis Nol"
-          >
-            <span className="font-mono font-bold">
-              {unassignedCash > 0 ? `+${formatRupiah(unassignedCash)}` : formatRupiah(unassignedCash)}
-            </span>
-            <span className="opacity-80 hidden md:inline">
-              {Math.abs(unassignedCash) < 1 ? 'Teralokasi Sempurna (Rp0)' : unassignedCash > 0 ? 'Belum Dialokasikan' : 'Overbudget'}
-            </span>
-          </button>
-
-          {/* AI Advisor Button */}
-          <button
-            onClick={onOpenAiAdvisor}
-            className="text-xs px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 border border-amber-500/40 text-amber-300 font-medium flex items-center gap-1.5 transition-all shadow-sm"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-            <span>Tanya {settings.aiName || 'Portal Uang Advisor'}</span>
-          </button>
-
-          {/* Theme Switcher Button */}
-          <div className="relative" ref={themeRef}>
-            <button
-              onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-              className="text-xs px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-              title="Pilih Tema Tampilan"
-            >
-              <Palette className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden md:inline">Tema</span>
-            </button>
-
-            {isThemeMenuOpen && (
-              <>
-                <div 
-                  className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40 sm:hidden animate-fadeIn" 
-                  onClick={() => setIsThemeMenuOpen(false)} 
-                />
-                <div className="fixed sm:absolute top-28 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-64 max-h-[75vh] sm:max-h-80 overflow-y-auto bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl p-2 z-50 animate-fadeIn space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-stone-400 px-3 py-1.5 border-b border-stone-800 mb-1 sticky top-0 bg-stone-900 z-10 flex items-center justify-between">
-                    <span>Pilih Tema Aplikasi</span>
-                    <button 
-                      onClick={() => setIsThemeMenuOpen(false)}
-                      className="sm:hidden p-0.5 text-stone-400 hover:text-stone-200"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {themeOptions.map((opt) => (
-                    <button
-                      key={opt.id}
-                      onClick={() => {
-                        setThemeMode(opt.id);
-                        setIsThemeMenuOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors ${
-                        themeMode === opt.id
-                          ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
-                          : 'text-stone-300 hover:bg-stone-800 hover:text-stone-100'
+        {/* Navigation Links */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar">
+          {navSections.map((section) => (
+            <div key={section.title}>
+              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {section.title}
+              </div>
+              <div className="space-y-0.5">
+                {section.items.map((item) => {
+                  const isActive = currentPath.startsWith(item.path);
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.path}
+                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] transition-all whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold'
+                          : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${opt.color}`} />
-                        <span>{opt.label}</span>
-                      </div>
-                      <span className="text-[9px] text-stone-500">{opt.badge}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-          
-          {/* Notifications Button */}
-          <div className="relative" ref={notificationsRef}>
-            <button
-              onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-              className="relative text-xs px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-              title="Notifikasi"
-            >
-              <Bell className="w-3.5 h-3.5 text-stone-400" />
-              {notifications.length > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500 border border-stone-900"></span>
-                </span>
-              )}
-            </button>
-            
-            {isNotificationsOpen && (
-              <>
-                <div 
-                  className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-40 sm:hidden animate-fadeIn" 
-                  onClick={() => setIsNotificationsOpen(false)} 
-                />
-                <div className="fixed sm:absolute top-28 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[75vh] sm:max-h-[28rem] overflow-y-auto bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl z-50 animate-fadeIn custom-scrollbar">
-                  <div className="sticky top-0 bg-stone-900/95 backdrop-blur-sm z-10 border-b border-stone-800 px-4 py-3 flex items-center justify-between">
-                    <h3 className="font-bold text-stone-100 flex items-center gap-2">
-                      <Bell className="w-4 h-4 text-amber-400" />
-                      Notifikasi
-                    </h3>
-                    <div className="flex items-center gap-2">
-                      {notifications.length > 0 && (
-                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                          {notifications.length} Baru
-                        </span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className={isActive ? 'text-[#2563EB]' : 'text-slate-400'}>{item.icon}</span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.id === 'bills' && hasDueBills && (
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Ada tagihan jatuh tempo" />
                       )}
-                      <button 
-                        onClick={() => setIsNotificationsOpen(false)}
-                        className="sm:hidden p-1 text-stone-400 hover:text-stone-200 rounded-lg hover:bg-stone-800 transition-colors"
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {/* Bottom Theme Quick-Select + Plan Card & Quick Add */}
+        <div className="p-3.5 border-t border-slate-100 space-y-2.5 shrink-0 bg-slate-50/60">
+          {/* Quick 4-Mode Color Bar */}
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
+            <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Warna</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {CURATED_THEMES.map((t) => {
+                const selected = normalizedTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setThemeMode(t.id)}
+                    title={`${t.name} — ${t.description}`}
+                    aria-label={`Pilih tema ${t.name}`}
+                    className={`w-5 h-5 rounded-full border transition-transform flex items-center justify-center ${
+                      selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
+                    }`}
+                    style={{
+                      background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
+                    }}
+                  >
+                    {selected && <span className="w-1.5 h-1.5 rounded-full bg-white shadow" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            onClick={() => navigate('/app/profile')}
+            className="w-full text-left p-3 rounded-2xl bg-white border border-slate-200/80 hover:border-blue-300 transition-colors flex items-center justify-between gap-2 group"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2563EB]">
+                {sub.planId === 'free_trial' ? (
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                ) : sub.planId === 'annual' ? (
+                  <Crown className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">{sub.planName}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
+                Sisa: {remaining.text}
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#2563EB] shrink-0" />
+          </button>
+
+          <button
+            onClick={onOpenQuickAdd}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>Catat Transaksi</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* STICKY TOP BAR (Mobile + Desktop) */}
+      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 lg:pl-64 no-print">
+        <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5">
+          {/* Left: Page Greeting / Context */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <Link
+              to="/app/profile"
+              className="lg:hidden w-9 h-9 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white font-display font-bold text-xs flex items-center justify-center shrink-0 shadow-sm"
+              aria-label="Profil"
+            >
+              {initials}
+            </Link>
+            <div className="min-w-0">
+              <h1 className="font-display font-bold text-sm sm:text-lg text-slate-900 truncate leading-tight">
+                {activePageMeta.title}
+              </h1>
+              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
+                {activePageMeta.subtitle}
+              </p>
+            </div>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Zero-Based Pool Status */}
+            <button
+              onClick={() => navigate('/app/budget')}
+              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap tabular-nums ${
+                isBalancedZero
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
+                  : unassignedCash > 0
+                  ? 'bg-blue-50 border-blue-200 text-[#2563EB] hover:bg-blue-100/70'
+                  : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100/70'
+              }`}
+              title="Status Anggaran Berbasis Nol"
+            >
+              <span className="font-mono font-bold">
+                {unassignedCash > 0 ? `+${formatRupiah(unassignedCash)}` : formatRupiah(unassignedCash)}
+              </span>
+              <span className="hidden xl:inline font-medium opacity-80">
+                {isBalancedZero ? '· Terbagi Habis' : unassignedCash > 0 ? '· Siap Alokasi' : '· Overbudget'}
+              </span>
+            </button>
+
+            {/* AI Advisor Trigger */}
+            <button
+              onClick={onOpenAiAdvisor}
+              className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-[#EFF6FF] hover:bg-blue-100/80 border border-blue-200/80 text-[#2563EB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              title={`Tanya ${settings.aiName || 'Asisten AI'}`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Tanya AI</span>
+            </button>
+
+            {/* Theme Color Mode Switcher Dropdown */}
+            <div className="relative" ref={themeMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsThemeMenuOpen((prev) => !prev)}
+                className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors"
+                title="Ganti Mode Warna"
+                aria-label="Ganti Mode Warna"
+              >
+                <Palette className="w-[18px] h-[18px] text-[#2563EB]" />
+                <span className="hidden xl:inline text-xs font-semibold text-slate-700">
+                  {CURATED_THEMES.find((t) => t.id === normalizedTheme)?.shortName || 'Tema'}
+                </span>
+              </button>
+
+              {isThemeMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
+                    onClick={() => setIsThemeMenuOpen(false)}
+                  />
+                  <div className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
+                    <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
+                      <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
+                        Pilih Mode Warna
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsThemeMenuOpen(false)}
+                        className="sm:hidden p-1 text-slate-400 hover:text-slate-700"
                         aria-label="Tutup"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
+                    <div className="space-y-1.5">
+                      {CURATED_THEMES.map((t) => {
+                        const selected = normalizedTheme === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setThemeMode(t.id);
+                              setIsThemeMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                              selected
+                                ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB]'
+                                : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className="w-8 h-8 rounded-lg border border-slate-300/60 shrink-0 shadow-inner flex items-center justify-center"
+                                style={{
+                                  background: `linear-gradient(135deg, ${t.swatches.canvas} 0%, ${t.swatches.card} 58%, ${t.swatches.accent} 58%)`,
+                                }}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate text-slate-900">{t.name}</div>
+                                <div className="text-[11px] text-slate-500 truncate">{t.description}</div>
+                              </div>
+                            </div>
+                            {selected && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="p-2 space-y-1">
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-stone-500 text-sm">Belum ada notifikasi</div>
-                    ) : notifications.map(notif => (
-                      <div 
-                        key={notif.id} 
-                        className="p-3 rounded-xl hover:bg-stone-800/50 transition-colors border border-transparent hover:border-stone-800 flex gap-3 group cursor-pointer"
-                        onClick={() => {
-                          setIsNotificationsOpen(false);
-                          if (notif.path) navigate(notif.path);
-                        }}
-                      >
-                        <div className="shrink-0 mt-0.5 p-1.5 rounded-lg bg-stone-950 border border-stone-800 group-hover:bg-stone-800 transition-colors">
-                          {notif.icon}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between items-start gap-2 mb-0.5">
-                            <h4 className="text-sm font-bold text-stone-200 truncate">{notif.title}</h4>
-                          </div>
-                          <p className="text-xs text-stone-400 leading-relaxed mb-1.5">{notif.desc}</p>
-                          <p className="text-[10px] font-semibold text-stone-600">{notif.time}</p>
-                        </div>
+                </>
+              )}
+            </div>
+
+            {/* Notifications Dropdown */}
+            <div className="relative" ref={notificationsRef}>
+              <button
+                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+                className="relative min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
+                title="Notifikasi"
+                aria-label="Notifikasi"
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {notifications.length > 0 && (
+                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                )}
+              </button>
+
+              {isNotificationsOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
+                    onClick={() => setIsNotificationsOpen(false)}
+                  />
+                  <div className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
+                    <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-slate-100 px-4 py-3 flex items-center justify-between">
+                      <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-[#2563EB]" />
+                        Notifikasi
+                      </h3>
+                      <div className="flex items-center gap-2">
+                        {notifications.length > 0 && (
+                          <span className="text-[11px] font-semibold text-rose-600">
+                            {notifications.length} perlu dicek
+                          </span>
+                        )}
+                        <button
+                          onClick={() => setIsNotificationsOpen(false)}
+                          className="sm:hidden p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+                          aria-label="Tutup"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                    ))}
+                    </div>
+
+                    <div className="p-2 space-y-1">
+                      {notifications.length === 0 ? (
+                        <div className="p-6 text-center text-slate-400 text-xs">
+                          Semua aman. Tidak ada pengingat mendesak saat ini.
+                        </div>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className="p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer"
+                            onClick={() => {
+                              setIsNotificationsOpen(false);
+                              if (notif.path) navigate(notif.path);
+                            }}
+                          >
+                            <div className="shrink-0 mt-0.5 w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center">
+                              {notif.icon}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">{notif.title}</div>
+                              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">{notif.desc}</p>
+                              <div className="text-[10px] font-semibold text-slate-400 mt-1">{notif.time}</div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                  <div className="sticky bottom-0 bg-stone-900 border-t border-stone-800 p-2">
-                    <button 
-                      onClick={() => setIsNotificationsOpen(false)}
-                      className="w-full py-2 text-xs font-bold text-stone-400 hover:text-stone-200 hover:bg-stone-800 rounded-lg transition-colors"
-                    >
-                      Tandai Semua Dibaca
-                    </button>
-                  </div>
-                </div>
-              </>
+                </>
+              )}
+            </div>
+
+            {/* Backup & Reset (Desktop quick tools) */}
+            <button
+              onClick={onOpenBackupModal}
+              className="hidden sm:flex min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center transition-colors"
+              title="Cadangkan & Pulihkan Data"
+              aria-label="Cadangkan Data"
+            >
+              <Download className="w-[18px] h-[18px]" />
+            </button>
+
+            <button
+              onClick={onResetData}
+              className="hidden md:flex min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center transition-colors"
+              title="Reset Data Contoh"
+              aria-label="Reset Data"
+            >
+              <RotateCcw className="w-[17px] h-[17px]" />
+            </button>
+
+            {/* Install PWA */}
+            {onOpenInstallModal && !isStandalone && (
+              <button
+                onClick={onOpenInstallModal}
+                className="hidden xl:inline-flex min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-white text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Pasang Portal Uang di Perangkat (PWA)"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Pasang App</span>
+              </button>
             )}
+
+            {/* Desktop Profile Trigger */}
+            <button
+              onClick={() => navigate('/app/profile')}
+              className="hidden lg:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition-colors"
+              title="Profil & Langganan"
+            >
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white font-display font-bold text-xs flex items-center justify-center">
+                {initials}
+              </div>
+              <span className="text-xs font-semibold text-slate-700 max-w-[96px] truncate">{firstName}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* MOBILE SLIDE-UP APP LAUNCHER BOTTOM SHEET */}
+      {isMobileSheetOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end no-print">
+          <div
+            className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
+            onClick={() => setIsMobileSheetOpen(false)}
+          />
+          <div className="relative bg-white border-t border-slate-200 rounded-t-3xl px-4 pt-3 pb-6 max-h-[84vh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
+            {/* Top Grab Handle */}
+            <div className="flex justify-center mb-3">
+              <div className="w-10 h-1.5 rounded-full bg-slate-300/80" />
+            </div>
+
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">Semua Menu Portal Uang</h3>
+                <p className="text-xs text-slate-500">
+                  {sub.planName} · Sisa {remaining.text}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMobileSheetOpen(false)}
+                className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600"
+                aria-label="Tutup Menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* One-Thumb Theme Picker inside Sheet */}
+            <div className="mb-5 p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Mode Warna Tampilan</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {CURATED_THEMES.map((t) => {
+                  const selected = normalizedTheme === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setThemeMode(t.id)}
+                      className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                        selected
+                          ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB] font-bold'
+                          : 'bg-white border-slate-200 text-slate-600 font-medium'
+                      }`}
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full border border-slate-300/70"
+                        style={{
+                          background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
+                        }}
+                      />
+                      <span className="text-[11px] truncate max-w-full">{t.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* All Modules Grid */}
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 mb-4">
+              {mobileSheetModules.map((mod) => {
+                const IconComp = mod.icon;
+                const active = currentPath.startsWith(mod.path);
+                return (
+                  <button
+                    key={mod.path}
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSheetOpen(false);
+                      navigate(mod.path);
+                    }}
+                    className={`relative min-h-[68px] p-2.5 rounded-2xl border flex flex-col items-center justify-center gap-1.5 transition-all ${
+                      active
+                        ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB]'
+                        : 'bg-slate-50 border-slate-200/70 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <IconComp className="w-5 h-5" />
+                    <span className="text-[11px] font-semibold truncate max-w-full">{mod.label}</span>
+                    {mod.badge && (
+                      <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Utility Actions Row */}
+            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileSheetOpen(false);
+                  onOpenBackupModal();
+                }}
+                className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4 text-[#2563EB]" />
+                <span>Cadangkan Data</span>
+              </button>
+              {onOpenInstallModal && !isStandalone ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSheetOpen(false);
+                    onOpenInstallModal();
+                  }}
+                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  <Zap className="w-4 h-4" />
+                  <span>Pasang App (PWA)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSheetOpen(false);
+                    onOpenAiAdvisor();
+                  }}
+                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Tanya AI Advisor</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (With Elevated Center Quick-Add FAB) */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-white/95 backdrop-blur-md border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] no-print"
+      >
+        <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-16 px-2">
+          <Link
+            to="/app/dashboard"
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/dashboard') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5" />
+            <span>Beranda</span>
+          </Link>
+
+          <Link
+            to="/app/transactions"
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/transactions') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            }`}
+          >
+            <ReceiptText className="w-5 h-5" />
+            <span>Riwayat</span>
+          </Link>
+
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onOpenQuickAdd}
+              className="-mt-7 w-14 h-14 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] hover:from-[#1D4ED8] hover:to-[#1E40AF] text-white shadow-[0_8px_20px_rgba(37,99,235,0.38)] ring-4 ring-[#F4F7FC] flex items-center justify-center transition-transform active:scale-95"
+              title="Catat Transaksi Cepat"
+              aria-label="Catat Transaksi"
+            >
+              <Plus className="w-6 h-6 stroke-[2.5]" />
+            </button>
           </div>
 
-          {/* Reset Demo Data */}
-          <button
-            onClick={onResetData}
-            className="p-1.5 text-stone-400 hover:text-stone-200 hover:bg-stone-800 rounded-lg transition-colors border border-stone-800"
-            title="Reset ke Data Contoh Indonesia"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          {/* Backup / Export */}
-          <button
-            onClick={onOpenBackupModal}
-            className="p-1.5 text-stone-400 hover:text-stone-200 hover:bg-stone-800 rounded-lg transition-colors border border-stone-800"
-            title="Cadangkan & Pulihkan Data"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-
-          {/* Subscription Status Pill */}
-          <button
-            onClick={() => navigate('/app/profile')}
-            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
-              sub.planId === 'free_trial'
-                ? 'bg-blue-500/15 border-blue-500/30 text-blue-300 hover:bg-blue-500/25'
-                : sub.planId === 'annual'
-                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
-                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
+          <Link
+            to="/app/budget"
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/budget') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
             }`}
-            title={`Paket Aktif: ${sub.planName} (${remaining.text})`}
           >
-            {sub.planId === 'free_trial' ? (
-              <Clock className="w-3 h-3 text-blue-400" />
-            ) : sub.planId === 'annual' ? (
-              <Crown className="w-3 h-3 text-amber-400" />
-            ) : (
-              <Zap className="w-3 h-3 text-emerald-400" />
-            )}
-            <span>{sub.planName}</span>
-            <span className="opacity-70 text-[10px]">({remaining.text})</span>
-          </button>
+            <Calculator className="w-5 h-5" />
+            <span>Anggaran</span>
+          </Link>
 
-          {/* Install App Button (Visible if not standalone) */}
-          {onOpenInstallModal && !isStandalone && (
-            <button
-              onClick={onOpenInstallModal}
-              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-semibold flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-              title="Pasang Portal Uang di Perangkat (PWA)"
-            >
-              <Download className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Pasang App</span>
-            </button>
-          )}
-
-          {/* Quick Add Transaction */}
           <button
-            onClick={onOpenQuickAdd}
-            className="text-xs px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold flex items-center gap-1 transition-all shadow-sm"
+            type="button"
+            onClick={() => setIsMobileSheetOpen((v) => !v)}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              isMobileSheetOpen || isSheetModuleActive ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            }`}
+            aria-label="Menu Lainnya"
           >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span className="hidden sm:inline">Tambah Catatan</span>
-          </button>
-
-          {/* Profile Button */}
-          <button
-            onClick={() => {
-              navigate('/app/profile');
-            }}
-            className="text-xs px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-            title="Profil Pengguna"
-          >
-            <User className="w-3.5 h-3.5 text-stone-400" />
-          </button>
-
-          {/* Settings Button */}
-          <button
-            onClick={() => navigate('/app/settings')}
-            className="text-xs px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-            title="Pengaturan & Notifikasi"
-          >
-            <Settings className="w-3.5 h-3.5 text-stone-400" />
+            <LayoutGrid className="w-5 h-5" />
+            <span>Menu</span>
           </button>
         </div>
-      </div>
-
-      {/* Navigation Sub-Bar */}
-      <div 
-        ref={scrollContainerRef}
-        className="border-t border-stone-800/80 bg-stone-950/50 overflow-x-auto custom-scrollbar pb-1"
-      >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1 min-w-max pt-1.5 pb-0.5">
-                    {navItems.map((item) => {
-            const isActive = currentPath.startsWith(item.path);
-            return (
-              <Link
-                key={item.id}
-                to={item.path}
-                data-active={isActive}
-                className={`relative px-4 py-2 rounded-xl text-sm flex items-center gap-2 transition-all whitespace-nowrap ${
-                  isActive
-                    ? "bg-amber-500/20 text-amber-400 border border-amber-500/50 font-bold shadow-sm shadow-amber-500/20 drop-shadow-md"
-                    : "text-stone-400 font-semibold hover:text-stone-200 hover:bg-stone-800/60 border border-transparent"
-                }`}
-              >
-                <span className={isActive ? "text-amber-400 drop-shadow-md" : "text-stone-400"}>{item.icon}</span>
-                <span className="tracking-wide">{item.label}</span>
-                {item.id === "bills" && hasDueBills && (
-                  <span className="absolute top-1 right-1 flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </div>
-      </div>
-    </header>
+      </nav>
+    </>
   );
 };
-

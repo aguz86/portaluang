@@ -43,27 +43,33 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="bg-stone-900 border border-stone-800 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between p-4 border-b border-stone-800">
-          <h2 className="text-lg font-bold text-stone-200 flex items-center gap-2">
-            {mode === 'setup' ? <ShieldCheck className="w-5 h-5 text-amber-500" /> : <Lock className="w-5 h-5 text-amber-500" />}
-            {mode === 'setup' ? 'Buat PIN Keamanan' : 'Masukkan PIN'}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+      <div className="bg-white border border-slate-200/80 rounded-3xl w-full max-w-sm shadow-[0_20px_50px_rgba(15,23,42,0.12)] overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
+              {mode === 'setup' ? <ShieldCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+            </div>
+            <span>{mode === 'setup' ? 'Buat PIN Keamanan' : 'Masukkan PIN'}</span>
           </h2>
-          <button onClick={onClose} className="p-1 text-stone-400 hover:text-stone-200 hover:bg-stone-800 rounded-lg transition-colors">
+          <button
+            onClick={onClose}
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+            aria-label="Tutup"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <p className="text-sm text-stone-400">
-            {mode === 'setup' 
-              ? 'Buat PIN untuk mengenkripsi dan memproteksi file backup Anda.' 
+          <p className="text-sm text-slate-500 leading-relaxed">
+            {mode === 'setup'
+              ? 'Buat PIN untuk mengenkripsi dan memproteksi file backup Anda.'
               : 'Masukkan PIN Anda untuk mendekripsi atau mengekspor file.'}
           </p>
 
           {error && (
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">
+            <div className="flex items-start gap-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-sm">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <p>{error}</p>
             </div>
@@ -71,13 +77,13 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
           <div className="space-y-3">
             <div>
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-1 block">PIN (Min. 4 Digit)</label>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">PIN (Min. 4 Digit)</label>
               <input
                 type="password"
                 inputMode="numeric"
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-stone-200 focus:outline-none focus:border-amber-500 text-center tracking-[0.5em] text-lg font-mono"
+                className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                 placeholder="••••"
                 autoFocus
                 maxLength={8}
@@ -86,13 +92,13 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
             {mode === 'setup' && (
               <div>
-                <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-1 block">Konfirmasi PIN</label>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">Konfirmasi PIN</label>
                 <input
                   type="password"
                   inputMode="numeric"
                   value={confirmPin}
                   onChange={(e) => setConfirmPin(e.target.value.replace(/[^0-9]/g, ''))}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-stone-200 focus:outline-none focus:border-amber-500 text-center tracking-[0.5em] text-lg font-mono"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                   placeholder="••••"
                   maxLength={8}
                 />
@@ -100,17 +106,17 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
             )}
           </div>
 
-          <div className="pt-2 flex gap-3">
+          <div className="pt-2 flex gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-stone-400 bg-stone-800 hover:text-stone-200 hover:bg-stone-700 transition-colors"
+              className="flex-1 px-4 py-3 rounded-2xl text-sm font-semibold text-slate-600 bg-slate-100 hover:text-slate-900 hover:bg-slate-200/80 transition-colors whitespace-nowrap"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition-colors"
+              className="flex-1 px-4 py-3 rounded-2xl text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors shadow-sm whitespace-nowrap"
             >
               Lanjut
             </button>

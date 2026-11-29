@@ -1,26 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { NotificationSettings } from '../types';
-import { 
-  Settings, 
-  BellRing, 
-  Send, 
-  Info, 
-  Check, 
-  Save, 
-  Link2, 
-  Unlink, 
-  ExternalLink, 
-  CheckCircle2, 
-  Sparkles, 
-  Smartphone, 
-  Loader2, 
-  QrCode,
+import { NotificationSettings, ThemeMode } from '../types';
+import { CURATED_THEMES, normalizeThemeMode } from '../utils/theme';
+import {
+  Settings,
+  BellRing,
+  Send,
+  Info,
+  Check,
+  Save,
+  Link2,
+  Unlink,
+  CheckCircle2,
+  Sparkles,
+  Smartphone,
+  Loader2,
   ShieldCheck,
   Download,
   Laptop,
   CheckCircle,
   FileText,
-  AlertCircle
+  AlertCircle,
+  Palette,
 } from 'lucide-react';
 import { TelegramLinkModal } from './TelegramLinkModal';
 
@@ -31,16 +31,21 @@ interface SettingsViewProps {
   showToast: (msg: string) => void;
   userId?: string;
   onOpenInstallModal?: () => void;
+  themeMode?: ThemeMode;
+  setThemeMode?: (theme: ThemeMode) => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ 
-  settings, 
-  setSettings, 
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  setSettings,
   showToast,
   userId: propUserId,
   onOpenInstallModal,
   isStandalone = false,
+  themeMode = 'fintech_light',
+  setThemeMode,
 }) => {
+  const normalizedTheme = normalizeThemeMode(themeMode);
   const [localSettings, setLocalSettings] = useState<NotificationSettings>(settings);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [testingTelegram, setTestingTelegram] = useState<boolean>(false);
@@ -49,7 +54,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const effectiveUserId = propUserId || localStorage.getItem('auraledger_user_id') || 'pengguna@portaluang.id';
 
-  // Keep localSettings in sync if parent settings change (e.g. from linking)
   useEffect(() => {
     setLocalSettings(settings);
   }, [settings]);
@@ -63,22 +67,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const updated = {
       ...localSettings,
       ...newSettings,
-      telegramEnabled: true
+      telegramEnabled: true,
     };
     setLocalSettings(updated);
     setSettings(updated);
   };
 
   const handleDisconnectTelegram = async () => {
-    if (!window.confirm('Apakah Kamu yakin ingin memutuskan koneksi bot Telegram?')) {
-      return;
-    }
+    if (!window.confirm('Apakah Kamu yakin ingin memutuskan koneksi bot Telegram?')) return;
     setDisconnecting(true);
     try {
       const res = await fetch('/api/telegram/disconnect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: effectiveUserId })
+        body: JSON.stringify({ userId: effectiveUserId }),
       });
       const data = await res.json();
       if (data.success) {
@@ -88,7 +90,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           telegramUsername: '',
           telegramFirstName: '',
           telegramLinkedAt: '',
-          telegramEnabled: false
+          telegramEnabled: false,
         };
         setLocalSettings(cleared);
         setSettings(cleared);
@@ -96,7 +98,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       } else {
         showToast(data.error || 'Gagal memutuskan koneksi');
       }
-    } catch (e) {
+    } catch {
       showToast('Terjadi kesalahan jaringan');
     } finally {
       setDisconnecting(false);
@@ -114,7 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setLocalSettings(updated);
       setSettings(updated);
       new Notification('Notifikasi Berhasil Diaktifkan!', {
-        body: 'Kamu akan menerima pengingat tagihan melalui notifikasi browser.'
+        body: 'Kamu akan menerima pengingat tagihan melalui notifikasi browser.',
       });
       showToast('Izin notifikasi browser diberikan');
     } else {
@@ -138,8 +140,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chatId: localSettings.telegramChatId,
-          message: `✅ <b>Portal Uang Notifikasi Uji Coba</b>\n\nHalo ${userTag}! Notifikasi Telegram Kamu berfungsi dengan sempurna. Pengingat tagihan dan alarm anggaran akan dikirimkan ke sini secara otomatis.`
-        })
+          message: `✅ <b>Portal Uang Notifikasi Uji Coba</b>\n\nHalo ${userTag}! Notifikasi Telegram Kamu berfungsi dengan sempurna.`,
+        }),
       });
       const data = await res.json();
       if (data.success) {
@@ -158,7 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const testPush = () => {
     if (localSettings.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
       new Notification('Portal Uang Reminder', {
-        body: '🔔 Ini adalah uji coba notifikasi desktop/push browser.'
+        body: 'Ini adalah uji coba notifikasi desktop/push browser.',
       });
       showToast('Notifikasi push berhasil diuji coba');
     } else {
@@ -169,50 +171,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isTelegramConnected = Boolean(localSettings.telegramChatId);
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6 max-w-5xl animate-fadeIn">
       {/* Top Banner */}
-      <div className="bg-stone-900 border border-stone-800 p-6 rounded-3xl shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5 mb-1">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
               <Settings className="w-4 h-4" />
             </div>
-            <h2 className="text-xl font-bold text-stone-100">Pengaturan & Notifikasi</h2>
+            <h2 className="text-xl font-bold text-slate-900">Pengaturan &amp; Tampilan</h2>
           </div>
-          <p className="text-stone-400 text-sm">
-            Konfigurasikan integrasi Bot Telegram instan dan Push Notification untuk pengingat jatuh tempo otomatis.
+          <p className="text-slate-500 text-xs sm:text-sm">
+            Pilih mode warna favorit Anda, atur integrasi Bot Telegram, dan notifikasi pengingat.
           </p>
         </div>
         <button
+          type="button"
           onClick={handleSave}
-          className="bg-amber-500 hover:bg-amber-400 text-stone-950 px-5 py-2.5 rounded-2xl text-sm font-bold flex items-center gap-2 transition-all shadow-md active:scale-95"
+          className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
         >
           <Save className="w-4 h-4" />
-          Simpan Pengaturan
+          <span>Simpan Pengaturan</span>
         </button>
       </div>
 
+      {/* Color Theme Mode Picker Card */}
+      {setThemeMode && (
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center shrink-0">
+                <Palette className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-base">Mode Warna &amp; Kenyamanan Visual</h3>
+                <p className="text-xs text-slate-500">
+                  Kurangi silau warna putih berlebih dengan pilihan palet lembut atau mode gelap modern.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {CURATED_THEMES.map((t) => {
+              const selected = normalizedTheme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setThemeMode(t.id);
+                    showToast(`Mode warna diubah ke ${t.name}`);
+                  }}
+                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
+                    selected
+                      ? 'bg-[#EFF6FF] border-blue-300 ring-2 ring-[#2563EB]/25'
+                      : 'bg-slate-50 border-slate-200/80 hover:border-blue-300'
+                  }`}
+                >
+                  {/* Mini App Preview */}
+                  <div
+                    className="w-full h-16 rounded-xl p-2 flex flex-col justify-between border border-slate-300/40"
+                    style={{ backgroundColor: t.swatches.canvas }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="w-6 h-1.5 rounded-full" style={{ backgroundColor: t.swatches.accent }} />
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: t.swatches.ink, opacity: 0.4 }} />
+                    </div>
+                    <div
+                      className="w-full h-7 rounded-lg px-2 flex items-center justify-between"
+                      style={{ backgroundColor: t.swatches.card }}
+                    >
+                      <span className="w-8 h-1.5 rounded-full" style={{ backgroundColor: t.swatches.ink, opacity: 0.7 }} />
+                      <span className="w-4 h-2.5 rounded" style={{ backgroundColor: t.swatches.accent }} />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">{t.name}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{t.description}</div>
+                    </div>
+                    {selected && (
+                      <span className="w-5 h-5 rounded-full bg-[#2563EB] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Telegram Config Card */}
-        <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between space-y-6 relative overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between space-y-6">
           <div className="space-y-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center">
                   <Send className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-stone-100 text-base flex items-center gap-2">
-                    Bot Telegram Notifikasi
-                  </h3>
-                  <span className="text-xs text-stone-400">Pengingat 3 detik langsung ke HP</span>
+                  <h3 className="font-bold text-slate-900 text-base">Bot Telegram Notifikasi</h3>
+                  <span className="text-xs text-slate-500">Pengingat instan langsung ke HP</span>
                 </div>
               </div>
 
               {isTelegramConnected && (
                 <label className="relative inline-flex items-center cursor-pointer">
-                  <input 
-                    type="checkbox" 
+                  <input
+                    type="checkbox"
                     className="sr-only peer"
                     checked={localSettings.telegramEnabled}
                     onChange={(e) => {
@@ -221,43 +292,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setSettings(updated);
                     }}
                   />
-                  <div className="w-11 h-6 bg-stone-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
                 </label>
               )}
             </div>
 
-            {/* CONNECTED STATE */}
             {isTelegramConnected ? (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 space-y-3">
+                <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="flex h-2.5 w-2.5 relative">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                      </span>
-                      <span className="text-xs font-bold text-emerald-400 uppercase tracking-wide">
-                        Terhubung & Siap Menerima Notif
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      <span className="text-xs font-bold text-emerald-700 uppercase tracking-wide">
+                        Terhubung &amp; Aktif
                       </span>
                     </div>
-                    <span className="text-[10px] text-stone-400 font-mono">
+                    <span className="text-[11px] text-slate-500 font-mono">
                       ID: {localSettings.telegramChatId}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-3 pt-1">
-                    <div className="w-11 h-11 rounded-2xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-lg">
-                      ✈️
+                    <div className="w-11 h-11 rounded-2xl bg-sky-100 text-sky-700 flex items-center justify-center font-bold text-lg">
+                      <Send className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="text-sm font-black text-white flex items-center gap-1.5">
+                      <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                         <span>@{localSettings.telegramUsername || 'Telegram User'}</span>
-                        <ShieldCheck className="w-4 h-4 text-emerald-400 inline" />
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 inline" />
                       </div>
-                      <div className="text-xs text-stone-400">
-                        {localSettings.telegramFirstName ? `${localSettings.telegramFirstName} • ` : ''}
-                        {localSettings.telegramLinkedAt 
-                          ? `Terkoneksi ${new Date(localSettings.telegramLinkedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}`
+                      <div className="text-xs text-slate-500">
+                        {localSettings.telegramFirstName ? `${localSettings.telegramFirstName} · ` : ''}
+                        {localSettings.telegramLinkedAt
+                          ? `Terkoneksi ${new Date(localSettings.telegramLinkedAt).toLocaleDateString('id-ID', {
+                              day: 'numeric',
+                              month: 'short',
+                            })}`
                           : 'Tersinkronisasi'}
                       </div>
                     </div>
@@ -266,36 +336,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
+                    type="button"
                     onClick={testTelegram}
                     disabled={testingTelegram}
-                    className="py-2.5 px-3 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="py-2.5 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
                     {testingTelegram ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    <span>Uji Coba Kirim Pesan</span>
+                    <span>Uji Coba Kirim</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setIsModalOpen(true)}
-                    className="py-2.5 px-3 rounded-xl bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+                    <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
                     <span>Hubungkan Ulang</span>
                   </button>
                 </div>
 
-                <div className="pt-2 flex items-center justify-between border-t border-stone-800">
+                <div className="pt-2 flex items-center justify-between border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setShowManualInput(!showManualInput)}
-                    className="text-[11px] text-stone-400 hover:text-stone-300 underline"
+                    className="text-[11px] text-slate-500 hover:text-slate-800 underline"
                   >
                     {showManualInput ? 'Sembunyikan Pengaturan Lanjutan' : 'Edit Chat ID Manual'}
                   </button>
 
                   <button
+                    type="button"
                     onClick={handleDisconnectTelegram}
                     disabled={disconnecting}
-                    className="text-[11px] text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors disabled:opacity-50"
+                    className="text-[11px] text-rose-600 hover:text-rose-700 flex items-center gap-1 transition-colors disabled:opacity-50"
                   >
                     <Unlink className="w-3 h-3" />
                     <span>Putuskan Koneksi</span>
@@ -304,53 +377,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {showManualInput && (
                   <div className="pt-2 animate-fadeIn">
-                    <label className="block text-[11px] text-stone-400 mb-1">Telegram Chat ID (Manual)</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">Telegram Chat ID (Manual)</label>
                     <input
                       type="text"
                       value={localSettings.telegramChatId}
-                      onChange={(e) => setLocalSettings(prev => ({ ...prev, telegramChatId: e.target.value }))}
-                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      onChange={(e) => setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value }))}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                     />
                   </div>
                 )}
               </div>
             ) : (
-              /* NOT CONNECTED STATE */
               <div className="space-y-5">
-                <div className="bg-stone-950/80 border border-stone-800/80 rounded-2xl p-4 space-y-3">
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4 space-y-3">
+                  <p className="text-xs text-slate-700 leading-relaxed">
                     Hubungkan akun Kamu dengan Bot Telegram Portal Uang untuk mendapatkan notifikasi instan:
                   </p>
-                  <ul className="text-xs text-stone-400 space-y-1.5">
+                  <ul className="text-xs text-slate-600 space-y-1.5">
                     <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                       <span>Pengingat tagihan H-{localSettings.dueReminderDays} sebelum jatuh tempo</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>Peringatan over-budgeting & sinking funds target</span>
+                      <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span>Peringatan over-budgeting &amp; target tabungan</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>100% Gratis & tanpa instalasi aplikasi tambahan</span>
+                      <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span>100% Gratis tanpa instalasi tambahan</span>
                     </li>
                   </ul>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setIsModalOpen(true)}
-                  className="w-full py-3.5 px-4 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-black text-sm flex items-center justify-center gap-2.5 transition-all shadow-lg shadow-cyan-500/20 hover:scale-[1.02] active:scale-[0.98]"
+                  className="w-full py-3.5 px-4 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-600/20"
                 >
-                  <Send className="w-4 h-4 fill-stone-950" />
+                  <Send className="w-4 h-4" />
                   <span>Hubungkan Telegram (Auto-Link)</span>
                 </button>
 
-                <div className="flex justify-between items-center text-[11px] text-stone-500 pt-1">
+                <div className="flex justify-between items-center text-[11px] text-slate-500 pt-1">
                   <span>Proses 1-Klik / Scan QR Code</span>
                   <button
                     type="button"
                     onClick={() => setShowManualInput(!showManualInput)}
-                    className="hover:text-stone-400 underline"
+                    className="hover:text-slate-800 underline"
                   >
                     {showManualInput ? 'Tutup Input Manual' : 'Gunakan Chat ID Manual'}
                   </button>
@@ -358,18 +431,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {showManualInput && (
                   <div className="pt-2 animate-fadeIn space-y-2">
-                    <label className="block text-[11px] text-stone-400">Telegram Chat ID</label>
+                    <label className="block text-[11px] text-slate-500">Telegram Chat ID</label>
                     <div className="flex gap-2">
                       <input
                         type="text"
                         placeholder="123456789"
                         value={localSettings.telegramChatId}
-                        onChange={(e) => setLocalSettings(prev => ({ ...prev, telegramChatId: e.target.value }))}
-                        className="flex-1 bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-200 focus:outline-none focus:border-cyan-500 font-mono"
+                        onChange={(e) => setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value }))}
+                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                       />
                       <button
+                        type="button"
                         onClick={handleSave}
-                        className="px-3 py-2 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl text-xs font-bold"
+                        className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold"
                       >
                         Simpan
                       </button>
@@ -380,29 +454,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          <div className="text-[11px] text-stone-500 pt-2 border-t border-stone-800/60 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Pesan verifikasi & pengingat dikirim melalui bot terenkripsi.</span>
+          <div className="text-[11px] text-slate-500 pt-3 border-t border-slate-100 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+            <span>Pesan verifikasi &amp; pengingat dikirim melalui bot terenkripsi.</span>
           </div>
         </div>
 
         {/* Push Notification Config Card */}
-        <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between space-y-6">
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between space-y-6">
           <div className="space-y-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center">
                   <BellRing className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-stone-100 text-base">Notifikasi Perangkat (Push)</h3>
-                  <span className="text-xs text-stone-400">Notifikasi browser & desktop</span>
+                  <h3 className="font-bold text-slate-900 text-base">Notifikasi Perangkat (Push)</h3>
+                  <span className="text-xs text-slate-500">Notifikasi browser &amp; desktop</span>
                 </div>
               </div>
 
               <label className="relative inline-flex items-center cursor-pointer">
-                <input 
-                  type="checkbox" 
+                <input
+                  type="checkbox"
                   className="sr-only peer"
                   checked={localSettings.pushEnabled}
                   onChange={(e) => {
@@ -415,220 +489,226 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                   }}
                 />
-                <div className="w-11 h-6 bg-stone-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
               </label>
             </div>
-            
+
             <div className="space-y-4">
-              <div className="bg-stone-950/80 border border-stone-800/80 p-4 rounded-2xl text-xs text-stone-300 leading-relaxed">
-                Menerima pop-up notifikasi langsung di layar komputer atau smartphone saat membuka aplikasi web jika terdapat tagihan yang mendekati jatuh tempo.
+              <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl text-xs text-slate-600 leading-relaxed">
+                Menerima pop-up notifikasi langsung di layar komputer atau smartphone saat membuka aplikasi jika terdapat tagihan mendekati jatuh tempo.
               </div>
 
               {localSettings.pushEnabled ? (
-                <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-2xl">
+                <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Izin push notification browser telah aktif</span>
                 </div>
               ) : (
                 <button
+                  type="button"
                   onClick={requestPushPermission}
-                  className="w-full py-3 rounded-2xl bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                 >
-                  <Smartphone className="w-4 h-4 text-amber-400" />
+                  <Smartphone className="w-4 h-4 text-[#2563EB]" />
                   <span>Izinkan Notifikasi Browser</span>
                 </button>
               )}
 
               <button
+                type="button"
                 onClick={testPush}
-                className="w-full py-2.5 rounded-xl border border-stone-800 text-stone-400 hover:text-stone-200 hover:bg-stone-800/60 text-xs font-medium transition-colors"
+                className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors"
               >
                 Uji Coba Push Notifikasi
               </button>
             </div>
           </div>
 
-          <div className="text-[11px] text-stone-500 pt-2 border-t border-stone-800/60 flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5 text-stone-500" />
+          <div className="text-[11px] text-slate-500 pt-3 border-t border-slate-100 flex items-center gap-1.5">
+            <Info className="w-3.5 h-3.5 text-slate-400" />
             <span>Memerlukan izin 'Allow Notifications' dari browser Kamu.</span>
           </div>
         </div>
       </div>
-      
+
       {/* Auto Checklist & Daily Note Card */}
-      <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm space-y-6">
-        <div className="flex flex-col gap-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 flex items-center justify-center">
-                <FileText className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-stone-100 text-base">Note & Auto Checklist</h3>
-                <span className="text-xs text-stone-400">Pengingat harian otomatis via Bot Telegram</span>
-              </div>
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+              <FileText className="w-5 h-5" />
             </div>
-
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input 
-                type="checkbox" 
-                className="sr-only peer"
-                checked={localSettings.dailyReminderEnabled || false}
-                onChange={(e) => {
-                  const updated = { ...localSettings, dailyReminderEnabled: e.target.checked };
-                  setLocalSettings(updated);
-                  setSettings(updated);
-                }}
-                disabled={!isTelegramConnected}
-              />
-              <div className={`w-11 h-6 bg-stone-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${isTelegramConnected ? 'peer-checked:bg-indigo-500' : 'opacity-50'}`}></div>
-            </label>
+            <div>
+              <h3 className="font-bold text-slate-900 text-base">Note &amp; Auto Checklist</h3>
+              <span className="text-xs text-slate-500">Pengingat harian otomatis via Bot Telegram</span>
+            </div>
           </div>
 
-          <div className="space-y-4">
-            {!isTelegramConnected && (
-              <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-3 rounded-xl text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                Hubungkan akun Telegram terlebih dahulu untuk menggunakan fitur ini.
-              </div>
-            )}
-            
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-stone-300">Waktu Pengingat (Setiap Hari)</label>
-              <input
-                type="time"
-                className="w-full bg-stone-950/50 border border-stone-800 text-stone-200 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-indigo-500/50 transition-colors"
-                value={localSettings.dailyReminderTime || '08:00'}
-                onChange={(e) => {
-                  const updated = { ...localSettings, dailyReminderTime: e.target.value };
-                  setLocalSettings(updated);
-                  setSettings(updated);
-                }}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-stone-300">Pesan / Checklist Khusus</label>
-              <textarea
-                className="w-full bg-stone-950/50 border border-stone-800 text-stone-200 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-indigo-500/50 transition-colors min-h-[100px] resize-none"
-                placeholder="Jangan impulsif buying, jangan lapar mata, ingat goals"
-                value={localSettings.dailyReminderNote ?? 'Jangan impulsif buying, jangan lapar mata, ingat goals'}
-                onChange={(e) => {
-                  const updated = { ...localSettings, dailyReminderNote: e.target.value };
-                  setLocalSettings(updated);
-                  setSettings(updated);
-                }}
-              ></textarea>
-            </div>
-            
-            <button
-              onClick={async () => {
-                if (!isTelegramConnected) {
-                  showToast('Hubungkan Telegram terlebih dahulu');
-                  return;
-                }
-                const note = localSettings.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
-                const time = localSettings.dailyReminderTime || '08:00';
-                
-                showToast(`Menguji pengiriman checklist...`);
-                try {
-                  const res = await fetch('/api/telegram/test-push', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ 
-                      userId: effectiveUserId, 
-                      message: `📋 *DAILY CHECKLIST PENGINGAT*\n\n${note}` 
-                    })
-                  });
-                  if (res.ok) {
-                    showToast(`Checklist berhasil dikirim! Akan diulangi setiap pukul ${time}`);
-                  } else {
-                    showToast('Gagal mengirim uji coba checklist');
-                  }
-                } catch (e) {
-                  showToast('Terjadi kesalahan koneksi saat menguji checklist');
-                }
+          <label className="relative inline-flex items-center cursor-pointer">
+            <input
+              type="checkbox"
+              className="sr-only peer"
+              checked={localSettings.dailyReminderEnabled || false}
+              onChange={(e) => {
+                const updated = { ...localSettings, dailyReminderEnabled: e.target.checked };
+                setLocalSettings(updated);
+                setSettings(updated);
               }}
-              className="w-full py-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-400 text-xs font-bold transition-colors disabled:opacity-50"
               disabled={!isTelegramConnected}
-            >
-              Simpan & Uji Coba Kirim Sekarang
-            </button>
+            />
+            <div
+              className={`w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${
+                isTelegramConnected ? 'peer-checked:bg-[#2563EB]' : 'opacity-50'
+              }`}
+            />
+          </label>
+        </div>
+
+        <div className="space-y-4">
+          {!isTelegramConnected && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>Hubungkan akun Telegram terlebih dahulu untuk menggunakan fitur ini.</span>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">Waktu Pengingat (Setiap Hari)</label>
+            <input
+              type="time"
+              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              value={localSettings.dailyReminderTime || '08:00'}
+              onChange={(e) => {
+                const updated = { ...localSettings, dailyReminderTime: e.target.value };
+                setLocalSettings(updated);
+                setSettings(updated);
+              }}
+            />
           </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">Pesan / Checklist Khusus</label>
+            <textarea
+              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-3 focus:outline-none focus:bg-white focus:border-[#2563EB] min-h-[100px] resize-none"
+              placeholder="Jangan impulsif buying, jangan lapar mata, ingat goals"
+              value={localSettings.dailyReminderNote ?? 'Jangan impulsif buying, jangan lapar mata, ingat goals'}
+              onChange={(e) => {
+                const updated = { ...localSettings, dailyReminderNote: e.target.value };
+                setLocalSettings(updated);
+                setSettings(updated);
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!isTelegramConnected) {
+                showToast('Hubungkan Telegram terlebih dahulu');
+                return;
+              }
+              const note = localSettings.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
+              const time = localSettings.dailyReminderTime || '08:00';
+
+              showToast('Menguji pengiriman checklist...');
+              try {
+                const res = await fetch('/api/telegram/test-push', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId: effectiveUserId,
+                    message: `📋 *DAILY CHECKLIST PENGINGAT*\n\n${note}`,
+                  }),
+                });
+                if (res.ok) {
+                  showToast(`Checklist berhasil dikirim! Akan diulangi setiap pukul ${time}`);
+                } else {
+                  showToast('Gagal mengirim uji coba checklist');
+                }
+              } catch {
+                showToast('Terjadi kesalahan koneksi saat menguji checklist');
+              }
+            }}
+            className="w-full py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold transition-colors disabled:opacity-50"
+            disabled={!isTelegramConnected}
+          >
+            Simpan &amp; Uji Coba Kirim Sekarang
+          </button>
         </div>
       </div>
 
-      {/* Progressive Web App (PWA) Device Installation Card */}
-      <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm space-y-4">
+      {/* PWA Installation Card */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center">
               <Download className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-stone-100 text-base">Instalasi Aplikasi di Perangkat (PWA)</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-bold text-slate-900 text-base">Instalasi Aplikasi di Perangkat (PWA)</h3>
                 {isStandalone ? (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
                     <CheckCircle className="w-3 h-3" /> Berjalan sebagai Aplikasi Native
                   </span>
                 ) : (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#2563EB] border border-blue-200">
                     Siap Dipasang
                   </span>
                 )}
               </div>
-              <p className="text-xs text-stone-400 mt-0.5">
-                Jalankan Portal Uang di layar penuh tanpa bar browser di Android, iOS (iPhone/iPad), macOS, atau Windows.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Jalankan Portal Uang di layar penuh tanpa bar browser di Android, iOS, macOS, atau Windows.
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => onOpenInstallModal?.()}
-            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black flex items-center gap-2 transition-all shadow-md active:scale-95"
+            className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
           >
-            <Download className="w-4 h-4 stroke-[2.5]" />
+            <Download className="w-4 h-4" />
             <span>{isStandalone ? 'Buka Info PWA' : 'Pasang / Panduan Instal'}</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-          <div className="p-3.5 rounded-2xl bg-stone-950/70 border border-stone-800 flex items-start gap-2.5">
-            <Smartphone className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-start gap-2.5">
+            <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
             <div className="text-xs">
-              <div className="font-bold text-stone-200">Android & iOS Support</div>
-              <div className="text-[11px] text-stone-400 mt-0.5">Mendukung Add to Home Screen instan di semua smartphone</div>
+              <div className="font-bold text-slate-800">Android &amp; iOS Support</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Add to Home Screen instan di semua smartphone</div>
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-stone-950/70 border border-stone-800 flex items-start gap-2.5">
-            <Laptop className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-start gap-2.5">
+            <Laptop className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
             <div className="text-xs">
-              <div className="font-bold text-stone-200">Desktop & Laptop</div>
-              <div className="text-[11px] text-stone-400 mt-0.5">Jendela standalone di Windows, Mac, dan Linux tanpa tab</div>
+              <div className="font-bold text-slate-800">Desktop &amp; Laptop</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Jendela standalone di Windows, Mac, dan Linux</div>
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-stone-950/70 border border-stone-800 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div className="text-xs">
-              <div className="font-bold text-stone-200">Aset Cepat & Offline</div>
-              <div className="text-[11px] text-stone-400 mt-0.5">Service Worker meng-cache antarmuka agar loading seketika</div>
+              <div className="font-bold text-slate-800">Aset Cepat &amp; Offline</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Service Worker meng-cache antarmuka seketika</div>
             </div>
           </div>
         </div>
       </div>
 
       {/* Reminder Days Range Config */}
-      <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm">
-        <h3 className="font-bold text-stone-100 flex items-center gap-2 mb-4">
-          <BellRing className="w-5 h-5 text-amber-500" />
-          Pengaturan Waktu Pengingat Tagihan
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+        <h3 className="font-bold text-slate-900 flex items-center gap-2 mb-4">
+          <BellRing className="w-5 h-5 text-[#2563EB]" />
+          <span>Pengaturan Waktu Pengingat Tagihan</span>
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
           <div>
-            <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-2 block">
+            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 block">
               Kirim Notifikasi H- Berapa Hari
             </label>
             <div className="flex items-center gap-3">
@@ -638,22 +718,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 max="30"
                 value={localSettings.dueReminderDays}
                 onChange={(e) => {
-                  const days = Math.max(1, parseInt(e.target.value) || 1);
-                  setLocalSettings(prev => ({ ...prev, dueReminderDays: days }));
+                  const days = Math.max(1, parseInt(e.target.value, 10) || 1);
+                  setLocalSettings((prev) => ({ ...prev, dueReminderDays: days }));
                 }}
-                className="w-28 bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-sm font-bold text-amber-400 focus:outline-none focus:border-amber-500"
+                className="w-24 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold text-[#2563EB] font-mono focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
-              <span className="text-sm text-stone-300 font-medium">Hari sebelum jatuh tempo</span>
+              <span className="text-sm text-slate-700 font-medium">Hari sebelum jatuh tempo</span>
             </div>
-            <p className="text-[11px] text-stone-500 mt-2">
-              Contoh: Jika disetel 3 hari, sistem akan mengirimkan notifikasi pada H-3, H-2, dan H-1 sebelum tenggat pembayaran.
+            <p className="text-[11px] text-slate-500 mt-2">
+              Contoh: Jika disetel 3 hari, sistem akan mengirim notifikasi pada H-3, H-2, dan H-1.
             </p>
           </div>
 
-          <div className="bg-stone-950/60 border border-stone-800/80 p-4 rounded-2xl text-xs text-stone-400 flex gap-3">
-            <Info className="w-5 h-5 text-stone-500 shrink-0 mt-0.5" />
+          <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl text-xs text-slate-600 flex gap-3">
+            <Info className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Pemeriksaan tagihan berjalan otomatis di latar belakang saat Kamu mengakses aplikasi. Pengingat hanya dikirimkan 1x per hari agar tidak mengganggu fokus Kamu.
+              Pemeriksaan tagihan berjalan otomatis saat Kamu mengakses aplikasi. Pengingat hanya dikirim 1x per hari agar tetap nyaman.
             </p>
           </div>
         </div>

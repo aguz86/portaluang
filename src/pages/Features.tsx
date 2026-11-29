@@ -1,51 +1,125 @@
-
 import React from "react";
+import { Link } from "react-router-dom";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
-import { Wallet, PieChart, Bell, BrainCircuit } from "lucide-react";
+import {
+  Wallet,
+  PieChart,
+  Bell,
+  BrainCircuit,
+  Camera,
+  Calendar,
+  TrendingUp,
+  Coins,
+  ArrowRight,
+} from "lucide-react";
 
 export default function Features() {
   const { settings } = useGlobalSettings();
+
+  const featureItems = [
+    {
+      num: "01",
+      icon: Wallet,
+      iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
+      title: "Expense Tracker & Zero-Based Budget",
+      desc: "Setiap rupiah punya tugas. Alokasikan pendapatan Anda ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
+    },
+    {
+      num: "02",
+      icon: Camera,
+      iconStyle: "bg-emerald-50 text-emerald-600 border-emerald-100",
+      title: "Bot Telegram Lengkap + Scan Foto Struk",
+      desc: "Akses ringkasan, anggaran, tagihan, tabungan, hingga AI Advisor dari Telegram. Catat transaksi cukup dengan mengirim foto struk.",
+    },
+    {
+      num: "03",
+      icon: BrainCircuit,
+      iconStyle: "bg-indigo-50 text-indigo-600 border-indigo-100",
+      title: "AI Financial Advisor",
+      desc: "Analisis skor kesehatan keuangan, deteksi kebocoran pos pengeluaran, dan strategi pelunasan hutang Snowball vs Avalanche.",
+    },
+    {
+      num: "04",
+      icon: PieChart,
+      iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
+      title: "Laporan Arus Kas & Visualisasi",
+      desc: "Pantau pertumbuhan Net Worth, arus kas bulanan, dan progres Sinking Fund dengan grafik bersih dan ekspor PDF/CSV.",
+    },
+    {
+      num: "05",
+      icon: Calendar,
+      iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
+      title: "Kalender Tagihan & Bayar Otomatis",
+      desc: "Lihat jatuh tempo semua tagihan rutin dalam satu kalender, lengkap dengan tombol bayar lunas yang langsung memotong saldo akun.",
+    },
+    {
+      num: "06",
+      icon: TrendingUp,
+      iconStyle: "bg-emerald-50 text-emerald-600 border-emerald-100",
+      title: "Portofolio Investasi & Kekayaan Bersih",
+      desc: "Catat aset saham, emas, reksadana, dan obligasi dengan pembaruan harga pasar serta histori kekayaan bersih bulanan.",
+    },
+    {
+      num: "07",
+      icon: Coins,
+      iconStyle: "bg-indigo-50 text-indigo-600 border-indigo-100",
+      title: "Otomasi Alokasi Gajian (Payday)",
+      desc: "Buat aturan pembagian gaji otomatis berdasarkan persentase atau nominal tetap dan eksekusi hanya dalam satu klik.",
+    },
+    {
+      num: "08",
+      icon: Bell,
+      iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
+      title: "Pengingat Harian & Jatuh Tempo",
+      desc: "Terima checklist pengingat harian dan notifikasi tagihan jatuh tempo langsung ke Telegram sesuai jadwal WIB Anda.",
+    },
+  ];
+
   return (
     <LandingLayout>
-      <div className="py-20 max-w-7xl mx-auto px-4 w-full">
-        <div className="text-center mb-16">
-          <h1 className="text-4xl md:text-5xl font-bold text-white mb-4">Fitur Lengkap {settings.appName}</h1>
-          <p className="text-xl text-stone-400 max-w-2xl mx-auto">Satu aplikasi untuk mengatur, melacak, dan menumbuhkan keuangan Anda.</p>
+      <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+        <div className="text-center mb-12">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+            Ekosistem Fitur Lengkap
+          </div>
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 tracking-tight mb-4">
+            Fitur Lengkap {settings.appName}
+          </h1>
+          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto">
+            Satu platform terpadu untuk merencanakan anggaran, melacak transaksi dari struk, mengelola tagihan, dan menumbuhkan kekayaan bersih.
+          </p>
         </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="bg-stone-900 border border-stone-800 p-8 rounded-2xl">
-            <div className="w-14 h-14 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center mb-6">
-              <Wallet className="w-7 h-7" />
-            </div>
-            <h3 className="text-2xl font-bold text-white mb-3">Expense Tracker & Zero-Based Budget</h3>
-            <p className="text-stone-400">Setiap rupiah punya tugas. Alokasikan pendapatan Anda ke pos-pos pengeluaran, tabungan, dan investasi sampai tersisa nol.</p>
-          </div>
-          
-          <div className="bg-stone-900 border border-stone-800 p-8 rounded-2xl">
-            <div className="w-14 h-14 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center mb-6">
-              <BrainCircuit className="w-7 h-7" />
-            </div>
-            <h3 className="text-2xl font-bold text-white mb-3">AI Financial Advisor</h3>
-            <p className="text-stone-400">Terintegrasi dengan Gemini AI untuk memberikan analisis skor kesehatan keuangan Anda dan rekomendasi alokasi yang cerdas.</p>
-          </div>
-          
-          <div className="bg-stone-900 border border-stone-800 p-8 rounded-2xl">
-            <div className="w-14 h-14 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-6">
-              <PieChart className="w-7 h-7" />
-            </div>
-            <h3 className="text-2xl font-bold text-white mb-3">Laporan & Visualisasi</h3>
-            <p className="text-stone-400">Pantau pertumbuhan Net Worth, arus kas bulanan, dan progres Sinking Fund dengan grafik interaktif yang mudah dipahami.</p>
-          </div>
-          
-          <div className="bg-stone-900 border border-stone-800 p-8 rounded-2xl">
-            <div className="w-14 h-14 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-6">
-              <Bell className="w-7 h-7" />
-            </div>
-            <h3 className="text-2xl font-bold text-white mb-3">Notifikasi Telegram</h3>
-            <p className="text-stone-400">Jangan pernah telat bayar tagihan. Hubungkan bot Telegram kami untuk menerima pengingat harian atau mingguan.</p>
-          </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {featureItems.map((item) => {
+            const IconComp = item.icon;
+            return (
+              <div
+                key={item.num}
+                className="bg-white border border-slate-200/80 p-6 sm:p-7 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 transition-colors"
+              >
+                <div className="flex items-center justify-between mb-5">
+                  <div className={`w-12 h-12 rounded-xl border flex items-center justify-center ${item.iconStyle}`}>
+                    <IconComp className="w-6 h-6" />
+                  </div>
+                  <span className="font-mono text-xs font-bold text-slate-400">{item.num}.</span>
+                </div>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900 mb-2">{item.title}</h3>
+                <p className="text-sm text-slate-600 leading-relaxed">{item.desc}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-12 text-center">
+          <Link
+            to="/register"
+            className="inline-flex items-center gap-2 px-7 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base transition-colors shadow-sm shadow-blue-600/20"
+          >
+            <span>Coba Semua Fitur Gratis 24 Jam</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
       </div>
     </LandingLayout>

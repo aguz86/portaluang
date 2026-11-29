@@ -3,8 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import { Loader2, Calendar, ArrowLeft, Search, Clock, User, BookOpen } from "lucide-react";
-import { BlogPost } from "./admin/AdminPosts";
+import type { BlogPost } from "./admin/AdminPosts";
 import { isSafeUrl } from "../utils/security";
+import { safeParseJson } from "../utils/safeFetch";
 
 export default function Blog() {
   const [posts, setPosts] = useState<BlogPost[]>([]);
@@ -15,7 +16,7 @@ export default function Blog() {
 
   useEffect(() => {
     fetch("/api/posts")
-      .then((res) => res.json())
+      .then((res) => safeParseJson(res))
       .then((data) => {
         if (data.success && data.data) {
           const published = data.data.filter((p: BlogPost) => p.status === "published");
@@ -27,8 +28,7 @@ export default function Blog() {
         }
         setLoading(false);
       })
-      .catch((err) => {
-        console.error(err);
+      .catch(() => {
         setLoading(false);
       });
   }, []);
@@ -60,7 +60,6 @@ export default function Blog() {
     });
   }, [posts, selectedCategory, searchTerm]);
 
-  // Extract H2/H3 Table of Contents for long-form reader stability
   const tocHeadings = useMemo(() => {
     if (!activePost?.content) return [];
     return activePost.content
@@ -91,24 +90,29 @@ export default function Blog() {
 
   return (
     <LandingLayout>
-      <div className="py-16 sm:py-20 max-w-6xl mx-auto px-4 w-full">
+      <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 w-full">
         {!activePost ? (
           <>
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
               <div>
-                <h1 className="text-4xl md:text-5xl font-bold text-white mb-3">Blog &amp; Artikel</h1>
-                <p className="text-lg text-stone-400">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+                  Edukasi Finansial
+                </div>
+                <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-2">
+                  Blog &amp; Artikel
+                </h1>
+                <p className="text-base text-slate-600">
                   Panduan mendalam, tips pengelolaan kas, dan inspirasi perjalanan finansial Anda.
                 </p>
               </div>
               <div className="relative w-full md:w-72">
-                <Search className="w-4 h-4 text-stone-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   placeholder="Cari artikel atau topik..."
-                  className="w-full pl-10 pr-4 py-2.5 bg-stone-900 border border-stone-800 rounded-xl text-sm text-stone-100 focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-xs"
                 />
               </div>
             </div>
@@ -120,10 +124,10 @@ export default function Blog() {
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
                       selectedCategory === cat
-                        ? "bg-amber-500 text-stone-950"
-                        : "bg-stone-900 border border-stone-800 text-stone-300 hover:border-stone-700"
+                        ? "bg-[#2563EB] text-white shadow-sm shadow-blue-600/20"
+                        : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900"
                     }`}
                   >
                     {cat}
@@ -134,21 +138,21 @@ export default function Blog() {
 
             {loading ? (
               <div className="flex justify-center items-center h-64">
-                <Loader2 className="w-8 h-8 text-stone-600 animate-spin" />
+                <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
               </div>
             ) : filteredPosts.length === 0 ? (
-              <div className="text-center py-20 bg-stone-900/50 rounded-3xl border border-stone-800">
-                <h3 className="text-xl font-bold text-stone-200 mb-2">Belum ada artikel</h3>
-                <p className="text-stone-400">
-                  Kami sedang menyiapkan konten edukasi menarik untuk Anda. Kembali lagi nanti!
+              <div className="text-center py-16 bg-white rounded-3xl border border-slate-200/90 shadow-sm">
+                <h3 className="text-xl font-bold text-slate-800 mb-2">Belum ada artikel</h3>
+                <p className="text-slate-500 text-sm">
+                  Kami sedang menyiapkan konten edukasi menarik untuk Anda. Kembali lagi nanti.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredPosts.map((post) => (
                   <div
                     key={post.id}
-                    className="bg-stone-900 rounded-2xl border border-stone-800 overflow-hidden hover:border-amber-500/50 transition-colors flex flex-col cursor-pointer group"
+                    className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:border-blue-300 hover:shadow-[0_8px_24px_rgba(37,99,235,0.08)] shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all flex flex-col cursor-pointer group"
                     onClick={() => openPost(post)}
                   >
                     {post.coverImage && isSafeUrl(post.coverImage) && (
@@ -156,11 +160,11 @@ export default function Blog() {
                         src={post.coverImage}
                         alt={post.title}
                         loading="lazy"
-                        className="w-full h-44 object-cover border-b border-stone-800"
+                        className="w-full h-44 object-cover border-b border-slate-100"
                       />
                     )}
                     <div className="p-6 flex flex-col flex-1">
-                      <div className="flex items-center justify-between gap-2 text-stone-500 text-xs mb-3">
+                      <div className="flex items-center justify-between gap-2 text-slate-400 text-xs mb-3">
                         <span className="inline-flex items-center gap-1.5">
                           <Calendar className="w-3.5 h-3.5" />
                           {new Date(post.createdAt).toLocaleDateString("id-ID", {
@@ -170,24 +174,24 @@ export default function Blog() {
                           })}
                         </span>
                         {post.readingTime && (
-                          <span className="inline-flex items-center gap-1 text-amber-400/90 font-semibold">
+                          <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
                             <Clock className="w-3.5 h-3.5" /> {post.readingTime} mnt baca
                           </span>
                         )}
                       </div>
                       {post.category && (
-                        <span className="inline-block w-fit px-2 py-0.5 rounded-md bg-stone-950 border border-stone-800 text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-2">
+                        <span className="inline-block w-fit px-2 py-0.5 rounded-md bg-blue-50 border border-blue-100 text-[10px] font-bold uppercase tracking-wider text-[#2563EB] mb-2">
                           {post.category}
                         </span>
                       )}
-                      <h2 className="text-xl font-bold text-stone-100 mb-2.5 line-clamp-2 group-hover:text-amber-500 transition-colors">
+                      <h2 className="text-lg font-extrabold text-slate-900 mb-2 line-clamp-2 group-hover:text-[#2563EB] transition-colors">
                         {post.title}
                       </h2>
-                      <p className="text-sm text-stone-400 mb-5 line-clamp-3 flex-1">
+                      <p className="text-sm text-slate-600 mb-5 line-clamp-3 flex-1">
                         {post.excerpt || post.content.replace(/[#*_`]/g, "").substring(0, 150) + "..."}
                       </p>
 
-                      <div className="text-amber-500 font-semibold text-sm mt-auto">
+                      <div className="text-[#2563EB] font-bold text-sm mt-auto">
                         Baca selengkapnya &rarr;
                       </div>
                     </div>
@@ -198,10 +202,11 @@ export default function Blog() {
           </>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <div className="lg:col-span-8">
+            <article className="lg:col-span-8 bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-10 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
               <button
+                type="button"
                 onClick={closePost}
-                className="flex items-center gap-2 text-stone-400 hover:text-amber-500 transition-colors mb-8 font-medium text-sm"
+                className="inline-flex items-center gap-2 text-slate-500 hover:text-[#2563EB] transition-colors mb-7 font-semibold text-sm min-h-[36px]"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Kembali ke Semua Artikel
@@ -211,19 +216,19 @@ export default function Blog() {
                 <img
                   src={activePost.coverImage}
                   alt={activePost.title}
-                  className="w-full max-h-96 object-cover rounded-2xl border border-stone-800 mb-8"
+                  className="w-full max-h-96 object-cover rounded-2xl border border-slate-200 mb-8"
                 />
               )}
 
-              <div className="mb-8">
-                <div className="flex flex-wrap items-center gap-4 text-xs text-stone-400 font-medium mb-3">
+              <div className="mb-8 pb-6 border-b border-slate-100">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-medium mb-3">
                   {activePost.category && (
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 font-bold uppercase">
+                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] font-bold uppercase">
                       {activePost.category}
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1.5 text-amber-400">
-                    <Calendar className="w-4 h-4" />
+                  <span className="inline-flex items-center gap-1.5 text-slate-600">
+                    <Calendar className="w-4 h-4 text-[#2563EB]" />
                     {new Date(activePost.createdAt).toLocaleDateString("id-ID", {
                       year: "numeric",
                       month: "long",
@@ -232,29 +237,29 @@ export default function Blog() {
                   </span>
                   {activePost.author && (
                     <span className="inline-flex items-center gap-1.5">
-                      <User className="w-4 h-4" /> {activePost.author}
+                      <User className="w-4 h-4 text-slate-400" /> {activePost.author}
                     </span>
                   )}
                   {activePost.readingTime && (
                     <span className="inline-flex items-center gap-1.5">
-                      <Clock className="w-4 h-4" /> {activePost.readingTime} menit baca
+                      <Clock className="w-4 h-4 text-slate-400" /> {activePost.readingTime} menit baca
                     </span>
                   )}
                 </div>
-                <h1 className="text-3xl md:text-5xl font-bold text-white leading-tight">
+                <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 leading-tight tracking-tight">
                   {activePost.title}
                 </h1>
               </div>
 
-              <div className="prose prose-invert prose-stone lg:prose-lg max-w-none prose-headings:text-stone-100 prose-a:text-amber-500">
-                <SafeMarkdown>{activePost.content}</SafeMarkdown>
+              <div className="prose prose-slate lg:prose-lg max-w-none prose-headings:text-slate-900 prose-a:text-[#2563EB] prose-strong:text-slate-900">
+                <SafeMarkdown theme="light">{activePost.content}</SafeMarkdown>
               </div>
-            </div>
+            </article>
 
             {tocHeadings.length > 0 && (
               <aside className="lg:col-span-4 hidden lg:block">
-                <div className="sticky top-24 bg-stone-900 border border-stone-800 rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-stone-800 pb-2.5">
+                <div className="sticky top-24 bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2563EB] border-b border-slate-100 pb-2.5">
                     <BookOpen className="w-4 h-4" />
                     Daftar Isi Artikel
                   </div>
@@ -263,7 +268,7 @@ export default function Blog() {
                       <a
                         key={`${h.id}-${i}`}
                         href={`#${h.id}`}
-                        className={`block text-stone-400 hover:text-amber-400 transition-colors py-1 ${
+                        className={`block text-slate-600 hover:text-[#2563EB] transition-colors py-1 ${
                           h.level === 3 ? "pl-3 text-[11px]" : "font-semibold"
                         }`}
                       >

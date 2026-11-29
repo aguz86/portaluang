@@ -4,9 +4,11 @@ export type EmailProviderMode = 'auto' | 'freeresend' | 'smtp';
 export type AutoEmailTemplateKey =
   | 'otp'
   | 'signup'
+  | 'checkout_invoice'
   | 'renewal'
   | 'expiry_reminder'
   | 'invoice'
+  | 'payment_status'
   | 'change_pin';
 
 export interface EmailTemplateItem {
@@ -31,6 +33,12 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
     title: 'Akun Anda Telah Terdaftar',
     body: 'Halo {{name}},\n\nTerima kasih telah bergabung dengan {{appName}}! Akun Anda dengan paket {{planName}} telah aktif dan siap digunakan untuk mengelola arus kas, anggaran Zero-Based Budgeting, dan target keuangan Anda.\n\nSelamat mengatur keuangan dengan lebih tenang!'
   },
+  checkout_invoice: {
+    enabled: true,
+    subject: 'Tagihan Pembayaran {{invoiceId}} ({{planName}}) - {{appName}}',
+    title: 'Menunggu Pembayaran Invoice',
+    body: 'Halo {{name}},\n\nInvoice pembayaran Anda telah dibuat.\n\nNo. Invoice: {{invoiceId}}\nPaket: {{planName}}\nMetode Pembayaran: {{paymentMethodName}}\nTotal Tagihan: Rp {{amount}}\nStatus: MENUNGGU PEMBAYARAN (Berlaku 24 Jam)\n\n{{paymentInstruction}}\n\nPembayaran diverifikasi otomatis oleh sistem tanpa perlu konfirmasi manual.'
+  },
   renewal: {
     enabled: true,
     subject: 'Perpanjangan Paket {{planName}} Berhasil - {{appName}}',
@@ -45,9 +53,15 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
   },
   invoice: {
     enabled: true,
-    subject: 'Invoice Pembayaran Lunas - {{planName}} ({{appName}})',
+    subject: 'Invoice Pembayaran Lunas ({{invoiceId}}) - {{appName}}',
     title: 'Pembayaran Berhasil (LUNAS)',
-    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaran Anda untuk {{planName}} sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF invoice resmi sebagai bukti pembayaran Anda.'
+    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaran Anda untuk {{planName}} ({{invoiceId}}) sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF invoice resmi sebagai bukti pembayaran Anda.'
+  },
+  payment_status: {
+    enabled: true,
+    subject: 'Status Pembayaran {{statusLabel}} ({{invoiceId}}) - {{appName}}',
+    title: 'Pembaruan Status Pembayaran Invoice',
+    body: 'Halo {{name}},\n\nStatus tagihan {{invoiceId}} untuk paket {{planName}} (Rp {{amount}}) telah berubah menjadi: {{statusLabel}}.\n\nMetode Pembayaran: {{paymentMethodName}}\nKeterangan: {{statusDetail}}\n\nAnda dapat membuat tagihan baru kapan saja melalui halaman checkout.'
   },
   change_pin: {
     enabled: true,
@@ -295,6 +309,17 @@ export async function getEmailConfig(pool?: any): Promise<ResolvedEmailConfig> {
     emailWelcomeEnabled: dbSettings.emailWelcomeEnabled !== false,
     emailRenewalReminderEnabled: dbSettings.emailRenewalReminderEnabled !== false,
   };
+}
+
+export function extractSenderEmailAddress(cfg: ResolvedEmailConfig): string {
+  const envMerchant = (process.env.DUITKU_NOTIFY_EMAIL || '').trim();
+  if (envMerchant && envMerchant.includes('@')) return envMerchant;
+
+  const angleMatch = cfg.from.match(/<([^>]+@[^>]+)>/);
+  if (angleMatch?.[1]) return angleMatch[1].trim();
+  if (cfg.from.includes('@') && !cfg.from.includes(' ')) return cfg.from.trim();
+  if (cfg.smtpUser && cfg.smtpUser.includes('@')) return cfg.smtpUser.trim();
+  return 'billing@portaluang.id';
 }
 
 export function isEmailConfigured(cfg: ResolvedEmailConfig): boolean {

@@ -119,7 +119,8 @@ export type ActiveTab =
   | 'reports' 
   | 'guide'
   | 'investments'
-  | 'settings';
+  | 'settings'
+  | 'profile';
 
 export type InvestmentCategory = 'logam_mulia' | 'saham' | 'reksadana' | 'obligasi';
 
@@ -136,6 +137,8 @@ export interface Investment {
 
 
 export type ThemeMode = 
+  | 'fintech_light'
+  | 'fintech_dark'
   | 'amber_dark'
   | 'wordpress_blue'
   | 'aurora_finance'

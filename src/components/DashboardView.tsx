@@ -1,20 +1,43 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
-import { 
-  TrendingUp, 
-  ArrowUpRight, 
-  ArrowDownRight, 
-  Wallet, 
-  AlertCircle, 
-  Calculator, 
-  Plus, 
-  Target, 
-  CreditCard, 
-  Sparkles
+import {
+  TrendingUp,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Wallet,
+  AlertCircle,
+  Calculator,
+  Plus,
+  Target,
+  CreditCard,
+  Sparkles,
+  Eye,
+  EyeOff,
+  BarChart3,
+  Receipt,
+  PieChart as PieChartIcon,
+  CalendarClock,
+  BookOpen,
+  ChevronRight,
+  ArrowRightLeft,
+  PiggyBank,
 } from 'lucide-react';
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, PieChart, Pie, Cell } from 'recharts';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell,
+} from 'recharts';
 
 interface DashboardViewProps {
   accounts: Account[];
@@ -27,6 +50,10 @@ interface DashboardViewProps {
   onOpenQuickAdd: () => void;
   onOpenAiAdvisor: () => void;
 }
+
+const CHART_COLORS = ['#2563EB', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#06B6D4', '#EF4444'];
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   accounts,
@@ -43,363 +70,821 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const { settings } = useGlobalSettings();
   const aiName = settings.aiName || 'Portal Uang Advisor';
 
-  // Calculations
-  const totalAssets = accounts
-    .filter((a) => a.category === 'asset')
-    .reduce((sum, a) => sum + a.balance, 0);
+  const [hideBalances, setHideBalances] = useState(false);
+  const [chartStyle, setChartStyle] = useState<'area' | 'bar'>('bar');
 
-  const totalLiabilities = accounts
-    .filter((a) => a.category === 'liability')
-    .reduce((sum, a) => sum + a.balance, 0);
+  // Core Calculations
+  const totalAssets = useMemo(
+    () => accounts.filter((a) => a.category === 'asset').reduce((sum, a) => sum + a.balance, 0),
+    [accounts]
+  );
+
+  const totalLiabilities = useMemo(
+    () => accounts.filter((a) => a.category === 'liability').reduce((sum, a) => sum + a.balance, 0),
+    [accounts]
+  );
 
   const netWorth = totalAssets - totalLiabilities;
 
-  // Monthly income & expenses calculation
-  const currentMonth = new Date().toISOString().substring(0, 7); // YYYY-MM
-  const monthTransactions = transactions.filter((t) => t.date?.startsWith(currentMonth));
+  const currentMonth = new Date().toISOString().substring(0, 7);
+  const monthTransactions = useMemo(
+    () => transactions.filter((t) => t.date?.startsWith(currentMonth)),
+    [transactions, currentMonth]
+  );
 
-  const monthlyIncome = monthTransactions
-    .filter((t) => t.type === 'income')
-    .reduce((sum, t) => sum + t.amount, 0);
+  const monthlyIncome = useMemo(
+    () => monthTransactions.filter((t) => t.type === 'income').reduce((sum, t) => sum + t.amount, 0),
+    [monthTransactions]
+  );
 
-  const monthlyExpenses = monthTransactions
-    .filter((t) => t.type === 'expense')
-    .reduce((sum, t) => sum + t.amount, 0);
+  const monthlyExpenses = useMemo(
+    () => monthTransactions.filter((t) => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0),
+    [monthTransactions]
+  );
 
   const netCashFlow = monthlyIncome - monthlyExpenses;
 
-  // Bills due soon
-  const unpaidBills = bills.filter((b) => !b.isPaid);
-  const totalUnpaidBills = unpaidBills.reduce((sum, b) => sum + b.amount, 0);
+  const unpaidBills = useMemo(() => bills.filter((b) => !b.isPaid), [bills]);
+  const totalUnpaidBills = useMemo(
+    () => unpaidBills.reduce((sum, b) => sum + b.amount, 0),
+    [unpaidBills]
+  );
 
-  // Sinking funds progress
-  const totalSinkingSaved = sinkingFunds.reduce((sum, s) => sum + s.currentAmount, 0);
-  const totalSinkingTarget = sinkingFunds.reduce((sum, s) => sum + s.targetAmount, 0);
+  const totalSinkingSaved = useMemo(
+    () => sinkingFunds.reduce((sum, s) => sum + s.currentAmount, 0),
+    [sinkingFunds]
+  );
+  const totalSinkingTarget = useMemo(
+    () => sinkingFunds.reduce((sum, s) => sum + s.targetAmount, 0),
+    [sinkingFunds]
+  );
 
-  // Recharts Spending breakdown
-  const expensesByCategory: { [key: string]: number } = {};
-  monthTransactions
-    .filter((t) => t.type === 'expense')
-    .forEach((t) => {
-      expensesByCategory[t.category] = (expensesByCategory[t.category] || 0) + t.amount;
+  const totalBudgetAssigned = useMemo(
+    () => budgetCategories.filter((c) => c.group !== 'Pemasukan').reduce((sum, c) => sum + (c.planned || 0), 0),
+    [budgetCategories]
+  );
+  const totalBudgetSpent = useMemo(
+    () => monthTransactions.filter((t) => t.type === 'expense' || t.type === 'sinking_fund').reduce((sum, t) => sum + t.amount, 0),
+    [monthTransactions]
+  );
+
+  // Spending breakdown donut data
+  const pieData = useMemo(() => {
+    const expensesByCategory: Record<string, number> = {};
+    monthTransactions
+      .filter((t) => t.type === 'expense')
+      .forEach((t) => {
+        expensesByCategory[t.category] = (expensesByCategory[t.category] || 0) + t.amount;
+      });
+
+    return Object.entries(expensesByCategory)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
+  }, [monthTransactions]);
+
+  // Real 6-month cash flow aggregation from transactions
+  const cashFlowTrendData = useMemo(() => {
+    const now = new Date();
+    const buckets: { key: string; month: string; income: number; expense: number }[] = [];
+
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      buckets.push({
+        key: `${yyyy}-${mm}`,
+        month: SHORT_MONTHS[d.getMonth()],
+        income: 0,
+        expense: 0,
+      });
+    }
+
+    transactions.forEach((tx) => {
+      if (!tx.date) return;
+      const prefix = tx.date.substring(0, 7);
+      const target = buckets.find((b) => b.key === prefix);
+      if (target) {
+        if (tx.type === 'income') target.income += tx.amount;
+        else if (tx.type === 'expense') target.expense += tx.amount;
+      }
     });
 
-  const pieData = Object.keys(expensesByCategory).map((cat) => ({
-    name: cat,
-    value: expensesByCategory[cat],
-  }));
+    return buckets;
+  }, [transactions]);
 
-  const COLORS = ['#f59e0b', '#3b82f6', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
+  const maskVal = (val: number, prefix = '') =>
+    hideBalances ? 'Rp •••••••' : `${prefix}${formatRupiah(val)}`;
 
-  // Cash flow trend mock generator for chart
-  const cashFlowTrendData = [
-    { month: 'Feb', income: 8000000, expense: 6200000 },
-    { month: 'Mar', income: 8200000, expense: 6400000 },
-    { month: 'Apr', income: 9500000, expense: 6800000 },
-    { month: 'Mei', income: 8500000, expense: 6100000 },
-    { month: 'Jun', income: 10000000, expense: 7100000 },
-    { month: 'Jul', income: monthlyIncome || 10000000, expense: monthlyExpenses || 6225000 },
+  const shortcutModules = [
+    {
+      label: 'Anggaran',
+      path: '/app/budget',
+      icon: Calculator,
+      bg: 'bg-blue-50',
+      text: 'text-[#2563EB]',
+    },
+    {
+      label: 'Tagihan',
+      path: '/app/bills',
+      icon: Receipt,
+      bg: 'bg-rose-50',
+      text: 'text-rose-600',
+    },
+    {
+      label: 'Tabungan',
+      path: '/app/goals',
+      icon: Target,
+      bg: 'bg-emerald-50',
+      text: 'text-emerald-600',
+    },
+    {
+      label: 'Investasi',
+      path: '/app/investments',
+      icon: TrendingUp,
+      bg: 'bg-indigo-50',
+      text: 'text-indigo-600',
+    },
+    {
+      label: 'Gajian',
+      path: '/app/payday',
+      icon: CalendarClock,
+      bg: 'bg-amber-50',
+      text: 'text-amber-600',
+    },
+    {
+      label: 'Kekayaan',
+      path: '/app/net-worth',
+      icon: PieChartIcon,
+      bg: 'bg-cyan-50',
+      text: 'text-cyan-600',
+    },
+    {
+      label: 'Tanya AI',
+      action: onOpenAiAdvisor,
+      icon: Sparkles,
+      bg: 'bg-violet-50',
+      text: 'text-violet-600',
+    },
+    {
+      label: 'Panduan',
+      path: '/app/guide',
+      icon: BookOpen,
+      bg: 'bg-slate-100',
+      text: 'text-slate-700',
+    },
   ];
 
+  const handleTabNavigate = (tab: ActiveTab, path: string) => {
+    setActiveTab(tab);
+    navigate(path);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Top Welcome / Hero Banner */}
-      <div className="bg-gradient-to-r from-stone-900 via-stone-850 to-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-6">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-amber-400 font-semibold text-xs uppercase tracking-wider">Ikhtisar Finansial Utama</span>
-            <span className="text-stone-500 text-xs">•</span>
-            <span className="text-stone-400 text-xs">{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
-          </div>
-          <h2 className="text-2xl font-bold text-stone-100 tracking-tight">Pusat Kendali Keuangan Kamu</h2>
-          <p className="text-stone-400 text-sm mt-1 max-w-xl">
-            Kelola gaji bulanan, alokasi anggaran berbasis nol, pos sinking fund mudik & liburan, serta laju kekayaan bersih Kamu secara mandiri.
-          </p>
-        </div>
+    <div className="space-y-5 lg:space-y-6 animate-fadeIn">
+      {/* Top Hero Row: Cobalt Balance Card + Quick Services Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        {/* Royal Cobalt Hero Balance Card */}
+        <div className="lg:col-span-7 relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(37,99,235,0.22)]">
+          {/* Subtle Ambient Highlights */}
+          <div className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
+          <div className="pointer-events-none absolute -bottom-24 -left-12 w-56 h-56 rounded-full bg-sky-400/15 blur-2xl" />
 
-        <div className="flex items-center gap-3 flex-wrap">
-          <button
-            onClick={onOpenAiAdvisor}
-            className="px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-2 transition-all shadow-sm"
-          >
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>Tanya {aiName}</span>
-          </button>
-          <button
-            onClick={onOpenQuickAdd}
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold flex items-center gap-2 transition-all shadow-sm"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Catat Transaksi</span>
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Net Worth */}
-        <div 
-          onClick={() => navigate('/app/net-worth')}
-          className="bg-stone-900 border border-stone-800 p-5 rounded-2xl shadow-sm hover:border-amber-500/40 cursor-pointer transition-all group"
-        >
-          <div className="flex items-center justify-between text-stone-400 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider group-hover:text-amber-400 transition-colors">Kekayaan Bersih</span>
-            <div className="p-2 bg-amber-500/10 text-amber-400 rounded-lg">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-extrabold text-stone-100 font-mono">
-            {formatRupiah(netWorth)}
-          </div>
-          <div className="mt-2 text-xs flex items-center justify-between text-stone-400">
-            <span>Aset: {formatRupiah(totalAssets)}</span>
-            <span className="text-rose-400">Hutang: {formatRupiah(totalLiabilities)}</span>
-          </div>
-        </div>
-
-        {/* Monthly Net Cash Flow */}
-        <div 
-          onClick={() => navigate('/app/transactions')}
-          className="bg-stone-900 border border-stone-800 p-5 rounded-2xl shadow-sm hover:border-emerald-500/40 cursor-pointer transition-all group"
-        >
-          <div className="flex items-center justify-between text-stone-400 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider group-hover:text-emerald-400 transition-colors">Arus Kas Bulan Ini</span>
-            <div className={`p-2 rounded-lg ${netCashFlow >= 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
-              <Wallet className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-2xl font-extrabold font-mono ${netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {netCashFlow >= 0 ? '+' : ''}{formatRupiah(netCashFlow)}
-          </div>
-          <div className="mt-2 text-xs flex items-center justify-between text-stone-400">
-            <span className="flex items-center text-emerald-400">
-              <ArrowUpRight className="w-3 h-3 mr-0.5" /> {formatRupiah(monthlyIncome)}
-            </span>
-            <span className="flex items-center text-rose-400">
-              <ArrowDownRight className="w-3 h-3 mr-0.5" /> {formatRupiah(monthlyExpenses)}
-            </span>
-          </div>
-        </div>
-
-        {/* Zero-Based Unassigned Pool */}
-        <div 
-          onClick={() => navigate('/app/budget')}
-          className="bg-stone-900 border border-stone-800 p-5 rounded-2xl shadow-sm hover:border-amber-500/40 cursor-pointer transition-all group"
-        >
-          <div className="flex items-center justify-between text-stone-400 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider group-hover:text-amber-400 transition-colors">
-              Pos Belum Dialokasi
-            </span>
-            <div className="p-2 bg-amber-500/10 text-amber-400 rounded-lg">
-              <Calculator className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-2xl font-extrabold font-mono ${
-            Math.abs(unassignedCash) < 1 ? 'text-emerald-400' : unassignedCash > 0 ? 'text-amber-400' : 'text-rose-400'
-          }`}>
-            {formatRupiah(unassignedCash)}
-          </div>
-          <div className="mt-2 text-xs text-stone-400 flex items-center justify-between">
-            <span>
-              {Math.abs(unassignedCash) < 1 ? 'Semua Rupiah bertugas!' : unassignedCash > 0 ? 'Siap dialokasikan' : 'Overbudget'}
-            </span>
-            <span className="text-amber-400 underline font-medium">Alokasikan</span>
-          </div>
-        </div>
-
-        {/* Unpaid Bills */}
-        <div 
-          onClick={() => navigate('/app/bills')}
-          className="bg-stone-900 border border-stone-800 p-5 rounded-2xl shadow-sm hover:border-amber-500/40 cursor-pointer transition-all group"
-        >
-          <div className="flex items-center justify-between text-stone-400 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider group-hover:text-amber-400 transition-colors">
-              Tagihan Belum Lunas ({unpaidBills.length})
-            </span>
-            <div className="p-2 bg-rose-500/10 text-rose-400 rounded-lg">
-              <AlertCircle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-extrabold text-stone-100 font-mono">
-            {formatRupiah(totalUnpaidBills)}
-          </div>
-          <div className="mt-2 text-xs text-stone-400 flex items-center justify-between">
-            <span>Jatuh tempo terdekat</span>
-            <span className="text-amber-400 underline font-medium">Kalender</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid: Charts & Quick Modules */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Cash Flow & Spending Breakdown */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Chart Card */}
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+          <div className="relative z-10 flex flex-col justify-between h-full space-y-5 sm:space-y-6">
+            {/* Top Bar */}
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-bold text-stone-100 text-base">Tren Pemasukan vs Pengeluaran</h3>
-                <p className="text-xs text-stone-400">Riwayat pergerakan arus kas 6 bulan terakhir</p>
+                <div className="flex items-center gap-2 text-blue-100/90 text-xs font-medium">
+                  <span>Kekayaan Bersih Kamu</span>
+                  <span className="opacity-50">·</span>
+                  <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display">
+                    {maskVal(netWorth)}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setHideBalances(!hideBalances)}
+                    aria-label={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
+                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors shrink-0"
+                  >
+                    {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-              <button 
-                onClick={() => navigate('/app/reports')}
-                className="text-xs text-amber-400 hover:text-amber-300 font-medium"
+
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('zero_based', '/app/budget')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[11px] font-semibold text-white transition-colors whitespace-nowrap shrink-0"
               >
-                Lihat Analitik Lengkap →
+                <Calculator className="w-3.5 h-3.5" />
+                <span>
+                  {Math.abs(unassignedCash) < 1
+                    ? 'Semua Dana Terbagi'
+                    : unassignedCash > 0
+                    ? `Belum Dialokasi: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
+                    : 'Overbudget'}
+                </span>
               </button>
             </div>
 
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={cashFlowTrendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="incomeGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                    </linearGradient>
-                    <linearGradient id="expenseGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
-                    </linearGradient>
-                  </defs>
-                  <XAxis dataKey="month" stroke="#78716c" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#78716c" fontSize={11} tickLine={false} tickFormatter={(val) => `Rp${(val/1000000).toFixed(0)}Jt`} />
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: '#1c1917', borderColor: '#44403c', borderRadius: '12px', fontSize: '12px' }}
-                    formatter={(val: number) => formatRupiah(val)}
-                  />
-                  <Area type="monotone" dataKey="income" name="Pemasukan" stroke="#10b981" fillOpacity={1} fill="url(#incomeGrad)" strokeWidth={2} />
-                  <Area type="monotone" dataKey="expense" name="Pengeluaran" stroke="#f59e0b" fillOpacity={1} fill="url(#expenseGrad)" strokeWidth={2} />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Quick Module Shortcuts */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div 
-              onClick={() => navigate('/app/budget')}
-              className="bg-stone-900/80 border border-stone-800 hover:border-amber-500/50 p-4 rounded-xl cursor-pointer transition-all group"
-            >
-              <div className="p-2 bg-amber-500/10 text-amber-400 rounded-lg w-fit mb-3">
-                <Calculator className="w-5 h-5" />
+            {/* Assets & Monthly Cashflow Summary */}
+            <div className="grid grid-cols-3 gap-3 py-3 px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
+              <div className="min-w-0">
+                <p className="text-[11px] text-blue-100/80 font-medium">Total Aset</p>
+                <p className="text-xs sm:text-sm font-bold text-white tabular-nums truncate mt-0.5">
+                  {maskVal(totalAssets)}
+                </p>
               </div>
-              <h4 className="font-bold text-stone-100 text-sm group-hover:text-amber-400 transition-colors">Anggaran Berbasis Nol</h4>
-              <p className="text-xs text-stone-400 mt-1">Alokasikan gaji ke pos amplop sebelum belanja dimulai.</p>
+              <div className="min-w-0 border-l border-white/15 pl-3">
+                <p className="text-[11px] text-blue-100/80 font-medium">Pemasukan Bln Ini</p>
+                <p className="text-xs sm:text-sm font-bold text-emerald-200 tabular-nums truncate mt-0.5">
+                  {maskVal(monthlyIncome, '+')}
+                </p>
+              </div>
+              <div className="min-w-0 border-l border-white/15 pl-3">
+                <p className="text-[11px] text-blue-100/80 font-medium">Pengeluaran Bln Ini</p>
+                <p className="text-xs sm:text-sm font-bold text-rose-200 tabular-nums truncate mt-0.5">
+                  {maskVal(monthlyExpenses, '-')}
+                </p>
+              </div>
             </div>
 
-            <div 
-              onClick={() => navigate('/app/goals')}
-              className="bg-stone-900/80 border border-stone-800 hover:border-amber-500/50 p-4 rounded-xl cursor-pointer transition-all group"
-            >
-              <div className="p-2 bg-blue-500/10 text-blue-400 rounded-lg w-fit mb-3">
-                <Target className="w-5 h-5" />
-              </div>
-              <h4 className="font-bold text-stone-100 text-sm group-hover:text-amber-400 transition-colors">Pos Sinking Fund ({sinkingFunds.length})</h4>
-              <p className="text-xs text-stone-400 mt-1">
-                {formatRupiah(totalSinkingSaved)} / {formatRupiah(totalSinkingTarget)} terkumpul
-              </p>
-            </div>
+            {/* 4 Circular Quick Actions (Matches Reference Hero Card) */}
+            <div className="grid grid-cols-4 gap-2 sm:gap-4 pt-1">
+              <button
+                type="button"
+                onClick={onOpenQuickAdd}
+                className="flex flex-col items-center gap-2 group"
+              >
+                <span className="w-12 h-12 rounded-full bg-white text-[#1D4ED8] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+                  <Plus className="w-5 h-5 stroke-[2.5]" />
+                </span>
+                <span className="text-xs font-semibold text-blue-50">Catat</span>
+              </button>
 
-            <div 
-              onClick={() => navigate('/app/accounts')}
-              className="bg-stone-900/80 border border-stone-800 hover:border-amber-500/50 p-4 rounded-xl cursor-pointer transition-all group"
-            >
-              <div className="p-2 bg-purple-500/10 text-purple-400 rounded-lg w-fit mb-3">
-                <CreditCard className="w-5 h-5" />
-              </div>
-              <h4 className="font-bold text-stone-100 text-sm group-hover:text-amber-400 transition-colors">Simulasi Pelunasan Hutang</h4>
-              <p className="text-xs text-stone-400 mt-1">Bandingkan percepatan metode Snowball vs Avalanche.</p>
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('accounts_debt', '/app/accounts')}
+                className="flex flex-col items-center gap-2 group"
+              >
+                <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
+                  <Wallet className="w-5 h-5" />
+                </span>
+                <span className="text-xs font-semibold text-blue-50">Dompet</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('zero_based', '/app/budget')}
+                className="flex flex-col items-center gap-2 group"
+              >
+                <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
+                  <Calculator className="w-5 h-5" />
+                </span>
+                <span className="text-xs font-semibold text-blue-50">Anggaran</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('reports', '/app/reports')}
+                className="flex flex-col items-center gap-2 group"
+              >
+                <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
+                  <BarChart3 className="w-5 h-5" />
+                </span>
+                <span className="text-xs font-semibold text-blue-50">Statistik</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Right 1 Col: Recent Transactions & Spending Breakdown */}
-        <div className="space-y-6">
-          {/* Category Pie Chart Card */}
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm">
-            <h3 className="font-bold text-stone-100 text-base mb-1">Rincian Pengeluaran Bulan Ini</h3>
-            <p className="text-xs text-stone-400 mb-4">Distribusi pos alokasi dana Kamu</p>
+        {/* Layanan & Modul Grid Card (Right 5 Cols) */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Menu & Layanan</h3>
+                <p className="text-xs text-slate-500">Akses cepat semua fitur finansial</p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAiAdvisor}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{aiName.split(' ')[0]} AI</span>
+              </button>
+            </div>
 
-            {pieData.length > 0 ? (
-              <div className="h-48 w-full flex items-center justify-center">
+            <div className="grid grid-cols-4 gap-2.5">
+              {shortcutModules.map((mod) => {
+                const Icon = mod.icon;
+                return (
+                  <button
+                    key={mod.label}
+                    type="button"
+                    onClick={() => {
+                      if (mod.action) mod.action();
+                      else if (mod.path) navigate(mod.path);
+                    }}
+                    className="flex flex-col items-center gap-1.5 py-2.5 px-1 rounded-2xl hover:bg-slate-50 transition-colors group"
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-2xl ${mod.bg} ${mod.text} flex items-center justify-center group-hover:scale-105 transition-transform`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-700 truncate max-w-full">
+                      {mod.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Highlight Status Banner (Reference Promo/Status Strip) */}
+          <div
+            onClick={() => handleTabNavigate('zero_based', '/app/budget')}
+            className="rounded-2xl bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] p-4 text-white flex items-center justify-between gap-3 cursor-pointer hover:opacity-95 transition-opacity"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-blue-200 uppercase tracking-wider">
+                Zero-Based Budget
+              </p>
+              <p className="text-sm font-bold truncate mt-0.5">
+                {totalBudgetAssigned > 0
+                  ? `Terpakai ${Math.min(100, Math.round((totalBudgetSpent / totalBudgetAssigned) * 100))}% dari alokasi`
+                  : 'Atur amplop anggaran bulan ini'}
+              </p>
+            </div>
+            <div className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+              <ChevronRight className="w-5 h-5" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Clean KPI Cards (2-col Mobile Bento Grid -> 4-col Desktop) */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        {/* Arus Kas Bulan Ini */}
+        <div
+          onClick={() => handleTabNavigate('transactions', '/app/transactions')}
+          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Arus Kas Bln Ini</span>
+            <div className={`p-1.5 sm:p-2 rounded-xl shrink-0 ${netCashFlow >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+              <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+          </div>
+          <div className={`text-base sm:text-xl font-extrabold tabular-nums truncate ${netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {maskVal(netCashFlow, netCashFlow >= 0 ? '+' : '')}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+            Selisih masuk &amp; keluar bulan ini
+          </p>
+        </div>
+
+        {/* Pos Belum Dialokasi */}
+        <div
+          onClick={() => handleTabNavigate('zero_based', '/app/budget')}
+          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Belum Dialokasi</span>
+            <div className="p-1.5 sm:p-2 rounded-xl bg-blue-50 text-[#2563EB] shrink-0">
+              <Calculator className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+          </div>
+          <div
+            className={`text-base sm:text-xl font-extrabold tabular-nums truncate ${
+              Math.abs(unassignedCash) < 1
+                ? 'text-emerald-600'
+                : unassignedCash > 0
+                ? 'text-[#2563EB]'
+                : 'text-rose-600'
+            }`}
+          >
+            {maskVal(unassignedCash)}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+            {Math.abs(unassignedCash) < 1
+              ? 'Semua dana terbagi rapi!'
+              : unassignedCash > 0
+              ? 'Siap dibagi ke amplop'
+              : 'Melebihi saldo kas'}
+          </p>
+        </div>
+
+        {/* Tagihan Belum Lunas */}
+        <div
+          onClick={() => handleTabNavigate('bills', '/app/bills')}
+          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              Tagihan ({unpaidBills.length})
+            </span>
+            <div className="p-1.5 sm:p-2 rounded-xl bg-rose-50 text-rose-600 shrink-0">
+              <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+          </div>
+          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums truncate">
+            {maskVal(totalUnpaidBills)}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+            {unpaidBills.length > 0 ? 'Jatuh tempo perlu dibayar' : 'Semua tagihan lunas'}
+          </p>
+        </div>
+
+        {/* Sinking Funds */}
+        <div
+          onClick={() => handleTabNavigate('sinking_funds', '/app/goals')}
+          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              Tabungan ({sinkingFunds.length})
+            </span>
+            <div className="p-1.5 sm:p-2 rounded-xl bg-emerald-50 text-emerald-600 shrink-0">
+              <PiggyBank className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+          </div>
+          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums truncate">
+            {maskVal(totalSinkingSaved)}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5 truncate">
+            Target {hideBalances ? '••••' : formatRupiah(totalSinkingTarget)}
+          </p>
+        </div>
+      </div>
+
+      {/* Analytics Row: Bar/Area Statistics + Donut Category Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left 7 Cols: Statistik Arus Kas */}
+        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Statistik Arus Kas</h3>
+              <p className="text-xs text-slate-500">Pemasukan vs Pengeluaran 6 bulan terakhir</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setChartStyle('bar')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                    chartStyle === 'bar' ? 'bg-white text-[#2563EB] shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Batang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartStyle('area')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                    chartStyle === 'area' ? 'bg-white text-[#2563EB] shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  Kurva
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('reports', '/app/reports')}
+                className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] px-2.5 py-1.5 rounded-lg hover:bg-blue-50 transition-colors whitespace-nowrap"
+              >
+                Detail →
+              </button>
+            </div>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              {chartStyle === 'bar' ? (
+                <BarChart data={cashFlowTrendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
+                  <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis
+                    stroke="var(--ut-chart-tick)"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) =>
+                      val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
+                    }
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--ut-tooltip-bg)',
+                      borderColor: 'var(--ut-tooltip-border)',
+                      borderRadius: '14px',
+                      boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
+                      fontSize: '12px',
+                      color: 'var(--ut-ink)',
+                    }}
+                    formatter={(val: number) => formatRupiah(val)}
+                  />
+                  <Bar dataKey="income" name="Pemasukan" fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
+                  <Bar dataKey="expense" name="Pengeluaran" fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
+                </BarChart>
+              ) : (
+                <AreaChart data={cashFlowTrendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="cobaltIncomeGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.26} />
+                      <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="emeraldExpGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.24} />
+                      <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
+                  <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis
+                    stroke="var(--ut-chart-tick)"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) =>
+                      val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
+                    }
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--ut-tooltip-bg)',
+                      borderColor: 'var(--ut-tooltip-border)',
+                      borderRadius: '14px',
+                      boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
+                      fontSize: '12px',
+                      color: 'var(--ut-ink)',
+                    }}
+                    formatter={(val: number) => formatRupiah(val)}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="income"
+                    name="Pemasukan"
+                    stroke="#3B82F6"
+                    fillOpacity={1}
+                    fill="url(#cobaltIncomeGrad)"
+                    strokeWidth={2.5}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="expense"
+                    name="Pengeluaran"
+                    stroke="#10B981"
+                    fillOpacity={1}
+                    fill="url(#emeraldExpGrad)"
+                    strokeWidth={2.5}
+                  />
+                </AreaChart>
+              )}
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Right 5 Cols: Category Donut Breakdown */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Ringkasan Pengeluaran</h3>
+            <p className="text-xs text-slate-500">Distribusi kategori pengeluaran bulan ini</p>
+          </div>
+
+          {pieData.length > 0 ? (
+            <>
+              <div className="relative h-48 w-full flex items-center justify-center my-2">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={pieData}
                       cx="50%"
                       cy="50%"
-                      innerRadius={40}
-                      outerRadius={70}
-                      paddingAngle={4}
+                      innerRadius={52}
+                      outerRadius={76}
+                      paddingAngle={3}
                       dataKey="value"
+                      stroke="none"
                     >
-                      {pieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      {pieData.map((_, index) => (
+                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                       ))}
                     </Pie>
-                    <Tooltip 
-                      contentStyle={{ backgroundColor: '#1c1917', borderColor: '#44403c', borderRadius: '12px', fontSize: '12px' }}
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--ut-tooltip-bg)',
+                        borderColor: 'var(--ut-tooltip-border)',
+                        borderRadius: '12px',
+                        fontSize: '12px',
+                        color: 'var(--ut-ink)',
+                      }}
                       formatter={(val: number) => formatRupiah(val)}
                     />
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="text-center py-8 text-stone-500 text-xs">Belum ada catatan pengeluaran bulan ini.</div>
-            )}
-
-            {/* Legend list */}
-            <div className="space-y-2 mt-2 max-h-36 overflow-y-auto pr-1 text-xs">
-              {pieData.map((item, i) => (
-                <div key={item.name} className="flex items-center justify-between text-stone-300">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: COLORS[i % COLORS.length] }}></span>
-                    <span className="truncate max-w-[120px]">{item.name}</span>
-                  </div>
-                  <span className="font-mono text-stone-400">{formatRupiah(item.value)}</span>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Total Keluar
+                  </span>
+                  <span className="text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums mt-0.5 max-w-[96px] truncate">
+                    {hideBalances ? '••••••' : formatRupiah(monthlyExpenses)}
+                  </span>
                 </div>
-              ))}
+              </div>
+
+              <div className="space-y-2 max-h-36 overflow-y-auto custom-scrollbar pr-1 text-xs">
+                {pieData.map((item, i) => {
+                  const pct = monthlyExpenses > 0 ? Math.round((item.value / monthlyExpenses) * 100) : 0;
+                  return (
+                    <div key={item.name} className="flex items-center justify-between text-slate-700 py-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }}
+                        />
+                        <span className="truncate font-medium">{item.name}</span>
+                        <span className="text-[11px] text-slate-400 tabular-nums shrink-0">({pct}%)</span>
+                      </div>
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0 ml-2">
+                        {hideBalances ? '••••' : formatRupiah(item.value)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="py-14 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2.5">
+                <PieChartIcon className="w-5 h-5" />
+              </div>
+              <p className="text-xs font-medium text-slate-500">Belum ada catatan pengeluaran bulan ini.</p>
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Row: Recent Transactions + Upcoming Bills / Sinking Funds */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Recent Transactions */}
+        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Transaksi Terakhir</h3>
+              <p className="text-xs text-slate-500">Aktivitas kas terbaru Kamu</p>
+            </div>
+            <button
+              id="btn-lihat-semua-transaksi"
+              type="button"
+              onClick={() => handleTabNavigate('transactions', '/app/transactions')}
+              className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 transition-colors whitespace-nowrap"
+            >
+              Lihat Semua →
+            </button>
           </div>
 
-          {/* Recent Transactions Widget */}
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-stone-100 text-base">Transaksi Terakhir</h3>
-              <button 
-                id="btn-lihat-semua-transaksi"
-                onClick={() => navigate('/app/transactions')}
-                className="text-xs text-amber-400 hover:text-amber-300 font-medium flex items-center gap-1 group/btn px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition-all cursor-pointer"
+          {transactions.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              Belum ada transaksi. Tekan tombol <strong className="text-[#2563EB]">+ Catat</strong> untuk memulai.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {transactions.slice(0, 6).map((tx) => {
+                const isIncome = tx.type === 'income';
+                const isTransfer = tx.type === 'transfer';
+
+                return (
+                  <div
+                    key={tx.id}
+                    onClick={() => handleTabNavigate('transactions', '/app/transactions')}
+                    className="flex items-center justify-between gap-3 py-3 hover:bg-slate-50/80 px-2 -mx-2 rounded-2xl transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                          isIncome
+                            ? 'bg-emerald-50 text-emerald-600'
+                            : isTransfer
+                            ? 'bg-blue-50 text-[#2563EB]'
+                            : 'bg-rose-50 text-rose-600'
+                        }`}
+                      >
+                        {isIncome ? (
+                          <ArrowDownLeft className="w-4 h-4 stroke-[2.25]" />
+                        ) : isTransfer ? (
+                          <ArrowRightLeft className="w-4 h-4 stroke-[2.25]" />
+                        ) : (
+                          <ArrowUpRight className="w-4 h-4 stroke-[2.25]" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate">{tx.payee}</p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {tx.category} · {tx.date}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`text-sm font-bold font-mono tabular-nums shrink-0 ${
+                        isIncome ? 'text-emerald-600' : isTransfer ? 'text-[#2563EB]' : 'text-slate-900'
+                      }`}
+                    >
+                      {hideBalances
+                        ? '••••••'
+                        : `${isIncome ? '+' : isTransfer ? '' : '-'}${formatRupiah(tx.amount)}`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Bills & Sinking Funds Quick Tracker */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-5">
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-base font-bold text-slate-900">Tagihan Mendatang</h3>
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('bills', '/app/bills')}
+                className="text-xs font-semibold text-[#2563EB] hover:underline"
               >
-                <span>Lihat Semua</span>
-                <span className="transition-transform group-hover/btn:translate-x-0.5">→</span>
+                Kelola
               </button>
             </div>
 
-            <div className="space-y-3">
-              {transactions.slice(0, 5).map((tx) => (
-                <div 
-                  key={tx.id} 
-                  onClick={() => navigate('/app/transactions')}
-                  className="flex items-center justify-between text-xs py-2 border-b border-stone-800/60 last:border-0 hover:bg-stone-800/30 px-1 rounded-lg transition-colors cursor-pointer"
-                >
-                  <div>
-                    <div className="font-semibold text-stone-200">{tx.payee}</div>
-                    <div className="text-[11px] text-stone-400">{tx.category} • {tx.date}</div>
+            {unpaidBills.length === 0 ? (
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-700 font-medium">
+                Semua tagihan bulan ini telah lunas!
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {unpaidBills.slice(0, 3).map((b) => (
+                  <div
+                    key={b.id}
+                    onClick={() => handleTabNavigate('bills', '/app/bills')}
+                    className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 hover:bg-slate-100/80 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
+                      <p className="text-[11px] text-slate-500">Jatuh tempo tgl {b.dueDate}</p>
+                    </div>
+                    <span className="text-xs font-bold font-mono text-rose-600 tabular-nums shrink-0">
+                      {hideBalances ? '••••' : formatRupiah(b.amount)}
+                    </span>
                   </div>
-                  <div className={`font-mono font-bold ${
-                    tx.type === 'income' ? 'text-emerald-400' : 'text-stone-100'
-                  }`}>
-                    {tx.type === 'income' ? '+' : '-'}{formatRupiah(tx.amount)}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-slate-900">Progres Target Tabungan</h3>
+              <button
+                type="button"
+                onClick={() => handleTabNavigate('sinking_funds', '/app/goals')}
+                className="text-xs font-semibold text-[#2563EB] hover:underline"
+              >
+                Semua Target
+              </button>
             </div>
+
+            {sinkingFunds.length === 0 ? (
+              <p className="text-xs text-slate-500">Belum ada pos tabungan target.</p>
+            ) : (
+              <div className="space-y-3">
+                {sinkingFunds.slice(0, 3).map((sf) => {
+                  const pct = sf.targetAmount > 0 ? Math.min(100, Math.round((sf.currentAmount / sf.targetAmount) * 100)) : 0;
+                  return (
+                    <div key={sf.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-800 truncate">{sf.name}</span>
+                        <span className="font-mono font-bold text-[#2563EB] tabular-nums">{pct}%</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#2563EB] transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>
     </div>
   );
 };
-

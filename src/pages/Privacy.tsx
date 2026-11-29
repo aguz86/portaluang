@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import { Loader2 } from "lucide-react";
+import { safeParseJson } from "../utils/safeFetch";
 
 export default function Privacy() {
   const [content, setContent] = useState(`## **1. Informasi yang Kami Kumpulkan**
@@ -10,20 +11,20 @@ Dalam menyediakan layanan manajemen keuangan komprehensif, Portal Uang mengumpul
 
 * **Data Akun & Profil:** Nama, alamat email, dan kredensial login.
 * **Data Finansial (Zero-Based Budgeting):** Saldo rekening, catatan hutang, tagihan rutin (bills), alokasi anggaran, dan target tabungan (sinking funds) yang Anda masukkan.
-* **Data Integrasi & Perangkat:** ID Telegram (jika Anda mengaktifkan bot pengingat tagihan), alamat IP, dan data pelacakan analitik (seperti Meta Pixel) untuk mengoptimalkan pengalaman pengguna.
+* **Data Integrasi & Perangkat:** ID Telegram (jika Anda mengaktifkan bot pengingat tagihan & pencatatan struk), alamat IP, dan data pelacakan analitik untuk mengoptimalkan pengalaman pengguna.
 
 ## **2. Pemrosesan Data & Kecerdasan Buatan (AI)**
 
-Aplikasi kami dilengkapi dengan asisten cerdas **Portal Uang Advisor (AI Financial Advisor)**:
+Aplikasi kami dilengkapi dengan asisten cerdas **Portal Uang Advisor (AI Financial Advisor)** serta pemindai struk otomatis:
 
-* Data transaksi dan metrik keuangan Anda dapat diproses melalui layanan API pihak ketiga (Google Gemini API).
+* Data transaksi, foto struk, dan metrik keuangan Anda dapat diproses melalui layanan API pihak ketiga (Google Gemini API).
 * Data dikirimkan secara aman dan terenkripsi. Data finansial pribadi Anda tidak digunakan untuk melatih model AI publik mereka.
 
 ## **3. Penggunaan Informasi**
 
 Data yang dikumpulkan digunakan semata-mata untuk: 
 (a) Menyediakan fungsionalitas aplikasi seperti kalkulasi *Net Worth* dan strategi pelunasan hutang (Snowball/Avalanche); 
-(b) Mengirimkan notifikasi tagihan via Telegram/Email; 
+(b) Mengirimkan notifikasi tagihan & sinkronisasi transaksi struk via Telegram/Email; 
 (c) Memproses pembayaran; dan 
 (d) Menganalisis metrik UI/UX.
 
@@ -34,35 +35,41 @@ Portal Uang terhubung dengan penyedia data publik (contoh: Yahoo Finance, Antam)
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('/api/content/privacy')
-      .then(res => res.json())
-      .then(data => {
+    fetch("/api/content/privacy")
+      .then((res) => safeParseJson(res))
+      .then((data) => {
         if (data.success && data.data) {
           if (data.data.content) setContent(data.data.content);
           if (data.data.title) setTitle(data.data.title);
         }
         setLoading(false);
       })
-      .catch(err => {
-        console.error(err);
+      .catch(() => {
         setLoading(false);
       });
   }, []);
 
   return (
     <LandingLayout>
-      <div className="py-20 max-w-4xl mx-auto px-4 w-full">
+      <div className="py-12 sm:py-16 max-w-4xl mx-auto px-4 w-full">
         {loading ? (
-           <div className="flex justify-center items-center h-64">
-             <Loader2 className="w-8 h-8 text-stone-600 animate-spin" />
-           </div>
+          <div className="flex justify-center items-center h-64">
+            <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
+          </div>
         ) : (
-          <>
-            <h1 className="text-4xl md:text-5xl font-bold text-white mb-8">{title}</h1>
-            <div className="prose prose-invert prose-stone lg:prose-lg max-w-none">
-              <SafeMarkdown>{content}</SafeMarkdown>
+          <article className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-10 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="mb-8 pb-5 border-b border-slate-100">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+                Dokumen Legal
+              </div>
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
+                {title}
+              </h1>
             </div>
-          </>
+            <div className="prose prose-slate lg:prose-lg max-w-none prose-headings:text-slate-900 prose-a:text-[#2563EB] prose-strong:text-slate-900">
+              <SafeMarkdown theme="light">{content}</SafeMarkdown>
+            </div>
+          </article>
         )}
       </div>
     </LandingLayout>

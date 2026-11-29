@@ -9,6 +9,26 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+      dedupe: [
+        'react',
+        'react-dom',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-router-dom',
+      ],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-router-dom',
+        'motion/react',
+        'lucide-react',
+        'recharts',
+      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
@@ -16,6 +36,18 @@ export default defineConfig(() => {
       // hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+            'charts-vendor': ['recharts'],
+            'icons-vendor': ['lucide-react', 'react-icons'],
+            'markdown-vendor': ['react-markdown', 'remark-gfm', 'rehype-raw'],
+          },
+        },
+      },
     },
   };
 });

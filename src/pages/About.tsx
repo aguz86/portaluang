@@ -3,6 +3,7 @@ import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import { Loader2, Calendar } from "lucide-react";
+import { safeParseJson } from "../utils/safeFetch";
 
 export default function About() {
   const { settings } = useGlobalSettings();
@@ -14,7 +15,7 @@ export default function About() {
 
   useEffect(() => {
     fetch("/api/content/about")
-      .then((res) => res.json())
+      .then((res) => safeParseJson(res))
       .then((data) => {
         if (data.success && data.data) {
           if (data.data.content) setContent(data.data.content);
@@ -23,8 +24,7 @@ export default function About() {
         }
         setLoading(false);
       })
-      .catch((err) => {
-        console.error(err);
+      .catch(() => {
         setLoading(false);
       });
   }, []);
@@ -34,26 +34,38 @@ export default function About() {
 
   return (
     <LandingLayout>
-      <div className="py-16 sm:py-20 max-w-4xl mx-auto px-4 w-full">
+      <div className="py-12 sm:py-16 max-w-4xl mx-auto px-4 w-full">
         {loading ? (
           <div className="flex justify-center items-center h-64">
-            <Loader2 className="w-8 h-8 text-stone-600 animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
           </div>
         ) : (
-          <>
-            <div className="mb-8 pb-6 border-b border-stone-800/80">
-              <h1 className="text-4xl md:text-5xl font-bold text-white mb-3">{displayTitle}</h1>
+          <article className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-10 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="mb-8 pb-6 border-b border-slate-100">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+                Profil Platform
+              </div>
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-3">
+                {displayTitle}
+              </h1>
               {updatedAt && (
-                <div className="inline-flex items-center gap-1.5 text-xs text-stone-400">
-                  <Calendar className="w-3.5 h-3.5 text-amber-400" />
-                  Diperbarui pada {new Date(updatedAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}
+                <div className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                  <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>
+                    Diperbarui pada{" "}
+                    {new Date(updatedAt).toLocaleDateString("id-ID", {
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
+                  </span>
                 </div>
               )}
             </div>
-            <div className="prose prose-invert prose-stone lg:prose-lg max-w-none prose-headings:text-stone-100 prose-a:text-amber-500">
-              <SafeMarkdown>{displayContent}</SafeMarkdown>
+            <div className="prose prose-slate lg:prose-lg max-w-none prose-headings:text-slate-900 prose-a:text-[#2563EB] prose-strong:text-slate-900">
+              <SafeMarkdown theme="light">{displayContent}</SafeMarkdown>
             </div>
-          </>
+          </article>
         )}
       </div>
     </LandingLayout>

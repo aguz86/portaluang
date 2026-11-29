@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { GUIDE_CHAPTERS, GuideTopic } from '../data/guideContent';
 import { ActiveTab } from '../types';
 import { SafeMarkdown } from './SafeMarkdown';
+import { safeParseJson } from '../utils/safeFetch';
 import {
   BookOpen,
   Search,
@@ -34,9 +35,9 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
 
   useEffect(() => {
     fetch('/api/guides')
-      .then((res) => res.json())
+      .then((res) => safeParseJson(res))
       .then((data) => {
-        if (data.success && Array.isArray(data.data) && data.data.length > 0) {
+        if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
           const sorted = [...data.data].sort(
             (a: CmsGuideTopic, b: CmsGuideTopic) => Number(a.chapterNumber || 0) - Number(b.chapterNumber || 0)
           );
@@ -87,22 +88,23 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fadeIn">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-stone-900 via-stone-850 to-stone-900 border border-stone-800 p-6 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <BookOpen className="w-5 h-5 text-amber-400" />
-            <h2 className="text-xl font-bold text-stone-100">Panduan &amp; Strategi Pengelolaan Keuangan</h2>
+            <BookOpen className="w-5 h-5 text-[#2563EB]" />
+            <h2 className="text-xl font-bold text-slate-900">Panduan &amp; Strategi Keuangan</h2>
           </div>
-          <p className="text-xs text-stone-400 max-w-2xl">
-            Panduan interaktif lengkap seputar penganggaran Zero-Based, matematika pelunasan utang metode Avalanche/Snowball, strategi Sinking Fund, serta keamanan data finansial.
+          <p className="text-xs text-slate-500 max-w-2xl">
+            Panduan lengkap penganggaran Zero-Based, pelunasan hutang Avalanche/Snowball, Sinking Fund, serta keamanan data finansial.
           </p>
         </div>
         {onLoadSampleData && (
           <button
+            type="button"
             onClick={onLoadSampleData}
-            className="px-4 py-2.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500 hover:text-stone-950 transition-colors font-bold text-xs rounded-xl flex items-center gap-2 shrink-0 shadow-sm"
+            className="px-4 py-2.5 bg-blue-50 text-[#2563EB] border border-blue-200 hover:bg-[#2563EB] hover:text-white transition-colors font-bold text-xs rounded-xl flex items-center gap-2 shrink-0"
           >
             <Download className="w-4 h-4" />
             <span>Muat Data Sample</span>
@@ -110,19 +112,19 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
         )}
       </div>
 
-      {/* Main Grid: Chapter Index Sidebar + Chapter Reader */}
+      {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 4 Cols: Search & Chapter List */}
+        {/* Left 4 Cols */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl space-y-3">
+          <div className="bg-white border border-slate-200/80 p-4 rounded-3xl space-y-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
             <div className="relative">
-              <Search className="w-4 h-4 text-stone-500 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
               <input
                 type="text"
                 placeholder="Cari topik panduan..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl pl-9 pr-3 py-2 text-xs text-stone-200 focus:outline-none focus:border-amber-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
             </div>
 
@@ -130,11 +132,12 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
               {categories.map((cat) => (
                 <button
                   key={cat}
+                  type="button"
                   onClick={() => setActiveCategory(cat)}
-                  className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-colors ${
+                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors font-semibold ${
                     activeCategory === cat
-                      ? 'bg-amber-500 text-stone-950 font-bold'
-                      : 'bg-stone-950 text-stone-400 hover:text-stone-200'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {cat}
@@ -143,26 +146,28 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
             </div>
           </div>
 
-          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-[600px] overflow-y-auto custom-scrollbar pr-1">
             {filteredChapters.map((ch) => {
               const isSelected = selectedChapter.id === ch.id;
               return (
                 <div
                   key={ch.id}
                   onClick={() => handleChapterClick(ch)}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                     isSelected
-                      ? 'bg-stone-850 border-amber-500/60 shadow-sm'
-                      : 'bg-stone-900 border-stone-800 hover:border-stone-700'
+                      ? 'bg-blue-50/70 border-[#2563EB] shadow-xs'
+                      : 'bg-white border-slate-200/80 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[10px] text-stone-400 font-mono mb-1">
-                    <span>BAB {ch.chapterNumber} • {ch.category}</span>
-                    <span className="flex items-center gap-1 text-stone-500">
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono mb-1">
+                    <span>
+                      BAB {ch.chapterNumber} · {ch.category}
+                    </span>
+                    <span className="flex items-center gap-1 text-slate-400">
                       <Clock className="w-3 h-3" /> {ch.readTimeMinutes} mnt
                     </span>
                   </div>
-                  <h4 className={`font-bold text-xs ${isSelected ? 'text-amber-400' : 'text-stone-200'}`}>
+                  <h4 className={`font-bold text-xs ${isSelected ? 'text-[#2563EB]' : 'text-slate-900'}`}>
                     {ch.title}
                   </h4>
                 </div>
@@ -171,26 +176,29 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
           </div>
         </div>
 
-        {/* Right 8 Cols: Reader Content */}
-        <div ref={readerRef} className="lg:col-span-8 bg-stone-900 border border-stone-800 p-6 rounded-2xl space-y-6 shadow-sm scroll-mt-6">
-          <div className="border-b border-stone-800 pb-4">
-            <div className="flex items-center gap-2 text-xs text-amber-400 font-mono font-bold uppercase mb-1">
+        {/* Right 8 Cols Reader */}
+        <div
+          ref={readerRef}
+          className="lg:col-span-8 bg-white border border-slate-200/80 p-6 sm:p-7 rounded-3xl space-y-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] scroll-mt-20"
+        >
+          <div className="border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-2 text-xs text-[#2563EB] font-mono font-bold uppercase mb-1">
               <span>Bab {selectedChapter.chapterNumber}</span>
-              <span>•</span>
+              <span>·</span>
               <span>{selectedChapter.category}</span>
             </div>
-            <h1 className="text-2xl font-extrabold text-stone-100">{selectedChapter.title}</h1>
-            <p className="text-sm text-stone-300 mt-2 italic bg-stone-950/60 border border-stone-800 p-3 rounded-xl">
+            <h1 className="text-2xl font-extrabold text-slate-900">{selectedChapter.title}</h1>
+            <p className="text-sm text-slate-600 mt-3 italic bg-slate-50 border border-slate-200/70 p-3.5 rounded-2xl">
               &quot;{selectedChapter.summary}&quot;
             </p>
           </div>
 
           {selectedChapter.markdownContent ? (
-            <div className="prose prose-invert prose-stone max-w-none prose-sm text-stone-300 leading-relaxed">
-              <SafeMarkdown>{selectedChapter.markdownContent}</SafeMarkdown>
+            <div className="prose prose-slate prose-blue max-w-none prose-sm text-slate-700 leading-relaxed">
+              <SafeMarkdown theme="light">{selectedChapter.markdownContent}</SafeMarkdown>
             </div>
           ) : (
-            <div className="space-y-4 text-stone-300 text-sm leading-relaxed">
+            <div className="space-y-4 text-slate-700 text-sm leading-relaxed">
               {selectedChapter.content.map((p, idx) => (
                 <p key={idx}>{p}</p>
               ))}
@@ -198,14 +206,14 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
           )}
 
           {selectedChapter.keyTakeaways && selectedChapter.keyTakeaways.length > 0 && (
-            <div className="bg-stone-950 border border-amber-500/30 p-5 rounded-xl space-y-3">
-              <h4 className="text-xs font-bold uppercase text-amber-400 flex items-center gap-1.5">
+            <div className="bg-blue-50/70 border border-blue-200 p-5 rounded-2xl space-y-3">
+              <h4 className="text-xs font-bold uppercase text-[#2563EB] flex items-center gap-1.5">
                 <Zap className="w-4 h-4" /> Poin Penting &amp; Aturan Utama
               </h4>
-              <ul className="space-y-2 text-xs text-stone-300">
+              <ul className="space-y-2 text-xs text-slate-700">
                 {selectedChapter.keyTakeaways.map((takeaway, i) => (
                   <li key={i} className="flex items-start gap-2">
-                    <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>{takeaway}</span>
                   </li>
                 ))}
@@ -213,15 +221,16 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
             </div>
           )}
 
-          <div className="bg-stone-850 border border-stone-800 p-4 rounded-xl flex items-center justify-between gap-4 flex-wrap">
+          <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-2xl flex items-center justify-between gap-4 flex-wrap">
             <div>
-              <span className="text-[10px] uppercase font-bold text-stone-400 block">Langkah Aksi Langsung</span>
-              <p className="text-xs text-stone-200 font-medium mt-0.5">{selectedChapter.actionableStep}</p>
+              <span className="text-[10px] uppercase font-bold text-slate-500 block">Langkah Aksi Langsung</span>
+              <p className="text-xs text-slate-800 font-semibold mt-0.5">{selectedChapter.actionableStep}</p>
             </div>
 
             <button
+              type="button"
               onClick={() => navigate(getTargetRoute(selectedChapter))}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm shadow-blue-600/20"
             >
               <span>Buka Fitur Ini</span>
               <ArrowRight className="w-4 h-4" />

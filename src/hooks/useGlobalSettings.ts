@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { safeParseJson } from '../utils/safeFetch';
 
 export interface GlobalSettings {
   appName: string;
@@ -46,8 +47,8 @@ export const useGlobalSettings = () => {
   const fetchSettingsFromServer = async () => {
     try {
       const res = await fetch('/api/public-settings');
-      const data = await res.json();
-      if (data.success && data.appName) {
+      const data = await safeParseJson(res);
+      if (data?.success && data.appName) {
         const newSettings = {
           appName: data.appName || DEFAULT_SETTINGS.appName,
           supportEmail: data.supportEmail || DEFAULT_SETTINGS.supportEmail,

@@ -1,0 +1,1930 @@
+import express from 'express';
+import crypto from 'crypto';
+import { Pool } from 'pg';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+
+export interface TelegramBotDependencies {
+  pool: Pool;
+  getTelegramBotInfo: () => Promise<{ token: string; username: string; isConfigured: boolean }>;
+  getConfiguredAppBaseUrl: (req?: express.Request) => string;
+  telegramLinkStore: Map<string, any>;
+  getGeminiClient: () => GoogleGenAI | null;
+  generateSmartFallback: (mode: string, payload: any, userPrompt?: string) => string;
+  findLinkedUserByChatId: (chatId: string) => Promise<{ userId: string; userData: any } | null>;
+}
+
+// Track chats currently awaiting an AI advisor question (expires after 5 minutes)
+const awaitingAiQuestionMap = new Map<string, number>();
+
+export const TELEGRAM_BOT_COMMANDS = [
+  { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
+  { command: 'menu', description: 'Buka menu lengkap semua fitur akun' },
+  { command: 'ringkasan', description: 'Ringkasan saldo, aset, & arus kas' },
+  { command: 'transaksi', description: 'Riwayat transaksi & info upload struk' },
+  { command: 'akun', description: 'Daftar dompet, rekening, & hutang' },
+  { command: 'anggaran', description: 'Zero-Based Budgeting bulan ini' },
+  { command: 'tagihan', description: 'Daftar & bayar tagihan rutin' },
+  { command: 'tabungan', description: 'Progres & top-up Pos Tabungan' },
+  { command: 'investasi', description: 'Portofolio investasi Anda' },
+  { command: 'gajian', description: 'Aturan & eksekusi alokasi gajian' },
+  { command: 'kekayaan', description: 'Pelacak & snapshot kekayaan bersih' },
+  { command: 'laporan', description: 'Laporan arus kas & pengeluaran' },
+  { command: 'ai', description: 'Konsultasi AI Financial Advisor' },
+  { command: 'pengingat', description: 'Kelola pengingat harian Telegram' },
+  { command: 'profil', description: 'Info akun & status langganan' },
+  { command: 'status', description: 'Cek status keterhubungan Telegram' },
+  { command: 'bantuan', description: 'Panduan lengkap perintah bot' },
+];
+
+const escapeHtml = (value: any): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const formatRp = (amount: number): string =>
+  `Rp ${Math.round(Number(amount) || 0).toLocaleString('id-ID')}`;
+
+const getWibNow = (): Date =>
+  new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+
+const getTodayWibStr = (): string => {
+  const d = getWibNow();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getCurrentYmWib = (): string => getTodayWibStr().slice(0, 7);
+
+const ensureUserDataShape = (raw: any) => {
+  const u = raw && typeof raw === 'object' ? { ...raw } : {};
+  u.accounts = Array.isArray(u.accounts) ? u.accounts : [];
+  u.budgetCategories = Array.isArray(u.budgetCategories) ? u.budgetCategories : [];
+  u.bills = Array.isArray(u.bills) ? u.bills : [];
+  u.sinkingFunds = Array.isArray(u.sinkingFunds) ? u.sinkingFunds : [];
+  u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+  u.netWorthSnapshots = Array.isArray(u.netWorthSnapshots) ? u.netWorthSnapshots : [];
+  u.investments = Array.isArray(u.investments) ? u.investments : [];
+  u.paydayConfig = u.paydayConfig && typeof u.paydayConfig === 'object'
+    ? {
+        frequency: u.paydayConfig.frequency || 'monthly',
+        nextDate: u.paydayConfig.nextDate || getTodayWibStr(),
+        expectedIncome: Number(u.paydayConfig.expectedIncome || 0),
+        rules: Array.isArray(u.paydayConfig.rules) ? u.paydayConfig.rules : [],
+      }
+    : { frequency: 'monthly', nextDate: getTodayWibStr(), expectedIncome: 0, rules: [] };
+  u.notificationSettings = u.notificationSettings && typeof u.notificationSettings === 'object'
+    ? u.notificationSettings
+    : { telegramChatId: '', telegramEnabled: true, pushEnabled: false, dueReminderDays: 3 };
+  return u;
+};
+
+const pickPrimaryAssetAccount = (accounts: any[]) =>
+  accounts.find((a) => a.category === 'asset' && (a.type === 'checking' || a.type === 'cash')) ||
+  accounts.find((a) => a.category === 'asset') ||
+  accounts[0] ||
+  null;
+
+const saveUserAppState = async (pool: Pool, userId: string, userData: any) => {
+  const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
+  let existing = existingRes.rows[0]?.data;
+  if (typeof existing === 'string') {
+    try { existing = JSON.parse(existing); } catch { existing = null; }
+  }
+  const toSave = { ...userData };
+  if (existing?.subscription) toSave.subscription = existing.subscription;
+  if (existing?.lastCompensationNotice) toSave.lastCompensationNotice = existing.lastCompensationNotice;
+
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (id)
+     DO UPDATE SET data = $2, updated_at = NOW()`,
+    [userId, JSON.stringify(toSave)]
+  );
+};
+
+const getSubscriptionGate = async (pool: Pool, userId: string) => {
+  const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [`user_profile_${userId}`]);
+  let profile = res.rows[0]?.data;
+  if (typeof profile === 'string') {
+    try { profile = JSON.parse(profile); } catch { profile = null; }
+  }
+  const sub = profile?.subscription || null;
+  if (!sub || !sub.expiresAt) {
+    return {
+      profile,
+      sub,
+      isExpired: false,
+      inGracePeriod: false,
+      isBlocked: false,
+      daysLeft: null as number | null,
+    };
+  }
+  const expiresMs = new Date(sub.expiresAt).getTime();
+  const now = Date.now();
+  const isExpired = sub.status === 'expired' || now > expiresMs;
+  const daysSinceExpiry = isExpired ? Math.floor((now - expiresMs) / (1000 * 60 * 60 * 24)) : -1;
+  const inGracePeriod = isExpired && daysSinceExpiry >= 0 && daysSinceExpiry <= 7;
+  const isBlocked = isExpired && daysSinceExpiry > 7;
+  const daysLeft = !isExpired ? Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))) : 0;
+  return { profile, sub, isExpired, inGracePeriod, isBlocked, daysLeft };
+};
+
+// Detect the 3 strictly blocked features in Telegram Bot:
+// 1. Perpanjang paket / upgrade / checkout
+// 2. Ganti password
+// 3. Ganti email
+const detectExcludedAction = (rawText: string, command: string): 'renew' | 'password' | 'email' | null => {
+  const lower = rawText.toLowerCase().trim();
+  const cmd = command.toLowerCase();
+
+  if (
+    ['/perpanjang', '/upgrade', '/checkout', '/langganan', '/bayar_paket', '/beli_paket'].includes(cmd) ||
+    /\b(perpanjang|perpanjangan|upgrade paket|beli paket|checkout|bayar langganan|perpanjang langganan)\b/i.test(lower)
+  ) {
+    return 'renew';
+  }
+
+  if (
+    ['/ganti_password', '/ganti_pw', '/ubah_password', '/reset_password', '/password', '/sandi'].includes(cmd) ||
+    /\b(ganti\s*pw|ganti\s*password|ubah\s*password|reset\s*password|lupa\s*password|ganti\s*kata\s*sandi|ubah\s*kata\s*sandi)\b/i.test(lower)
+  ) {
+    return 'password';
+  }
+
+  if (
+    ['/ganti_email', '/ubah_email', '/tukar_email'].includes(cmd) ||
+    /\b(ganti\s*email|ubah\s*email|ganti\s*alamat\s*email|tukar\s*email|ubah\s*gmail)\b/i.test(lower)
+  ) {
+    return 'email';
+  }
+
+  return null;
+};
+
+// Detect manual text attempts to add transactions so we strictly enforce receipt-only input
+const isManualTextTransactionAttempt = (rawText: string, command: string): boolean => {
+  const cmd = command.toLowerCase();
+  if (['/tambah', '/catat', '/pengeluaran', '/pemasukan', '/input', '/add', '/expense', '/income'].includes(cmd)) {
+    return true;
+  }
+  const lower = rawText.toLowerCase().trim();
+  const hasExplicitTxVerb = /^(catat|tambah|input|beli|bayar|makan|minum|belanja|jajan|transfer|keluar|masuk|gaji|dapat)\b/i.test(lower);
+  const hasMoneyAmount = /\b\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta|rupiah|rp)?\b/i.test(lower) && /\d{2,}/.test(lower.replace(/rb|ribu|k|jt|juta/gi, '000'));
+  if (hasExplicitTxVerb && hasMoneyAmount) return true;
+  if (/^(rp\.?\s*\d+|\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta))\b/i.test(lower)) return true;
+  return false;
+};
+
+const MAIN_MENU_KEYBOARD = {
+  inline_keyboard: [
+    [
+      { text: '📊 Ringkasan', callback_data: 'menu:ringkasan' },
+      { text: '💳 Rekening & Hutang', callback_data: 'menu:akun' },
+    ],
+    [
+      { text: '🎯 Zero-Based Budget', callback_data: 'menu:anggaran' },
+      { text: '🧾 Transaksi & Struk', callback_data: 'menu:transaksi' },
+    ],
+    [
+      { text: '📅 Tagihan Rutin', callback_data: 'menu:tagihan' },
+      { text: '🐷 Pos Tabungan', callback_data: 'menu:tabungan' },
+    ],
+    [
+      { text: '📈 Investasi', callback_data: 'menu:investasi' },
+      { text: '💰 Alokasi Gajian', callback_data: 'menu:gajian' },
+    ],
+    [
+      { text: '💎 Kekayaan Bersih', callback_data: 'menu:kekayaan' },
+      { text: '📑 Laporan Bulanan', callback_data: 'menu:laporan' },
+    ],
+    [
+      { text: '🤖 Tanya AI Advisor', callback_data: 'menu:ai' },
+      { text: '🔔 Pengingat Harian', callback_data: 'menu:pengingat' },
+    ],
+    [
+      { text: '👤 Info Profil & Paket', callback_data: 'menu:profil' },
+      { text: '📖 Panduan Bot', callback_data: 'menu:bantuan' },
+    ],
+  ],
+};
+
+const BACK_TO_MENU_ROW = [{ text: '⬅️ Menu Utama', callback_data: 'menu:home' }];
+
+export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
+  const {
+    pool,
+    getTelegramBotInfo,
+    getConfiguredAppBaseUrl,
+    telegramLinkStore,
+    getGeminiClient,
+    generateSmartFallback,
+    findLinkedUserByChatId,
+  } = deps;
+
+  const tgApi = async (token: string, method: string, body: any) => {
+    if (!token) return null;
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return await resp.json().catch(() => null);
+    } catch (err) {
+      console.error(`[Telegram] ${method} error:`, err);
+      return null;
+    }
+  };
+
+  const sendReply = async (
+    token: string,
+    chatId: string,
+    text: string,
+    replyMarkup?: any
+  ) => {
+    const payload: any = {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    };
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+    const res = await tgApi(token, 'sendMessage', payload);
+    if (res && !res.ok && String(res.description || '').includes('parse entities')) {
+      delete payload.parse_mode;
+      payload.text = text.replace(/<[^>]+>/g, '');
+      await tgApi(token, 'sendMessage', payload);
+    }
+  };
+
+  const editOrSendReply = async (
+    token: string,
+    chatId: string,
+    messageId: number | undefined,
+    text: string,
+    replyMarkup?: any
+  ) => {
+    if (messageId) {
+      const editPayload: any = {
+        chat_id: chatId,
+        message_id: messageId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      };
+      if (replyMarkup) editPayload.reply_markup = replyMarkup;
+      const res = await tgApi(token, 'editMessageText', editPayload);
+      if (res?.ok || String(res?.description || '').includes('message is not modified')) {
+        return;
+      }
+    }
+    await sendReply(token, chatId, text, replyMarkup);
+  };
+
+  // --- Screen Builders (shared between commands and inline callbacks) ---
+  const buildRingkasanView = (userId: string, rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const ym = getCurrentYmWib();
+    const totalAssets = u.accounts
+      .filter((a: any) => a.category === 'asset')
+      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const totalLiabilities = u.accounts
+      .filter((a: any) => a.category === 'liability')
+      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const netWorth = totalAssets - totalLiabilities;
+
+    const plannedIncome = u.budgetCategories
+      .filter((c: any) => c.group === 'Pemasukan')
+      .reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const plannedAlloc = u.budgetCategories
+      .filter((c: any) => c.group !== 'Pemasukan')
+      .reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const unassignedCash = plannedIncome - plannedAlloc;
+
+    const monthIncome = u.transactions
+      .filter((t: any) => t.type === 'income' && String(t.date || '').startsWith(ym))
+      .reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const monthExpense = u.transactions
+      .filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym))
+      .reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+
+    const unpaidBills = u.bills.filter((b: any) => !b.isPaid);
+    const unpaidTotal = unpaidBills.reduce((s: number, b: any) => s + Number(b.amount || 0), 0);
+    const totalSf = u.sinkingFunds.reduce((s: number, f: any) => s + Number(f.currentAmount || 0), 0);
+    const totalInv = u.investments.reduce(
+      (s: number, i: any) => s + Number(i.quantity || 0) * Number(i.currentPrice || i.averageBuyPrice || 0),
+      0
+    );
+
+    const text =
+      `📊 <b>RINGKASAN DASHBOARD</b>\n` +
+      `Akun: <code>${escapeHtml(userId)}</code> • Periode: <b>${ym}</b>\n\n` +
+      `💎 <b>Kekayaan Bersih:</b> ${formatRp(netWorth)}\n` +
+      `• Total Aset Kas/Bank: ${formatRp(totalAssets)}\n` +
+      `• Total Kewajiban/Hutang: ${formatRp(totalLiabilities)}\n` +
+      `• Estimasi Portofolio Investasi: ${formatRp(totalInv)}\n` +
+      `• Total Pos Tabungan: ${formatRp(totalSf)}\n\n` +
+      `💸 <b>Arus Kas Bulan Ini:</b>\n` +
+      `• Pemasukan: <b>${formatRp(monthIncome)}</b>\n` +
+      `• Pengeluaran: <b>${formatRp(monthExpense)}</b>\n` +
+      `• Dana Belum Dialokasikan (ZBB): <b>${formatRp(unassignedCash)}</b>\n\n` +
+      `🧾 <b>Tagihan Belum Lunas:</b> ${unpaidBills.length} tagihan (${formatRp(unpaidTotal)})\n\n` +
+      `📸 <i>Ingin mencatat pengeluaran baru? Kirim langsung foto struk Anda ke chat ini.</i>`;
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [
+            { text: '💳 Rekening', callback_data: 'menu:akun' },
+            { text: '📅 Tagihan', callback_data: 'menu:tagihan' },
+          ],
+          [
+            { text: '🎯 Anggaran ZBB', callback_data: 'menu:anggaran' },
+            { text: '🤖 Audit AI', callback_data: 'ai:audit' },
+          ],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildAkunView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const assets = u.accounts.filter((a: any) => a.category === 'asset');
+    const debts = u.accounts.filter((a: any) => a.category === 'liability');
+    const totalAssets = assets.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const totalDebt = debts.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+
+    let text = `💳 <b>REKENING, DOMPET &amp; HUTANG</b>\n\n`;
+    text += `<b>Aset &amp; Dompet (${assets.length}):</b> Total ${formatRp(totalAssets)}\n`;
+    if (assets.length === 0) {
+      text += `• Belum ada rekening aset.\n`;
+    } else {
+      assets.slice(0, 15).forEach((a: any, idx: number) => {
+        text += `${idx + 1}. <b>${escapeHtml(a.name)}</b> (${escapeHtml(a.type)}): ${formatRp(a.balance)}\n`;
+      });
+    }
+
+    text += `\n<b>Kewajiban &amp; Cicilan (${debts.length}):</b> Total ${formatRp(totalDebt)}\n`;
+    if (debts.length === 0) {
+      text += `• Bebas hutang! 🎉\n`;
+    } else {
+      debts.slice(0, 10).forEach((d: any, idx: number) => {
+        const aprInfo = d.apr ? ` • APR ${d.apr}%` : '';
+        text += `${idx + 1}. <b>${escapeHtml(d.name)}</b>: ${formatRp(d.balance)}${aprInfo}\n`;
+      });
+    }
+
+    text += `\n💎 <b>Net Worth Bersih:</b> ${formatRp(totalAssets - totalDebt)}`;
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [
+            { text: '💎 Snapshot Kekayaan', callback_data: 'menu:kekayaan' },
+            { text: '🤖 Strategi Hutang AI', callback_data: 'ai:debt' },
+          ],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildAnggaranView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const ym = getCurrentYmWib();
+    const monthExpenses = u.transactions.filter(
+      (t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym)
+    );
+    const spentByCategory = new Map<string, number>();
+    for (const tx of monthExpenses) {
+      const k = String(tx.category || '').toLowerCase();
+      spentByCategory.set(k, (spentByCategory.get(k) || 0) + Number(tx.amount || 0));
+    }
+
+    const incomeCats = u.budgetCategories.filter((c: any) => c.group === 'Pemasukan');
+    const expenseCats = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan');
+    const plannedIncome = incomeCats.reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const plannedExpense = expenseCats.reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const unassigned = plannedIncome - plannedExpense;
+
+    let text = `🎯 <b>ZERO-BASED BUDGETING (${ym})</b>\n\n`;
+    text += `• Rencana Pemasukan: <b>${formatRp(plannedIncome)}</b>\n`;
+    text += `• Total Dialokasikan: <b>${formatRp(plannedExpense)}</b>\n`;
+    text += `• Belum Dialokasikan: <b>${formatRp(unassigned)}</b> ${unassigned === 0 ? '✅ Zero-Based!' : unassigned < 0 ? '⚠️ Over-allocated' : '💡 Siap dibagi'}\n\n`;
+
+    text += `<b>Realisasi Pos Anggaran:</b>\n`;
+    if (expenseCats.length === 0) {
+      text += `• Belum ada kategori pengeluaran.\n`;
+    } else {
+      expenseCats.slice(0, 14).forEach((c: any) => {
+        const spent = spentByCategory.get(String(c.name || '').toLowerCase()) || 0;
+        const pct = c.planned > 0 ? Math.round((spent / c.planned) * 100) : 0;
+        const statusIcon = pct >= 100 ? '🔴' : pct >= 80 ? '🟡' : '🟢';
+        text += `${statusIcon} <b>${escapeHtml(c.name)}</b>: ${formatRp(spent)} / ${formatRp(c.planned)} (${pct}%)\n`;
+      });
+    }
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [
+            { text: '🤖 Audit Anggaran AI', callback_data: 'ai:audit' },
+            { text: '📑 Laporan Bulanan', callback_data: 'menu:laporan' },
+          ],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildTransaksiView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const accMap = new Map<string, string>(u.accounts.map((a: any) => [a.id, a.name]));
+    const recent = [...u.transactions]
+      .sort((a: any, b: any) => String(b.date || '').localeCompare(String(a.date || '')))
+      .slice(0, 10);
+
+    let text = `🧾 <b>10 TRANSAKSI TERAKHIR</b>\n\n`;
+    if (recent.length === 0) {
+      text += `Belum ada transaksi tercatat.\n`;
+    } else {
+      recent.forEach((t: any, i: number) => {
+        const sign = t.type === 'income' ? '+' : '-';
+        const icon = t.type === 'income' ? '🟢' : t.type === 'sinking_fund' ? '🐷' : '💸';
+        const accName = accMap.get(t.accountId) || 'Rekening';
+        text += `${i + 1}. ${icon} <b>${escapeHtml(t.payee)}</b> • ${sign}${formatRp(t.amount)}\n`;
+        text += `    <i>${escapeHtml(t.date)} • ${escapeHtml(t.category)} • ${escapeHtml(accName)}</i>\n`;
+      });
+    }
+
+    text += `\n📸 <b>Cara Tambah Transaksi di Bot:</b>\nKirimkan langsung <b>FOTO STRUK / BUKTI TRANSFER</b> ke chat ini (input teks manual dinonaktifkan demi akurasi data).`;
+
+    const buttons: any[] = [];
+    if (recent[0]?.id) {
+      buttons.push([{ text: `🗑️ Hapus Transaksi Terakhir (${recent[0].payee.slice(0, 18)})`, callback_data: `txdel:${recent[0].id}` }]);
+    }
+    buttons.push(BACK_TO_MENU_ROW);
+
+    return {
+      text,
+      markup: { inline_keyboard: buttons },
+    };
+  };
+
+  const buildTagihanView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const unpaid = u.bills.filter((b: any) => !b.isPaid);
+    const paid = u.bills.filter((b: any) => b.isPaid);
+
+    let text = `📅 <b>KALENDER &amp; DAFTAR TAGIHAN</b>\n\n`;
+    if (u.bills.length === 0) {
+      text += `Belum ada tagihan rutin yang tersimpan.\n`;
+    } else {
+      text += `<b>Belum Lunas (${unpaid.length}):</b>\n`;
+      if (unpaid.length === 0) {
+        text += `🎉 Semua tagihan bulan ini sudah lunas!\n`;
+      } else {
+        unpaid.forEach((b: any, i: number) => {
+          text += `${i + 1}. ⏳ <b>${escapeHtml(b.name)}</b>: ${formatRp(b.amount)} (Tgl ${b.dueDate})\n`;
+        });
+      }
+
+      if (paid.length > 0) {
+        text += `\n<b>Sudah Lunas (${paid.length}):</b>\n`;
+        paid.slice(0, 6).forEach((b: any) => {
+          text += `• ✅ ${escapeHtml(b.name)} — ${formatRp(b.amount)}\n`;
+        });
+      }
+    }
+
+    const rows: any[] = [];
+    unpaid.slice(0, 5).forEach((b: any) => {
+      rows.push([{ text: `✅ Bayar & Tandai Lunas: ${b.name} (${formatRp(b.amount)})`, callback_data: `billpay:${b.id}` }]);
+    });
+    paid.slice(0, 2).forEach((b: any) => {
+      rows.push([{ text: `↩️ Batalkan Lunas: ${b.name}`, callback_data: `billunpay:${b.id}` }]);
+    });
+    rows.push(BACK_TO_MENU_ROW);
+
+    return {
+      text,
+      markup: { inline_keyboard: rows },
+    };
+  };
+
+  const buildTabunganView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    let text = `🐷 <b>POS TARGET TABUNGAN (SINKING FUNDS)</b>\n\n`;
+    const rows: any[] = [];
+
+    if (u.sinkingFunds.length === 0) {
+      text += `Belum ada pos tabungan target yang dibuat.\n`;
+    } else {
+      u.sinkingFunds.forEach((f: any, i: number) => {
+        const cur = Number(f.currentAmount || 0);
+        const target = Math.max(1, Number(f.targetAmount || 1));
+        const pct = Math.min(100, Math.round((cur / target) * 100));
+        text += `${i + 1}. <b>${escapeHtml(f.name)}</b> (${pct}%)\n`;
+        text += `    ${formatRp(cur)} / ${formatRp(f.targetAmount)} • Target: ${escapeHtml(f.targetDate || '-')}\n`;
+      });
+      u.sinkingFunds.slice(0, 6).forEach((f: any) => {
+        rows.push([{ text: `➕ Top-Up: ${f.name}`, callback_data: `sf:${f.id}` }]);
+      });
+    }
+    rows.push(BACK_TO_MENU_ROW);
+
+    return {
+      text,
+      markup: { inline_keyboard: rows },
+    };
+  };
+
+  const buildInvestasiView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    let text = `📈 <b>PORTOFOLIO INVESTASI</b>\n\n`;
+    if (u.investments.length === 0) {
+      text += `Belum ada aset investasi yang dicatat.\n`;
+    } else {
+      let totalCost = 0;
+      let totalEstValue = 0;
+      u.investments.forEach((inv: any, i: number) => {
+        const qty = Number(inv.quantity || 0);
+        const avg = Number(inv.averageBuyPrice || 0);
+        const curPrice = Number(inv.currentPrice || avg);
+        const cost = qty * avg;
+        const val = qty * curPrice;
+        totalCost += cost;
+        totalEstValue += val;
+        const unitLabel = inv.category === 'logam_mulia' ? 'gr' : inv.category === 'saham' ? 'lot/unit' : 'unit';
+        text += `${i + 1}. <b>${escapeHtml(inv.name)}</b>${inv.ticker ? ` (<code>${escapeHtml(inv.ticker)}</code>)` : ''}\n`;
+        text += `    ${qty} ${unitLabel} • Avg ${formatRp(avg)} • Nilai: <b>${formatRp(val)}</b>\n`;
+      });
+      const pl = totalEstValue - totalCost;
+      text += `\n💰 Total Modal: ${formatRp(totalCost)}\n`;
+      text += `📊 Estimasi Nilai: <b>${formatRp(totalEstValue)}</b> (${pl >= 0 ? '+' : ''}${formatRp(pl)})`;
+    }
+    return {
+      text,
+      markup: { inline_keyboard: [BACK_TO_MENU_ROW] },
+    };
+  };
+
+  const buildGajianView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const pc = u.paydayConfig;
+    let text = `💰 <b>OTOMASI ALOKASI GAJIAN (PAYDAY)</b>\n\n`;
+    text += `• Frekuensi: <b>${escapeHtml(pc.frequency)}</b>\n`;
+    text += `• Jadwal Berikutnya: <b>${escapeHtml(pc.nextDate)}</b>\n`;
+    text += `• Estimasi Pemasukan: <b>${formatRp(pc.expectedIncome)}</b>\n\n`;
+
+    text += `<b>Aturan Pembagian Otomatis (${pc.rules.length}):</b>\n`;
+    if (pc.rules.length === 0) {
+      text += `• Belum ada aturan pembagian gaji.\n`;
+    } else {
+      pc.rules.forEach((r: any, i: number) => {
+        const amt = r.type === 'fixed' ? Number(r.value || 0) : Math.round(pc.expectedIncome * (Number(r.value || 0) / 100));
+        const label = r.type === 'fixed' ? formatRp(r.value) : `${r.value}% (${formatRp(amt)})`;
+        text += `${i + 1}. <b>${escapeHtml(r.categoryName)}</b>: ${label}\n`;
+      });
+    }
+
+    const buttons: any[] = [];
+    if (pc.expectedIncome > 0) {
+      buttons.push([{ text: `⚡ Eksekusi Gajian (${formatRp(pc.expectedIncome)})`, callback_data: 'payday:confirm' }]);
+    }
+    buttons.push(BACK_TO_MENU_ROW);
+
+    return {
+      text,
+      markup: { inline_keyboard: buttons },
+    };
+  };
+
+  const buildKekayaanView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const totalAssets = u.accounts
+      .filter((a: any) => a.category === 'asset')
+      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const totalDebt = u.accounts
+      .filter((a: any) => a.category === 'liability')
+      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const netWorth = totalAssets - totalDebt;
+
+    let text = `💎 <b>PELACAK KEKAYAAN BERSIH (NET WORTH)</b>\n\n`;
+    text += `• Total Aset: <b>${formatRp(totalAssets)}</b>\n`;
+    text += `• Total Hutang: <b>${formatRp(totalDebt)}</b>\n`;
+    text += `• Kekayaan Bersih Saat Ini: <b>${formatRp(netWorth)}</b>\n\n`;
+
+    text += `<b>Riwayat Snapshot Terbaru:</b>\n`;
+    const snaps = [...u.netWorthSnapshots].slice(-6).reverse();
+    if (snaps.length === 0) {
+      text += `• Belum ada snapshot bulanan.\n`;
+    } else {
+      snaps.forEach((s: any) => {
+        text += `• <code>${escapeHtml(s.date)}</code>: <b>${formatRp(s.netWorth)}</b> (Aset ${formatRp(s.totalAssets)} - Hutang ${formatRp(s.totalLiabilities)})\n`;
+      });
+    }
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [{ text: '📸 Simpan Snapshot Bulan Ini', callback_data: 'nw:snap' }],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildLaporanView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const ym = getCurrentYmWib();
+    const monthTxs = u.transactions.filter((t: any) => String(t.date || '').startsWith(ym));
+    const income = monthTxs.filter((t: any) => t.type === 'income').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const expense = monthTxs.filter((t: any) => t.type === 'expense').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const net = income - expense;
+    const savingsRate = income > 0 ? Math.round((net / income) * 100) : 0;
+
+    const catTotals = new Map<string, number>();
+    monthTxs
+      .filter((t: any) => t.type === 'expense')
+      .forEach((t: any) => {
+        const k = t.category || 'Lainnya';
+        catTotals.set(k, (catTotals.get(k) || 0) + Number(t.amount || 0));
+      });
+    const topCats = Array.from(catTotals.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6);
+
+    let text = `📑 <b>LAPORAN KEUANGAN (${ym})</b>\n\n`;
+    text += `• Pemasukan: <b>${formatRp(income)}</b>\n`;
+    text += `• Pengeluaran: <b>${formatRp(expense)}</b>\n`;
+    text += `• Arus Kas Bersih: <b>${net >= 0 ? '+' : ''}${formatRp(net)}</b>\n`;
+    text += `• Rasio Tabungan: <b>${savingsRate}%</b>\n\n`;
+    text += `<b>Top Kategori Pengeluaran:</b>\n`;
+    if (topCats.length === 0) {
+      text += `• Belum ada pengeluaran tercatat bulan ini.\n`;
+    } else {
+      topCats.forEach(([cat, amt], idx) => {
+        const share = expense > 0 ? Math.round((amt / expense) * 100) : 0;
+        text += `${idx + 1}. <b>${escapeHtml(cat)}</b>: ${formatRp(amt)} (${share}%)\n`;
+      });
+    }
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [{ text: '🤖 Analisis AI Lengkap', callback_data: 'ai:audit' }],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildPengingatView = (rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const ns = u.notificationSettings;
+    const enabled = Boolean(ns.dailyReminderEnabled);
+    const timeStr = ns.dailyReminderTime || '08:00';
+    const note = ns.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
+
+    const text =
+      `🔔 <b>PENGINGAT HARIAN TELEGRAM</b>\n\n` +
+      `• Status Pengingat Harian: <b>${enabled ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n` +
+      `• Jadwal Kirim: <b>${escapeHtml(timeStr)} WIB</b>\n` +
+      `• Pengingat Jatuh Tempo Tagihan: <b>H-${ns.dueReminderDays || 3}</b>\n` +
+      `• Catatan Checklist:\n<i>"${escapeHtml(note)}"</i>\n\n` +
+      `<i>Untuk mengubah jam kirim atau teks catatan, Anda dapat mengaturnya dari halaman Pengaturan web.</i>`;
+
+    return {
+      text,
+      markup: {
+        inline_keyboard: [
+          [{ text: enabled ? '⏸️ Nonaktifkan Pengingat Harian' : '✅ Aktifkan Pengingat Harian', callback_data: 'notif:toggle' }],
+          BACK_TO_MENU_ROW,
+        ],
+      },
+    };
+  };
+
+  const buildProfilView = async (userId: string, rawUser: any) => {
+    const u = ensureUserDataShape(rawUser);
+    const gate = await getSubscriptionGate(pool, userId);
+    const sub = gate.sub;
+    const expStr = sub?.expiresAt
+      ? new Date(sub.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+      : '-';
+
+    const text =
+      `👤 <b>INFO PROFIL &amp; PAKET</b>\n\n` +
+      `• Nama: <b>${escapeHtml(gate.profile?.name || u.notificationSettings?.telegramFirstName || userId)}</b>\n` +
+      `• Email Akun: <code>${escapeHtml(userId)}</code>\n` +
+      `• Paket Aktif: <b>${escapeHtml(sub?.planName || 'Portal Uang')}</b>\n` +
+      `• Status: <b>${gate.isExpired ? '⚠️ Kedaluwarsa' : `✅ Aktif (${gate.daysLeft ?? '-'} hari tersisa)`}</b>\n` +
+      `• Berlaku Hingga: <b>${escapeHtml(expStr)}</b>\n\n` +
+      `🔒 <i>Catatan Kebijakan Keamanan: Perpanjang paket, ganti password, dan ganti email hanya dapat dilakukan melalui Website Portal Uang.</i>`;
+
+    return {
+      text,
+      markup: { inline_keyboard: [BACK_TO_MENU_ROW] },
+    };
+  };
+
+  const runAiAdvisorForUser = async (
+    userId: string,
+    rawUser: any,
+    mode: 'budget_audit' | 'debt_strategy' | 'custom',
+    question: string
+  ): Promise<string> => {
+    const u = ensureUserDataShape(rawUser);
+    const ym = getCurrentYmWib();
+    const monthExpenses = u.transactions.filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym));
+    const spentByCat = new Map<string, number>();
+    monthExpenses.forEach((t: any) => {
+      spentByCat.set(t.category, (spentByCat.get(t.category) || 0) + Number(t.amount || 0));
+    });
+
+    const plannedIncome = u.budgetCategories.filter((c: any) => c.group === 'Pemasukan').reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const plannedAlloc = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan').reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const unassignedCash = plannedIncome - plannedAlloc;
+
+    const payload = {
+      unassignedCash,
+      accounts: u.accounts.map((a: any) => ({ name: a.name, category: a.category, type: a.type, balance: a.balance, apr: a.apr })),
+      budgetCategories: u.budgetCategories.map((c: any) => ({
+        group: c.group,
+        name: c.name,
+        allocated: c.planned,
+        spent: spentByCat.get(c.name) || 0,
+      })),
+      bills: u.bills.map((b: any) => ({ name: b.name, amount: b.amount, isPaid: b.isPaid, dueDate: b.dueDate })),
+      sinkingFunds: u.sinkingFunds.map((f: any) => ({ name: f.name, currentAmount: f.currentAmount, targetAmount: f.targetAmount })),
+      investmentsCount: u.investments.length,
+    };
+
+    const gemini = getGeminiClient();
+    if (!gemini) {
+      return generateSmartFallback(mode, payload, question);
+    }
+
+    try {
+      const prompt =
+        mode === 'budget_audit'
+          ? `Lakukan audit finansial ringkas dan tajam (maks 220 kata) dalam Bahasa Indonesia berdasarkan data:\n${JSON.stringify(payload)}`
+          : mode === 'debt_strategy'
+          ? `Analisis kewajiban hutang pengguna (Snowball vs Avalanche) dalam Bahasa Indonesia maks 220 kata berdasarkan data:\n${JSON.stringify(payload)}`
+          : `Pertanyaan pengguna: "${question}"\nJawab ringkas, praktis, dalam Bahasa Indonesia (maks 220 kata) berdasarkan kondisi keuangannya:\n${JSON.stringify(payload)}`;
+
+      const aiResponse = await gemini.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction:
+            'Anda adalah Portal Uang Advisor di Telegram. Jawab langsung dengan poin jelas, tanpa format markdown rumit (gunakan teks polos atau bold **...** seperlunya), sebutkan nominal dalam Rupiah (Rp), dan selalu ingat bahwa perpanjang paket, ganti password, serta ganti email hanya bisa dilakukan di website.',
+        },
+      });
+      const out = (aiResponse.text || '').trim();
+      if (out) return out;
+    } catch (err) {
+      console.warn('[Telegram AI] Gemini fallback:', err);
+    }
+
+    return generateSmartFallback(mode, payload, question);
+  };
+
+  // --- Receipt Photo Scanner via Gemini Multimodal (ONLY way to add transaction via Bot) ---
+  const handleReceiptPhotoUpload = async (
+    token: string,
+    chatId: string,
+    userId: string,
+    rawUser: any,
+    fileId: string,
+    caption: string
+  ) => {
+    const gemini = getGeminiClient();
+    if (!gemini) {
+      await sendReply(
+        token,
+        chatId,
+        `⚠️ <b>Pemindai Struk AI Belum Aktif</b>\n\nServer belum mengonfigurasi kunci Gemini AI sehingga foto struk belum dapat diproses.`
+      );
+      return;
+    }
+
+    await sendReply(token, chatId, `⏳ <i>Memindai foto struk Anda... Mohon tunggu sebentar.</i>`);
+
+    try {
+      const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
+      const fileJson: any = await fileInfo.json().catch(() => ({}));
+      const filePath = fileJson?.result?.file_path;
+      const fileSize = Number(fileJson?.result?.file_size || 0);
+      if (!fileJson?.ok || !filePath) {
+        await sendReply(token, chatId, `❌ Gagal mengunduh gambar dari Telegram. Silakan kirim ulang foto struk.`);
+        return;
+      }
+      if (fileSize > 10 * 1024 * 1024) {
+        await sendReply(token, chatId, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`);
+        return;
+      }
+
+      const imgRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+      if (!imgRes.ok) {
+        await sendReply(token, chatId, `❌ Gagal mengambil file foto struk dari server Telegram.`);
+        return;
+      }
+      const arrayBuf = await imgRes.arrayBuffer();
+      const base64Data = Buffer.from(arrayBuf).toString('base64');
+      const ext = pathExtFromPath(filePath);
+      const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+      const u = ensureUserDataShape(rawUser);
+      const availableCategories = u.budgetCategories
+        .filter((c: any) => c.group !== 'Pemasukan')
+        .map((c: any) => c.name);
+      const incomeCategories = u.budgetCategories
+        .filter((c: any) => c.group === 'Pemasukan')
+        .map((c: any) => c.name);
+      const todayStr = getTodayWibStr();
+
+      const prompt = `Analisis gambar ini dengan teliti.
+Tugas Anda:
+1. Tentukan apakah gambar ini BENAR-BENAR merupakan struk belanja, nota pembayaran, kuitansi, tagihan, atau bukti transfer (isReceipt = true). Jika gambar ini adalah selfie, pemandangan, meme, screenshot chat biasa, atau objek lain yang BUKAN bukti pembayaran/struk, set isReceipt = false dan jelaskan alasannya di rejectReason.
+2. Jika isReceipt = true:
+   - Ekstrak nama toko/merchant/penerima ke "payee".
+   - Ekstrak TOTAL nominal pembayaran akhir (angka bulat IDR tanpa pemisah ribuan) ke "amount".
+   - Ekstrak tanggal transaksi dalam format YYYY-MM-DD (jika tahun/tanggal tidak terbaca jelas, gunakan "${todayStr}").
+   - Tentukan "type": "expense" (pengeluaran/pembelian/tagihan) atau "income" (dana masuk/bukti terima transfer).
+   - Pilih "suggestedCategory" yang paling tepat dari daftar berikut:
+     Kategori Pengeluaran: ${JSON.stringify(availableCategories.length > 0 ? availableCategories : ['Lainnya'])}
+     Kategori Pemasukan: ${JSON.stringify(incomeCategories.length > 0 ? incomeCategories : ['Pemasukan Lainnya'])}
+   - Buat ringkasan singkat barang/item yang dibeli ke "notes".
+${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
+
+      const aiRes = await gemini.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { data: base64Data, mimeType } },
+              { text: prompt },
+            ],
+          },
+        ],
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              isReceipt: { type: Type.BOOLEAN },
+              rejectReason: { type: Type.STRING },
+              payee: { type: Type.STRING },
+              amount: { type: Type.NUMBER },
+              date: { type: Type.STRING },
+              type: { type: Type.STRING },
+              suggestedCategory: { type: Type.STRING },
+              notes: { type: Type.STRING },
+            },
+            required: ['isReceipt', 'rejectReason', 'payee', 'amount', 'date', 'type', 'suggestedCategory', 'notes'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(aiRes.text || '{}');
+      if (!parsed.isReceipt || !Number.isFinite(Number(parsed.amount)) || Number(parsed.amount) <= 0) {
+        await sendReply(
+          token,
+          chatId,
+          `🚫 <b>Foto Ditolak — Bukan Struk Pembayaran Valid</b>\n\n` +
+            `Alasan: ${escapeHtml(parsed.rejectReason || 'Gambar tidak terbaca sebagai struk belanja/nota/bukti transfer dengan nominal yang jelas.')}\n\n` +
+            `📸 <i>Pastikan foto struk terang, tidak terpotong, dan memperlihatkan total pembayaran. Hanya input dari foto struk yang dapat dicatat menjadi transaksi.</i>`,
+          { inline_keyboard: [BACK_TO_MENU_ROW] }
+        );
+        return;
+      }
+
+      const amount = Math.round(Number(parsed.amount));
+      const txType: 'expense' | 'income' = parsed.type === 'income' ? 'income' : 'expense';
+      const validDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || '')) ? parsed.date : todayStr;
+      const payee = String(parsed.payee || 'Merchant Struk').trim().slice(0, 80);
+
+      // Match category case-insensitively with user's actual budgetCategories
+      const rawCat = String(parsed.suggestedCategory || '').trim();
+      const matchedCatObj = u.budgetCategories.find(
+        (c: any) => String(c.name || '').toLowerCase() === rawCat.toLowerCase()
+      );
+      const finalCategory = matchedCatObj?.name || rawCat || (txType === 'income' ? 'Pemasukan Lainnya' : 'Lainnya');
+
+      const targetAccount = pickPrimaryAssetAccount(u.accounts);
+      const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+
+      const newTx = {
+        id: txId,
+        date: validDate,
+        amount,
+        type: txType,
+        category: finalCategory,
+        accountId: targetAccount?.id || 'acc-1',
+        payee,
+        notes: `[Struk Bot] ${String(parsed.notes || 'Dicatat otomatis dari foto struk').trim()}`.slice(0, 200),
+        status: 'cleared',
+      };
+
+      u.transactions = [newTx, ...u.transactions];
+      if (targetAccount) {
+        u.accounts = u.accounts.map((acc: any) => {
+          if (acc.id !== targetAccount.id) return acc;
+          const nextBal =
+            acc.category === 'asset'
+              ? txType === 'expense'
+                ? Number(acc.balance || 0) - amount
+                : Number(acc.balance || 0) + amount
+              : txType === 'expense'
+              ? Number(acc.balance || 0) + amount
+              : Number(acc.balance || 0) - amount;
+          return { ...acc, balance: nextBal, updatedAt: todayStr };
+        });
+      }
+
+      await saveUserAppState(pool, userId, u);
+      const updatedAccount = u.accounts.find((a: any) => a.id === newTx.accountId);
+
+      await sendReply(
+        token,
+        chatId,
+        `✅ <b>TRANSAKSI STRUK BERHASIL DICATAT</b>\n\n` +
+          `• Merchant/Pihak: <b>${escapeHtml(payee)}</b>\n` +
+          `• Nominal: <b>${txType === 'income' ? '+' : '-'}${formatRp(amount)}</b>\n` +
+          `• Tanggal: <b>${escapeHtml(validDate)}</b>\n` +
+          `• Kategori: <b>${escapeHtml(finalCategory)}</b>\n` +
+          `• Rekening: <b>${escapeHtml(updatedAccount?.name || 'Rekening Utama')}</b>` +
+          (updatedAccount ? ` (Sisa: ${formatRp(updatedAccount.balance)})` : '') +
+          `\n• Catatan: <i>${escapeHtml(parsed.notes || '-')}</i>\n\n` +
+          `🔄 <i>Otomatis tersinkronisasi ke dashboard web Portal Uang Anda.</i>`,
+        {
+          inline_keyboard: [
+            [
+              { text: '🏦 Ganti Rekening', callback_data: `txacc:${txId}` },
+              { text: '🏷️ Ganti Kategori', callback_data: `txcat:${txId}` },
+            ],
+            [{ text: '🗑️ Batalkan & Hapus Transaksi', callback_data: `txdel:${txId}` }],
+            BACK_TO_MENU_ROW,
+          ],
+        }
+      );
+    } catch (err: any) {
+      console.error('[Telegram Receipt OCR Error]:', err);
+      await sendReply(
+        token,
+        chatId,
+        `⚠️ Maaf, terjadi kendala saat memproses foto struk Anda. Pastikan foto struk jelas dan coba kirim ulang beberapa saat lagi.`
+      );
+    }
+  };
+
+  // --- Main Express Webhook Handler ---
+  return async (req: express.Request, res: express.Response) => {
+    try {
+      const update = req.body;
+      const botInfo = await getTelegramBotInfo();
+      const appBaseUrl = getConfiguredAppBaseUrl(req);
+
+      // 1. Handle Inline Keyboard Callbacks (callback_query)
+      if (update?.callback_query) {
+        const cq = update.callback_query;
+        const cqId = cq.id;
+        const data = String(cq.data || '');
+        const chatId = String(cq.message?.chat?.id || cq.from?.id || '');
+        const messageId = cq.message?.message_id;
+        const firstName = cq.from?.first_name || 'Sobat Finansial';
+
+        await tgApi(botInfo.token, 'answerCallbackQuery', { callback_query_id: cqId });
+        if (!chatId) return res.status(200).json({ ok: true });
+
+        const linked = await findLinkedUserByChatId(chatId);
+        if (!linked?.userId) {
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `⚠️ Akun Telegram Anda belum terhubung. Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        const gate = await getSubscriptionGate(pool, linked.userId);
+        if (gate.isBlocked) {
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langganan Anda telah habis. Perpanjangan paket hanya dapat dilakukan melalui website <a href="${appBaseUrl}">Portal Uang</a>.`
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        const [action, arg1, arg2] = data.split(':');
+
+        // Navigation callbacks
+        if (action === 'menu') {
+          if (arg1 === 'home') {
+            awaitingAiQuestionMap.delete(chatId);
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `📱 <b>MENU LENGKAP PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b> (<code>${escapeHtml(linked.userId)}</code>)\n\nPilih fitur di bawah ini atau kirim <b>FOTO STRUK</b> langsung untuk mencatat transaksi:`,
+              MAIN_MENU_KEYBOARD
+            );
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'ringkasan') {
+            const v = buildRingkasanView(linked.userId, linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'akun') {
+            const v = buildAkunView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'anggaran') {
+            const v = buildAnggaranView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'transaksi') {
+            const v = buildTransaksiView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'tagihan') {
+            const v = buildTagihanView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'tabungan') {
+            const v = buildTabunganView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'investasi') {
+            const v = buildInvestasiView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'gajian') {
+            const v = buildGajianView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'kekayaan') {
+            const v = buildKekayaanView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'laporan') {
+            const v = buildLaporanView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'pengingat') {
+            const v = buildPengingatView(linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'profil') {
+            const v = await buildProfilView(linked.userId, linked.userData);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'ai') {
+            awaitingAiQuestionMap.set(chatId, Date.now() + 5 * 60 * 1000);
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nSilakan langsung ketik pertanyaan keuangan Anda di chat ini (atau gunakan tombol analisis instan di bawah):`,
+              {
+                inline_keyboard: [
+                  [
+                    { text: '🔍 Audit Anggaran Bulan Ini', callback_data: 'ai:audit' },
+                    { text: '💳 Strategi Pelunasan Hutang', callback_data: 'ai:debt' },
+                  ],
+                  BACK_TO_MENU_ROW,
+                ],
+              }
+            );
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'bantuan') {
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `📖 <b>PANDUAN BOT PORTAL UANG</b>\n\n` +
+                `• 📸 <b>Catat Transaksi:</b> Kirim <b>FOTO STRUK</b> langsung (input teks manual dinonaktifkan).\n` +
+                `• /menu — Buka hub semua fitur web di Telegram.\n` +
+                `• /ringkasan, /akun, /anggaran, /tagihan, /tabungan, /investasi, /gajian, /kekayaan, /laporan, /ai, /pengingat, /profil\n\n` +
+                `🔒 <i>Perpanjang paket, ganti password, dan ganti email hanya dapat dilakukan di website.</i>`,
+              { inline_keyboard: [BACK_TO_MENU_ROW] }
+            );
+            return res.status(200).json({ ok: true });
+          }
+        }
+
+        // AI quick audit callbacks
+        if (action === 'ai') {
+          awaitingAiQuestionMap.delete(chatId);
+          await editOrSendReply(botInfo.token, chatId, messageId, `🤖 <i>Sedang menganalisis data keuangan Anda...</i>`);
+          const mode = arg1 === 'debt' ? 'debt_strategy' : 'budget_audit';
+          const answer = await runAiAdvisorForUser(linked.userId, linked.userData, mode, '');
+          await sendReply(
+            botInfo.token,
+            chatId,
+            `🤖 <b>HASIL ANALISIS AI ADVISOR</b>\n\n${escapeHtml(answer)}`,
+            { inline_keyboard: [BACK_TO_MENU_ROW] }
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        // Bill Payment / Refund callbacks
+        if (action === 'billpay' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const bill = u.bills.find((b: any) => b.id === arg1);
+          if (!bill || bill.isPaid) {
+            const v = buildTagihanView(u);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+          const todayStr = getTodayWibStr();
+          const amt = Number(bill.amount || 0);
+          u.transactions = [
+            {
+              id: txId,
+              date: todayStr,
+              amount: amt,
+              type: 'expense',
+              category: bill.category || 'Tagihan',
+              accountId: bill.accountId || pickPrimaryAssetAccount(u.accounts)?.id || 'acc-1',
+              payee: bill.name,
+              notes: `Pembayaran tagihan via Bot Telegram: ${bill.name}`,
+              status: 'cleared',
+            },
+            ...u.transactions,
+          ];
+          u.accounts = u.accounts.map((acc: any) => {
+            if (acc.id !== bill.accountId) return acc;
+            return {
+              ...acc,
+              balance: acc.category === 'asset' ? Number(acc.balance || 0) - amt : Number(acc.balance || 0) + amt,
+              updatedAt: todayStr,
+            };
+          });
+          u.bills = u.bills.map((b: any) =>
+            b.id === bill.id ? { ...b, isPaid: true, paidTransactionId: txId, paidAt: new Date().toISOString() } : b
+          );
+          await saveUserAppState(pool, linked.userId, u);
+          const v = buildTagihanView(u);
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `✅ Tagihan <b>${escapeHtml(bill.name)}</b> (${formatRp(amt)}) berhasil dibayar &amp; ditandai lunas!\n\n` + v.text,
+            v.markup
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'billunpay' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const bill = u.bills.find((b: any) => b.id === arg1);
+          if (bill && bill.isPaid) {
+            const amt = Number(bill.amount || 0);
+            u.accounts = u.accounts.map((acc: any) => {
+              if (acc.id !== bill.accountId) return acc;
+              return {
+                ...acc,
+                balance: acc.category === 'asset' ? Number(acc.balance || 0) + amt : Number(acc.balance || 0) - amt,
+                updatedAt: getTodayWibStr(),
+              };
+            });
+            if (bill.paidTransactionId) {
+              u.transactions = u.transactions.filter((t: any) => t.id !== bill.paidTransactionId);
+            }
+            u.bills = u.bills.map((b: any) =>
+              b.id === bill.id ? { ...b, isPaid: false, paidTransactionId: undefined, paidAt: undefined } : b
+            );
+            await saveUserAppState(pool, linked.userId, u);
+          }
+          const v = buildTagihanView(u);
+          await editOrSendReply(botInfo.token, chatId, messageId, `↩️ Status lunas tagihan dibatalkan &amp; saldo dikembalikan.\n\n` + v.text, v.markup);
+          return res.status(200).json({ ok: true });
+        }
+
+        // Sinking Fund top-up menu & deposit execution
+        if (action === 'sf' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const fund = u.sinkingFunds.find((f: any) => f.id === arg1);
+          if (!fund) {
+            const v = buildTabunganView(u);
+            await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          const primaryAcc = pickPrimaryAssetAccount(u.accounts);
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `🐷 <b>TOP-UP POS TABUNGAN: ${escapeHtml(fund.name)}</b>\n\n` +
+              `• Terkumpul: <b>${formatRp(fund.currentAmount)}</b> / ${formatRp(fund.targetAmount)}\n` +
+              `• Sumber Dana: <b>${escapeHtml(primaryAcc?.name || 'Rekening Utama')}</b> (${formatRp(primaryAcc?.balance || 0)})\n\n` +
+              `Pilih nominal setoran cepat:`,
+            {
+              inline_keyboard: [
+                [
+                  { text: '+Rp 50.000', callback_data: `sfdep:${fund.id}:50000` },
+                  { text: '+Rp 100.000', callback_data: `sfdep:${fund.id}:100000` },
+                ],
+                [
+                  { text: '+Rp 250.000', callback_data: `sfdep:${fund.id}:250000` },
+                  { text: '+Rp 500.000', callback_data: `sfdep:${fund.id}:500000` },
+                ],
+                [{ text: '⬅️ Kembali ke Pos Tabungan', callback_data: 'menu:tabungan' }],
+              ],
+            }
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'sfdep' && arg1 && arg2) {
+          const depositAmt = Math.max(0, Number(arg2));
+          const u = ensureUserDataShape(linked.userData);
+          const fund = u.sinkingFunds.find((f: any) => f.id === arg1);
+          const primaryAcc = pickPrimaryAssetAccount(u.accounts);
+          if (fund && depositAmt > 0) {
+            const todayStr = getTodayWibStr();
+            u.sinkingFunds = u.sinkingFunds.map((f: any) =>
+              f.id === fund.id ? { ...f, currentAmount: Number(f.currentAmount || 0) + depositAmt } : f
+            );
+            if (primaryAcc) {
+              u.accounts = u.accounts.map((a: any) =>
+                a.id === primaryAcc.id ? { ...a, balance: Number(a.balance || 0) - depositAmt, updatedAt: todayStr } : a
+              );
+            }
+            u.transactions = [
+              {
+                id: `tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                date: todayStr,
+                amount: depositAmt,
+                type: 'sinking_fund',
+                category: fund.category || 'Tabungan',
+                accountId: primaryAcc?.id || 'acc-1',
+                payee: `Sinking Deposit: ${fund.name}`,
+                notes: `Setoran target tabungan via Bot Telegram`,
+                status: 'cleared',
+              },
+              ...u.transactions,
+            ];
+            await saveUserAppState(pool, linked.userId, u);
+          }
+          const v = buildTabunganView(u);
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `✅ Berhasil top-up <b>${formatRp(depositAmt)}</b> ke <b>${escapeHtml(fund?.name || 'Tabungan')}</b>!\n\n` + v.text,
+            v.markup
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        // Payday Execution
+        if (action === 'payday') {
+          const u = ensureUserDataShape(linked.userData);
+          if (arg1 === 'confirm') {
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `⚡ <b>KONFIRMASI EKSEKUSI GAJIAN</b>\n\nSistem akan mencatat pemasukan sebesar <b>${formatRp(u.paydayConfig.expectedIncome)}</b> ke rekening utama dan menjalankan ${u.paydayConfig.rules.length} aturan pembagian pos.\n\nLanjutkan?`,
+              {
+                inline_keyboard: [
+                  [
+                    { text: '✅ Ya, Eksekusi Sekarang', callback_data: 'payday:exec' },
+                    { text: '❌ Batal', callback_data: 'menu:gajian' },
+                  ],
+                ],
+              }
+            );
+            return res.status(200).json({ ok: true });
+          }
+          if (arg1 === 'exec') {
+            const totalIncome = Number(u.paydayConfig.expectedIncome || 0);
+            const primaryAcc = pickPrimaryAssetAccount(u.accounts);
+            const todayStr = getTodayWibStr();
+            if (totalIncome > 0) {
+              const newTxs: any[] = [
+                {
+                  id: `tx-${Date.now()}-inc`,
+                  date: todayStr,
+                  amount: totalIncome,
+                  type: 'income',
+                  category: 'Primary Salary',
+                  accountId: primaryAcc?.id || 'acc-1',
+                  payee: 'Payday Direct Deposit',
+                  notes: 'Eksekusi alokasi gajian via Bot Telegram',
+                  status: 'cleared',
+                },
+              ];
+              u.paydayConfig.rules.forEach((rule: any, idx: number) => {
+                const ruleAmt = rule.type === 'fixed' ? Number(rule.value || 0) : Math.round(totalIncome * (Number(rule.value || 0) / 100));
+                newTxs.push({
+                  id: `tx-${Date.now()}-r${idx}`,
+                  date: todayStr,
+                  amount: ruleAmt,
+                  type: 'transfer',
+                  category: rule.categoryName,
+                  accountId: primaryAcc?.id || 'acc-1',
+                  payee: `Payday Rule: ${rule.categoryName}`,
+                  notes: 'Alokasi otomatis payday via Bot',
+                  status: 'cleared',
+                });
+              });
+              u.transactions = [...newTxs, ...u.transactions];
+              if (primaryAcc) {
+                u.accounts = u.accounts.map((a: any) =>
+                  a.id === primaryAcc.id
+                    ? { ...a, balance: Number(a.balance || 0) + totalIncome, updatedAt: todayStr }
+                    : a
+                );
+              }
+              await saveUserAppState(pool, linked.userId, u);
+            }
+            const v = buildGajianView(u);
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `🎉 <b>Alokasi Gajian Berhasil Dieksekusi!</b> Pemasukan ${formatRp(totalIncome)} telah dicatat.\n\n` + v.text,
+              v.markup
+            );
+            return res.status(200).json({ ok: true });
+          }
+        }
+
+        // Net Worth monthly snapshot
+        if (action === 'nw' && arg1 === 'snap') {
+          const u = ensureUserDataShape(linked.userData);
+          const ym = getCurrentYmWib();
+          const totalAssets = u.accounts.filter((a: any) => a.category === 'asset').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+          const totalLiabilities = u.accounts.filter((a: any) => a.category === 'liability').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+          const netWorth = totalAssets - totalLiabilities;
+          const existingIdx = u.netWorthSnapshots.findIndex((s: any) => s.date === ym);
+          const snapObj = {
+            id: existingIdx >= 0 ? u.netWorthSnapshots[existingIdx].id : `nw-${Date.now()}`,
+            date: ym,
+            totalAssets,
+            totalLiabilities,
+            netWorth,
+            notes: 'Snapshot disimpan via Bot Telegram',
+          };
+          if (existingIdx >= 0) {
+            u.netWorthSnapshots[existingIdx] = snapObj;
+          } else {
+            u.netWorthSnapshots.push(snapObj);
+          }
+          await saveUserAppState(pool, linked.userId, u);
+          const v = buildKekayaanView(u);
+          await editOrSendReply(botInfo.token, chatId, messageId, `📸 Snapshot kekayaan bersih bulan <b>${ym}</b> berhasil disimpan!\n\n` + v.text, v.markup);
+          return res.status(200).json({ ok: true });
+        }
+
+        // Toggle Daily Reminder
+        if (action === 'notif' && arg1 === 'toggle') {
+          const u = ensureUserDataShape(linked.userData);
+          u.notificationSettings.dailyReminderEnabled = !Boolean(u.notificationSettings.dailyReminderEnabled);
+          await saveUserAppState(pool, linked.userId, u);
+          const v = buildPengingatView(u);
+          await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
+          return res.status(200).json({ ok: true });
+        }
+
+        // Receipt Transaction Undo / Edit Account / Edit Category callbacks
+        if (action === 'txdel' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const targetTx = u.transactions.find((t: any) => t.id === arg1);
+          if (targetTx) {
+            const amt = Number(targetTx.amount || 0);
+            u.accounts = u.accounts.map((acc: any) => {
+              if (acc.id !== targetTx.accountId) return acc;
+              if (targetTx.type === 'expense') {
+                return { ...acc, balance: acc.category === 'asset' ? Number(acc.balance || 0) + amt : Number(acc.balance || 0) - amt };
+              }
+              if (targetTx.type === 'income') {
+                return { ...acc, balance: acc.category === 'asset' ? Number(acc.balance || 0) - amt : Number(acc.balance || 0) + amt };
+              }
+              return acc;
+            });
+            u.transactions = u.transactions.filter((t: any) => t.id !== arg1);
+            await saveUserAppState(pool, linked.userId, u);
+            await editOrSendReply(
+              botInfo.token,
+              chatId,
+              messageId,
+              `🗑️ Transaksi <b>${escapeHtml(targetTx.payee)}</b> (${formatRp(amt)}) telah dibatalkan &amp; saldo rekening dikembalikan.`,
+              { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
+            );
+          } else {
+            await editOrSendReply(botInfo.token, chatId, messageId, `ℹ️ Transaksi tersebut sudah tidak ada.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
+          }
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'txacc' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const buttons = u.accounts.slice(0, 8).map((a: any) => [
+            { text: `🏦 ${a.name} (${formatRp(a.balance)})`, callback_data: `txsetacc:${arg1}:${a.id}` },
+          ]);
+          buttons.push(BACK_TO_MENU_ROW);
+          await editOrSendReply(botInfo.token, chatId, messageId, `🏦 Pilih rekening yang digunakan untuk transaksi struk ini:`, {
+            inline_keyboard: buttons,
+          });
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'txsetacc' && arg1 && arg2) {
+          const u = ensureUserDataShape(linked.userData);
+          const tx = u.transactions.find((t: any) => t.id === arg1);
+          const newAcc = u.accounts.find((a: any) => a.id === arg2);
+          if (tx && newAcc && tx.accountId !== newAcc.id) {
+            const amt = Number(tx.amount || 0);
+            const oldAccId = tx.accountId;
+            u.accounts = u.accounts.map((acc: any) => {
+              if (acc.id === oldAccId) {
+                const bal =
+                  tx.type === 'expense'
+                    ? acc.category === 'asset'
+                      ? Number(acc.balance || 0) + amt
+                      : Number(acc.balance || 0) - amt
+                    : acc.category === 'asset'
+                    ? Number(acc.balance || 0) - amt
+                    : Number(acc.balance || 0) + amt;
+                return { ...acc, balance: bal };
+              }
+              if (acc.id === newAcc.id) {
+                const bal =
+                  tx.type === 'expense'
+                    ? acc.category === 'asset'
+                      ? Number(acc.balance || 0) - amt
+                      : Number(acc.balance || 0) + amt
+                    : acc.category === 'asset'
+                    ? Number(acc.balance || 0) + amt
+                    : Number(acc.balance || 0) - amt;
+                return { ...acc, balance: bal };
+              }
+              return acc;
+            });
+            u.transactions = u.transactions.map((t: any) => (t.id === tx.id ? { ...t, accountId: newAcc.id } : t));
+            await saveUserAppState(pool, linked.userId, u);
+          }
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `✅ Rekening transaksi berhasil dipindahkan ke <b>${escapeHtml(newAcc?.name || 'Rekening')}</b>.`,
+            { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'txcat' && arg1) {
+          const u = ensureUserDataShape(linked.userData);
+          const cats = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan').slice(0, 12);
+          const rows: any[] = [];
+          for (let i = 0; i < cats.length; i += 2) {
+            const row = [{ text: cats[i].name, callback_data: `txsetcat:${arg1}:${cats[i].id}` }];
+            if (cats[i + 1]) row.push({ text: cats[i + 1].name, callback_data: `txsetcat:${arg1}:${cats[i + 1].id}` });
+            rows.push(row);
+          }
+          rows.push(BACK_TO_MENU_ROW);
+          await editOrSendReply(botInfo.token, chatId, messageId, `🏷️ Pilih kategori baru untuk transaksi struk ini:`, {
+            inline_keyboard: rows,
+          });
+          return res.status(200).json({ ok: true });
+        }
+
+        if (action === 'txsetcat' && arg1 && arg2) {
+          const u = ensureUserDataShape(linked.userData);
+          const cat = u.budgetCategories.find((c: any) => c.id === arg2);
+          if (cat) {
+            u.transactions = u.transactions.map((t: any) => (t.id === arg1 ? { ...t, category: cat.name } : t));
+            await saveUserAppState(pool, linked.userId, u);
+          }
+          await editOrSendReply(
+            botInfo.token,
+            chatId,
+            messageId,
+            `✅ Kategori transaksi berhasil diperbarui menjadi <b>${escapeHtml(cat?.name || 'Kategori')}</b>.`,
+            { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        return res.status(200).json({ ok: true });
+      }
+
+      // 2. Handle Regular Messages (text, photo, image document)
+      const message = update?.message;
+      if (!message) {
+        return res.status(200).json({ ok: true });
+      }
+
+      const chatId = String(message.chat.id);
+      const from = message.from || {};
+      const username = from.username || '';
+      const firstName = from.first_name || 'Sobat Finansial';
+      const rawText = String(message.text || message.caption || '').trim();
+      const command = rawText ? rawText.split(/\s+/)[0].split('@')[0].toLowerCase() : '';
+
+      // Flow 1: /start <token> (Always allowed before link check)
+      if (command === '/start') {
+        const parts = rawText.split(/\s+/);
+        if (parts.length > 1) {
+          const token = parts[1].trim();
+          let session = telegramLinkStore.get(token);
+          if (!session) {
+            const dbResult = await pool.query('SELECT data FROM app_state WHERE id = $1', [`tg_link_${token}`]);
+            if (dbResult.rows.length > 0) {
+              session = dbResult.rows[0].data;
+            }
+          }
+
+          if (session) {
+            if (Date.now() > session.expiresAt) {
+              session.status = 'expired';
+              await sendReply(
+                botInfo.token,
+                chatId,
+                `⚠️ <b>Tautan Kedaluwarsa</b>\n\nKode verifikasi akun Anda telah kedaluwarsa (berlaku 15 menit).\nSilakan kembali ke aplikasi web Portal Uang dan klik <b>Hubungkan Telegram</b> untuk membuat tautan baru.`
+              );
+              return res.status(200).json({ ok: true });
+            }
+
+            const linkedAt = new Date().toISOString();
+            session.status = 'linked';
+            session.telegramChatId = chatId;
+            session.telegramUsername = username || firstName;
+            session.telegramFirstName = firstName;
+            session.linkedAt = linkedAt;
+            telegramLinkStore.set(token, session);
+
+            await pool.query(
+              `INSERT INTO app_state (id, data, updated_at)
+               VALUES ($1, $2, NOW())
+               ON CONFLICT (id)
+               DO UPDATE SET data = $2, updated_at = NOW()`,
+              [`tg_link_${token}`, JSON.stringify(session)]
+            );
+
+            const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [session.userId]);
+            let userData = userRes.rows.length > 0 && userRes.rows[0].data ? userRes.rows[0].data : {};
+            if (!userData.notificationSettings) {
+              userData.notificationSettings = {
+                telegramChatId: '',
+                telegramEnabled: true,
+                pushEnabled: false,
+                dueReminderDays: 3,
+              };
+            }
+            userData.notificationSettings.telegramChatId = chatId;
+            userData.notificationSettings.telegramUsername = username || firstName;
+            userData.notificationSettings.telegramFirstName = firstName;
+            userData.notificationSettings.telegramLinkedAt = linkedAt;
+            userData.notificationSettings.telegramEnabled = true;
+            await saveUserAppState(pool, session.userId, userData);
+
+            await sendReply(
+              botInfo.token,
+              chatId,
+              `🎉 <b>Akun Portal Uang Berhasil Terhubung!</b>\n\n` +
+                `Halo <b>${escapeHtml(firstName)}</b> (@${escapeHtml(username || 'user')}), akun Anda (<code>${escapeHtml(session.userId)}</code>) kini terhubung penuh.\n\n` +
+                `✅ Anda dapat mengakses seluruh menu akun dari Telegram (cek ringkasan, bayar tagihan, top-up tabungan, anggaran ZBB, gajian, AI advisor) dan mencatat transaksi <b>cukup dengan mengirim FOTO STRUK</b>.\n\n` +
+                `🔒 <i>Perpanjang paket, ganti password, dan ganti email hanya dilakukan melalui website.</i>`,
+              MAIN_MENU_KEYBOARD
+            );
+            return res.status(200).json({ ok: true });
+          } else {
+            await sendReply(
+              botInfo.token,
+              chatId,
+              `❌ <b>Kode Tidak Ditemukan</b>\n\nKode tautan tidak valid atau sudah digunakan. Silakan buka aplikasi web Portal Uang dan klik tombol Hubungkan Telegram.`
+            );
+            return res.status(200).json({ ok: true });
+          }
+        } else {
+          await sendReply(
+            botInfo.token,
+            chatId,
+            `👋 <b>Selamat Datang di Bot Portal Uang!</b>\n\n` +
+              `Melalui bot ini Anda dapat mengakses seluruh fitur akun, menerima pengingat harian, dan mencatat transaksi otomatis hanya dengan mengirim <b>FOTO STRUK</b>.\n\n` +
+              `<b>Cara Menghubungkan Akun:</b>\n` +
+              `1. Buka aplikasi web <a href="${appBaseUrl}">Portal Uang</a>\n` +
+              `2. Masuk ke menu <b>Pengaturan</b>\n` +
+              `3. Klik tombol <b>Hubungkan Telegram</b>\n\n` +
+              `Jika sudah terhubung, ketik /menu untuk membuka semua fitur.`
+          );
+          return res.status(200).json({ ok: true });
+        }
+      }
+
+      // Check excluded actions FIRST regardless of message type
+      const excluded = detectExcludedAction(rawText, command);
+      if (excluded) {
+        const label =
+          excluded === 'renew'
+            ? 'Perpanjang / Upgrade Paket Langganan'
+            : excluded === 'password'
+            ? 'Ganti / Reset Password'
+            : 'Ganti Alamat Email';
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `🔒 <b>${label} Hanya Tersedia di Website</b>\n\n` +
+            `Demi keamanan akun dan verifikasi gerbang pembayaran resmi, fitur <b>Perpanjang Paket</b>, <b>Ganti Password</b>, dan <b>Ganti Email</b> tidak dapat dilakukan lewat Bot Telegram.\n\n` +
+            `Silakan buka <a href="${appBaseUrl}">Website Portal Uang</a> untuk melakukan perubahan tersebut.`,
+          { inline_keyboard: [BACK_TO_MENU_ROW] }
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // Handle /status even before strict gate
+      if (command === '/status') {
+        const linked = await findLinkedUserByChatId(chatId);
+        if (linked?.userId) {
+          await sendReply(
+            botInfo.token,
+            chatId,
+            `✅ <b>Status: Terhubung &amp; Aktif</b>\n\n` +
+              `• Akun: <code>${escapeHtml(linked.userId)}</code>\n` +
+              `• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n` +
+              `• Notifikasi: <b>Aktif</b>\n\n` +
+              `Ketik /menu untuk mengakses seluruh fitur atau kirim <b>FOTO STRUK</b> untuk mencatat transaksi.`,
+            MAIN_MENU_KEYBOARD
+          );
+        } else {
+          await sendReply(
+            botInfo.token,
+            chatId,
+            `ℹ️ <b>Status: Belum Terhubung</b>\n\nTelegram Anda (Chat ID: <code>${escapeHtml(chatId)}</code>) belum terhubung ke akun Portal Uang manapun.\n\nSilakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
+          );
+        }
+        return res.status(200).json({ ok: true });
+      }
+
+      // Require linked account for all other actions (including receipt photos)
+      const linked = await findLinkedUserByChatId(chatId);
+      if (!linked?.userId) {
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `⚠️ <b>Akun Belum Terhubung</b>\n\nSilakan hubungkan akun Telegram Anda terlebih dahulu melalui <a href="${appBaseUrl}">Website Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.`
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // Subscription block gate (>7 days expired)
+      const gate = await getSubscriptionGate(pool, linked.userId);
+      if (gate.isBlocked) {
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langganan Anda telah berakhir. Sesuai kebijakan keamanan, perpanjangan paket hanya dapat dilakukan melalui website <a href="${appBaseUrl}">Portal Uang</a>.`
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // 3. Receipt Photo Input (ONLY valid way to create transaction via Bot!)
+      const photos = Array.isArray(message.photo) ? message.photo : [];
+      const docImageFileId =
+        message.document && String(message.document.mime_type || '').startsWith('image/')
+          ? message.document.file_id
+          : null;
+      const receiptFileId = photos.length > 0 ? photos[photos.length - 1].file_id : docImageFileId;
+
+      if (receiptFileId) {
+        awaitingAiQuestionMap.delete(chatId);
+        await handleReceiptPhotoUpload(botInfo.token, chatId, linked.userId, linked.userData, receiptFileId, rawText);
+        return res.status(200).json({ ok: true });
+      }
+
+      // Non-image documents
+      if (message.document) {
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `⚠️ <b>Format File Tidak Didukung</b>\n\nUntuk mencatat transaksi di bot, silakan kirimkan <b>FOTO STRUK</b> berformat gambar (JPG/PNG) langsung ke chat ini.`
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // 4. Reject manual text attempts to create transactions!
+      if (isManualTextTransactionAttempt(rawText, command)) {
+        awaitingAiQuestionMap.delete(chatId);
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `📸 <b>Pencatatan Transaksi via Bot Wajib Foto Struk</b>\n\n` +
+            `Untuk menjaga akurasi data, bot tidak menerima input transaksi lewat ketikan teks manual.\n\n` +
+            `✅ <b>Cara Mencatat Transaksi:</b> Langsung kirimkan <b>FOTO STRUK / NOTA / BUKTI TRANSFER</b> ke chat ini, dan sistem AI kami akan membaca merchant, nominal, tanggal, dan kategorinya secara otomatis!`,
+          { inline_keyboard: [BACK_TO_MENU_ROW] }
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // 5. Interactive Slash Commands covering ALL Web Features (minus 3 excluded actions)
+      if (command === '/menu') {
+        awaitingAiQuestionMap.delete(chatId);
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `📱 <b>MENU LENGKAP PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b> (<code>${escapeHtml(linked.userId)}</code>)\n\nPilih modul di bawah atau langsung kirim <b>FOTO STRUK</b> untuk mencatat transaksi:`,
+          MAIN_MENU_KEYBOARD
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/ringkasan' || command === '/dashboard') {
+        const v = buildRingkasanView(linked.userId, linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/akun' || command === '/dompet' || command === '/hutang') {
+        const v = buildAkunView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/anggaran' || command === '/budget') {
+        const v = buildAnggaranView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/transaksi' || command === '/riwayat') {
+        const v = buildTransaksiView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/tagihan' || command === '/taihan') {
+        const v = buildTagihanView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/tabungan' || command === '/target' || command === '/goals') {
+        const v = buildTabunganView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/investasi' || command === '/portofolio') {
+        const v = buildInvestasiView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/gajian' || command === '/payday') {
+        const v = buildGajianView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/kekayaan' || command === '/networth') {
+        const v = buildKekayaanView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/laporan' || command === '/report') {
+        const v = buildLaporanView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/pengingat' || command === '/pengaturan') {
+        const v = buildPengingatView(linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/profil' || command === '/profile') {
+        const v = await buildProfilView(linked.userId, linked.userData);
+        await sendReply(botInfo.token, chatId, v.text, v.markup);
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/ai') {
+        const q = rawText.replace(/^\/ai(@\S+)?\s*/i, '').trim();
+        if (!q) {
+          awaitingAiQuestionMap.set(chatId, Date.now() + 5 * 60 * 1000);
+          await sendReply(
+            botInfo.token,
+            chatId,
+            `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nKetik pertanyaan keuangan Anda sekarang (contoh: <i>"Bagaimana cara hemat Rp 500rb bulan ini?"</i>) atau klik analisis otomatis:`,
+            {
+              inline_keyboard: [
+                [
+                  { text: '🔍 Audit Anggaran', callback_data: 'ai:audit' },
+                  { text: '💳 Strategi Hutang', callback_data: 'ai:debt' },
+                ],
+                BACK_TO_MENU_ROW,
+              ],
+            }
+          );
+          return res.status(200).json({ ok: true });
+        }
+        awaitingAiQuestionMap.delete(chatId);
+        await sendReply(botInfo.token, chatId, `🤖 <i>Menganalisis pertanyaan Anda...</i>`);
+        const answer = await runAiAdvisorForUser(linked.userId, linked.userData, 'custom', q);
+        await sendReply(botInfo.token, chatId, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`, {
+          inline_keyboard: [BACK_TO_MENU_ROW],
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (command === '/bantuan' || command === '/help' || command === '/panduan') {
+        await sendReply(
+          botInfo.token,
+          chatId,
+          `📖 <b>PANDUAN LENGKAP BOT PORTAL UANG</b>\n\n` +
+            `• /menu — Buka hub tombol semua fitur akun\n` +
+            `• 📸 <b>Kirim Foto Struk</b> — Satu-satunya cara mencatat transaksi di bot\n` +
+            `• /ringkasan — Dashboard saldo, kas, &amp; net worth\n` +
+            `• /akun — Daftar dompet, bank, &amp; hutang\n` +
+            `• /anggaran — Zero-Based Budgeting bulan ini\n` +
+            `• /transaksi — Lihat riwayat transaksi terbaru\n` +
+            `• /tagihan — Lihat &amp; bayar/lunas tagihan rutin\n` +
+            `• /tabungan — Cek &amp; top-up Sinking Funds\n` +
+            `• /investasi — Lihat portofolio investasi\n` +
+            `• /gajian — Lihat &amp; eksekusi aturan gajian\n` +
+            `• /kekayaan — Pelacak &amp; snapshot kekayaan bersih\n` +
+            `• /laporan — Laporan keuangan bulanan\n` +
+            `• /ai &lt;pertanyaan&gt; — Konsultasi AI Financial Advisor\n` +
+            `• /pengingat — Kelola pengingat harian\n` +
+            `• /profil — Info profil &amp; status paket\n\n` +
+            `🔒 <i>Demi keamanan, perpanjang paket, ganti password, dan ganti email hanya tersedia di website Portal Uang.</i>`,
+          MAIN_MENU_KEYBOARD
+        );
+        return res.status(200).json({ ok: true });
+      }
+
+      // Check if user is replying to an active AI Advisor prompt
+      const aiExpiry = awaitingAiQuestionMap.get(chatId);
+      if (aiExpiry && Date.now() < aiExpiry && rawText) {
+        awaitingAiQuestionMap.delete(chatId);
+        await sendReply(botInfo.token, chatId, `🤖 <i>Menganalisis pertanyaan Anda...</i>`);
+        const answer = await runAiAdvisorForUser(linked.userId, linked.userData, 'custom', rawText);
+        await sendReply(botInfo.token, chatId, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`, {
+          inline_keyboard: [BACK_TO_MENU_ROW],
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      // Friendly unrecognized text response
+      await sendReply(
+        botInfo.token,
+        chatId,
+        `Halo <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
+          `Gunakan tombol menu di bawah untuk mengakses seluruh fitur akun Anda.\n` +
+          `📸 Untuk menambah transaksi baru, cukup kirimkan <b>FOTO STRUK</b> langsung ke chat ini.`,
+        MAIN_MENU_KEYBOARD
+      );
+      return res.status(200).json({ ok: true });
+    } catch (err: any) {
+      console.error('Telegram Webhook Handler Error:', err);
+      if (!res.headersSent) {
+        res.status(200).json({ ok: true });
+      }
+    }
+  };
+}
+
+function pathExtFromPath(p: string): string {
+  const parts = p.split('.');
+  return parts.length > 1 ? parts[parts.length - 1].toLowerCase() : 'jpg';
+}

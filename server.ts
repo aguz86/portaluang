@@ -1,12 +1,20 @@
 import 'dotenv/config';
 import dotenv from 'dotenv';
+import dns from 'dns';
+import net from 'net';
 import fs from 'fs';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import crypto from 'crypto';
+
+// Prefer IPv4 and prevent Node 20/24 250ms Happy Eyeballs ETIMEDOUT in Docker containers
+dns.setDefaultResultOrder('ipv4first');
+if (typeof (net as any).setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
+  (net as any).setDefaultAutoSelectFamilyAttemptTimeout(5000);
+}
 import cron from 'node-cron';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import yfPackage from 'yahoo-finance2';
 const YahooFinance = (yfPackage as any).default || yfPackage;
@@ -20,17 +28,29 @@ import {
   generateDuitkuInquirySignature,
   verifyDuitkuCallbackSignature,
   generateDuitkuStatusSignature,
+  getDuitkuJakartaDatetime,
   DUITKU_CHANNELS,
   resolveDuitkuChannel,
+  normalizeIndonesianPhone,
+  fetchLiveActiveDuitkuMethods,
+  resolveTransactionExpiryISO,
+  isTransactionExpired,
   getAllTransactions,
   saveTransaction,
   saveTransactionsBatch,
   updateTransactionStatus,
   DuitkuTransaction
 } from './server/duitku';
-import { sendInvoiceEmail, generateInvoicePDFBuffer, sendCompensationEmail } from './server/emailService';
+import {
+  sendInvoiceEmail,
+  sendCheckoutInvoiceEmail,
+  sendPaymentStatusEmail,
+  generateInvoicePDFBuffer,
+  sendCompensationEmail
+} from './server/emailService';
 import {
   getEmailConfig,
+  extractSenderEmailAddress,
   isEmailConfigured,
   sendNotificationEmail,
   getEmailTemplates,
@@ -38,6 +58,10 @@ import {
   DEFAULT_EMAIL_TEMPLATES,
   BroadcastRecipient
 } from './server/email';
+import {
+  createTelegramWebhookHandler,
+  TELEGRAM_BOT_COMMANDS
+} from './server/telegramBot';
 import {
   INTEGRATION_META,
   getErrorMonitorConfig,
@@ -208,13 +232,14 @@ async function startServer() {
 
 
   app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // Security Headers Middleware
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-XSS-Protection', '1; mode=block');
-    res.setHeader('Referrer-Policy', 'strict-oriin-when-cross-oriin');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
 
@@ -469,18 +494,28 @@ async function startServer() {
     return list[0] || '';
   };
 
+  const MAX_ADMIN_WHITELIST_IPS = 3;
+
   const getAdminIpWhitelistInfo = (dbWhitelistRaw?: string) => {
-    const envIps = (process.env.ADMIN_IP_WHITELIST || '')
-      .split(',')
-      .map((ip) => normalizeIp(ip))
-      .filter(Boolean);
-    const dbIps = String(dbWhitelistRaw || '')
-      .split(',')
-      .map((ip) => normalizeIp(ip))
-      .filter(Boolean);
-    const combined = Array.from(new Set([...envIps, ...dbIps]));
+    const envIps = Array.from(
+      new Set(
+        (process.env.ADMIN_IP_WHITELIST || '')
+          .split(',')
+          .map((ip) => normalizeIp(ip))
+          .filter(Boolean)
+      )
+    ).slice(0, MAX_ADMIN_WHITELIST_IPS);
+    const dbIps = Array.from(
+      new Set(
+        String(dbWhitelistRaw || '')
+          .split(',')
+          .map((ip) => normalizeIp(ip))
+          .filter(Boolean)
+      )
+    );
+    const combined = Array.from(new Set([...envIps, ...dbIps])).slice(0, MAX_ADMIN_WHITELIST_IPS);
     const allowAll = combined.includes('*') || combined.length === 0;
-    return { envIps, dbIps, combined, allowAll };
+    return { envIps, dbIps, combined, allowAll, maxIps: MAX_ADMIN_WHITELIST_IPS };
   };
 
   // Admin Authentication
@@ -1227,6 +1262,35 @@ async function startServer() {
         return res.status(400).json({ success: false, error: check.reason });
       }
 
+      // Validate Admin IP Whitelist (max 3 IPs combined between ENV & Dashboard)
+      if (data.adminIpWhitelist !== undefined) {
+        const parsedDbIps = Array.from(
+          new Set(
+            String(data.adminIpWhitelist || '')
+              .split(',')
+              .map((ip: string) => normalizeIp(ip))
+              .filter(Boolean)
+          )
+        );
+        for (const ip of parsedDbIps) {
+          if (net.isIP(ip) === 0 && ip !== '*' && ip.toLowerCase() !== 'localhost') {
+            return res.status(400).json({
+              success: false,
+              error: `Format IP tidak valid: "${ip}". Gunakan IPv4/IPv6 yang benar (contoh: 114.79.20.150).`,
+            });
+          }
+        }
+        const { envIps } = getAdminIpWhitelistInfo('');
+        const combinedUnique = Array.from(new Set([...envIps, ...parsedDbIps]));
+        if (combinedUnique.length > MAX_ADMIN_WHITELIST_IPS) {
+          return res.status(400).json({
+            success: false,
+            error: `IP Whitelist maksimal ${MAX_ADMIN_WHITELIST_IPS} IP (saat ini total gabungan ENV & Dashboard: ${combinedUnique.length} IP).`,
+          });
+        }
+        data.adminIpWhitelist = parsedDbIps.join(', ');
+      }
+
       // Enforce ENV-only secrets: strip all integration keys, tokens, passwords, and merchant codes
       SECRET_SETTING_FIELDS.forEach((field) => delete data[field]);
 
@@ -1316,10 +1380,8 @@ async function startServer() {
                 detail: `Kredensial Duitku (${cfg.env}) belum diset di ENV`,
               };
             }
-            const amount = '10000';
-            const d = new Date();
-            const pad = (n: number) => (n < 10 ? '0' + n : String(n));
-            const datetime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            const amount = 10000;
+            const datetime = getDuitkuJakartaDatetime();
             const raw = `${cfg.merchantCode}${amount}${datetime}${cfg.apiKey}`;
             const signature = crypto.createHash('sha256').update(raw).digest('hex');
             const baseUrl =
@@ -1442,20 +1504,52 @@ async function startServer() {
 
         // 5. AI Advisor Engine
         (async () => {
-          const openRouterValid = isValidEnvSecret(process.env.OPENROUTER_API_KEY);
+          const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
           const geminiValid = isValidEnvSecret(process.env.GEMINI_API_KEY);
-          const configured = openRouterValid || geminiValid;
-          const activeLabel = openRouterValid
-            ? `OpenRouter (${process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat'})`
-            : geminiValid
-            ? 'Google Gemini API'
-            : 'Belum ada API Key AI di ENV';
+          const openRouterLooksValid =
+            isValidEnvSecret(openRouterKey) && openRouterKey !== (process.env.GEMINI_API_KEY || '').trim();
+
+          if (openRouterLooksValid) {
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 3500);
+              const keyRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+                headers: { Authorization: `Bearer ${openRouterKey}` },
+                signal: controller.signal,
+              });
+              clearTimeout(timer);
+              if (keyRes.ok) {
+                return {
+                  key: 'ai',
+                  name: 'AI Advisor Engine',
+                  configured: true,
+                  connected: true,
+                  detail: `OpenRouter (${process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat'}) siap digunakan`,
+                };
+              }
+            } catch {
+              // Fallback to Gemini check below
+            }
+          }
+
+          if (geminiValid) {
+            return {
+              key: 'ai',
+              name: 'AI Advisor Engine',
+              configured: true,
+              connected: true,
+              detail: 'Google Gemini API (gemini-4-hydrogen) siap digunakan',
+            };
+          }
+
           return {
             key: 'ai',
             name: 'AI Advisor Engine',
-            configured,
-            connected: configured,
-            detail: configured ? `${activeLabel} siap digunakan` : activeLabel,
+            configured: openRouterLooksValid,
+            connected: false,
+            detail: openRouterLooksValid
+              ? 'OPENROUTER_API_KEY tidak valid (401 Unauthorized)'
+              : 'Belum ada API Key AI di ENV (mode algoritma lokal aktif)',
           };
         })(),
 
@@ -1589,10 +1683,8 @@ async function startServer() {
                 detail: `Kredensial Duitku (${cfg.env}) belum diset di ENV`,
               };
             }
-            const amount = '10000';
-            const d = new Date();
-            const pad = (n: number) => (n < 10 ? '0' + n : String(n));
-            const datetime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            const amount = 10000;
+            const datetime = getDuitkuJakartaDatetime();
             const signature = crypto.createHash('sha256').update(`${cfg.merchantCode}${amount}${datetime}${cfg.apiKey}`).digest('hex');
             const baseUrl = cfg.env === 'production'
               ? 'https://passport.duitku.com/webapi/api/merchant'
@@ -1707,21 +1799,55 @@ async function startServer() {
           }
         }),
         timedCheck(async () => {
-          const openRouterValid = isValidEnvSecret(process.env.OPENROUTER_API_KEY);
+          const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
           const geminiValid = isValidEnvSecret(process.env.GEMINI_API_KEY);
-          const configured = openRouterValid || geminiValid;
-          const activeLabel = openRouterValid
-            ? `OpenRouter (${process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat'})`
-            : geminiValid
-            ? 'Google Gemini API'
-            : 'Belum ada API Key AI di ENV';
+          const openRouterLooksValid =
+            isValidEnvSecret(openRouterKey) && openRouterKey !== (process.env.GEMINI_API_KEY || '').trim();
+
+          if (openRouterLooksValid) {
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 3500);
+              const keyRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+                headers: { Authorization: `Bearer ${openRouterKey}` },
+                signal: controller.signal,
+              });
+              clearTimeout(timer);
+              if (keyRes.ok) {
+                return {
+                  key: 'ai',
+                  name: 'AI Advisor Engine',
+                  envVars: 'OPENROUTER_API_KEY / GEMINI_API_KEY',
+                  configured: true,
+                  connected: true,
+                  detail: `OpenRouter (${process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat'}) siap digunakan`,
+                };
+              }
+            } catch {
+              // Fall through to Gemini check
+            }
+          }
+
+          if (geminiValid) {
+            return {
+              key: 'ai',
+              name: 'AI Advisor Engine',
+              envVars: 'OPENROUTER_API_KEY / GEMINI_API_KEY',
+              configured: true,
+              connected: true,
+              detail: 'Google Gemini API (gemini-4-hydrogen) siap digunakan',
+            };
+          }
+
           return {
             key: 'ai',
             name: 'AI Advisor Engine',
             envVars: 'OPENROUTER_API_KEY / GEMINI_API_KEY',
-            configured,
-            connected: configured,
-            detail: configured ? `${activeLabel} siap digunakan` : activeLabel,
+            configured: openRouterLooksValid,
+            connected: false,
+            detail: openRouterLooksValid
+              ? 'OPENROUTER_API_KEY ditolak (401 Unauthorized) — perbarui key atau gunakan GEMINI_API_KEY'
+              : 'Belum ada API Key AI di ENV',
           };
         }),
         timedCheck(async () => {
@@ -2032,6 +2158,15 @@ async function startServer() {
         return res.status(404).json({ success: false, error: 'Log error tidak ditemukan.' });
       }
       res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post('/api/admin/error-monitor/resolve-all', async (_req, res) => {
+    try {
+      const resolvedCount = await resolveAllOpenErrors(pool);
+      res.json({ success: true, resolvedCount });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -2918,13 +3053,26 @@ async function startServer() {
         [usageKey, JSON.stringify(usageData)]
       );
 
-      const openRouterApiKey = process.env.OPENROUTER_API_KEY || process.env.GEMINI_API_KEY;
-      if (!openRouterApiKey) {
+      const rawOpenRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+      const rawGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const isPlaceholderKey = (val: string) => {
+        const lower = val.toLowerCase();
+        return !val || val.length < 6 || lower.startsWith('my_') || lower.startsWith('your_') || lower.includes('placeholder');
+      };
+
+      const validOpenRouterKey =
+        !isPlaceholderKey(rawOpenRouterKey) && rawOpenRouterKey !== rawGeminiKey
+          ? rawOpenRouterKey
+          : '';
+      const geminiClient = getGeminiClient();
+
+      if (!validOpenRouterKey && !geminiClient) {
         return res.json({
           success: true,
           response: generateSmartFallback(mode, payload, userPrompt)
         });
       }
+
       // Fetch dynamic AI customization from global_settings
       let currentAiName = 'Portal Uang Advisor';
       let currentAiRole = 'AI Wealth Strategist';
@@ -2967,7 +3115,7 @@ ${JSON.stringify(payload, null, 2)}
 
 Berikan:
 1. Skor Kesehatan Finansial (1-100) dan 3 kekuatan utama keuangan pengguna.
-2. Deteksi Kebocoran & Anomali (identifikasi kategori dengan pengeluaran terlalu tingi atau dana belum dialokasikan).
+2. Deteksi Kebocoran & Anomali (identifikasi kategori dengan pengeluaran terlalu tinggi atau dana belum dialokasikan).
 3. Optimasi Alokasi Berbasis Nol: Saran spesifik untuk meningkatkan arus kas atau alokasi sinking fund (seperti mudik, servis motor, dll).
 4. 3 Langkah Tindakan Paling Penting untuk bulan ini.`;
       } else if (mode === 'parse_statement') {
@@ -2977,74 +3125,105 @@ Berikan:
 Hasilkan array JSON objek yang valid dengan kunci: "date" (YYYY-MM-DD), "payee", "amount" (angka nominal Rupiah), "category", "type" ('expense'|'income'), "notes".
 Kembalikan HANYA JSON mentah tanpa komentar tambahan atau tanda backtick markdown di luar JSON.`;
       } else if (mode === 'debt_strategy') {
-        prompt = `Analisis kewajiban hutang berikut dan evaluasi stratei pelunasan Snowball vs Avalanche:
+        prompt = `Analisis kewajiban hutang berikut dan evaluasi strategi pelunasan Snowball vs Avalanche:
 ${JSON.stringify(payload, null, 2)}
 
 Pertanyaan/Konteks pengguna: ${userPrompt || 'Bagaimana cara melunasi hutang ini paling cepat dengan bunga paling hemat?'}
-Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matematika dan motivasi psikolois dalam Bahasa Indonesia.`;
+Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matematika dan motivasi psikologis dalam Bahasa Indonesia.`;
       } else {
         prompt = `Pertanyaan pengguna: ${userPrompt}\n\nKonteks gambaran umum keuangan: ${JSON.stringify(payload || {}, null, 2)}`;
       }
 
-      // 4. Tambahkan cache di backend sebelum panggil OpenRouter (Supabase/PostgreSQL)
+      // Check backend cache before calling external AI provider
       const cacheString = systemInstruction + prompt;
       const cacheHash = crypto.createHash('sha256').update(cacheString).digest('hex');
       const cacheKey = `ai_cache_${cacheHash}`;
 
       try {
         const cacheRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [cacheKey]);
-        if (cacheRes.rows.length > 0) {
-          const cachedOutput = cacheRes.rows[0].data.response;
-          return res.json({ success: true, response: cachedOutput });
+        if (cacheRes.rows.length > 0 && cacheRes.rows[0]?.data?.response) {
+          return res.json({ success: true, response: cacheRes.rows[0].data.response });
         }
       } catch (err) {
-        console.error('Cache read error', err);
+        console.warn('Cache read warning:', (err as any)?.message || err);
       }
 
-      // 1. Buat Custom Endpoint ke OpenRouter
-      // 3. Di backend, selalu kirim system message di setiap request
-      const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${openRouterApiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://portaluang.id',
-          'X-Title': 'Portal Uang',
-        },
-        body: JSON.stringify({
-          model: process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat',
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: prompt }
-          ],
-          temperature: 0.7
-        })
+      let textOutput: string | null = null;
+
+      // 1. Try OpenRouter only when a dedicated valid OPENROUTER_API_KEY is configured
+      if (validOpenRouterKey) {
+        try {
+          const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${validOpenRouterKey}`,
+              'Content-Type': 'application/json',
+              'HTTP-Referer': 'https://portaluang.id',
+              'X-Title': 'Portal Uang',
+            },
+            body: JSON.stringify({
+              model: process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat',
+              messages: [
+                { role: 'system', content: systemInstruction },
+                { role: 'user', content: prompt }
+              ],
+              temperature: 0.7
+            })
+          });
+
+          if (orRes.ok) {
+            const orData: any = await orRes.json();
+            const candidate = orData?.choices?.[0]?.message?.content;
+            if (candidate && String(candidate).trim()) {
+              textOutput = String(candidate).trim();
+            }
+          } else {
+            console.warn(`OpenRouter fallback triggered (${orRes.status} ${orRes.statusText})`);
+          }
+        } catch (orErr: any) {
+          console.warn('OpenRouter request failed, falling back:', orErr?.message || orErr);
+        }
+      }
+
+      // 2. Use server-side Gemini SDK (@google/genai) when OpenRouter is not configured or rejected
+      if (!textOutput && geminiClient) {
+        try {
+          const geminiResp = await geminiClient.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          });
+          if (geminiResp.text && geminiResp.text.trim()) {
+            textOutput = geminiResp.text.trim();
+          }
+        } catch (geminiErr: any) {
+          console.warn('Gemini AI insights fallback triggered:', geminiErr?.message || geminiErr);
+        }
+      }
+
+      if (textOutput) {
+        markIntegrationRecovered(pool, 'ai').catch(() => {});
+        try {
+          await pool.query(
+            'INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()',
+            [cacheKey, JSON.stringify({ response: textOutput })]
+          );
+        } catch (err) {
+          console.warn('Cache write warning:', (err as any)?.message || err);
+        }
+        return res.json({ success: true, response: textOutput });
+      }
+
+      // 3. Smart algorithmic fallback if external AI providers are unavailable
+      return res.json({
+        success: true,
+        response: generateSmartFallback(mode, payload, userPrompt)
       });
-
-      if (!orRes.ok) {
-        throw new Error(`OpenRouter API Error: ${orRes.status} ${orRes.statusText}`);
-      }
-
-      const orData = await orRes.json();
-      const textOutput = orData.choices?.[0]?.message?.content || 'No response generated.';
-      markIntegrationRecovered(pool, 'ai').catch(() => {});
-
-      // Save response to cache
-      try {
-        await pool.query(
-          'INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()',
-          [cacheKey, JSON.stringify({ response: textOutput })]
-        );
-      } catch (err) {
-        console.error('Cache write error', err);
-      }
-
-      res.json({ success: true, response: textOutput });
     } catch (err: any) {
-      console.error('OpenRouter API Error:', err);
-      
-      // HYBRID FALLBACK: If AI API fails
-      // we silently switch to the smart algorithmic engine so the user still gets a response.
+      console.warn('AI insights safe fallback triggered:', err?.message || err);
       return res.json({
         success: true,
         response: generateSmartFallback(mode, payload, userPrompt)
@@ -3217,61 +3396,231 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  // Get Available Payment Methods directly from Duitku (Dynamic Sync)
+  // Get Available Payment Methods directly from Duitku (Dynamic Live Sync - No Stale Cache)
   app.get('/api/payment/duitku/methods', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
     try {
       const config = await getDuitkuConfig(pool);
-      if (!config.merchantCode || !config.apiKey) {
-        return res.status(503).json({
-          success: false,
-          error: 'Kredensial Duitku belum diset pada Environment Variables server.',
+      const parsedAmount = Math.max(1000, Math.round(Number(req.query.amount) || 10000));
+      const result = await fetchLiveActiveDuitkuMethods(config, parsedAmount, 8000);
+
+      if (result.ok) {
+        return res.json({
+          success: true,
+          environment: config.env,
+          syncedAt: new Date().toISOString(),
+          totalActive: result.methods.length,
+          methods: result.methods,
+          warning: result.methods.length === 0
+            ? 'Belum ada kanal pembayaran yang diaktifkan atau seluruh kanal sedang mengalami gangguan di Dashboard Duitku Anda.'
+            : undefined,
         });
       }
-      const amount = req.query.amount || '10000';
-      
-      const d = new Date();
-      const pad = (n: number) => n < 10 ? '0' + n : n;
-      const datetime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-      
-      const raw = `${config.merchantCode}${amount}${datetime}${config.apiKey}`;
-      const signature = crypto.createHash('sha256').update(raw).digest('hex');
-      
-      const payload = {
-        merchantcode: config.merchantCode,
-        amount: amount,
-        datetime: datetime,
-        signature: signature
-      };
-      
-      const baseUrl = config.env === 'production' 
-          ? 'https://passport.duitku.com/webapi/api/merchant' 
-          : 'https://sandbox.duitku.com/webapi/api/merchant';
 
-      const fetch = globalThis.fetch;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      const response = await fetch(`${baseUrl}/paymentmethod/getpaymentmethod`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      
-      const data: any = await response.json().catch(() => ({}));
-      
-      if (response.ok && data.paymentFee && Array.isArray(data.paymentFee)) {
-        return res.json({ success: true, methods: data.paymentFee });
-      }
-      
-      res.status(response.ok ? 400 : response.status).json({
+      res.status(result.status).json({
         success: false,
+        environment: config.env,
         methods: null,
-        error: data.Message || data.responseMessage || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
+        error: result.error || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
       });
     } catch (err: any) {
       console.error('Error fetching payment methods:', err);
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  const activateDuitkuSubscriptionInDb = async (tx: DuitkuTransaction) => {
+    try {
+      const rawIdentifier = String(tx.email || tx.userId || '').trim().toLowerCase();
+      const userKey = rawIdentifier.startsWith('user_profile_') ? rawIdentifier : `user_profile_${rawIdentifier}`;
+      const durationDays = tx.planId === 'annual' ? 365 : tx.planId === 'semi_annual' ? 180 : 30;
+      const now = new Date();
+
+      const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userKey]);
+      let userData: any = userRes.rows.length > 0 ? userRes.rows[0].data : {};
+      if (typeof userData === 'string') {
+        try { userData = JSON.parse(userData); } catch { userData = {}; }
+      }
+      if (!userData || typeof userData !== 'object') userData = {};
+
+      // Prevent duplicate DB extensions for the exact same invoice
+      if (userData?.subscription?.invoiceId === tx.merchantOrderId && userData?.subscription?.status === 'active') {
+        return { hadPreviousSubscription: false, expiresAt: userData.subscription.expiresAt };
+      }
+
+      const hadPreviousSubscription = Boolean(userData?.subscription?.planId);
+      const existingExpiry = userData?.subscription?.expiresAt ? new Date(userData.subscription.expiresAt) : null;
+      const isExistingPaidActive = Boolean(
+        existingExpiry &&
+        existingExpiry.getTime() > now.getTime() &&
+        userData?.subscription?.planId &&
+        userData.subscription.planId !== 'free_trial'
+      );
+      const baseDate = isExistingPaidActive && existingExpiry ? existingExpiry : now;
+      const expiresAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+
+      userData.email = userData.email || tx.email;
+      userData.name = userData.name || tx.customerName || 'Portal Uang Member';
+      userData.subscription = {
+        planId: tx.planId,
+        planName: tx.planName,
+        price: tx.amount,
+        durationDays,
+        startDate: now.toISOString(),
+        expiresAt,
+        status: 'active',
+        paymentMethod: `Duitku (${tx.paymentMethodName})`,
+        invoiceId: tx.merchantOrderId,
+      };
+
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [userKey, JSON.stringify(userData)]
+      );
+      console.log(`[AUTO-ACTIVATION] Subscription automatically activated for ${userKey} (${tx.planName})`);
+      return { hadPreviousSubscription, expiresAt, customerName: userData.name };
+    } catch (actErr) {
+      console.error('Error activating user in DB:', actErr);
+      return null;
+    }
+  };
+
+  const formatNormalizedDuitkuTx = (tx: DuitkuTransaction): DuitkuTransaction => {
+    const resolvedType = tx.paymentType || resolveDuitkuChannel(tx.paymentMethod, tx.paymentMethodName).type;
+    const resolvedExpiresAt = resolveTransactionExpiryISO({ ...tx, paymentType: resolvedType });
+    const resolvedPaymentCode = tx.paymentCode || (resolvedType === 'retail' ? tx.vaNumber : undefined);
+    return {
+      ...tx,
+      paymentType: resolvedType,
+      expiresAt: resolvedExpiresAt,
+      paymentCode: resolvedPaymentCode,
+    };
+  };
+
+  const syncTransactionWithDuitkuAndExpiry = async (tx: DuitkuTransaction): Promise<DuitkuTransaction> => {
+    const normalized = formatNormalizedDuitkuTx(tx);
+    if (normalized.status !== 'PENDING') {
+      return normalized;
+    }
+
+    // 1. Check live Duitku transactionStatus first (if credentials exist)
+    try {
+      const config = await getDuitkuConfig(pool);
+      if (config.merchantCode && config.apiKey) {
+        const signature = generateDuitkuStatusSignature(config.merchantCode, normalized.merchantOrderId, config.apiKey);
+        const baseUrl = config.env === 'production'
+          ? 'https://passport.duitku.com/webapi/api/merchant'
+          : 'https://sandbox.duitku.com/webapi/api/merchant';
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const statusRes = await fetch(`${baseUrl}/transactionStatus`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            merchantCode: config.merchantCode,
+            merchantOrderId: normalized.merchantOrderId,
+            signature,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (statusRes.ok) {
+          const statusData: any = await statusRes.json().catch(() => ({}));
+          if (statusData.statusCode === '00') {
+            normalized.status = 'SUCCESS';
+            normalized.paidAt = new Date().toISOString();
+            await saveTransaction(pool, normalized);
+            const actResult = await activateDuitkuSubscriptionInDb(normalized);
+            if (normalized.email) {
+              sendInvoiceEmail(normalized.email, normalized, pool).catch(() => {});
+              if (actResult?.hadPreviousSubscription) {
+                sendNotificationEmail('renewal', normalized.email, {
+                  name: normalized.customerName || actResult.customerName,
+                  planName: normalized.planName,
+                  amount: normalized.amount,
+                  expiresAt: actResult.expiresAt,
+                  invoiceId: normalized.merchantOrderId,
+                }, pool).catch(() => {});
+              }
+            }
+            return normalized;
+          } else if (statusData.statusCode === '02') {
+            normalized.status = 'EXPIRED';
+            await saveTransaction(pool, normalized);
+            if (normalized.email) {
+              sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
+            }
+            return normalized;
+          }
+        }
+      }
+    } catch {
+      // Fall through to local expiry validation
+    }
+
+    // 2. If still PENDING locally and expiry timestamp has passed, automatically expire it
+    if (normalized.status === 'PENDING' && isTransactionExpired(normalized)) {
+      normalized.status = 'EXPIRED';
+      await saveTransaction(pool, normalized);
+      if (normalized.email) {
+        sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
+      }
+    }
+
+    return normalized;
+  };
+
+  const findAndSyncActivePendingForUser = async (emailOrUserId?: string): Promise<DuitkuTransaction | null> => {
+    const cleanId = String(emailOrUserId || '').trim().toLowerCase();
+    if (!cleanId) return null;
+
+    const txList = await getAllTransactions(pool);
+    const pendingCandidates = txList
+      .filter(
+        (t) =>
+          t.status === 'PENDING' &&
+          !t.isCompensation &&
+          (String(t.email || '').trim().toLowerCase() === cleanId ||
+            String(t.userId || '').trim().toLowerCase() === cleanId)
+      )
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    for (const candidate of pendingCandidates) {
+      const synced = await syncTransactionWithDuitkuAndExpiry(candidate);
+      if (synced.status === 'PENDING') {
+        return synced;
+      }
+    }
+
+    return null;
+  };
+
+  // Get User's Active Non-Expired Pending Invoice (blocks new orders until paid or expired)
+  app.get('/api/payment/duitku/active-pending', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    try {
+      const email = String(req.query.email || req.query.userId || '').trim();
+      if (!email) {
+        return res.json({ success: true, hasPending: false, pendingInvoice: null });
+      }
+      const pending = await findAndSyncActivePendingForUser(email);
+      return res.json({
+        success: true,
+        hasPending: Boolean(pending),
+        pendingInvoice: pending,
+      });
+    } catch (err: any) {
+      console.error('Error checking active pending invoice:', err);
+      return res.status(500).json({ success: false, error: err.message });
     }
   });
 
@@ -3312,43 +3661,108 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
+      const paymentAmount = Math.round(Number(amount));
+      if (!Number.isFinite(paymentAmount) || paymentAmount < 1000) {
+        return res.status(400).json({ success: false, error: 'Nominal pembayaran tidak valid (minimal Rp 1.000).' });
+      }
+
+      // Enforce single active pending invoice per user: user cannot create a new order until previous pending order is paid or expired
+      const existingPending = await findAndSyncActivePendingForUser(email || userId);
+      if (existingPending) {
+        return res.status(409).json({
+          success: false,
+          code: 'PENDING_INVOICE_EXISTS',
+          pendingInvoice: existingPending,
+          error: `Anda masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId} • ${existingPending.paymentMethodName}). Selesaikan pembayaran tersebut atau tunggu hingga masa berlakunya berakhir (expired) sebelum membuat order baru.`,
+        });
+      }
+
       const now = new Date();
       const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
       const randomPart = Math.floor(100000 + Math.random() * 900000);
       const merchantOrderId = `INV-${datePart}-${randomPart}`;
 
       // Resolve channel without collapsing unknown 2-letter Duitku codes into QRIS
-      const channelInfo = resolveDuitkuChannel(paymentMethod, paymentMethodName);
+      let channelInfo = resolveDuitkuChannel(paymentMethod, paymentMethodName);
       const channelCode = channelInfo.code;
+
+      // Live Dashboard Sync Guard: verify the chosen payment channel is currently ENABLED and NOT under maintenance/outage in Duitku
+      const liveMethodsCheck = await fetchLiveActiveDuitkuMethods(config, paymentAmount, 5000);
+      if (liveMethodsCheck.ok) {
+        const activeMatch = liveMethodsCheck.methods.find(
+          (m) => String(m.paymentMethod || '').trim().toUpperCase() === channelCode
+        );
+        if (!activeMatch) {
+          return res.status(400).json({
+            success: false,
+            refreshMethods: true,
+            error: `Metode pembayaran ${channelInfo.name} (${channelCode}) sedang tidak aktif di Dashboard Duitku Anda atau sedang mengalami gangguan/pemeliharaan. Silakan pilih metode pembayaran lain yang tersedia.`,
+          });
+        }
+        if (activeMatch.paymentName && !paymentMethodName) {
+          channelInfo = { ...channelInfo, name: activeMatch.paymentName };
+        }
+      }
 
       // Compute MD5 signature for Duitku Inquiry: MD5(merchantCode + merchantOrderId + paymentAmount + apiKey)
       const signature = generateDuitkuInquirySignature(
         config.merchantCode,
         merchantOrderId,
-        amount,
+        paymentAmount,
         config.apiKey
       );
 
-      const appUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+      const proto = forwardedProto || req.protocol || 'https';
+      const appUrl = (process.env.APP_URL || `${proto}://${req.get('host')}`).replace(/\/+$/, '');
       const callbackUrl = `${appUrl}/api/payment/duitku/callback`;
       const returnUrl = `${appUrl}/checkout?payment=success&orderId=${merchantOrderId}`;
 
-      const inquiryPayload = {
+      const emailCfg = await getEmailConfig(pool);
+      const merchantBillingEmail = extractSenderEmailAddress(emailCfg);
+      const cleanFullName = String(customerName || 'Portal Uang Member').replace(/[^a-zA-Z0-9 ._-]/g, '').trim() || 'Portal Uang Member';
+      const nameParts = cleanFullName.split(/\s+/).filter(Boolean);
+      const firstName = (nameParts[0] || 'Portal').slice(0, 50);
+      const lastName = (nameParts.slice(1).join(' ') || 'Member').slice(0, 50);
+      const safeVaName = cleanFullName.slice(0, 20) || 'Portal Uang Member';
+      const safePhone = normalizeIndonesianPhone(phoneNumber, '08123456789');
+      const safeProductDetails = `Langganan Portal Uang - ${String(planName || planId)}`.replace(/[^\x20-\x7E]/g, '').slice(0, 100);
+
+      // IMPORTANT: Never pass the customer's email to Duitku v2/inquiry so Duitku NEVER sends checkout/invoice/status emails directly to the customer.
+      // All checkout, invoice PDF, and payment status emails are sent by our own email gateway using the user's configured email sender.
+      const inquiryPayload: Record<string, any> = {
         merchantCode: config.merchantCode,
-        paymentAmount: amount,
+        paymentAmount: paymentAmount,
         paymentMethod: channelCode,
         merchantOrderId: merchantOrderId,
-        productDetails: `Langganan Portal Uang - ${planName || planId}`,
-        email: email,
-        phoneNumber: phoneNumber || '08123456789',
-        additionalParam: JSON.stringify({ planId, userId: userId || email, planName }),
-        merchantUserInfo: email,
-        customerVaName: customerName || 'Portal Uang Member',
+        productDetails: safeProductDetails,
+        email: merchantBillingEmail,
+        phoneNumber: safePhone,
+        additionalParam: JSON.stringify({ planId, userId: userId || '', planName }).slice(0, 255),
+        merchantUserInfo: merchantBillingEmail,
+        customerVaName: safeVaName,
+        itemDetails: [
+          {
+            name: safeProductDetails,
+            price: paymentAmount,
+            quantity: 1,
+          }
+        ],
+        customerDetail: {
+          firstName,
+          lastName,
+          email: merchantBillingEmail,
+          phoneNumber: safePhone,
+        },
         callbackUrl: callbackUrl,
         returnUrl: returnUrl,
         signature: signature,
-        expiryPeriod: 1440 // 24 Hours
       };
+      // Channel-safe expiryPeriod (VA/Retail 24h = 1440m, QRIS 60m; E-Wallet/CC uses Duitku channel default)
+      const expiryMinutes = (channelInfo.type === 'va' || channelInfo.type === 'retail') ? 1440 : 60;
+      if (channelInfo.type === 'va' || channelInfo.type === 'retail' || channelInfo.type === 'qris') {
+        inquiryPayload.expiryPeriod = expiryMinutes;
+      }
 
       let duitkuResponseData: any = null;
       const baseUrl = config.env === 'production' 
@@ -3369,13 +3783,22 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         clearTimeout(timer);
         
         if (apiRes.ok) {
-          duitkuResponseData = await apiRes.json();
+          const parsedBody: any = await apiRes.json().catch(() => ({}));
+          if (parsedBody?.statusCode && parsedBody.statusCode !== '00') {
+            const errMsg = parsedBody?.Message || parsedBody?.statusMessage || `Duitku statusCode ${parsedBody.statusCode}`;
+            return res.status(400).json({
+              success: false,
+              error: `Duitku menolak pembuatan tagihan (${channelCode}): ${errMsg}`,
+            });
+          }
+          duitkuResponseData = parsedBody;
           markIntegrationRecovered(pool, 'duitku').catch(() => {});
         } else {
           const errText = await apiRes.text().catch(() => apiRes.statusText);
           let parsedErr: any = {};
           try { parsedErr = JSON.parse(errText); } catch {}
           const errMsg = parsedErr?.Message || parsedErr?.statusMessage || errText || apiRes.statusText;
+          const isChannelOutageOrDisabled = /not active|inactive|maintenance|gangguan|unavailable|disabled|channel/i.test(String(errMsg));
           if (config.env === 'production') {
             recordIntegrationError(pool, {
               integration: 'duitku',
@@ -3387,6 +3810,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           }
           return res.status(apiRes.status >= 400 ? apiRes.status : 502).json({
             success: false,
+            refreshMethods: isChannelOutageOrDisabled,
             error: `Duitku menolak pembuatan tagihan (${channelCode}): ${errMsg}`,
           });
         }
@@ -3408,28 +3832,57 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      // Generate consistent, realistic Duitku data (live or sandbox fallback)
       const reference = duitkuResponseData?.reference || `DTK${datePart}${randomPart}`;
-      let vaNumber = duitkuResponseData?.vaNumber;
-      let qrString = duitkuResponseData?.qrString;
-      const paymentUrl = duitkuResponseData?.paymentUrl || `${baseUrl}/paymentPage?reference=${reference}`;
+      const rawPaymentCode = duitkuResponseData?.paymentCode ? String(duitkuResponseData.paymentCode).trim() : undefined;
+      const rawVaNumber = duitkuResponseData?.vaNumber ? String(duitkuResponseData.vaNumber).trim() : undefined;
+      let paymentCode: string | undefined = channelInfo.type === 'retail' ? (rawPaymentCode || rawVaNumber) : rawPaymentCode;
+      let vaNumber: string | undefined = rawVaNumber;
+      let qrString = duitkuResponseData?.qrString || undefined;
+      const paymentUrl = duitkuResponseData?.paymentUrl || undefined;
+      const gatewayReturnedAmount = Number(duitkuResponseData?.amount);
+      const payableAmount = Number.isFinite(gatewayReturnedAmount) && gatewayReturnedAmount >= 1000 ? gatewayReturnedAmount : paymentAmount;
+      const expiresAt = new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString();
 
-      if (!vaNumber && channelInfo.type === 'va') {
-        const bankPrefixes: Record<string, string> = {
-          va_bca: '82710812',
-          va_mandiri: '88708',
-          va_bri: '12800',
-          va_bni: '98800',
-          va_cimb: '8090',
-          va_permata: '7020'
-        };
-        const prefix = bankPrefixes[paymentMethod] || '88800';
-        vaNumber = `${prefix}${String(randomPart).padStart(6, '0')}`;
-      }
+      // Only populate synthetic VA/QRIS/Retail in sandbox when Duitku sandbox API could not be reached
+      if (!duitkuResponseData) {
+        if (channelInfo.type === 'ewallet' || channelInfo.type === 'cc') {
+          return res.status(502).json({
+            success: false,
+            error: `Gateway Duitku (${config.env}) sedang tidak dapat dijangkau untuk membuat halaman pembayaran ${channelInfo.name}. Silakan coba lagi atau gunakan QRIS / Virtual Account.`,
+          });
+        }
 
-      if (!qrString && channelInfo.type === 'qris') {
-        // Standard Indonesian National QRIS string format for Duitku
-        qrString = `00020101021226590014ID.LINKAJA.WWW01189360091800000000000215ID${reference}520458125303360540${amount}.005802ID5910AURALEDGER6007JAKARTA61051219062070703A016304`;
+        if (!vaNumber && channelInfo.type === 'va') {
+          const bankPrefixes: Record<string, string> = {
+            BC: '82710812',
+            M2: '88708',
+            M1: '88708',
+            BR: '12800',
+            B1: '98800',
+            I1: '98800',
+            NC: '8090',
+            B4: '8090',
+            VA: '7020',
+            BT: '7020',
+            va_bca: '82710812',
+            va_mandiri: '88708',
+            va_bri: '12800',
+            va_bni: '98800',
+            va_cimb: '8090',
+            va_permata: '7020'
+          };
+          const prefix = bankPrefixes[channelCode] || bankPrefixes[paymentMethod] || '88800';
+          vaNumber = `${prefix}${String(randomPart).padStart(6, '0')}`;
+        }
+
+        if (!paymentCode && !vaNumber && channelInfo.type === 'retail') {
+          paymentCode = `88308${String(randomPart).padStart(7, '0')}`;
+          vaNumber = paymentCode;
+        }
+
+        if (!qrString && channelInfo.type === 'qris') {
+          qrString = `00020101021226590014ID.LINKAJA.WWW01189360091800000000000215ID${reference}520458125303360540${payableAmount}.005802ID5910PORTALUANG6007JAKARTA61051219062070703A016304`;
+        }
       }
 
       const tx: DuitkuTransaction = {
@@ -3437,15 +3890,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         reference,
         planId,
         planName: planName || 'Paket Langganan',
-        amount,
-        paymentMethod,
+        amount: payableAmount,
+        paymentMethod: channelCode,
         paymentMethodName: channelInfo.name,
+        paymentType: channelInfo.type,
+        expiresAt,
         email,
         userId: userId || email,
-        customerName: customerName || 'Portal Uang Member',
-        phoneNumber,
+        customerName: cleanFullName,
+        phoneNumber: safePhone,
         status: 'PENDING',
         vaNumber,
+        paymentCode,
         qrString,
         paymentUrl,
         createdAt: now.toISOString(),
@@ -3455,19 +3911,28 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       await saveTransaction(pool, tx);
 
+      // Send Checkout / Pending Invoice email from our own email gateway (never Duitku)
+      if (tx.email) {
+        sendCheckoutInvoiceEmail(tx.email, tx, pool).catch((err) => {
+          console.error(`[Email Service] Async checkout invoice email failed for ${tx.email}:`, err);
+        });
+      }
+
       res.json({
         success: true,
         merchantOrderId,
         reference,
-        amount,
-        paymentMethod,
+        amount: payableAmount,
+        paymentMethod: channelCode,
         paymentMethodName: channelInfo.name,
+        paymentType: channelInfo.type,
         vaNumber,
+        paymentCode,
         qrString,
         paymentUrl,
-        statusCode: '00',
-        statusMessage: 'INVOICE_CREATED',
-        expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
+        statusCode: duitkuResponseData?.statusCode || '00',
+        statusMessage: duitkuResponseData?.statusMessage || 'INVOICE_CREATED',
+        expiresAt
       });
     } catch (err: any) {
       console.error('Error creating Duitku invoice:', err);
@@ -3485,8 +3950,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         merchantOrderId,
         signature,
         resultCode,
-        reference,
-        additionalParam
       } = payload;
 
       console.log('--- DUITKU WEBHOOK RECEIVED ---');
@@ -3497,10 +3960,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
 
       const config = await getDuitkuConfig(pool);
+      if (!config.merchantCode || !config.apiKey) {
+        return res.status(503).json({ success: false, error: 'Duitku gateway credentials not configured' });
+      }
+
+      if (merchantCode && String(merchantCode).trim() !== config.merchantCode) {
+        console.error('Security Alert: Duitku Webhook merchantCode mismatch!');
+        return res.status(400).json({ success: false, error: 'Invalid merchantCode' });
+      }
 
       // Verify Signature: MD5(merchantCode + amount + merchantOrderId + apiKey)
       const isValid = verifyDuitkuCallbackSignature(
-        merchantCode || config.merchantCode,
+        config.merchantCode,
         amount,
         merchantOrderId,
         signature,
@@ -3515,69 +3986,47 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       if (resultCode === '00' || resultCode === 'SUCCESS') {
         console.log(`[DUITKU SUCCESS] Order ${merchantOrderId} marked as LUNAS / PAID. Amount: ${amount}`);
+        const existingList = await getAllTransactions(pool);
+        const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
+        const wasAlreadyPaid = existingTx?.status === 'SUCCESS';
         const updatedTx = await updateTransactionStatus(pool, merchantOrderId, 'SUCCESS');
 
-        // Automatically activate user subscription in database state
         if (updatedTx) {
-          try {
-            const userKey = updatedTx.userId || updatedTx.email;
-            const durationDays = updatedTx.planId === 'annual' ? 365 : updatedTx.planId === 'semi_annual' ? 180 : 30;
-            const now = new Date();
-            const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
-
-            // Load user data if present
-            const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userKey]);
-            let userData: any = userRes.rows.length > 0 ? userRes.rows[0].data : {};
-            if (typeof userData === 'string') {
-              try { userData = JSON.parse(userData); } catch (e) { userData = {}; }
-            }
-            const hadPreviousSubscription = Boolean(userData?.subscription?.planId);
-
-            userData.subscription = {
-              planId: updatedTx.planId,
-              planName: updatedTx.planName,
-              price: updatedTx.amount,
-              durationDays: durationDays,
-              startDate: now.toISOString(),
-              expiresAt: expiresAt,
-              status: 'active',
-              paymentMethod: `Duitku (${updatedTx.paymentMethodName})`,
-              invoiceId: updatedTx.merchantOrderId
-            };
-
-            await pool.query(
-              `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-               ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-              [userKey, JSON.stringify(userData)]
-            );
-            console.log(`[AUTO-ACTIVATION] Subscription automatically activated for user ${userKey} with plan ${updatedTx.planName}`);
-            
-            // Send email invoice + renewal confirmation asynchronously via FreeResend / SMTP
-            if (updatedTx.email) {
-              sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
-                console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
+          const actResult = await activateDuitkuSubscriptionInDb(updatedTx);
+          if (!wasAlreadyPaid && updatedTx.email) {
+            sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
+              console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
+            });
+            if (actResult?.hadPreviousSubscription) {
+              sendNotificationEmail('renewal', updatedTx.email, {
+                name: updatedTx.customerName || actResult.customerName,
+                planName: updatedTx.planName,
+                amount: updatedTx.amount,
+                expiresAt: actResult.expiresAt,
+                invoiceId: updatedTx.merchantOrderId
+              }, pool).catch(err => {
+                console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email}:`, err);
               });
-              if (hadPreviousSubscription) {
-                sendNotificationEmail('renewal', updatedTx.email, {
-                  name: updatedTx.customerName || userData.name,
-                  planName: updatedTx.planName,
-                  amount: updatedTx.amount,
-                  expiresAt,
-                  invoiceId: updatedTx.merchantOrderId
-                }, pool).catch(err => {
-                  console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email}:`, err);
-                });
-              }
             }
-          } catch (actErr) {
-            console.error('Error activating user in DB during webhook:', actErr);
           }
         }
 
         return res.status(200).json({ success: true, status: 'OK', message: 'Payment successfully processed' });
+      } else if (resultCode === '01') {
+        // Pending notification from Duitku - acknowledge without marking FAILED
+        console.log(`[DUITKU PENDING] Order ${merchantOrderId} still pending (resultCode=01)`);
+        return res.status(200).json({ success: true, status: 'PENDING_ACKNOWLEDGED' });
       } else {
         console.log(`[DUITKU FAILED] Order ${merchantOrderId} resulted in status: ${resultCode}`);
-        await updateTransactionStatus(pool, merchantOrderId, 'FAILED');
+        const existingList = await getAllTransactions(pool);
+        const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
+        const wasAlreadyFailed = existingTx?.status === 'FAILED';
+        const failedTx = await updateTransactionStatus(pool, merchantOrderId, 'FAILED');
+        if (failedTx && !wasAlreadyFailed && failedTx.email) {
+          sendPaymentStatusEmail(failedTx.email, failedTx, 'FAILED', pool).catch((err) => {
+            console.error(`[Email Service] Async failed status email error for ${failedTx.email}:`, err);
+          });
+        }
         return res.status(200).json({ success: true, status: 'FAILED_ACKNOWLEDGED' });
       }
     } catch (err: any) {
@@ -3589,8 +4038,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   app.post('/api/payment/duitku/callback', handleDuitkuWebhook);
   app.post('/webhook/duitku', handleDuitkuWebhook);
 
-  // 4. Check Transaction Status
+  // 4. Check Transaction Status (Auto-polled by Checkout Invoice Page)
   app.get('/api/payment/duitku/check-status/:merchantOrderId', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
       const { merchantOrderId } = req.params;
       const txList = await getAllTransactions(pool);
@@ -3600,59 +4050,84 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan' });
       }
 
-      // If pending and live Duitku config is present, try verifying status with Duitku API
-      if (tx.status === 'PENDING') {
-        try {
-          const config = await getDuitkuConfig(pool);
-          const signature = generateDuitkuStatusSignature(config.merchantCode, merchantOrderId, config.apiKey);
-          const baseUrl = config.env === 'production' 
-            ? 'https://passport.duitku.com/webapi/api/merchant' 
-            : 'https://sandbox.duitku.com/webapi/api/merchant';
-
-          const fetch = globalThis.fetch;
-          const statusRes = await fetch(`${baseUrl}/transactionStatus`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              merchantCode: config.merchantCode,
-              merchantOrderId: merchantOrderId,
-              signature: signature
-            })
-          });
-
-          if (statusRes.ok) {
-            const statusData: any = await statusRes.json();
-            if (statusData.statusCode === '00') {
-              tx.status = 'SUCCESS';
-              tx.paidAt = new Date().toISOString();
-              await saveTransaction(pool, tx);
-              if (tx.email) {
-                sendInvoiceEmail(tx.email, tx, pool).catch(() => {});
-                sendNotificationEmail('renewal', tx.email, {
-                  name: tx.customerName,
-                  planName: tx.planName,
-                  amount: tx.amount,
-                  invoiceId: tx.merchantOrderId
-                }, pool).catch(() => {});
-              }
-            } else if (statusData.statusCode === '02') {
-              tx.status = 'EXPIRED';
-              await saveTransaction(pool, tx);
-            }
-          }
-        } catch (statusErr) {
-          // Keep local status
-        }
-      }
+      const syncedTx = await syncTransactionWithDuitkuAndExpiry(tx);
 
       res.json({
         success: true,
-        transaction: tx,
-        isPaid: tx.status === 'SUCCESS'
+        transaction: syncedTx,
+        isPaid: syncedTx.status === 'SUCCESS'
       });
     } catch (err: any) {
       console.error('Error checking transaction status:', err);
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 5. Activate Rp 0 Paid Plan via 100%-covering Promo Coupon (e.g., LAUNCH50 on Monthly Plan)
+  app.post('/api/payment/duitku/activate-free-coupon', async (req, res) => {
+    try {
+      const { planId, planName, voucherCode, email, customerName, userId } = req.body || {};
+      const cleanVoucher = String(voucherCode || '').trim().toUpperCase();
+      if (!planId || !email || !cleanVoucher) {
+        return res.status(400).json({ success: false, error: 'Parameter aktivasi kupon tidak lengkap.' });
+      }
+
+      // Server-side validation that the coupon covers 100% of this plan
+      const validZeroCoupons: Record<string, string[]> = {
+        LAUNCH50: ['monthly'],
+      };
+      if (!validZeroCoupons[cleanVoucher]?.includes(String(planId))) {
+        return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
+      }
+
+      const existingPending = await findAndSyncActivePendingForUser(email || userId);
+      if (existingPending) {
+        return res.status(409).json({
+          success: false,
+          code: 'PENDING_INVOICE_EXISTS',
+          pendingInvoice: existingPending,
+          error: `Anda masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga kedaluwarsa sebelum membuat order baru.`,
+        });
+      }
+
+      const now = new Date();
+      const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const randomPart = Math.floor(100000 + Math.random() * 900000);
+      const merchantOrderId = `CPN-${datePart}-${randomPart}`;
+
+      const tx: DuitkuTransaction = {
+        merchantOrderId,
+        reference: `COUPON-${cleanVoucher}`,
+        planId,
+        planName: planName || 'Paket Bulanan',
+        amount: 0,
+        paymentMethod: 'COUPON',
+        paymentMethodName: `Kupon Promo (${cleanVoucher} - Rp 0)`,
+        email: String(email).trim(),
+        userId: userId || String(email).trim(),
+        customerName: String(customerName || 'Portal Uang Member').trim(),
+        status: 'SUCCESS',
+        createdAt: now.toISOString(),
+        paidAt: now.toISOString(),
+        env: getDuitkuEnvFromServer(),
+      };
+
+      await saveTransaction(pool, tx);
+      const actResult = await activateDuitkuSubscriptionInDb(tx);
+      if (tx.email) {
+        sendInvoiceEmail(tx.email, tx, pool).catch(() => {});
+      }
+
+      res.json({
+        success: true,
+        merchantOrderId,
+        amount: 0,
+        paymentMethodName: tx.paymentMethodName,
+        expiresAt: actResult?.expiresAt,
+      });
+    } catch (err: any) {
+      console.error('Error activating free coupon plan:', err);
+      res.status(500).json({ success: false, error: 'Gagal mengaktifkan paket kupon: ' + err.message });
     }
   });
 
@@ -3768,23 +4243,25 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   const syncTelegramBotSetup = async (token: string, webhookUrl?: string) => {
     if (!token) return null;
 
-    // 1. Register slash command menu inside Telegram
-    try {
-      await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          commands: [
-            { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
-            { command: 'status', description: 'Cek status keterhubungan akun Anda' },
-            { command: 'tagihan', description: 'Lihat daftar tagihan belum lunas' },
-            { command: 'ringkasan', description: 'Lihat ringkasan saldo & pengeluaran' },
-            { command: 'bantuan', description: 'Tampilkan daftar perintah bot' },
-          ],
-        }),
-      });
-    } catch (err) {
-      console.error('[Telegram] setMyCommands error:', err);
+    // 1. Register slash command menu inside Telegram (with retry on cold-start network jitter)
+    const commandsPayload = JSON.stringify({
+      commands: TELEGRAM_BOT_COMMANDS,
+    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const cmdResp = await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: commandsPayload,
+        });
+        if (cmdResp.ok) break;
+      } catch (err: any) {
+        if (attempt === 2) {
+          console.warn('[Telegram] setMyCommands failed after retry:', err?.cause?.code || err?.message || err);
+        } else {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
     }
 
     // 2. Register webhook if public HTTPS URL is provided
@@ -3800,7 +4277,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: cleanUrl,
-          allowed_updates: ['message'],
+          allowed_updates: ['message', 'callback_query'],
           drop_pending_updates: false,
         }),
       });
@@ -4405,254 +4882,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   });
 
   // 7. Core Telegram Webhook Handler Function
-  const handleTelegramWebhook = async (req: express.Request, res: express.Response) => {
-    try {
-      const update = req.body;
-      console.log('Telegram Webhook Update Received:', JSON.stringify(update));
-
-      const message = update?.message;
-      if (!message || !message.text) {
-        return res.status(200).json({ ok: true });
-      }
-
-      const chatId = String(message.chat.id);
-      const rawText = String(message.text || '').trim();
-      const command = rawText.split(/\s+/)[0].split('@')[0].toLowerCase();
-      const from = message.from || {};
-      const username = from.username || '';
-      const firstName = from.first_name || 'Sobat Finansial';
-      const botInfo = await getTelegramBotInfo();
-      const appBaseUrl = getConfiguredAppBaseUrl(req);
-
-      // Helper to send reply
-      const replyMessage = async (msgText: string, parseMode: string = 'HTML') => {
-        if (!botInfo.token) return;
-        try {
-          await fetch(`https://api.telegram.org/bot${botInfo.token}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: msgText,
-              parse_mode: parseMode
-            })
-          });
-        } catch (err) {
-          console.error('Error replying telegram message:', err);
-        }
-      };
-
-      // Flow 1: /start <token>
-      if (command === '/start') {
-        const parts = rawText.split(/\s+/);
-        if (parts.length > 1) {
-          const token = parts[1].trim();
-          
-          // Check token session
-          let session = telegramLinkStore.get(token);
-          if (!session) {
-            const dbResult = await pool.query('SELECT data FROM app_state WHERE id = $1', [`tg_link_${token}`]);
-            if (dbResult.rows.length > 0) {
-              session = dbResult.rows[0].data;
-            }
-          }
-
-          if (session) {
-            if (Date.now() > session.expiresAt) {
-              session.status = 'expired';
-              await replyMessage(
-                `⚠️ <b>Tautan Kedaluwarsa</b>\n\nKode verifikasi akun Anda telah kedaluwarsa (berlaku 15 menit).\nSilakan kembali ke aplikasi web Portal Uang dan klik <b>Hubungkan Telegram</b> untuk membuat tautan baru.`
-              );
-              return res.status(200).json({ ok: true });
-            }
-
-            // Mark as linked
-            const linkedAt = new Date().toISOString();
-            session.status = 'linked';
-            session.telegramChatId = chatId;
-            session.telegramUsername = username || firstName;
-            session.telegramFirstName = firstName;
-            session.linkedAt = linkedAt;
-
-            telegramLinkStore.set(token, session);
-            await pool.query(
-              `INSERT INTO app_state (id, data, updated_at) 
-               VALUES ($1, $2, NOW()) 
-               ON CONFLICT (id) 
-               DO UPDATE SET data = $2, updated_at = NOW()`,
-              [`tg_link_${token}`, JSON.stringify(session)]
-            );
-
-            // Auto-update user state in DB
-            const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [session.userId]);
-            let userData = userRes.rows.length > 0 && userRes.rows[0].data ? userRes.rows[0].data : {};
-            if (!userData.notificationSettings) {
-              userData.notificationSettings = {
-                telegramChatId: '',
-                telegramEnabled: true,
-                pushEnabled: false,
-                dueReminderDays: 3
-              };
-            }
-            userData.notificationSettings.telegramChatId = chatId;
-            userData.notificationSettings.telegramUsername = username || firstName;
-            userData.notificationSettings.telegramFirstName = firstName;
-            userData.notificationSettings.telegramLinkedAt = linkedAt;
-            userData.notificationSettings.telegramEnabled = true;
-
-            await pool.query(
-              `INSERT INTO app_state (id, data, updated_at) 
-               VALUES ($1, $2, NOW()) 
-               ON CONFLICT (id) 
-               DO UPDATE SET data = $2, updated_at = NOW()`,
-              [session.userId, JSON.stringify(userData)]
-            );
-
-            // Send rich confirmation notification
-            const successMsg = 
-              `🎉 <b>Akun Portal Uang Berhasil Terhubung!</b>\n\n` +
-              `Halo <b>${firstName}</b> (@${username || 'user'}), akun Anda (<code>${session.userId}</code>) kini telah tersinkronisasi secara real-time.\n\n` +
-              `🔔 <b>Layanan Notifikasi Aktif:</b>\n` +
-              `• ⏰ Pengingat Jatuh Tempo Tagihan & Cicilan\n` +
-              `• 🎯 Peringatan Batas Anggaran Zero-Based Budgeting\n` +
-              `• 📈 Ringkasan & Wawasan Finansial Berkala\n\n` +
-              `💡 <i>Ketik /bantuan untuk melihat daftar perintah bot atau /status untuk mengecek status koneksi.</i>`;
-
-            await replyMessage(successMsg);
-            return res.status(200).json({ ok: true });
-          } else {
-            await replyMessage(
-              `❌ <b>Kode Tidak Ditemukan</b>\n\nKode tautan tidak valid atau sudah digunakan. Silakan buka aplikasi web Portal Uang dan klik tombol Hubungkan Telegram.`
-            );
-            return res.status(200).json({ ok: true });
-          }
-        } else {
-          // /start without token
-          const welcomeMsg = 
-            `👋 <b>Selamat Datang di Bot Portal Uang!</b>\n\n` +
-            `Bot ini bertugas mengirimkan notifikasi pengingat tagihan dan ringkasan finansial langsung ke Telegram Anda.\n\n` +
-            `<b>Cara Menghubungkan:</b>\n` +
-            `1. Buka aplikasi web <a href="${appBaseUrl}">Portal Uang</a>\n` +
-            `2. Masuk ke menu <b>Pengaturan</b>\n` +
-            `3. Klik tombol <b>Hubungkan Telegram</b>\n` +
-            `4. Klik tautan otomatis atau scan QR Code yang muncul.\n\n` +
-            `Ketik /bantuan untuk melihat daftar perintah.`;
-
-          await replyMessage(welcomeMsg);
-          return res.status(200).json({ ok: true });
-        }
-      }
-
-      // Flow 2: /status
-      if (command === '/status') {
-        const linked = await findLinkedUserByChatId(chatId);
-
-        if (linked?.userId) {
-          await replyMessage(
-            `✅ <b>Status: Terhubung & Aktif</b>\n\n` +
-            `• Akun: <code>${linked.userId}</code>\n` +
-            `• Telegram Chat ID: <code>${chatId}</code>\n` +
-            `• Notifikasi: <b>Aktif</b>\n\n` +
-            `Semua pengingat tagihan dan alarm anggaran akan dikirimkan ke chat ini.`
-          );
-        } else {
-          await replyMessage(
-            `ℹ️ <b>Status: Belum Terhubung</b>\n\n` +
-            `Telegram Anda (Chat ID: <code>${chatId}</code>) belum terhubung ke akun Portal Uang manapun.\n\n` +
-            `Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
-          );
-        }
-        return res.status(200).json({ ok: true });
-      }
-
-      // Flow 3: /bantuan or /help
-      if (command === '/bantuan' || command === '/help') {
-        const helpMsg = 
-          `🤖 <b>Daftar Perintah Bot Portal Uang:</b>\n\n` +
-          `• /start - Memulai bot & panduan menghubungkan\n` +
-          `• /status - Cek status keterhubungan akun Anda\n` +
-          `• /tagihan - Cek daftar tagihan belum lunas\n` +
-          `• /ringkasan - Lihat ringkasan saldo & pengeluaran bulan ini\n` +
-          `• /bantuan - Menampilkan pesan bantuan ini\n\n` +
-          `Aplikasi Web: <a href="${appBaseUrl}">Portal Uang</a>`;
-
-        await replyMessage(helpMsg);
-        return res.status(200).json({ ok: true });
-      }
-
-      // Flow 4: /tagihan (plus /taihan alias)
-      if (command === '/tagihan' || command === '/taihan') {
-        const linked = await findLinkedUserByChatId(chatId);
-
-        if (!linked?.userId) {
-          await replyMessage(`⚠️ Akun Telegram Anda belum terhubung ke Portal Uang. Ketik /start untuk panduan.`);
-          return res.status(200).json({ ok: true });
-        }
-
-        const bills = Array.isArray(linked.userData?.bills) ? linked.userData.bills : [];
-
-        if (bills.length === 0) {
-          await replyMessage(`📅 <b>Tagihan:</b> Belum ada daftar tagihan yang tersimpan di akun Anda.`);
-        } else {
-          const unpaidBills = bills.filter((b: any) => !b.isPaid);
-          if (unpaidBills.length === 0) {
-            await replyMessage(`🎉 <b>Luar biasa!</b> Seluruh tagihan Anda saat ini sudah lunas.`);
-          } else {
-            let listText = `📋 <b>Daftar Tagihan Belum Lunas (${unpaidBills.length}):</b>\n\n`;
-            unpaidBills.forEach((b: any, i: number) => {
-              const amountStr = Number(b.amount || 0).toLocaleString('id-ID');
-              listText += `${i + 1}. <b>${b.name}</b>: Rp ${amountStr} (Jatuh tempo: ${b.dueDate})\n`;
-            });
-            listText += `\n<i>Buka web Portal Uang untuk menandai lunas atau mengatur anggaran.</i>`;
-            await replyMessage(listText);
-          }
-        }
-        return res.status(200).json({ ok: true });
-      }
-
-      // Flow 5: /ringkasan
-      if (command === '/ringkasan') {
-        const linked = await findLinkedUserByChatId(chatId);
-        if (!linked?.userId) {
-          await replyMessage(`⚠️ Akun Telegram Anda belum terhubung ke Portal Uang. Ketik /start untuk panduan.`);
-          return res.status(200).json({ ok: true });
-        }
-
-        const u = linked.userData || {};
-        const accounts = Array.isArray(u.accounts) ? u.accounts : [];
-        const totalBalance = accounts.reduce((sum: number, acc: any) => sum + Number(acc.balance || 0), 0);
-        const bills = Array.isArray(u.bills) ? u.bills : [];
-        const unpaidCount = bills.filter((b: any) => !b.isPaid).length;
-        const unpaidTotal = bills
-          .filter((b: any) => !b.isPaid)
-          .reduce((sum: number, b: any) => sum + Number(b.amount || 0), 0);
-        const nowJakarta = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
-        const ymPrefix = `${nowJakarta.getFullYear()}-${String(nowJakarta.getMonth() + 1).padStart(2, '0')}`;
-        const txs = Array.isArray(u.transactions) ? u.transactions : [];
-        const monthExpense = txs
-          .filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ymPrefix))
-          .reduce((sum: number, t: any) => sum + Number(t.amount || 0), 0);
-
-        await replyMessage(
-          `📊 <b>Ringkasan Finansial (${linked.userId})</b>\n\n` +
-          `• 💰 Total Saldo (${accounts.length} akun): <b>Rp ${totalBalance.toLocaleString('id-ID')}</b>\n` +
-          `• 💸 Pengeluaran Bulan Ini: <b>Rp ${monthExpense.toLocaleString('id-ID')}</b>\n` +
-          `• 🧾 Tagihan Belum Lunas: <b>${unpaidCount}</b> (Rp ${unpaidTotal.toLocaleString('id-ID')})\n\n` +
-          `<i>Ketik /tagihan untuk detail tagihan atau buka <a href="${appBaseUrl}">Portal Uang</a>.</i>`
-        );
-        return res.status(200).json({ ok: true });
-      }
-
-      // Fallback unrecognized message
-      await replyMessage(
-        `Halo ${firstName}! Pesan diterima. Ketik <b>/bantuan</b> untuk melihat daftar perintah yang tersedia.`
-      );
-      res.status(200).json({ ok: true });
-    } catch (err: any) {
-      console.error('Telegram Webhook Handler Error:', err);
-      res.status(500).json({ ok: false, error: err.message });
-    }
-  };
+  const handleTelegramWebhook = createTelegramWebhookHandler({
+    pool,
+    getTelegramBotInfo,
+    getConfiguredAppBaseUrl,
+    telegramLinkStore,
+    getGeminiClient,
+    generateSmartFallback,
+    findLinkedUserByChatId,
+  });
 
   // Reister Webhook on both /telegram/webhook and /api/telegram/webhook
   app.post('/telegram/webhook', express.json(), handleTelegramWebhook);
@@ -4710,6 +4948,14 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
     }
     next();
+  });
+
+  // Ensure unmatched /api/* endpoints always return JSON 404 instead of SPA <!doctype html>
+  app.use('/api', (req, res) => {
+    return res.status(404).json({
+      success: false,
+      error: `API endpoint tidak ditemukan: ${req.method} ${req.originalUrl}`,
+    });
   });
 
   // Vite middleware setup

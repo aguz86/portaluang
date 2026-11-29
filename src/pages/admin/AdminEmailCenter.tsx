@@ -41,7 +41,7 @@ interface EmailTemplateItem {
   body: string;
 }
 
-type TemplateKey = 'otp' | 'signup' | 'renewal' | 'expiry_reminder' | 'invoice' | 'change_pin';
+type TemplateKey = 'otp' | 'signup' | 'checkout_invoice' | 'renewal' | 'expiry_reminder' | 'invoice' | 'payment_status' | 'change_pin';
 
 const TEMPLATE_META: Record<TemplateKey, { label: string; desc: string; vars: string[] }> = {
   otp: {
@@ -54,9 +54,14 @@ const TEMPLATE_META: Record<TemplateKey, { label: string; desc: string; vars: st
     desc: 'Dikirim otomatis setelah pengguna selesai verifikasi pendaftaran akun.',
     vars: ['{{name}}', '{{planName}}', '{{appName}}', '{{appUrl}}']
   },
+  checkout_invoice: {
+    label: 'Tagihan Checkout & Menunggu Pembayaran',
+    desc: 'Dikirim oleh email Anda sendiri saat tagihan checkout dibuat (bukan dari Duitku).',
+    vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{invoiceId}}', '{{paymentMethodName}}', '{{paymentInstruction}}', '{{appName}}']
+  },
   renewal: {
     label: 'Konfirmasi Perpanjangan / Aktivasi Pro',
-    desc: 'Dikirim otomatis saat pembayaran perpanjangan / upgrade paket berhasil lunas.',
+    desc: 'Dikirim otomatis oleh email Anda saat pembayaran perpanjangan / upgrade paket lunas.',
     vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{expiresAt}}', '{{invoiceId}}', '{{appName}}']
   },
   expiry_reminder: {
@@ -66,8 +71,13 @@ const TEMPLATE_META: Record<TemplateKey, { label: string; desc: string; vars: st
   },
   invoice: {
     label: 'Pengantar Email Invoice PDF Lunas',
-    desc: 'Dikirim bersama lampiran file PDF invoice resmi saat transaksi Duitku lunas.',
+    desc: 'Dikirim oleh email Anda bersama lampiran PDF invoice resmi saat status pembayaran lunas (bukan dari Duitku).',
     vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{invoiceId}}', '{{appName}}']
+  },
+  payment_status: {
+    label: 'Status Pembayaran Gagal / Kedaluwarsa',
+    desc: 'Dikirim oleh email Anda saat status tagihan berubah menjadi gagal atau kedaluwarsa.',
+    vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{invoiceId}}', '{{paymentMethodName}}', '{{statusLabel}}', '{{statusDetail}}', '{{appName}}']
   },
   change_pin: {
     label: 'Peringatan Keamanan (Ubah Password / PIN)',

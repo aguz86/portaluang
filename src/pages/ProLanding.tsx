@@ -1,34 +1,35 @@
 import React, { useState, useEffect } from "react";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Shield, Zap, Lock, Timer, AlertCircle, PlusCircle } from "lucide-react";
+import { LandingLayout } from "../components/LandingLayout";
+import { safeParseJson } from "../utils/safeFetch";
+import { CheckCircle2, Shield, Zap, Lock, Timer, ArrowRight } from "lucide-react";
 
 export default function ProLanding() {
   const { settings } = useGlobalSettings();
-  const [headline, setHeadline] = useState('Otomatiskan Keuangan Anda Sepenuhnya');
-  const [subHeadline, setSubHeadline] = useState('Dapatkan akses tak terbatas ke semua fitur premium, sinkronisasi cloud, dan wawasan AI.');
+  const [headline, setHeadline] = useState("Otomatiskan Keuangan Anda Sepenuhnya");
+  const [subHeadline, setSubHeadline] = useState(
+    "Dapatkan akses tak terbatas ke semua fitur premium, sinkronisasi cloud, Bot Telegram lengkap, dan wawasan AI."
+  );
   const [scarcityEnabled, setScarcityEnabled] = useState(false);
-  const [scarcityText, setScarcityText] = useState('');
+  const [scarcityText, setScarcityText] = useState("");
   const [countdownMinutes, setCountdownMinutes] = useState(15);
-  
+
   const [bumpEnabled, setBumpEnabled] = useState(false);
-  const [bumpTitle, setBumpTitle] = useState('');
-  const [bumpDescription, setBumpDescription] = useState('');
+  const [bumpTitle, setBumpTitle] = useState("");
+  const [bumpDescription, setBumpDescription] = useState("");
   const [bumpPrice, setBumpPrice] = useState(0);
 
   const [bumpSelected, setBumpSelected] = useState(false);
-
   const [timeLeft, setTimeLeft] = useState(15 * 60);
-
-
   const [basePrice, setBasePrice] = useState(29000);
 
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const res = await fetch('/api/public-marketing');
-        const data = await res.json();
-        if (data.success && data.data) {
+        const res = await fetch("/api/public-marketing");
+        const data = await safeParseJson(res);
+        if (data?.success && data.data) {
           const d = data.data;
           if (d.headline) setHeadline(d.headline);
           if (d.subHeadline) setSubHeadline(d.subHeadline);
@@ -46,140 +47,155 @@ export default function ProLanding() {
           }
         }
       } catch (err) {
-        console.error('Failed to fetch marketing settings', err);
+        console.error("Failed to fetch marketing settings", err);
       }
     };
-    
+
     const fetchPlans = async () => {
       try {
-        const res = await fetch('/api/subscriptions');
-        const data = await res.json();
-        if (data.success && data.data && data.data.length > 0) {
-          const proPlan = data.data.find((p: any) => p.name.toLowerCase().includes('pro'));
+        const res = await fetch("/api/subscriptions");
+        const data = await safeParseJson(res);
+        if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
+          const proPlan = data.data.find((p: any) => String(p.name || "").toLowerCase().includes("pro"));
           if (proPlan) {
             setBasePrice(proPlan.price);
           }
         }
       } catch (err) {
-        console.error('Failed to fetch plans', err);
+        console.error("Failed to fetch plans", err);
       }
     };
-    
+
     fetchSettings();
     fetchPlans();
   }, []);
 
-
   useEffect(() => {
     if (!scarcityEnabled) return;
     const interval = setInterval(() => {
-      setTimeLeft(prev => (prev > 0 ? prev - 1 : 0));
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(interval);
-  }, [scarcityEnabled]);
+  }, [scarcityEnabled, countdownMinutes]);
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
   };
-
 
   const total = basePrice + (bumpSelected ? bumpPrice : 0);
 
   return (
-    <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans">
-      <nav className="p-6">
-        <div className="max-w-4xl mx-auto flex justify-between items-center">
-          <Link to="/" className="flex items-center gap-2 group">
-            <div className="w-8 h-8 rounded-xl bg-amber-500 text-stone-950 flex items-center justify-center font-bold text-lg">PU</div>
-            <span className="font-extrabold text-xl tracking-tight text-white">{settings.appName}</span>
-          </Link>
-          <Link to="/" className="text-stone-400 hover:text-white text-sm">Kembali</Link>
-        </div>
-      </nav>
-      
-      <main className="flex-1 max-w-4xl mx-auto px-4 py-8 w-full grid grid-cols-1 md:grid-cols-2 gap-12">
+    <LandingLayout>
+      <div className="py-10 sm:py-16 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 w-full grid grid-cols-1 md:grid-cols-2 gap-10 items-start">
         {/* Value Proposition */}
         <div>
-          <div className="inline-block bg-amber-500/10 text-amber-500 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-6">Upgrade ke Pro</div>
-          <h1 className="text-4xl font-extrabold text-white mb-6 leading-tight">{headline}</h1>
-          <p className="text-stone-400 text-lg mb-8">{subHeadline}</p>
-          
+          <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-3">
+            Upgrade ke Paket Pro
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-4 leading-tight tracking-tight">
+            {headline}
+          </h1>
+          <p className="text-slate-600 text-base sm:text-lg mb-8 leading-relaxed">{subHeadline}</p>
+
           <ul className="space-y-4">
-            <li className="flex gap-3"><CheckCircle2 className="w-6 h-6 text-amber-500 shrink-0"/><span className="text-stone-300">Akun Tak Terbatas & Sinkronisasi Cloud</span></li>
-            <li className="flex gap-3"><CheckCircle2 className="w-6 h-6 text-amber-500 shrink-0"/><span className="text-stone-300">Wawasan AI (Gemini Flash 3.6)</span></li>
-            <li className="flex gap-3"><CheckCircle2 className="w-6 h-6 text-amber-500 shrink-0"/><span className="text-stone-300">Notifikasi Tagihan via Telegram</span></li>
-            <li className="flex gap-3"><CheckCircle2 className="w-6 h-6 text-amber-500 shrink-0"/><span className="text-stone-300">Laporan Komprehensif (PDF/Excel)</span></li>
+            {[
+              "Akun & Pos Anggaran Tak Terbatas dengan Sinkronisasi Cloud",
+              "AI Financial Advisor & Pemindai Foto Struk Otomatis",
+              "Akses Penuh via Bot Telegram (Tagihan, Tabungan, Laporan, ZBB)",
+              "Laporan Keuangan Komprehensif (PDF / Excel)",
+            ].map((text, idx) => (
+              <li key={idx} className="flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
+                <span className="text-slate-700 text-sm sm:text-base">{text}</span>
+              </li>
+            ))}
           </ul>
         </div>
-        
-        {/* Checkout Card */}
+
+        {/* Order Card */}
         <div>
           {scarcityEnabled && (
-            <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-4 rounded-xl mb-6 flex flex-col items-center justify-center text-center shadow-lg shadow-rose-500/5">
-              <div className="flex items-center gap-2 mb-2 font-bold text-rose-500">
-                <Timer className="w-5 h-5 animate-pulse" />
+            <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-2xl mb-5 flex flex-col items-center justify-center text-center">
+              <div className="flex items-center gap-2 mb-1 font-bold text-xs uppercase tracking-wider">
+                <Timer className="w-4 h-4" />
                 <span>{scarcityText}</span>
               </div>
-              <div className="text-3xl font-extrabold font-mono tracking-wider">{formatTime(timeLeft)}</div>
+              <div className="text-3xl font-extrabold font-mono tabular-nums tracking-wider">{formatTime(timeLeft)}</div>
             </div>
           )}
 
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-            <div className="flex justify-between items-center mb-6">
-              <span className="text-xl font-bold">{settings.appName} Pro</span>
-              <span className="text-3xl font-extrabold">Rp {Math.floor(basePrice/1000)}k<span className="text-base text-stone-400 font-normal">/bln</span></span>
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-7 shadow-[0_8px_28px_rgba(15,23,42,0.06)]">
+            <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-100">
+              <span className="text-xl font-extrabold text-slate-900">{settings.appName} Pro</span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-[#2563EB] tabular-nums">
+                Rp {Math.floor(basePrice / 1000)}k
+                <span className="text-sm text-slate-500 font-medium">/bln</span>
+              </span>
             </div>
 
             {bumpEnabled && (
-              <div 
-                className={`mb-6 p-4 rounded-xl border-2 cursor-pointer transition-all ${bumpSelected ? 'bg-emerald-500/10 border-emerald-500' : 'bg-stone-950 border-stone-800 hover:border-stone-700'}`}
+              <div
+                className={`mb-6 p-4 rounded-2xl border-2 cursor-pointer transition-colors ${
+                  bumpSelected ? "bg-emerald-50 border-emerald-500" : "bg-slate-50 border-slate-200 hover:border-slate-300"
+                }`}
                 onClick={() => setBumpSelected(!bumpSelected)}
               >
                 <div className="flex gap-3 items-start">
-                  <div className={`mt-1 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${bumpSelected ? 'bg-emerald-500 border-emerald-500 text-stone-950' : 'border-stone-600 bg-stone-900'}`}>
+                  <div
+                    className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                      bumpSelected ? "bg-emerald-600 border-emerald-600 text-white" : "border-slate-300 bg-white"
+                    }`}
+                  >
                     {bumpSelected && <CheckCircle2 className="w-4 h-4" />}
                   </div>
                   <div>
-                    <h4 className="font-bold text-stone-100 flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-emerald-500" />
+                    <h4 className="font-bold text-slate-900 flex items-center gap-1.5 text-sm">
+                      <Zap className="w-4 h-4 text-emerald-600" />
                       {bumpTitle}
                     </h4>
-                    <p className="text-sm text-stone-400 mt-1">{bumpDescription}</p>
-                    <p className="text-sm font-bold text-emerald-400 mt-2">+ Rp {bumpPrice.toLocaleString('id-ID')}</p>
+                    <p className="text-xs text-slate-600 mt-1">{bumpDescription}</p>
+                    <p className="text-xs font-bold text-emerald-700 mt-1.5 tabular-nums">
+                      + Rp {bumpPrice.toLocaleString("id-ID")}
+                    </p>
                   </div>
                 </div>
               </div>
             )}
-            
-            <div className="bg-stone-950 p-4 rounded-xl mb-6">
-              <h4 className="text-sm font-bold text-stone-400 mb-3 uppercase tracking-wider">Ringkasan Order</h4>
-              <div className="flex justify-between mb-2 text-stone-300">
+
+            <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-2xl mb-6">
+              <h4 className="text-xs font-bold text-slate-500 mb-3 uppercase tracking-wider">Ringkasan Order</h4>
+              <div className="flex justify-between mb-2 text-sm text-slate-700">
                 <span>Langganan Pro (1 Bulan)</span>
-                <span>Rp {basePrice.toLocaleString('id-ID')}</span>
+                <span className="tabular-nums font-medium">Rp {basePrice.toLocaleString("id-ID")}</span>
               </div>
               {bumpSelected && (
-                <div className="flex justify-between mb-2 text-stone-300">
+                <div className="flex justify-between mb-2 text-sm text-slate-700">
                   <span>Konsultasi 1-on-1</span>
-                  <span>Rp {bumpPrice.toLocaleString('id-ID')}</span>
+                  <span className="tabular-nums font-medium">Rp {bumpPrice.toLocaleString("id-ID")}</span>
                 </div>
               )}
-              <div className="border-t border-stone-800 my-3 pt-3 flex justify-between font-bold text-white text-lg">
+              <div className="border-t border-slate-200 my-3 pt-3 flex justify-between font-extrabold text-slate-900 text-base sm:text-lg">
                 <span>Total</span>
-                <span>Rp {total.toLocaleString('id-ID')}</span>
+                <span className="tabular-nums text-[#2563EB]">Rp {total.toLocaleString("id-ID")}</span>
               </div>
             </div>
-            
-            <button onClick={() => window.location.href = "/register"} className="w-full py-4 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-lg flex items-center justify-center gap-2 mb-4 transition-transform active:scale-95 shadow-lg shadow-amber-500/20">
-              <Lock className="w-5 h-5"/> Lanjut Pembayaran
-            </button>
-            <p className="text-center text-xs text-stone-500 flex items-center justify-center gap-1">
-              <Shield className="w-3 h-3"/> Pembayaran Aman & Terenkripsi
+
+            <Link
+              to="/register?plan=monthly"
+              className="w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-base flex items-center justify-center gap-2 mb-3 transition-colors shadow-sm shadow-blue-600/20"
+            >
+              <Lock className="w-4 h-4" />
+              <span>Lanjut Pembayaran</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+            <p className="text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-emerald-600" /> Pembayaran Aman &amp; Terenkripsi
             </p>
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+    </LandingLayout>
   );
 }

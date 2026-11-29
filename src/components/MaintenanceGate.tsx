@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { Wrench, Gift, RefreshCw, Clock, ShieldCheck, X, ArrowRight, Sparkles } from 'lucide-react';
+import { safeParseJson } from '../utils/safeFetch';
 
 export interface MaintenanceConfig {
   enabled: boolean;
@@ -31,8 +32,8 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
   const checkMaintenance = async () => {
     try {
       const res = await fetch('/api/public-settings');
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeParseJson(res);
+      if (data?.success) {
         if (data.appName) setAppName(data.appName);
         if (data.supportEmail) setSupportEmail(data.supportEmail);
         if (data.maintenanceConfig) {
@@ -75,47 +76,40 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
 
   if (config?.enabled) {
     return (
-      <div className="min-h-screen bg-stone-950 text-stone-100 flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Subtle ambient gradient */}
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[540px] h-[540px] bg-amber-500/10 rounded-full blur-3xl" />
-          <div className="absolute -bottom-32 right-1/4 w-[420px] h-[420px] bg-emerald-500/5 rounded-full blur-3xl" />
-        </div>
-
-        <div className="relative z-10 max-w-xl w-full bg-stone-900/90 border border-stone-800 rounded-3xl p-7 sm:p-10 shadow-2xl space-y-6 text-center backdrop-blur-md">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold uppercase tracking-wider">
-            <Wrench className="w-3.5 h-3.5" />
-            Maintenance Mode • {appName}
+      <div className="min-h-screen bg-[#F4F7FC] text-slate-900 flex items-center justify-center p-4">
+        <div className="max-w-xl w-full bg-white border border-slate-200/80 rounded-3xl p-7 sm:p-10 shadow-[0_8px_30px_rgba(15,23,42,0.06)] space-y-6 text-center">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+            Maintenance Mode &bull; {appName}
           </div>
 
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-lg shadow-amber-500/10">
-            <Wrench className="w-8 h-8 animate-pulse" />
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
+            <Wrench className="w-8 h-8" />
           </div>
 
-          <div className="space-y-3">
-            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+          <div className="space-y-2.5">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
               {config.title || 'Sistem Sedang Dalam Pemeliharaan'}
             </h1>
-            <p className="text-sm sm:text-base text-stone-300 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {config.message ||
                 'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan Anda tetap aman.'}
             </p>
           </div>
 
           {config.estimatedEnd && (
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-stone-950 border border-stone-800 text-xs sm:text-sm text-stone-200 font-semibold">
-              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-700 font-semibold">
+              <Clock className="w-4 h-4 text-[#2563EB] shrink-0" />
               <span>Estimasi Selesai: {config.estimatedEnd}</span>
             </div>
           )}
 
           {config.compensationBannerEnabled && config.compensationBannerText && (
-            <div className="text-left bg-emerald-950/35 border border-emerald-500/30 rounded-2xl p-4 sm:p-5 space-y-1.5">
-              <div className="flex items-center gap-2 text-emerald-400 text-xs font-extrabold uppercase tracking-wider">
+            <div className="text-left bg-emerald-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-1.5">
+              <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold uppercase tracking-wider">
                 <Gift className="w-4 h-4 shrink-0" />
                 Informasi Kompensasi Pengguna
               </div>
-              <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
                 {config.compensationBannerText}
               </p>
             </div>
@@ -125,22 +119,22 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
             <button
               type="button"
               onClick={() => checkMaintenance()}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm transition-colors shadow-lg shadow-amber-500/20"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
             >
               <RefreshCw className="w-4 h-4" />
               Cek Status Kembali
             </button>
             <Link
               to="/admin/login"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-stone-950 hover:bg-stone-800 text-stone-400 hover:text-stone-200 border border-stone-800 text-xs font-semibold transition-colors"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4" />
               Login Admin
             </Link>
           </div>
 
-          <p className="text-[11px] text-stone-500 pt-2 border-t border-stone-800/80">
-            Butuh bantuan mendesak? Hubungi kami di <span className="text-stone-300 font-medium">{supportEmail}</span>
+          <p className="text-xs text-slate-500 pt-3 border-t border-slate-100">
+            Butuh bantuan mendesak? Hubungi kami di <span className="text-slate-700 font-semibold">{supportEmail}</span>
           </p>
         </div>
       </div>
@@ -190,24 +184,24 @@ export const CompensationNoticeBanner: React.FC<{
   };
 
   return (
-    <div className="bg-gradient-to-r from-emerald-950/60 via-stone-900 to-amber-950/40 border-b border-emerald-500/30 px-4 py-3 sm:px-6 lg:px-8">
+    <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-3 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-3">
-          <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+          <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700 shrink-0">
             <Gift className="w-4 h-4" />
           </div>
           <div className="text-xs sm:text-sm">
-            <div className="font-bold text-emerald-300 flex items-center gap-1.5 flex-wrap">
+            <div className="font-bold text-emerald-800 flex items-center gap-1.5 flex-wrap">
               <Sparkles className="w-3.5 h-3.5" />
               {hasPersonalBonus
                 ? `Kompensasi Masa Langganan +${userCompensationNotice!.bonusDays} Hari Telah Ditambahkan!`
                 : 'Pemberitahuan Kompensasi Sistem'}
             </div>
-            <p className="text-stone-300 mt-0.5">
+            <p className="text-slate-700 mt-0.5">
               {hasPersonalBonus ? (
                 <>
                   {userCompensationNotice!.reason}. Masa aktif Anda kini berlaku hingga{' '}
-                  <strong className="text-white">{formattedExp}</strong> (Invoice: <span className="font-mono text-amber-300">{userCompensationNotice!.id}</span>).
+                  <strong className="text-slate-900">{formattedExp}</strong> (Invoice: <span className="font-mono text-emerald-700 font-semibold">{userCompensationNotice!.id}</span>).
                 </>
               ) : (
                 maintenanceConfig?.compensationBannerText
@@ -219,7 +213,7 @@ export const CompensationNoticeBanner: React.FC<{
           <button
             type="button"
             onClick={onViewProfile}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-stone-950 text-xs font-bold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
           >
             Lihat Invoice
             <ArrowRight className="w-3.5 h-3.5" />
@@ -227,7 +221,7 @@ export const CompensationNoticeBanner: React.FC<{
           <button
             type="button"
             onClick={handleDismiss}
-            className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100 transition-colors"
             title="Tutup notifikasi"
           >
             <X className="w-4 h-4" />

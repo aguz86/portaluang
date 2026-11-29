@@ -24,8 +24,11 @@ export interface DuitkuTransaction {
   phoneNumber?: string;
   status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'EXPIRED';
   vaNumber?: string;
+  paymentCode?: string;
   qrString?: string;
   paymentUrl?: string;
+  paymentType?: 'qris' | 'va' | 'ewallet' | 'retail' | 'cc';
+  expiresAt?: string;
   createdAt: string;
   paidAt?: string;
   duitkuResponse?: any;
@@ -34,6 +37,36 @@ export interface DuitkuTransaction {
   bonusDays?: number;
   reason?: string;
   newExpiresAt?: string;
+}
+
+export function resolveTransactionExpiryISO(tx: Pick<DuitkuTransaction, 'expiresAt' | 'createdAt' | 'paymentType' | 'paymentMethod' | 'paymentMethodName'>): string {
+  if (tx.expiresAt) {
+    const parsed = new Date(tx.expiresAt).getTime();
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  const type = tx.paymentType || resolveDuitkuChannel(tx.paymentMethod, tx.paymentMethodName).type;
+  const defaultExpiryMs = (type === 'va' || type === 'retail') ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+  const createdMs = tx.createdAt ? new Date(tx.createdAt).getTime() : Date.now();
+  return new Date((Number.isFinite(createdMs) ? createdMs : Date.now()) + defaultExpiryMs).toISOString();
+}
+
+export function isTransactionExpired(tx: Pick<DuitkuTransaction, 'expiresAt' | 'createdAt' | 'paymentType' | 'paymentMethod' | 'paymentMethodName'>, nowMs: number = Date.now()): boolean {
+  const expiryMs = new Date(resolveTransactionExpiryISO(tx)).getTime();
+  return Number.isFinite(expiryMs) && nowMs >= expiryMs;
+}
+
+export function normalizeIndonesianPhone(rawPhone?: string, fallback = '08123456789'): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return fallback;
+  let normalized = digits;
+  if (normalized.startsWith('62')) {
+    normalized = '0' + normalized.slice(2);
+  } else if (normalized.startsWith('8')) {
+    normalized = '0' + normalized;
+  }
+  return normalized.slice(0, 15) || fallback;
 }
 
 export function getDuitkuEnvFromServer(): 'sandbox' | 'production' {
@@ -99,9 +132,20 @@ export function verifyDuitkuCallbackSignature(
   signature: string,
   apiKey: string
 ): boolean {
+  if (!merchantCode || !merchantOrderId || !signature || !apiKey) {
+    return false;
+  }
   const raw = `${merchantCode}${amount}${merchantOrderId}${apiKey}`;
-  const calculated = crypto.createHash('md5').update(raw).digest('hex');
-  return calculated.toLowerCase() === (signature || '').toLowerCase();
+  const calculated = crypto.createHash('md5').update(raw).digest('hex').toLowerCase();
+  const received = String(signature).trim().toLowerCase();
+  if (calculated.length !== received.length) {
+    return false;
+  }
+  try {
+    return crypto.timingSafeEqual(Buffer.from(calculated, 'utf8'), Buffer.from(received, 'utf8'));
+  } catch {
+    return false;
+  }
 }
 
 export function generateDuitkuStatusSignature(
@@ -113,6 +157,122 @@ export function generateDuitkuStatusSignature(
   return crypto.createHash('md5').update(raw).digest('hex');
 }
 
+export function getDuitkuJakartaDatetime(date: Date = new Date()): string {
+  const jakartaParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const partMap = Object.fromEntries(jakartaParts.map((p) => [p.type, p.value]));
+  const hourStr = partMap.hour === '24' ? '00' : partMap.hour;
+  return `${partMap.year}-${partMap.month}-${partMap.day} ${hourStr}:${partMap.minute}:${partMap.second}`;
+}
+
+export interface DuitkuLiveMethod {
+  paymentMethod: string;
+  paymentName: string;
+  paymentImage?: string;
+  totalFee?: string | number;
+  [key: string]: any;
+}
+
+/**
+ * Fetches live payment methods directly from Duitku's Get Payment Method API.
+ * Duitku returns ONLY channels that are enabled in the merchant's Duitku dashboard
+ * and currently healthy (not disabled / under maintenance / experiencing outage).
+ */
+export async function fetchLiveActiveDuitkuMethods(
+  config: DuitkuConfig,
+  amount: number,
+  timeoutMs = 8000
+): Promise<{
+  ok: boolean;
+  status: number;
+  methods: DuitkuLiveMethod[];
+  error?: string;
+}> {
+  if (!config.merchantCode || !config.apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      methods: [],
+      error: `Kredensial Duitku (${config.env}) belum diset pada Environment Variables server.`,
+    };
+  }
+
+  const parsedAmount = Math.max(1000, Math.round(Number(amount) || 10000));
+  const datetime = getDuitkuJakartaDatetime();
+  const raw = `${config.merchantCode}${parsedAmount}${datetime}${config.apiKey}`;
+  const signature = crypto.createHash('sha256').update(raw).digest('hex');
+
+  const payload = {
+    merchantcode: config.merchantCode,
+    amount: parsedAmount,
+    datetime,
+    signature,
+  };
+
+  const baseUrl =
+    config.env === 'production'
+      ? 'https://passport.duitku.com/webapi/api/merchant'
+      : 'https://sandbox.duitku.com/webapi/api/merchant';
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${baseUrl}/paymentmethod/getpaymentmethod`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    const data: any = await response.json().catch(() => ({}));
+    if (response.ok && Array.isArray(data.paymentFee) && (!data.responseCode || data.responseCode === '00')) {
+      const activeMethods: DuitkuLiveMethod[] = data.paymentFee.filter((item: any) => {
+        if (!item || !item.paymentMethod || !item.paymentName) return false;
+        const statusUpper = String(item.status ?? '').trim().toUpperCase();
+        if (
+          item.status === false ||
+          item.isActive === false ||
+          item.isMaintenance === true ||
+          item.maintenance === true ||
+          statusUpper === 'INACTIVE' ||
+          statusUpper === 'DISABLED' ||
+          statusUpper === 'MAINTENANCE' ||
+          statusUpper === 'OFF' ||
+          statusUpper === 'DOWN'
+        ) {
+          return false;
+        }
+        return true;
+      });
+      return { ok: true, status: 200, methods: activeMethods };
+    }
+
+    return {
+      ok: false,
+      status: response.ok ? 400 : response.status,
+      methods: [],
+      error: data.Message || data.responseMessage || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
+    };
+  } catch (err: any) {
+    clearTimeout(timer);
+    return {
+      ok: false,
+      status: 502,
+      methods: [],
+      error: err?.message || `Gagal menghubungi API Duitku (${config.env})`,
+    };
+  }
+}
+
 // Payment Channel Map
 export const DUITKU_CHANNELS: Record<string, { code: string; name: string; type: 'qris' | 'va' | 'ewallet' | 'retail' | 'cc'; icon: string }> = {
   qris: { code: 'NQ', name: 'QRIS Standar Nasional (BCA, GoPay, OVO, ShopeePay, Dana)', type: 'qris', icon: 'QrCode' },
@@ -121,6 +281,7 @@ export const DUITKU_CHANNELS: Record<string, { code: string; name: string; type:
   qris_linkaja: { code: 'LQ', name: 'LinkAja QRIS', type: 'qris', icon: 'QrCode' },
   qris_aq: { code: 'AQ', name: 'QRIS App', type: 'qris', icon: 'QrCode' },
   qris_sq: { code: 'SQ', name: 'Nusapay QRIS', type: 'qris', icon: 'QrCode' },
+  qris_gq: { code: 'GQ', name: 'GudangVoucher QRIS', type: 'qris', icon: 'QrCode' },
   va_bca: { code: 'BC', name: 'BCA Virtual Account', type: 'va', icon: 'Building2' },
   va_mandiri: { code: 'M2', name: 'Mandiri Virtual Account (Livin)', type: 'va', icon: 'Building2' },
   va_mandiri_h2h: { code: 'M1', name: 'Mandiri Virtual Account', type: 'va', icon: 'Building2' },
@@ -136,15 +297,20 @@ export const DUITKU_CHANNELS: Record<string, { code: string; name: string; type:
   va_atm_bersama: { code: 'A1', name: 'ATM Bersama Virtual Account', type: 'va', icon: 'Building2' },
   va_bsi: { code: 'BV', name: 'BSI Virtual Account', type: 'va', icon: 'Building2' },
   va_artha: { code: 'AG', name: 'Bank Artha Graha VA', type: 'va', icon: 'Building2' },
+  va_danamon: { code: 'DM', name: 'Danamon Virtual Account', type: 'va', icon: 'Building2' },
   ewallet_gopay: { code: 'GP', name: 'GoPay Direct', type: 'ewallet', icon: 'Smartphone' },
   ewallet_shopee: { code: 'SA', name: 'ShopeePay App', type: 'ewallet', icon: 'Smartphone' },
   ewallet_ovo: { code: 'OV', name: 'OVO Push Payment', type: 'ewallet', icon: 'Smartphone' },
   ewallet_dana: { code: 'DA', name: 'DANA Checkout', type: 'ewallet', icon: 'Smartphone' },
   ewallet_linkaja: { code: 'LA', name: 'LinkAja App', type: 'ewallet', icon: 'Smartphone' },
+  ewallet_jenius: { code: 'JP', name: 'Jenius Pay', type: 'ewallet', icon: 'Smartphone' },
   retail_pos: { code: 'FT', name: 'Retail (Alfamart / Pegadaian / POS)', type: 'retail', icon: 'Wallet' },
   retail_indomaret: { code: 'IR', name: 'Indomaret', type: 'retail', icon: 'Wallet' },
   retail_alfamart: { code: 'AL', name: 'Alfamart', type: 'retail', icon: 'Wallet' },
-  credit_card: { code: 'VC', name: 'Kartu Kredit (Visa / Mastercard / JCB)', type: 'cc', icon: 'CreditCard' }
+  credit_card: { code: 'VC', name: 'Kartu Kredit (Visa / Mastercard / JCB)', type: 'cc', icon: 'CreditCard' },
+  paylater_indodana: { code: 'DN', name: 'Indodana Paylater', type: 'cc', icon: 'CreditCard' },
+  paylater_atome: { code: 'AT', name: 'ATOME Paylater', type: 'cc', icon: 'CreditCard' },
+  paylater_kredivo: { code: 'KD', name: 'Kredivo', type: 'cc', icon: 'CreditCard' }
 };
 
 export function resolveDuitkuChannel(
@@ -165,10 +331,10 @@ export function resolveDuitkuChannel(
 
   // Always preserve valid 2-character Duitku channel codes (never overwrite to QRIS!)
   if (/^[A-Z0-9]{2}$/.test(upper)) {
-    const qrisCodes = new Set(['NQ', 'LQ', 'AQ', 'SQ', 'DQ', 'GQ']);
+    const qrisCodes = new Set(['NQ', 'SP', 'LQ', 'AQ', 'SQ', 'DQ', 'GQ', 'QR']);
     const retailCodes = new Set(['FT', 'IR', 'AL', 'R1']);
-    const ewalletCodes = new Set(['GP', 'SP', 'SA', 'OV', 'DA', 'LA', 'SL', 'OL']);
-    const ccCodes = new Set(['VC', 'DN']);
+    const ewalletCodes = new Set(['GP', 'SA', 'OV', 'DA', 'LA', 'LF', 'SL', 'OL', 'JP']);
+    const ccCodes = new Set(['VC', 'DN', 'AT', 'KD']);
     const type: 'qris' | 'va' | 'ewallet' | 'retail' | 'cc' = qrisCodes.has(upper)
       ? 'qris'
       : retailCodes.has(upper)

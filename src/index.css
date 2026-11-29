@@ -2,10 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
 /* Custom Scrollbar */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #404040 transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
 }
 .custom-scrollbar::-webkit-scrollbar {
   height: 6px;
@@ -15,258 +21,436 @@
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #404040;
-  border-radius: 10px;
+  background-color: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-stone-500);
+  background-color: rgba(100, 116, 139, 0.7);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 body {
-  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
 }
 
 h1, h2, h3, h4, h5, h6, .font-display {
   font-family: var(--font-display);
 }
 
-/* ==========================================================================
-   PORTALUANG 10 HIGH-CONTRAST CURATED THEMES
-   All themes are WCAG AA compliant, elegant, and highly readable.
-   ========================================================================== */
-
-/* --------------------------------------------------------------------------
-   1. Warm Amber Dark (Default)
-   -------------------------------------------------------------------------- */
-.theme-amber_dark {
-  background-color: #0a0908 !important;
-  color: #ffffff !important;
-}
-.theme-amber_dark .bg-stone-950 { background-color: #0a0908 !important; color: #ffffff !important; }
-.theme-amber_dark .bg-stone-900 { background-color: #161412 !important; border-color: #292524 !important; color: #ffffff !important; }
-.theme-amber_dark .bg-stone-850, .theme-amber_dark .bg-stone-800 { background-color: #201c19 !important; border-color: #332d29 !important; color: #ffffff !important; }
-.theme-amber_dark .text-stone-100, .theme-amber_dark .text-stone-200 { color: #ffffff !important; }
-.theme-amber_dark .text-stone-300 { color: #e6e3df !important; }
-.theme-amber_dark .text-stone-400 { color: #b8b1a8 !important; }
-.theme-amber_dark .text-stone-500 { color: #8e877e !important; }
-.theme-amber_dark .text-amber-400, .theme-amber_dark .text-amber-300, .theme-amber_dark .text-amber-500 { color: #fbbf24 !important; }
-.theme-amber_dark .bg-amber-500, .theme-amber_dark .bg-amber-400 { background-color: #f59e0b !important; color: #0a0908 !important; font-weight: 700 !important; }
-.theme-amber_dark .border-amber-500, .theme-amber_dark .border-amber-400 { border-color: #f59e0b !important; }
-.theme-amber_dark .bg-emerald-950, .theme-amber_dark .bg-emerald-900 { background-color: #022c22 !important; color: #a7f3d0 !important; border-color: #064e3b !important; }
-.theme-amber_dark .text-emerald-400, .theme-amber_dark .text-emerald-300 { color: #34d399 !important; font-weight: 600 !important; }
-.theme-amber_dark .bg-rose-950, .theme-amber_dark .bg-rose-900 { background-color: #4c0519 !important; color: #fecdd3 !important; border-color: #881337 !important; }
-.theme-amber_dark .text-rose-400, .theme-amber_dark .text-rose-300 { color: #fb7185 !important; font-weight: 600 !important; }
-
-/* --------------------------------------------------------------------------
-   2. Deep Navy Blue (Dominan Biru Navy Elegan)
-   -------------------------------------------------------------------------- */
-.theme-wordpress_blue {
-  background-color: #07152b !important;
-  color: #ffffff !important;
-}
-.theme-wordpress_blue .bg-stone-950 { background-color: #07152b !important; color: #ffffff !important; }
-.theme-wordpress_blue .bg-stone-900 { 
-  background-color: #0c2347 !important; 
-  border-color: #1a3f78 !important; 
-  color: #ffffff !important; 
-  box-shadow: 0 4px 20px -2px rgba(3, 15, 33, 0.6) !important;
-}
-.theme-wordpress_blue .bg-stone-850, .theme-wordpress_blue .bg-stone-800 { 
-  background-color: #133261 !important; 
-  border-color: #245499 !important; 
-  color: #ffffff !important; 
-}
-.theme-wordpress_blue .border-stone-800, .theme-wordpress_blue .border-stone-700 { border-color: #1a3f78 !important; }
-.theme-wordpress_blue .divide-stone-800, .theme-wordpress_blue .divide-stone-800\/60 { border-color: #1a3f78 !important; }
-.theme-wordpress_blue .text-stone-100, .theme-wordpress_blue .text-stone-200 { color: #ffffff !important; }
-.theme-wordpress_blue .text-stone-300 { color: #d5e6fb !important; }
-.theme-wordpress_blue .text-stone-400 { color: #93bae6 !important; }
-.theme-wordpress_blue .text-stone-500 { color: #628cb9 !important; }
-.theme-wordpress_blue .text-amber-400, .theme-wordpress_blue .text-amber-300, .theme-wordpress_blue .text-amber-500 { 
-  color: #38bdf8 !important; 
-  font-weight: 600 !important;
-}
-.theme-wordpress_blue .bg-amber-500, .theme-wordpress_blue .bg-amber-400 { 
-  background-color: #0087be !important; 
-  color: #ffffff !important; 
-  font-weight: 600 !important; 
-  box-shadow: 0 2px 10px rgba(0, 135, 190, 0.4) !important;
-}
-.theme-wordpress_blue .border-amber-500, .theme-wordpress_blue .border-amber-400 { border-color: #0087be !important; }
-.theme-wordpress_blue input, .theme-wordpress_blue select, .theme-wordpress_blue textarea { 
-  background-color: #081a36 !important; 
-  color: #ffffff !important; 
-  border-color: #1a3f78 !important; 
-}
-.theme-wordpress_blue input:focus, .theme-wordpress_blue select:focus, .theme-wordpress_blue textarea:focus {
-  border-color: #0087be !important;
-  box-shadow: 0 0 0 2px rgba(0, 135, 190, 0.4) !important;
-  outline: none !important;
-}
-.theme-wordpress_blue option { background-color: #081a36 !important; color: #ffffff !important; }
-.theme-wordpress_blue .bg-emerald-950, .theme-wordpress_blue .bg-emerald-900 { 
-  background-color: #053b23 !important; 
-  color: #86efac !important; 
-  border-color: #059669 !important; 
-}
-.theme-wordpress_blue .text-emerald-400, .theme-wordpress_blue .text-emerald-300 { 
-  color: #00d084 !important; 
-  font-weight: 600 !important; 
-}
-.theme-wordpress_blue .bg-rose-950, .theme-wordpress_blue .bg-rose-900 { 
-  background-color: #4a1018 !important; 
-  color: #fecdd3 !important; 
-  border-color: #dc2626 !important; 
-}
-.theme-wordpress_blue .text-rose-400, .theme-wordpress_blue .text-rose-300 { 
-  color: #f87171 !important; 
-  font-weight: 600 !important; 
-}
-.theme-wordpress_blue .bg-blue-950 { 
-  background-color: #0d3466 !important; 
-  color: #bae6fd !important; 
-  border-color: #0284c7 !important; 
+/* Tabular figures helper for crisp financial numbers */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* --------------------------------------------------------------------------
-   3. Aurora Finance (Futuristik Glassmorphism)
-   -------------------------------------------------------------------------- */
-.theme-aurora_finance .bg-stone-950 { background-color: #020617 !important; color: #f8fafc !important; }
-.theme-aurora_finance .bg-stone-900 { background-color: rgba(30, 41, 59, 0.7) !important; backdrop-filter: blur(12px) !important; border-color: rgba(14, 165, 233, 0.2) !important; color: #f8fafc !important; box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3) !important; }
-.theme-aurora_finance .bg-stone-850, .theme-aurora_finance .bg-stone-800 { background-color: rgba(15, 23, 42, 0.8) !important; border-color: rgba(14, 165, 233, 0.3) !important; color: #f8fafc !important; }
-.theme-aurora_finance .text-stone-100, .theme-aurora_finance .text-stone-200 { color: #f8fafc !important; }
-.theme-aurora_finance .text-stone-300 { color: #e2e8f0 !important; }
-.theme-aurora_finance .text-stone-400 { color: #94a3b8 !important; }
-.theme-aurora_finance .text-stone-500 { color: #64748b !important; }
-.theme-aurora_finance .text-amber-400, .theme-aurora_finance .text-amber-300 { color: #22d3ee !important; font-weight: 700 !important; text-shadow: 0 0 10px rgba(34, 211, 238, 0.5) !important; }
-.theme-aurora_finance .bg-amber-500, .theme-aurora_finance .bg-amber-400 { background-color: #06b6d4 !important; color: #020617 !important; font-weight: 700 !important; box-shadow: 0 0 15px rgba(6, 182, 212, 0.4) !important; }
-.theme-aurora_finance input, .theme-aurora_finance select, .theme-aurora_finance textarea { background-color: rgba(2, 6, 23, 0.6) !important; color: #f8fafc !important; border-color: rgba(14, 165, 233, 0.3) !important; }
-.theme-aurora_finance option { background-color: #020617 !important; color: #f8fafc !important; }
-
-/* 2. Wealth Elite (Mewah Hitam-Emas) */
-.theme-wealth_elite .bg-stone-950 { background-color: #000000 !important; color: #fbfbfb !important; }
-.theme-wealth_elite .bg-stone-900 { background-color: #111111 !important; border-color: #2a2a2a !important; color: #fbfbfb !important; }
-.theme-wealth_elite .bg-stone-850, .theme-wealth_elite .bg-stone-800 { background-color: #1a1a1a !important; border-color: #333333 !important; color: #fbfbfb !important; }
-.theme-wealth_elite .text-stone-100, .theme-wealth_elite .text-stone-200 { color: #ffffff !important; letter-spacing: 0.02em !important; }
-.theme-wealth_elite .text-stone-300 { color: #d1d5db !important; }
-.theme-wealth_elite .text-stone-400 { color: #9ca3af !important; }
-.theme-wealth_elite .text-stone-500 { color: #6b7280 !important; }
-.theme-wealth_elite .text-amber-400, .theme-wealth_elite .text-amber-300 { color: #fbbf24 !important; font-weight: 400 !important; letter-spacing: 0.05em !important; text-transform: uppercase !important; }
-.theme-wealth_elite .bg-amber-500, .theme-wealth_elite .bg-amber-400 { background-color: #fbbf24 !important; color: #000000 !important; font-weight: 600 !important; }
-.theme-wealth_elite input, .theme-wealth_elite select, .theme-wealth_elite textarea { background-color: #0a0a0a !important; color: #ffffff !important; border-color: #333 !important; }
-.theme-wealth_elite option { background-color: #111 !important; color: #fff !important; }
-
-/* 3. Cyber Matrix (Cyberpunk) */
-.theme-cyber_matrix .bg-stone-950 { background-color: #050505 !important; color: #d4d4d4 !important; }
-.theme-cyber_matrix .bg-stone-900 { background-color: #0a0a0a !important; border-color: #112211 !important; border-bottom: 2px solid #00ff00 !important; color: #d4d4d4 !important; border-radius: 0 !important; }
-.theme-cyber_matrix .bg-stone-850, .theme-cyber_matrix .bg-stone-800 { background-color: #151515 !important; border-color: #224422 !important; color: #d4d4d4 !important; border-radius: 0 !important; }
-.theme-cyber_matrix .text-stone-100, .theme-cyber_matrix .text-stone-200 { color: #00ff00 !important; text-shadow: 0 0 5px rgba(0, 255, 0, 0.4) !important; font-family: monospace !important; }
-.theme-cyber_matrix .text-stone-300 { color: #cccccc !important; }
-.theme-cyber_matrix .text-stone-400 { color: #888888 !important; }
-.theme-cyber_matrix .text-stone-500 { color: #555555 !important; }
-.theme-cyber_matrix .text-amber-400, .theme-cyber_matrix .text-amber-300 { color: #00ff00 !important; font-weight: 800 !important; }
-.theme-cyber_matrix .bg-amber-500, .theme-cyber_matrix .bg-amber-400 { background-color: #00ff00 !important; color: #000000 !important; font-weight: 900 !important; border-radius: 0 !important; font-family: monospace !important; }
-.theme-cyber_matrix input, .theme-cyber_matrix select, .theme-cyber_matrix textarea { background-color: #000000 !important; color: #00ff00 !important; border-color: #00ff00 !important; border-radius: 0 !important; font-family: monospace !important; }
-.theme-cyber_matrix option { background-color: #000 !important; color: #0f0 !important; }
-
-/* 4. Retro Pixel Pink (Pixel Art & Gamifikasi Arcade Pink) */
-.theme-retro_pixel { background-color: #190516 !important; color: #ffffff !important; }
-.theme-retro_pixel .bg-stone-950 { background-color: #190516 !important; color: #ffffff !important; }
-.theme-retro_pixel .bg-stone-900 { 
-  background-color: #2c0a27 !important; 
-  border: 2px solid #631758 !important; 
-  border-bottom: 3px solid #000000 !important; 
-  color: #ffffff !important; 
-  border-radius: 6px !important; 
-  box-shadow: 3px 3px 0 #000000 !important; 
-}
-.theme-retro_pixel .bg-stone-850, .theme-retro_pixel .bg-stone-800 { 
-  background-color: #3d0e37 !important; 
-  border: 2px solid #631758 !important; 
-  color: #ffffff !important; 
-  border-radius: 6px !important; 
-}
-.theme-retro_pixel .border-stone-800, .theme-retro_pixel .border-stone-700 { border-color: #631758 !important; }
-.theme-retro_pixel .divide-stone-800, .theme-retro_pixel .divide-stone-800\/60 { border-color: #4a0f41 !important; }
-.theme-retro_pixel .text-stone-100, .theme-retro_pixel .text-stone-200 { 
-  color: #ffffff !important; 
-  font-family: monospace, 'Courier New', Courier !important; 
-  font-weight: 700 !important; 
-  letter-spacing: 0.02em !important;
-}
-.theme-retro_pixel .text-stone-300 { color: #ffd4ee !important; font-family: monospace, 'Courier New', Courier !important; }
-.theme-retro_pixel .text-stone-400 { color: #f472b6 !important; font-family: monospace, 'Courier New', Courier !important; }
-.theme-retro_pixel .text-stone-500 { color: #db2777 !important; font-family: monospace, 'Courier New', Courier !important; }
-.theme-retro_pixel .text-amber-400, .theme-retro_pixel .text-amber-300 { 
-  color: #ff3399 !important; 
-  font-weight: 900 !important; 
-  font-family: monospace !important; 
-  text-shadow: 0 0 8px rgba(255, 51, 153, 0.5) !important; 
-}
-.theme-retro_pixel .bg-amber-500, .theme-retro_pixel .bg-amber-400 { 
-  background-color: #ff2a85 !important; 
-  color: #ffffff !important; 
-  font-weight: 900 !important; 
-  border: 2px solid #000000 !important; 
-  border-radius: 4px !important; 
-  font-family: monospace !important; 
-  text-transform: uppercase !important; 
-  box-shadow: 3px 3px 0 #000000 !important; 
-}
-.theme-retro_pixel input, .theme-retro_pixel select, .theme-retro_pixel textarea { 
-  background-color: #21051d !important; 
-  color: #ffffff !important; 
-  border: 2px solid #631758 !important; 
-  border-radius: 4px !important; 
-  font-family: monospace !important; 
-}
-.theme-retro_pixel input:focus, .theme-retro_pixel select:focus, .theme-retro_pixel textarea:focus {
-  border-color: #ff3399 !important;
-  box-shadow: 0 0 10px rgba(255, 51, 153, 0.4) !important;
-  outline: none !important;
-}
-.theme-retro_pixel option { background-color: #21051d !important; color: #ffffff !important; }
-.theme-retro_pixel .bg-emerald-950, .theme-retro_pixel .bg-emerald-900 { 
-  background-color: #064e3b !important; 
-  color: #a7f3d0 !important; 
-  border-color: #059669 !important; 
-}
-.theme-retro_pixel .text-emerald-400, .theme-retro_pixel .text-emerald-300 { 
-  color: #00f59b !important; 
-  font-weight: 800 !important; 
-  font-family: monospace !important;
-}
-.theme-retro_pixel .bg-rose-950, .theme-retro_pixel .bg-rose-900 { 
-  background-color: #5c072b !important; 
-  color: #fecdd3 !important; 
-  border-color: #f43f5e !important; 
-}
-.theme-retro_pixel .text-rose-400, .theme-retro_pixel .text-rose-300 { 
-  color: #ff2a85 !important; 
-  font-weight: 800 !important; 
-  font-family: monospace !important;
-}
-.theme-retro_pixel .bg-blue-950 { 
-  background-color: #3b0735 !important; 
-  color: #fbcfe8 !important; 
-  border-color: #db2777 !important; 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
+.animate-fadeIn {
+  animation: fadeIn 0.2s ease-out both;
+}
 
+@keyframes scaleUp {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-scaleUp {
+  animation: scaleUp 0.2s ease-out both;
+}
+
+/* Multi-Theme User Scope Tokens */
+.user-theme-scope,
+.user-theme-scope[data-user-theme="fintech_light"] {
+  --ut-canvas: #DCE6F4;
+  --ut-surface: #EEF3FA;
+  --ut-surface-alt: #E2EAF5;
+  --ut-surface-hover: #D6E1F0;
+  --ut-elevated: #F7FAFE;
+  --ut-header-bg: rgba(238, 243, 250, 0.92);
+  --ut-border: rgba(148, 163, 184, 0.48);
+  --ut-border-soft: rgba(148, 163, 184, 0.30);
+  --ut-ink: #0F172A;
+  --ut-ink-2: #334155;
+  --ut-ink-muted: #64748B;
+  --ut-accent: #2563EB;
+  --ut-accent-hover: #1D4ED8;
+  --ut-accent-soft: rgba(37, 99, 235, 0.11);
+  --ut-accent-ink: #1D4ED8;
+  --ut-chart-grid: rgba(148, 163, 184, 0.32);
+  --ut-chart-tick: #64748B;
+  --ut-tooltip-bg: #F7FAFE;
+  --ut-tooltip-border: #CBD5E1;
+  background-color: var(--ut-canvas);
+  color: var(--ut-ink);
+}
+
+.user-theme-scope[data-user-theme="wealth_elite"] {
+  --ut-canvas: #E7DFD3;
+  --ut-surface: #F5EFE4;
+  --ut-surface-alt: #EBE3D5;
+  --ut-surface-hover: #E0D6C5;
+  --ut-elevated: #FAF6EE;
+  --ut-header-bg: rgba(245, 239, 228, 0.92);
+  --ut-border: rgba(168, 152, 130, 0.45);
+  --ut-border-soft: rgba(168, 152, 130, 0.28);
+  --ut-ink: #1C1917;
+  --ut-ink-2: #44403C;
+  --ut-ink-muted: #78716C;
+  --ut-accent: #0F766E;
+  --ut-accent-hover: #115E59;
+  --ut-accent-soft: rgba(15, 118, 110, 0.12);
+  --ut-accent-ink: #0F766E;
+  --ut-chart-grid: rgba(168, 152, 130, 0.30);
+  --ut-chart-tick: #78716C;
+  --ut-tooltip-bg: #FAF6EE;
+  --ut-tooltip-border: #D6CEC0;
+  background-color: var(--ut-canvas);
+  color: var(--ut-ink);
+}
+
+.user-theme-scope[data-user-theme="fintech_dark"] {
+  --ut-canvas: #080E1A;
+  --ut-surface: #111B30;
+  --ut-surface-alt: #18243E;
+  --ut-surface-hover: #213050;
+  --ut-elevated: #192642;
+  --ut-header-bg: rgba(17, 27, 48, 0.92);
+  --ut-border: rgba(51, 65, 85, 0.78);
+  --ut-border-soft: rgba(51, 65, 85, 0.50);
+  --ut-ink: #F1F5F9;
+  --ut-ink-2: #CBD5E1;
+  --ut-ink-muted: #94A3B8;
+  --ut-accent: #3B82F6;
+  --ut-accent-hover: #2563EB;
+  --ut-accent-soft: rgba(59, 130, 246, 0.16);
+  --ut-accent-ink: #60A5FA;
+  --ut-chart-grid: rgba(51, 65, 85, 0.65);
+  --ut-chart-tick: #94A3B8;
+  --ut-tooltip-bg: #18243E;
+  --ut-tooltip-border: #334155;
+  background-color: var(--ut-canvas);
+  color: var(--ut-ink);
+}
+
+.user-theme-scope[data-user-theme="aurora_finance"] {
+  --ut-canvas: #071415;
+  --ut-surface: #0E2224;
+  --ut-surface-alt: #142D30;
+  --ut-surface-hover: #1B3B3F;
+  --ut-elevated: #163235;
+  --ut-header-bg: rgba(14, 34, 36, 0.92);
+  --ut-border: rgba(45, 90, 95, 0.65);
+  --ut-border-soft: rgba(45, 90, 95, 0.42);
+  --ut-ink: #ECFDF5;
+  --ut-ink-2: #CBE4DF;
+  --ut-ink-muted: #8AB0AA;
+  --ut-accent: #059669;
+  --ut-accent-hover: #047857;
+  --ut-accent-soft: rgba(16, 185, 129, 0.16);
+  --ut-accent-ink: #34D399;
+  --ut-chart-grid: rgba(45, 90, 95, 0.55);
+  --ut-chart-tick: #8AB0AA;
+  --ut-tooltip-bg: #142D30;
+  --ut-tooltip-border: #2D5A5F;
+  background-color: var(--ut-canvas);
+  color: var(--ut-ink);
+}
+
+/* Surface & Canvas Harmony (All 4 User Themes) */
+.user-theme-scope .bg-\[\#F4F7FC\],
+.user-theme-scope .bg-\[\#F4F7FC\]\/60 {
+  background-color: var(--ut-canvas);
+}
+
+.user-theme-scope .bg-white {
+  background-color: var(--ut-surface);
+}
+
+.user-theme-scope .bg-white\/95,
+.user-theme-scope .bg-white\/90,
+.user-theme-scope .bg-white\/80 {
+  background-color: var(--ut-header-bg);
+}
+
+.user-theme-scope .bg-slate-50,
+.user-theme-scope .bg-slate-50\/80,
+.user-theme-scope .bg-slate-50\/60 {
+  background-color: var(--ut-surface-alt);
+}
+
+.user-theme-scope .bg-slate-100,
+.user-theme-scope .hover\:bg-slate-50:hover,
+.user-theme-scope .hover\:bg-slate-50\/80:hover,
+.user-theme-scope .hover\:bg-slate-50\/60:hover,
+.user-theme-scope .hover\:bg-slate-100:hover,
+.user-theme-scope .hover\:bg-slate-100\/80:hover {
+  background-color: var(--ut-surface-hover);
+}
+
+.user-theme-scope .border-slate-200,
+.user-theme-scope .border-slate-200\/90,
+.user-theme-scope .border-slate-200\/80,
+.user-theme-scope .border-slate-200\/70,
+.user-theme-scope .border-slate-300 {
+  border-color: var(--ut-border);
+}
+
+.user-theme-scope .border-slate-100,
+.user-theme-scope .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.user-theme-scope .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--ut-border-soft);
+}
+
+.user-theme-scope .ring-\[\#F4F7FC\] {
+  --tw-ring-color: var(--ut-canvas);
+}
+
+.user-theme-scope .from-white {
+  --tw-gradient-from: var(--ut-surface) var(--tw-gradient-from-position);
+}
+
+.user-theme-scope .to-\[\#F4F7FC\] {
+  --tw-gradient-to: var(--ut-canvas) var(--tw-gradient-to-position);
+}
+
+/* Warm Sand & Emerald Accent Harmonization */
+.user-theme-scope[data-user-theme="wealth_elite"] .bg-\[\#2563EB\] {
+  background-color: #0F766E;
+}
+.user-theme-scope[data-user-theme="wealth_elite"] .hover\:bg-\[\#1D4ED8\]:hover {
+  background-color: #115E59;
+}
+.user-theme-scope[data-user-theme="wealth_elite"] .text-\[\#2563EB\] {
+  color: #0F766E;
+}
+.user-theme-scope[data-user-theme="wealth_elite"] .bg-\[\#EFF6FF\] {
+  background-color: rgba(15, 118, 110, 0.12);
+}
+
+.user-theme-scope[data-user-theme="aurora_finance"] .bg-\[\#2563EB\] {
+  background-color: #059669;
+}
+.user-theme-scope[data-user-theme="aurora_finance"] .hover\:bg-\[\#1D4ED8\]:hover {
+  background-color: #047857;
+}
+.user-theme-scope[data-user-theme="aurora_finance"] .text-\[\#2563EB\],
+.user-theme-scope[data-user-theme="aurora_finance"] .text-\[\#1D4ED8\] {
+  color: #34D399;
+}
+
+/* Dark Theme Typography, Inputs & Pastel Surfaces */
+.user-theme-scope[data-theme-dark="true"] .text-slate-900,
+.user-theme-scope[data-theme-dark="true"] .text-slate-800 {
+  color: var(--ut-ink);
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-slate-700,
+.user-theme-scope[data-theme-dark="true"] .text-slate-600 {
+  color: var(--ut-ink-2);
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-slate-500,
+.user-theme-scope[data-theme-dark="true"] .text-slate-400 {
+  color: var(--ut-ink-muted);
+}
+
+.user-theme-scope[data-theme-dark="true"] .hover\:text-slate-900:hover,
+.user-theme-scope[data-theme-dark="true"] .hover\:text-slate-800:hover,
+.user-theme-scope[data-theme-dark="true"] .hover\:text-slate-700:hover {
+  color: var(--ut-ink);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-slate-200 {
+  background-color: var(--ut-surface-hover);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-blue-50,
+.user-theme-scope[data-theme-dark="true"] .bg-blue-50\/80,
+.user-theme-scope[data-theme-dark="true"] .bg-blue-50\/90,
+.user-theme-scope[data-theme-dark="true"] .bg-blue-50\/40,
+.user-theme-scope[data-theme-dark="true"] .bg-\[\#EFF6FF\] {
+  background-color: var(--ut-accent-soft);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-emerald-50,
+.user-theme-scope[data-theme-dark="true"] .bg-emerald-50\/70 {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-rose-50,
+.user-theme-scope[data-theme-dark="true"] .bg-rose-50\/70 {
+  background-color: rgba(244, 63, 94, 0.15);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-indigo-50,
+.user-theme-scope[data-theme-dark="true"] .bg-violet-50 {
+  background-color: rgba(139, 92, 246, 0.16);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-sky-50,
+.user-theme-scope[data-theme-dark="true"] .bg-sky-50\/70,
+.user-theme-scope[data-theme-dark="true"] .bg-cyan-50 {
+  background-color: rgba(14, 165, 233, 0.15);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-sky-100,
+.user-theme-scope[data-theme-dark="true"] .bg-blue-100 {
+  background-color: rgba(59, 130, 246, 0.22);
+}
+
+.user-theme-scope[data-theme-dark="true"] .border-blue-100,
+.user-theme-scope[data-theme-dark="true"] .border-blue-200,
+.user-theme-scope[data-theme-dark="true"] .border-blue-200\/80 {
+  border-color: rgba(59, 130, 246, 0.34);
+}
+
+.user-theme-scope[data-theme-dark="true"] .border-emerald-200,
+.user-theme-scope[data-theme-dark="true"] .border-emerald-200\/80 {
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+.user-theme-scope[data-theme-dark="true"] .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.34);
+}
+
+.user-theme-scope[data-theme-dark="true"] .border-sky-200,
+.user-theme-scope[data-theme-dark="true"] .border-indigo-200 {
+  border-color: rgba(56, 189, 248, 0.30);
+}
+
+.user-theme-scope[data-theme-dark="true"][data-user-theme="fintech_dark"] .text-\[\#2563EB\],
+.user-theme-scope[data-theme-dark="true"][data-user-theme="fintech_dark"] .text-\[\#1D4ED8\],
+.user-theme-scope[data-theme-dark="true"][data-user-theme="fintech_dark"] .text-\[\#1E3A8A\] {
+  color: #60A5FA;
+}
+
+.user-theme-scope[data-theme-dark="true"][data-user-theme="aurora_finance"] .text-\[\#1E3A8A\] {
+  color: #34D399;
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-emerald-600,
+.user-theme-scope[data-theme-dark="true"] .text-emerald-700 {
+  color: #34D399;
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-rose-600,
+.user-theme-scope[data-theme-dark="true"] .text-rose-700 {
+  color: #FB7185;
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-amber-600,
+.user-theme-scope[data-theme-dark="true"] .text-amber-700 {
+  color: #FBBF24;
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-indigo-600,
+.user-theme-scope[data-theme-dark="true"] .text-violet-600 {
+  color: #A78BFA;
+}
+
+.user-theme-scope[data-theme-dark="true"] .text-sky-600,
+.user-theme-scope[data-theme-dark="true"] .text-sky-700,
+.user-theme-scope[data-theme-dark="true"] .text-cyan-600 {
+  color: #38BDF8;
+}
+
+.user-theme-scope[data-theme-dark="true"] input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+.user-theme-scope[data-theme-dark="true"] select,
+.user-theme-scope[data-theme-dark="true"] textarea {
+  background-color: var(--ut-surface-alt);
+  color: var(--ut-ink);
+  border-color: var(--ut-border);
+}
+
+.user-theme-scope[data-theme-dark="true"] input::placeholder,
+.user-theme-scope[data-theme-dark="true"] textarea::placeholder {
+  color: var(--ut-ink-muted);
+}
+
+.user-theme-scope[data-theme-dark="true"] .focus\:bg-white:focus {
+  background-color: var(--ut-elevated);
+}
+
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-blue-50:hover,
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-blue-100:hover,
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-blue-100\/80:hover,
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-blue-100\/70:hover {
+  background-color: rgba(59, 130, 246, 0.24);
+}
+
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-slate-200:hover {
+  background-color: var(--ut-surface-hover);
+}
+
+.user-theme-scope[data-theme-dark="true"] .hover\:bg-rose-50:hover {
+  background-color: rgba(244, 63, 94, 0.20);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.22);
+}
+
+.user-theme-scope[data-theme-dark="true"] .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.22);
+}
+
+/* Preserve bright circular buttons & conversion CTAs inside gradient hero banners */
+.user-theme-scope [class*="from-[#"] .bg-white {
+  background-color: #FFFFFF;
+}
+.user-theme-scope [class*="from-[#"] .text-\[\#1D4ED8\],
+.user-theme-scope [class*="from-[#"] .text-\[\#1E3A8A\] {
+  color: #1D4ED8;
+}
+.user-theme-scope [class*="from-[#"] .text-white {
+  color: #FFFFFF;
+}
+
+/* Recharts dark & tinted surface compatibility */
+.user-theme-scope .recharts-cartesian-grid line {
+  stroke: var(--ut-chart-grid);
+}
+.user-theme-scope .recharts-text {
+  fill: var(--ut-chart-tick);
+}
 
 @media print {
-  body *, [class*="theme-"] * {
+  body *, [class*="theme-"] *, .member-portal-shell *, .user-theme-scope * {
     background-color: #ffffff !important;
     background: #ffffff !important;
-    color: #000000 !important;
-    border-color: #d1d5db !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
     box-shadow: none !important;
     text-shadow: none !important;
   }
 
-  .text-stone-100, .text-stone-200, .text-stone-300, .text-stone-400, .text-stone-500,
-  .text-amber-400, .text-amber-300, .text-amber-500, .text-emerald-400, .text-rose-400 {
-    color: #111827 !important;
+  .no-print {
+    display: none !important;
   }
 
   .overflow-x-auto, .overflow-y-auto {
@@ -286,55 +470,14 @@ h1, h2, h3, h4, h5, h6, .font-display {
   }
 
   th, td {
-    border: 1px solid #9ca3af !important;
+    border: 1px solid #cbd5e1 !important;
     padding: 6px 10px !important;
-    color: #000000 !important;
+    color: #0f172a !important;
     background-color: #ffffff !important;
   }
 
   thead, th {
-    background-color: #f3f4f6 !important;
-    font-weight: bold !important;
+    background-color: #f8fafc !important;
+    font-weight: 700 !important;
   }
 }
-
-/* 5. Mono Matrix (Black & White Cyberpunk) */
-.theme-mono_matrix .bg-stone-950 { background-color: #000000 !important; color: #ffffff !important; }
-.theme-mono_matrix .bg-stone-900 { background-color: #0a0a0a !important; border-color: #333333 !important; border-bottom: 2px solid #ffffff !important; color: #ffffff !important; border-radius: 0 !important; }
-.theme-mono_matrix .bg-stone-850, .theme-mono_matrix .bg-stone-800 { background-color: #111111 !important; border-color: #444444 !important; color: #ffffff !important; border-radius: 0 !important; }
-.theme-mono_matrix .text-stone-100, .theme-mono_matrix .text-stone-200 { color: #ffffff !important; text-shadow: 0 0 5px rgba(255, 255, 255, 0.4) !important; font-family: monospace !important; }
-.theme-mono_matrix .text-stone-300 { color: #dddddd !important; }
-.theme-mono_matrix .text-stone-400 { color: #aaaaaa !important; }
-.theme-mono_matrix .text-stone-500 { color: #777777 !important; }
-.theme-mono_matrix .text-amber-400, .theme-mono_matrix .text-amber-300 { color: #ffffff !important; font-weight: 800 !important; }
-.theme-mono_matrix .bg-amber-500, .theme-mono_matrix .bg-amber-400 { background-color: #ffffff !important; color: #000000 !important; font-weight: 900 !important; border-radius: 0 !important; font-family: monospace !important; }
-.theme-mono_matrix input, .theme-mono_matrix select, .theme-mono_matrix textarea { background-color: #000000 !important; color: #ffffff !important; border-color: #ffffff !important; border-radius: 0 !important; font-family: monospace !important; }
-.theme-mono_matrix option { background-color: #000 !important; color: #fff !important; }
-
-/* --------------------------------------------------------------------------
-   Transactions View Coloring (IN: Green / OUT: Red) for Category & Nominal
-   -------------------------------------------------------------------------- */
-.tx-nominal-income,
-[class*="theme-"] .tx-nominal-income {
-  color: #34d399 !important;
-}
-
-.tx-cat-income,
-[class*="theme-"] .tx-cat-income {
-  background-color: rgba(6, 78, 59, 0.45) !important;
-  color: #34d399 !important;
-  border-color: rgba(16, 185, 129, 0.4) !important;
-}
-
-.tx-nominal-expense,
-[class*="theme-"] .tx-nominal-expense {
-  color: #fb7185 !important;
-}
-
-.tx-cat-expense,
-[class*="theme-"] .tx-cat-expense {
-  background-color: rgba(136, 19, 55, 0.45) !important;
-  color: #fb7185 !important;
-  border-color: rgba(244, 63, 94, 0.4) !important;
-}
-

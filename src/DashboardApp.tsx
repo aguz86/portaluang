@@ -57,7 +57,9 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { InstallAppBanner } from './components/InstallAppBanner';
 import { InstallAppModal } from './components/InstallAppModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { safeParseJson } from './utils/safeFetch';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
+import { getStoredThemeMode, getThemeMeta, normalizeThemeMode, persistThemeMode } from './utils/theme';
 
 const LOCAL_STORAGE_KEY = 'auraledger_state_v1';
 
@@ -88,41 +90,54 @@ const ensureUniqueIds = <T extends { id: string }>(items: T[] | undefined, prefi
 
 
 const BillingView = () => (
-  <div className="p-8 bg-stone-900 border border-stone-800 rounded-2xl flex flex-col items-center justify-center text-center">
-    <h2 className="text-2xl font-bold text-white mb-2">Kelola Langganan</h2>
-    <p className="text-stone-400 mb-6">Anda saat ini menggunakan paket Free.</p>
-    <button onClick={() => window.location.href="/app/billing/checkout"} className="px-6 py-3 bg-amber-500 text-stone-950 font-bold rounded-xl transition-transform hover:scale-105 active:scale-95 shadow-lg shadow-amber-500/20">Upgrade ke Pro (Rp 29k/bln)</button>
+  <div className="p-8 bg-white border border-slate-200/80 rounded-3xl shadow-sm flex flex-col items-center justify-center text-center">
+    <h2 className="text-2xl font-bold text-slate-900 mb-2">Kelola Langganan</h2>
+    <p className="text-slate-500 mb-6 text-sm">Anda saat ini menggunakan paket Free.</p>
+    <button
+      onClick={() => (window.location.href = '/app/billing/checkout')}
+      className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-all shadow-md shadow-blue-600/20"
+    >
+      Upgrade ke Pro (Rp 29k/bln)
+    </button>
   </div>
 );
 
 const BillingCheckoutView = () => (
-  <div className="p-8 bg-stone-900 border border-amber-500/50 rounded-2xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-2xl shadow-amber-500/10">
-    <h2 className="text-2xl font-bold text-white mb-2">Checkout Portal Uang Pro</h2>
-    <p className="text-stone-400 mb-8">Anda akan diarahkan ke sistem pembayaran.</p>
-    <div className="bg-stone-950 p-4 rounded-xl mb-6 w-full text-left border border-stone-800">
-      <div className="flex justify-between text-stone-300 text-sm mb-2">
+  <div className="p-8 bg-white border border-slate-200/80 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-lg shadow-slate-900/5">
+    <h2 className="text-2xl font-bold text-slate-900 mb-2">Checkout Portal Uang Pro</h2>
+    <p className="text-slate-500 text-sm mb-8">Anda akan diarahkan ke sistem pembayaran.</p>
+    <div className="bg-slate-50 p-4 rounded-2xl mb-6 w-full text-left border border-slate-200/80">
+      <div className="flex justify-between text-slate-600 text-sm mb-2">
         <span>Portal Uang Pro (1 Bulan)</span>
-        <span>Rp 29.000</span>
+        <span className="tabular-nums font-semibold">Rp 29.000</span>
       </div>
-      <div className="border-t border-stone-800 my-2 pt-2 flex justify-between font-bold text-white">
+      <div className="border-t border-slate-200 my-2 pt-2 flex justify-between font-bold text-slate-900">
         <span>Total</span>
-        <span>Rp 29.000</span>
+        <span className="tabular-nums">Rp 29.000</span>
       </div>
     </div>
-    <button onClick={() => window.location.href="/app/billing/success"} className="w-full py-4 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl transition-all shadow-lg shadow-amber-500/20">
+    <button
+      onClick={() => (window.location.href = '/app/billing/success')}
+      className="w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-all shadow-md shadow-blue-600/20"
+    >
       Bayar Sekarang
     </button>
   </div>
 );
 
 const BillingSuccessView = () => (
-  <div className="p-8 bg-emerald-950/20 border border-emerald-500/30 rounded-2xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12">
-    <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-6">
-      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+  <div className="p-8 bg-white border border-emerald-200 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-sm">
+    <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mb-6">
+      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+      </svg>
     </div>
-    <h2 className="text-2xl font-bold text-white mb-2">Pembayaran Berhasil!</h2>
-    <p className="text-stone-400 mb-8">Terima kasih telah berlangganan Portal Uang Pro. Semua fitur premium sekarang telah aktif.</p>
-    <button onClick={() => window.location.href="/app/dashboard"} className="px-6 py-3 border border-stone-700 hover:bg-stone-800 text-white font-bold rounded-xl transition-colors">
+    <h2 className="text-2xl font-bold text-slate-900 mb-2">Pembayaran Berhasil!</h2>
+    <p className="text-slate-500 text-sm mb-8">Terima kasih telah berlangganan Portal Uang Pro. Semua fitur premium sekarang telah aktif.</p>
+    <button
+      onClick={() => (window.location.href = '/app/dashboard')}
+      className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-colors"
+    >
       Kembali ke Dashboard
     </button>
   </div>
@@ -153,9 +168,9 @@ export default function DashboardApp() {
   
   useEffect(() => {
     fetch('/api/public-settings')
-      .then(res => res.json())
+      .then((res) => safeParseJson(res))
       .then(data => {
-        if (data.success) {
+        if (data?.success) {
           if (data.socials) setSocials(data.socials);
           if (data.maintenanceConfig) setMaintenanceConfig(data.maintenanceConfig);
         }
@@ -212,7 +227,31 @@ export default function DashboardApp() {
     const target = tabPathMap[tab] || `/app/${tab}`;
     navigate(target);
   };
-  const [themeMode, setThemeMode] = useState<ThemeMode>(savedState?.themeMode || 'amber_dark');
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(() =>
+    savedState?.themeMode ? normalizeThemeMode(savedState.themeMode) : getStoredThemeMode()
+  );
+  const setThemeMode = React.useCallback((next: ThemeMode) => {
+    const normalized = persistThemeMode(next);
+    setThemeModeState(normalized);
+  }, []);
+  const activeThemeMeta = getThemeMeta(themeMode);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.userTheme = activeThemeMeta.id;
+    root.dataset.themeDark = activeThemeMeta.isDark ? 'true' : 'false';
+    if (activeThemeMeta.isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    return () => {
+      root.classList.remove('dark');
+      delete root.dataset.userTheme;
+      delete root.dataset.themeDark;
+    };
+  }, [activeThemeMeta.id, activeThemeMeta.isDark]);
+
   const [accounts, setAccounts] = useState<Account[]>(() => ensureUniqueIds(savedState?.accounts || INITIAL_ACCOUNTS, 'acc'));
   const [budgetCategories, setBudgetCategories] = useState<BudgetCategory[]>(() => ensureUniqueIds(savedState?.budgetCategories || INITIAL_BUDGET_CATEGORIES, 'cat'));
   const [bills, setBills] = useState<Bill[]>(() => ensureUniqueIds(savedState?.bills || INITIAL_BILLS, 'bill'));
@@ -226,47 +265,94 @@ export default function DashboardApp() {
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
   const userId = getUserId();
+  const lastServerUpdatedAtRef = React.useRef<string | null>(null);
+  const lastLocalMutationAtRef = React.useRef<number>(0);
+  const skipNextCloudPushRef = React.useRef<boolean>(false);
 
+  const applyServerStateSnapshot = React.useCallback((s: any, updatedAt?: string) => {
+    skipNextCloudPushRef.current = true;
+    const syncedTheme = normalizeThemeMode(s.themeMode);
+    persistThemeMode(syncedTheme);
+    setThemeModeState(syncedTheme);
+    setAccounts(ensureUniqueIds(s.accounts || INITIAL_ACCOUNTS, "acc"));
+    setBudgetCategories(ensureUniqueIds(s.budgetCategories || INITIAL_BUDGET_CATEGORIES, "cat"));
+    setBills(ensureUniqueIds(s.bills || INITIAL_BILLS, "bill"));
+    setSinkingFunds(ensureUniqueIds(s.sinkingFunds || INITIAL_SINKING_FUNDS, "sf"));
+    setTransactions(ensureUniqueIds(s.transactions || INITIAL_TRANSACTIONS, "tx"));
+    setPaydayConfig(s.paydayConfig || INITIAL_PAYDAY_CONFIG);
+    setNetWorthSnapshots(ensureUniqueIds(s.netWorthSnapshots || INITIAL_NET_WORTH_SNAPSHOTS, "nw"));
+    setInvestments(ensureUniqueIds(s.investments || INITIAL_INVESTMENTS, "inv"));
+    setNotificationSettings(s.notificationSettings || INITIAL_NOTIFICATION_SETTINGS);
+    if (updatedAt) {
+      lastServerUpdatedAtRef.current = updatedAt;
+    }
+  }, []);
 
-  
-  // Fetch from Cloud SQL on mount
+  // Fetch from Cloud SQL on mount & refresh silently on tab focus / 20s interval
   useEffect(() => {
-    const fetchCloud = async () => {
-      setIsCloudSyncing(true);
+    let cancelled = false;
+    const fetchCloud = async (quiet: boolean = false) => {
+      if (!quiet) setIsCloudSyncing(true);
       try {
-        const res = await fetch(`/api/sync/${userId}`);
-        const result = await res.json();
-        if (result.success && result.data) {
-          const s = result.data;
-          setThemeMode(s.themeMode || "amber_dark");
-          setAccounts(ensureUniqueIds(s.accounts || INITIAL_ACCOUNTS, "acc"));
-          setBudgetCategories(ensureUniqueIds(s.budgetCategories || INITIAL_BUDGET_CATEGORIES, "cat"));
-          setBills(ensureUniqueIds(s.bills || INITIAL_BILLS, "bill"));
-          setSinkingFunds(ensureUniqueIds(s.sinkingFunds || INITIAL_SINKING_FUNDS, "sf"));
-          setTransactions(ensureUniqueIds(s.transactions || INITIAL_TRANSACTIONS, "tx"));
-          setPaydayConfig(s.paydayConfig || INITIAL_PAYDAY_CONFIG);
-          setNetWorthSnapshots(ensureUniqueIds(s.netWorthSnapshots || INITIAL_NET_WORTH_SNAPSHOTS, "nw"));
-          setInvestments(ensureUniqueIds(s.investments || INITIAL_INVESTMENTS, "inv"));
-          setNotificationSettings(s.notificationSettings || INITIAL_NOTIFICATION_SETTINGS);
+        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store' });
+        const result = await safeParseJson(res);
+        if (cancelled) return;
+        if (result?.success && result.data) {
+          const serverUpdatedAt = result.updatedAt ? String(result.updatedAt) : null;
+          const isInitial = !quiet;
+          const hasNewerServerData =
+            serverUpdatedAt &&
+            lastServerUpdatedAtRef.current &&
+            new Date(serverUpdatedAt).getTime() > new Date(lastServerUpdatedAtRef.current).getTime() &&
+            Date.now() - lastLocalMutationAtRef.current > 2500;
+
+          if (isInitial || hasNewerServerData) {
+            applyServerStateSnapshot(result.data, serverUpdatedAt || undefined);
+          } else if (serverUpdatedAt && !lastServerUpdatedAtRef.current) {
+            lastServerUpdatedAtRef.current = serverUpdatedAt;
+          }
         }
       } catch (e) {
-        console.error("Failed to load from cloud:", e);
+        if (!quiet) console.error("Failed to load from cloud:", e);
       } finally {
-        setIsCloudSyncing(false);
-        setCloudSynced(true);
+        if (!cancelled && !quiet) {
+          setIsCloudSyncing(false);
+          setCloudSynced(true);
+        }
       }
     };
-    fetchCloud();
-  }, [userId]);
+
+    fetchCloud(false);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchCloud(true);
+      }
+    };
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchCloud(true);
+      }
+    }, 20000);
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [userId, applyServerStateSnapshot]);
 
   useEffect(() => {
     const fetchMarketPrice = async (t: string) => {
       if (!t) return;
       setMarketPrices(prev => ({ ...prev, [t]: { ...prev[t], loading: true } }));
       try {
-        const res = await fetch(`/api/market-price?ticker=${t}`);
-        const data = await res.json();
-        if (data.success && data.price) {
+        const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(t)}`);
+        const data = await safeParseJson(res);
+        if (data?.success && data.price) {
           setMarketPrices(prev => ({ ...prev, [t]: { price: data.price, loading: false } }));
         } else {
           setMarketPrices(prev => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
@@ -305,7 +391,7 @@ export default function DashboardApp() {
   const [isAiAdvisorOpen, setIsAiAdvisorOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
 
-  // Sync to localStorage on change
+  // Sync to localStorage & Cloud on change
   useEffect(() => {
     const fullState = {
       themeMode,
@@ -322,14 +408,23 @@ export default function DashboardApp() {
     try {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(fullState));
 
-    if (cloudSynced) {
-      fetch(`/api/sync/${userId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(fullState)
-      }).catch(e => console.error("Failed to sync to cloud:", e));
-    }
+      if (skipNextCloudPushRef.current) {
+        skipNextCloudPushRef.current = false;
+        return;
+      }
 
+      if (cloudSynced && userId) {
+        lastLocalMutationAtRef.current = Date.now();
+        fetch(`/api/sync/${encodeURIComponent(userId)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(fullState)
+        })
+          .then(() => {
+            lastServerUpdatedAtRef.current = new Date().toISOString();
+          })
+          .catch(e => console.error("Failed to sync to cloud:", e));
+      }
     } catch (e) {
       console.error('Failed to save state to localStorage:', e);
     }
@@ -870,8 +965,12 @@ export default function DashboardApp() {
   };
 
   return (
-    <div className={`min-h-screen theme-${themeMode} bg-stone-950 text-stone-100 font-sans selection:bg-amber-500 selection:text-stone-950 flex flex-col antialiased transition-colors duration-300`}>
-      {/* Navigation Header */}
+    <div
+      data-user-theme={activeThemeMeta.id}
+      data-theme-dark={activeThemeMeta.isDark ? 'true' : 'false'}
+      className="min-h-screen user-theme-scope member-portal-shell bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
+    >
+      {/* Navigation Shell */}
       <Navbar
         isCloudSyncing={isCloudSyncing}
         themeMode={themeMode}
@@ -890,75 +989,76 @@ export default function DashboardApp() {
         isStandalone={pwa.isStandalone}
       />
 
-      <CompensationNoticeBanner
-        maintenanceConfig={maintenanceConfig}
-        userCompensationNotice={userCompensationNotice}
-        onViewProfile={() => navigate('/app/profile')}
-      />
+      <div className="lg:pl-64 flex-1 flex flex-col min-w-0">
+        <CompensationNoticeBanner
+          maintenanceConfig={maintenanceConfig}
+          userCompensationNotice={userCompensationNotice}
+          onViewProfile={() => navigate('/app/profile')}
+        />
 
-      {inGracePeriod && !isBlocked && (
-        <div className="bg-rose-500/10 border-b border-rose-500/20 px-4 py-3 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-start sm:items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5 sm:mt-0" />
-            <div className="text-sm">
-              <span className="font-bold text-rose-400">
-                {isTrial ? "Masa Uji Coba Habis." : "Masa Berlangganan Habis."}
-              </span>{' '}
-              <span className="text-stone-300">
-                Anda sedang dalam masa tenggang ({7 - daysSinceExpiry} hari tersisa). Mohon perpanjang langganan Anda untuk menghindari penutupan akses.
-              </span>
+        {inGracePeriod && !isBlocked && (
+          <div className="bg-rose-50 border-b border-rose-200 px-4 py-3 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="text-sm">
+                <span className="font-bold text-rose-700">
+                  {isTrial ? "Masa Uji Coba Habis." : "Masa Berlangganan Habis."}
+                </span>{' '}
+                <span className="text-slate-700">
+                  Anda sedang dalam masa tenggang ({7 - daysSinceExpiry} hari tersisa). Mohon perpanjang langganan Anda untuk menghindari penutupan akses.
+                </span>
+              </div>
             </div>
+            <button
+              onClick={() => navigate('/checkout')}
+              className="whitespace-nowrap px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl transition-colors shadow-sm"
+            >
+              Perpanjang Sekarang
+            </button>
           </div>
-          <button
-            onClick={() => navigate('/checkout')}
-            className="whitespace-nowrap px-4 py-1.5 bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold rounded-lg transition-colors"
-          >
-            Perpanjang Sekarang
-          </button>
-        </div>
-      )}
+        )}
 
-      {/* Main Container */}
-      <main id="main-app-container" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 relative">
-        {isBlocked ? (
-          <div className="absolute inset-0 z-40 bg-stone-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-stone-900 border border-stone-800 p-8 rounded-3xl max-w-md w-full shadow-2xl text-center space-y-6 animate-in fade-in zoom-in-95">
-              <div className="w-20 h-20 bg-rose-500/10 rounded-full flex items-center justify-center mx-auto mb-2">
-                <AlertTriangle className="w-10 h-10 text-rose-500" />
-              </div>
-              <div>
-                <h2 className="text-2xl font-black text-white mb-2">Akses Terkunci</h2>
-                <p className="text-sm text-stone-400 leading-relaxed">
-                  Masa tenggang Anda telah habis. Silakan perpanjang langganan untuk kembali mengakses data dan seluruh fitur canggih Portal Uang.
-                </p>
-              </div>
-              <div className="space-y-3 pt-2">
-                <button
-                  onClick={() => navigate('/checkout')}
-                  className="w-full py-3.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl transition-colors shadow-lg shadow-amber-500/20"
-                >
-                  Perpanjang Langganan
-                </button>
-                {canBackupWhenBlocked && (
+        {/* Main Container */}
+        <main id="main-app-container" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-6 relative">
+          {isBlocked ? (
+            <div className="absolute inset-0 z-40 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white border border-slate-200 p-8 rounded-3xl max-w-md w-full shadow-2xl text-center space-y-6 animate-fadeIn">
+                <div className="w-16 h-16 bg-rose-50 rounded-full flex items-center justify-center mx-auto">
+                  <AlertTriangle className="w-8 h-8 text-rose-600" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-extrabold text-slate-900 mb-2">Akses Terkunci</h2>
+                  <p className="text-sm text-slate-500 leading-relaxed">
+                    Masa tenggang Anda telah habis. Silakan perpanjang langganan untuk kembali mengakses data dan seluruh fitur canggih Portal Uang.
+                  </p>
+                </div>
+                <div className="space-y-3 pt-2">
                   <button
-                    onClick={() => setIsBackupOpen(true)}
-                    className="w-full py-3 bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold rounded-xl transition-colors"
+                    onClick={() => navigate('/checkout')}
+                    className="w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-colors shadow-md shadow-blue-600/20"
                   >
-                    Backup Data Anda
+                    Perpanjang Langganan
                   </button>
+                  {canBackupWhenBlocked && (
+                    <button
+                      onClick={() => setIsBackupOpen(true)}
+                      className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition-colors"
+                    >
+                      Backup Data Anda
+                    </button>
+                  )}
+                </div>
+                {canBackupWhenBlocked && (
+                  <p className="text-[11px] text-slate-400 leading-tight">
+                    Anda tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses backup jika Anda ingin mengamankan data Anda.
+                  </p>
                 )}
               </div>
-              {canBackupWhenBlocked && (
-                <p className="text-[11px] text-stone-500 leading-tight">
-                  Anda tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses backup jika Anda ingin mengamankan data Anda.
-                </p>
-              )}
             </div>
-          </div>
-        ) : null}
+          ) : null}
 
-        <div className={isBlocked ? "pointer-events-none blur-[2px] opacity-40 select-none" : ""}>
-          <Routes>
+          <div className={isBlocked ? "pointer-events-none blur-[2px] opacity-40 select-none" : ""}>
+            <Routes>
 
 
         <Route path="dashboard" element={
@@ -1078,6 +1178,8 @@ export default function DashboardApp() {
             userId={userId}
             onOpenInstallModal={() => pwa.promptInstall()}
             isStandalone={pwa.isStandalone}
+            themeMode={themeMode}
+            setThemeMode={setThemeMode}
           />
         } />
 
@@ -1085,77 +1187,78 @@ export default function DashboardApp() {
           <GuideView setActiveTab={handleSetActiveTab} onLoadSampleData={handleLoadSampleData} />
         } />
       
-        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} />} />
+        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} />} />
         <Route path="billing/checkout" element={<BillingCheckoutView />} />
         <Route path="billing/success" element={<BillingSuccessView />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
 
-        </Routes>
-        </div>
-      </main>
+          </Routes>
+          </div>
+        </main>
 
-      {/* Footer */}
-      <footer className="border-t border-stone-800/80 bg-stone-900/60 py-8 text-center text-xs text-stone-500 no-print">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col items-center gap-6">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
-            <div>
-              <span className="font-bold text-stone-400">{settings.appName}</span> • Local-First Sovereign Wealth Engine
+        {/* Footer */}
+        <footer className="border-t border-slate-200/80 bg-white/80 py-6 text-center text-xs text-slate-500 no-print mb-16 lg:mb-0">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center gap-4">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
+              <div>
+                <span className="font-bold text-slate-700">{settings.appName}</span> • Personal Wealth &amp; Budget Engine
+              </div>
+              <div className="flex items-center gap-4">
+                {socials.whatsapp && (
+                  <a href={socials.whatsapp} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#25D366] transition-colors" aria-label="WhatsApp">
+                    <FaWhatsapp className="w-4 h-4" />
+                  </a>
+                )}
+                {socials.tiktok && (
+                  <a href={socials.tiktok} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-slate-900 transition-colors" aria-label="TikTok">
+                    <FaTiktok className="w-4 h-4" />
+                  </a>
+                )}
+                {socials.threads && (
+                  <a href={socials.threads} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-slate-900 transition-colors" aria-label="Threads">
+                    <FaThreads className="w-4 h-4" />
+                  </a>
+                )}
+                {socials.instagram && (
+                  <a href={socials.instagram} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#E1306C] transition-colors" aria-label="Instagram">
+                    <FaInstagram className="w-4 h-4" />
+                  </a>
+                )}
+                {socials.youtube && (
+                  <a href={socials.youtube} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#FF0000] transition-colors" aria-label="YouTube">
+                    <FaYoutube className="w-4 h-4" />
+                  </a>
+                )}
+                {socials.facebook && (
+                  <a href={socials.facebook} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#1877F2] transition-colors" aria-label="Facebook">
+                    <FaFacebook className="w-4 h-4" />
+                  </a>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-4">
-              {socials.whatsapp && (
-                <a href={socials.whatsapp} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-[#25D366] transition-colors" aria-label="WhatsApp">
-                  <FaWhatsapp className="w-5 h-5" />
-                </a>
-              )}
-              {socials.tiktok && (
-                <a href={socials.tiktok} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-white transition-colors" aria-label="TikTok">
-                  <FaTiktok className="w-5 h-5" />
-                </a>
-              )}
-              {socials.threads && (
-                <a href={socials.threads} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-white transition-colors" aria-label="Threads">
-                  <FaThreads className="w-5 h-5" />
-                </a>
-              )}
-              {socials.instagram && (
-                <a href={socials.instagram} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-[#E1306C] transition-colors" aria-label="Instagram">
-                  <FaInstagram className="w-5 h-5" />
-                </a>
-              )}
-              {socials.youtube && (
-                <a href={socials.youtube} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-[#FF0000] transition-colors" aria-label="YouTube">
-                  <FaYoutube className="w-5 h-5" />
-                </a>
-              )}
-              {socials.facebook && (
-                <a href={socials.facebook} target="_blank" rel="noopener noreferrer" className="text-stone-400 hover:text-[#1877F2] transition-colors" aria-label="Facebook">
-                  <FaFacebook className="w-5 h-5" />
-                </a>
-              )}
-            </div>
-          </div>
-          <div className="w-full h-px bg-stone-800/50"></div>
-          <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div>
-              &copy; {new Date().getFullYear()} Portal Uang. All rights reserved.
-            </div>
-            <div>
-              Privacy Guaranteed • Secure Cloud Storage
+            <div className="w-full h-px bg-slate-200/70"></div>
+            <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. All rights reserved.</div>
+              <div>Privacy Guaranteed • Secure Cloud Storage</div>
             </div>
           </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       {/* Global Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 inset-x-0 mx-auto w-fit z-50 animate-fadeIn">
-          <div className={`backdrop-blur-md px-5 py-3 rounded-full shadow-lg flex items-center gap-3 border ${toastMessage.includes('Gagal') ? 'bg-rose-500/10 border-rose-500/30' : 'bg-emerald-500/10 border-emerald-500/30'}`}>
+        <div className="fixed bottom-20 lg:bottom-6 inset-x-0 mx-auto w-fit max-w-[90vw] z-50 animate-fadeIn">
+          <div className={`px-5 py-3 rounded-full shadow-lg flex items-center gap-2.5 border ${
+            toastMessage.includes('Gagal')
+              ? 'bg-rose-600 border-rose-500 text-white'
+              : 'bg-slate-900 border-slate-800 text-white'
+          }`}>
             {toastMessage.includes('Gagal') ? (
-              <AlertTriangle className="w-5 h-5 text-rose-400" />
+              <AlertTriangle className="w-4 h-4 text-rose-200 shrink-0" />
             ) : (
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             )}
-            <span className={`font-medium text-sm ${toastMessage.includes('Gagal') ? 'text-rose-100' : 'text-emerald-100'}`}>{toastMessage}</span>
+            <span className="font-medium text-xs sm:text-sm">{toastMessage}</span>
           </div>
         </div>
       )}

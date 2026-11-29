@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.6.1",
     "@types/crypto-js": "^4.2.2",
     "@types/nodemailer": "^8.0.1",
     "@types/pdfkit": "^0.17.6",

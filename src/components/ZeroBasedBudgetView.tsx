@@ -5,19 +5,17 @@ import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
 import React, { useState, useRef } from 'react';
 import { BudgetCategory, BudgetGroup, Transaction, formatRupiah } from '../types';
-import { formatRpInput, parseRpInput , formatDateToDDMMYYYY_HHMM} from '../utils/format';
-import { 
-  Calculator, 
-  Plus, 
-  Trash2, 
+import { formatRpInput, parseRpInput, formatDateToDDMMYYYY_HHMM } from '../utils/format';
+import {
+  Calculator,
+  Plus,
+  Trash2,
   PenLine,
-  CheckCircle2, 
-  AlertTriangle, 
+  CheckCircle2,
+  AlertTriangle,
   Wand2,
-  Printer,
   FileSpreadsheet,
-  Copy,
-  Check
+  X,
 } from 'lucide-react';
 
 interface ZeroBasedBudgetViewProps {
@@ -25,7 +23,7 @@ interface ZeroBasedBudgetViewProps {
   transactions: Transaction[];
   onUpdateCategory: (id: string, planned: number) => void;
   onEditCategoryDetail: (id: string, group: BudgetGroup, name: string, planned: number) => void;
-  onBulkUpdateCategories: (updates: { id: string, planned: number }[]) => void;
+  onBulkUpdateCategories: (updates: { id: string; planned: number }[]) => void;
   onAddCategory: (group: BudgetGroup, name: string, planned: number) => void;
   onDeleteCategory: (id: string) => void;
   unassignedCash: number;
@@ -52,34 +50,36 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [pinMode, setPinMode] = useState<'setup' | 'verify'>('setup');
-  const [pendingAction, setPendingAction] = useState<'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local' | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local' | null
+  >(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [copied, setCopied] = useState(false);
-  const [exportModalConfig, setExportModalConfig] = useState<{isOpen: boolean, type: "pdf" | "csv"}>({ isOpen: false, type: "csv" });
-  const [printDateRange, setPrintDateRange] = useState<{start: string, end: string} | null>(null);
+  const [exportModalConfig, setExportModalConfig] = useState<{ isOpen: boolean; type: 'pdf' | 'csv' }>({
+    isOpen: false,
+    type: 'csv',
+  });
+  const [printDateRange, setPrintDateRange] = useState<{ start: string; end: string } | null>(null);
 
-  const handleDataAction = (action: 'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local') => {
+  const handleDataAction = (
+    action: 'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local'
+  ) => {
     setIsDataModalOpen(false);
     if (action === 'print_pdf') {
-      setExportModalConfig({ isOpen: true, type: "pdf" });
+      setExportModalConfig({ isOpen: true, type: 'pdf' });
       return;
     }
 
     setPendingAction(action);
     const hasPin = !!localStorage.getItem('portal_uang_pin_hash');
-    
+
     if ((action === 'import_local' || action === 'restore_drive') && !hasPin) {
-      alert("Anda belum memiliki PIN. Buat PIN terlebih dahulu dengan melakukan backup lokal atau ke Google Drive.");
+      alert('Anda belum memiliki PIN. Buat PIN terlebih dahulu dengan melakukan backup lokal atau ke Google Drive.');
       return;
     }
 
-      // We might want to force setup if no PIN, but here verify checks PIN. If no PIN and action is backup, we need setup.
-    if (!hasPin) {
-      setPinMode('setup');
-    } else {
-      setPinMode('verify');
-    }
+    if (!hasPin) setPinMode('setup');
+    else setPinMode('verify');
     setIsPinModalOpen(true);
   };
 
@@ -88,7 +88,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     const dataToBackup = {
       budgetCategories,
       transactions,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     };
 
     if (pendingAction === 'backup_local') {
@@ -106,7 +106,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         const token = await getDriveToken();
         await uploadToDrive(token, encrypted, `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`);
         alert('Berhasil backup ke Google Drive!');
-      } catch (err: any) {
+      } catch (err) {
         console.error(err);
         alert('Gagal backup ke Google Drive. Pastikan Anda memberikan izin akses.');
       }
@@ -118,16 +118,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           alert('Tidak ditemukan file backup "PortalUang_Backup" di Google Drive Anda.');
           return;
         }
-        
-        // Ambil file backup terbaru (indeks 0 karena desc)
+
         const latestFile = files[0];
-        if (!confirm(`Ditemukan backup terbaru: ${latestFile.name}. Lanjutkan restore?`)) {
-           return;
-        }
-        
+        if (!confirm(`Ditemukan backup terbaru: ${latestFile.name}. Lanjutkan restore?`)) return;
+
         const fileContent = await downloadFromDrive(token, latestFile.id);
         const decrypted = decryptData(fileContent, pin);
-        
+
         if (decrypted && decrypted.budgetCategories && decrypted.transactions) {
           localStorage.setItem('portal_uang_budget_categories', JSON.stringify(decrypted.budgetCategories));
           localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
@@ -135,16 +132,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         } else {
           alert('PIN salah atau format file rusak.');
         }
-      } catch (err: any) {
+      } catch (err) {
         console.error(err);
         alert('Gagal melakukan restore dari Google Drive.');
       }
     } else if (pendingAction === 'import_local') {
-      // Store pin temporarily to decrypt after file selection
       (window as any).__temp_pin = pin;
-      if (fileInputRef.current) {
-        fileInputRef.current.click();
-      }
+      if (fileInputRef.current) fileInputRef.current.click();
     }
     setPendingAction(null);
   };
@@ -157,7 +151,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     delete (window as any).__temp_pin;
 
     if (!pin) {
-      alert("Sesi PIN tidak valid, silakan ulangi.");
+      alert('Sesi PIN tidak valid, silakan ulangi.');
       return;
     }
 
@@ -166,35 +160,33 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       try {
         const content = event.target?.result as string;
         const decrypted = decryptData(content, pin);
-        
+
         if (!decrypted || !decrypted.budgetCategories) {
-          throw new Error("Invalid format");
+          throw new Error('Invalid format');
         }
 
-        // Ideally we would update the parent state here, but since budgetCategories and transactions 
-        // are controlled by DashboardApp.tsx, we need a way to restore them.
-        // Let's reload the page and save to localStorage directly if we are using localStorage. 
-        // Wait, where is the data saved?
-        // Let's check App.tsx or DashboardApp.tsx. We might need a `onRestoreData` prop, but for now we'll just save it to localStorage and reload, assuming DashboardApp uses localStorage.
         localStorage.setItem('portal_uang_budget_categories', JSON.stringify(decrypted.budgetCategories));
         localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
         alert('Data berhasil dipulihkan! Memuat ulang aplikasi...');
         window.location.reload();
-
-      } catch (err) {
-        alert("Gagal memulihkan data. PIN mungkin salah atau file rusak.");
+      } catch {
+        alert('Gagal memulihkan data. PIN mungkin salah atau file rusak.');
       }
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  // Print helper
-  const handlePrint = () => { setExportModalConfig({ isOpen: true, type: "pdf" }); };
-  const executePrint = (startDate: string, endDate: string) => { setPrintDateRange({ start: startDate, end: endDate }); setTimeout(() => { import('../utils/pdfGenerator').then(({ generatePDF }) => { generatePDF('zero-based-budget-view', `Laporan_Anggaran_${formatDateToDDMMYYYY_HHMM()}.pdf`); setTimeout(() => setPrintDateRange(null), 500); }); }, 300); };
+  const executePrint = (startDate: string, endDate: string) => {
+    setPrintDateRange({ start: startDate, end: endDate });
+    setTimeout(() => {
+      import('../utils/pdfGenerator').then(({ generatePDF }) => {
+        generatePDF('zero-based-budget-view', `Laporan_Anggaran_${formatDateToDDMMYYYY_HHMM()}.pdf`);
+        setTimeout(() => setPrintDateRange(null), 500);
+      });
+    }, 300);
+  };
 
-  // Export CSV helper for Google Sheets
-  const handleExportGoogleSheets = () => { setExportModalConfig({ isOpen: true, type: "csv" }); };
   const executeExportGoogleSheets = (startDate: string, endDate: string) => {
     setPrintDateRange({ start: startDate, end: endDate });
     setTimeout(() => {
@@ -202,48 +194,41 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       setTimeout(() => setPrintDateRange(null), 500);
     }, 300);
   };
+
   const exportGoogleSheetsInternal = () => {
     const headers = ['Kelompok Kategori', 'Nama Pos Anggaran', 'Alokasi Rencana (IDR)', 'Realisasi Saat Ini (IDR)', 'Sisa Anggaran (IDR)'];
     const rows = budgetCategories.map((c) => {
       const actual = getActualForCategory(c.name);
       const remaining = c.planned - actual;
-      return [
-        `"${c.group}"`,
-        `"${c.name}"`,
-        c.planned,
-        actual,
-        remaining
-      ].join(',');
+      return [`"${c.group}"`, `"${c.name}"`, c.planned, actual, remaining].join(',');
     });
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute("download", `Portal Uang_AnggaranBerbasisNol_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
+    link.setAttribute('download', `Portal Uang_AnggaranBerbasisNol_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  // Group definitions
   const GROUPS: BudgetGroup[] = [
     'Pemasukan',
     'Tagihan Tetap',
     'Pengeluaran Variabel',
     'Pos Sinking Fund',
     'Pelunasan Hutang',
-    'Tabungan & Investasi'
+    'Tabungan & Investasi',
   ];
 
-  // Current month actual expenses mapped to category
   const currentMonth = new Date().toISOString().substring(0, 7);
-  const effectiveTransactions = printDateRange 
-    ? transactions.filter(t => t.date >= printDateRange.start && t.date <= printDateRange.end)
+  const effectiveTransactions = printDateRange
+    ? transactions.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)
     : transactions;
-  
-  const monthTransactions = printDateRange 
-    ? effectiveTransactions 
+
+  const monthTransactions = printDateRange
+    ? effectiveTransactions
     : transactions.filter((t) => t.date?.startsWith(currentMonth));
 
   const getActualForCategory = (catName: string) => {
@@ -288,16 +273,14 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     setEditCatPlanned(cat.planned.toString());
   };
 
-  // Quick 50/30/20 Preset Auto-Filler
   const handleApplyPreset = () => {
     if (totalPlannedIncome <= 0) return;
-    const needs = totalPlannedIncome * 0.50; // Tagihan tetap & kebutuhan esensial
-    const wants = totalPlannedIncome * 0.30; // Pengeluaran variabel & gaya hidup
-    const savings = totalPlannedIncome * 0.20; // Tabungan & investasi
+    const needs = totalPlannedIncome * 0.5;
+    const wants = totalPlannedIncome * 0.3;
+    const savings = totalPlannedIncome * 0.2;
 
-    const updates: { id: string, planned: number }[] = [];
+    const updates: { id: string; planned: number }[] = [];
 
-    // Proportionally update categories
     const fixedList = budgetCategories.filter((c) => c.group === 'Tagihan Tetap');
     if (fixedList.length) {
       const share = needs / fixedList.length;
@@ -310,15 +293,18 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       varList.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
     }
 
-    const savList = budgetCategories.filter((c) => c.group === 'Tabungan & Investasi' || c.group === 'Pos Sinking Fund' || c.group === 'Pelunasan Hutang');
+    const savList = budgetCategories.filter(
+      (c) =>
+        c.group === 'Tabungan & Investasi' ||
+        c.group === 'Pos Sinking Fund' ||
+        c.group === 'Pelunasan Hutang'
+    );
     if (savList.length) {
       const share = savings / savList.length;
       savList.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
     }
-    
-    if (updates.length > 0) {
-      onBulkUpdateCategories(updates);
-    }
+
+    if (updates.length > 0) onBulkUpdateCategories(updates);
   };
 
   return (
@@ -326,361 +312,396 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       <ExportDateRangeModal
         isOpen={exportModalConfig.isOpen}
         onClose={() => setExportModalConfig({ ...exportModalConfig, isOpen: false })}
-        onConfirm={exportModalConfig.type === "pdf" ? executePrint : executeExportGoogleSheets}
+        onConfirm={exportModalConfig.type === 'pdf' ? executePrint : executeExportGoogleSheets}
         transactions={transactions}
         exportType={exportModalConfig.type}
       />
-      <div id="zero-based-budget-view" className="space-y-6">
-      {/* Top Banner: Zero-Based Master Equation */}
-      <div className={`p-6 rounded-2xl border transition-all shadow-sm ${
-        Math.abs(unassignedCash) < 1
-          ? 'bg-emerald-950/40 border-emerald-800/80'
-          : unassignedCash > 0
-          ? 'bg-amber-950/40 border-amber-800/80'
-          : 'bg-rose-950/40 border-rose-800/80'
-      }`}>
-        <div className="flex flex-wrap items-center justify-between gap-6">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Calculator className="w-5 h-5 text-amber-400" />
-              <h2 className="font-extrabold text-xl text-stone-100">Alokator Anggaran Berbasis Nol</h2>
-            </div>
-            <p className="text-xs text-stone-300 max-w-2xl">
-              Setiap Rupiah pemasukan Kamu harus diberikan tugas khusus ke amplop tagihan, pengeluaran, sinking fund, atau investasi hingga sisa uang belum dialokasikan tepat bernilai Rp 0.
-            </p>
-          </div>
 
-          {/* Master Equation Badges */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="bg-stone-900/90 border border-stone-800 px-4 py-2 rounded-xl text-center">
-              <div className="text-[10px] text-stone-400 font-medium uppercase">Rencana Pemasukan</div>
-              <div className="text-lg font-bold font-mono text-emerald-400">{formatRupiah(totalPlannedIncome)}</div>
+      <div id="zero-based-budget-view" className="space-y-6 animate-fadeIn">
+        {/* Zero-Based Master Equation Banner */}
+        <div
+          className={`p-5 sm:p-6 rounded-3xl border shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all ${
+            Math.abs(unassignedCash) < 1
+              ? 'bg-emerald-50/70 border-emerald-200'
+              : unassignedCash > 0
+              ? 'bg-white border-slate-200/80'
+              : 'bg-rose-50/70 border-rose-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-6">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <Calculator className="w-5 h-5 text-[#2563EB]" />
+                <h2 className="font-extrabold text-xl text-slate-900">Anggaran Berbasis Nol</h2>
+              </div>
+              <p className="text-xs text-slate-600 max-w-2xl">
+                Beri tugas pada setiap Rupiah pemasukan ke amplop tagihan, pengeluaran, tabungan, atau investasi hingga sisa dana belum dialokasikan bernilai Rp 0.
+              </p>
             </div>
 
-            <div className="text-stone-500 font-bold">-</div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl text-center">
+                <div className="text-[10px] text-slate-500 font-semibold uppercase">Pemasukan</div>
+                <div className="text-base font-extrabold font-mono text-emerald-600 tabular-nums">
+                  {formatRupiah(totalPlannedIncome)}
+                </div>
+              </div>
 
-            <div className="bg-stone-900/90 border border-stone-800 px-4 py-2 rounded-xl text-center">
-              <div className="text-[10px] text-stone-400 font-medium uppercase">Total Dialokasikan</div>
-              <div className="text-lg font-bold font-mono text-amber-400">{formatRupiah(totalPlannedAllocations)}</div>
-            </div>
+              <span className="text-slate-400 font-bold">-</span>
 
-            <div className="text-stone-500 font-bold">=</div>
+              <div className="bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl text-center">
+                <div className="text-[10px] text-slate-500 font-semibold uppercase">Dialokasikan</div>
+                <div className="text-base font-extrabold font-mono text-[#2563EB] tabular-nums">
+                  {formatRupiah(totalPlannedAllocations)}
+                </div>
+              </div>
 
-            <div className={`px-4 py-2 rounded-xl text-center border font-mono font-bold ${
-              Math.abs(unassignedCash) < 1
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                : unassignedCash > 0
-                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                : 'bg-rose-500/20 border-rose-500/40 text-rose-300'
-            }`}>
-              <div className="text-[10px] text-stone-300 font-medium uppercase">Sisa Belum Dialokasi</div>
-              <div className="text-xl">
-                {unassignedCash > 0 ? `+${formatRupiah(unassignedCash)}` : formatRupiah(unassignedCash)}
+              <span className="text-slate-400 font-bold">=</span>
+
+              <div
+                className={`px-4 py-2.5 rounded-2xl text-center border font-mono font-bold tabular-nums ${
+                  Math.abs(unassignedCash) < 1
+                    ? 'bg-emerald-100/80 border-emerald-300 text-emerald-800'
+                    : unassignedCash > 0
+                    ? 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
+                    : 'bg-rose-100/80 border-rose-300 text-rose-800'
+                }`}
+              >
+                <div className="text-[10px] opacity-80 font-sans font-semibold uppercase">Sisa Belum Dialokasi</div>
+                <div className="text-lg font-extrabold">
+                  {unassignedCash > 0 ? `+${formatRupiah(unassignedCash)}` : formatRupiah(unassignedCash)}
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Status helper callout */}
-        <div className="mt-4 pt-4 border-t border-stone-800/80 flex flex-wrap items-center justify-between text-xs gap-3">
-          <div className="flex items-center gap-2">
-            {Math.abs(unassignedCash) < 1 ? (
-              <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-                <CheckCircle2 className="w-4 h-4" /> Anggaran Berbasis Nol Sempurna! Seluruh gaji memiliki tugas masing-masing.
-              </span>
-            ) : unassignedCash > 0 ? (
-              <span className="flex items-center gap-1.5 text-amber-400 font-semibold">
-                <AlertTriangle className="w-4 h-4" /> Masih ada {formatRupiah(unassignedCash)} yang belum dialokasikan. Pindahkan ke sinking fund atau tabungan.
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5 text-rose-400 font-semibold">
-                <AlertTriangle className="w-4 h-4" /> Alokasi Kamu melebihi pemasukan sebesar {formatRupiah(Math.abs(unassignedCash))}. Kurangi alokasi pos anggaran.
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => setIsDataModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 font-medium flex items-center gap-1.5 border border-stone-700 transition-colors"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-400" />
-              <span>Manajemen Data (Ekspor/Impor)</span>
-            </button>
-
-            <button
-              onClick={handleApplyPreset}
-              className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 font-medium flex items-center gap-1.5 border border-stone-700 transition-colors"
-            >
-              <Wand2 className="w-3.5 h-3.5 text-amber-400" />
-              <span>Otomatis Rumus 50/30/20</span>
-            </button>
-
-            <button
-              onClick={() => setIsAdding(!isAdding)}
-              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold flex items-center gap-1 transition-colors shadow-sm"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Tambah Pos Anggaran</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Add New Category Form Modal / Drawer */}
-      {isAdding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <form onSubmit={handleCreateCategory} className="bg-stone-900 border border-amber-500/40 p-6 rounded-2xl space-y-5 shadow-2xl w-full max-w-md">
-            <h3 className="font-bold text-stone-100 text-lg">Buat Pos Kategori Anggaran Baru</h3>
-            <div className="space-y-4">
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Grup Kelompok</label>
-                <select
-                  value={newCatGroup}
-                  onChange={(e) => setNewCatGroup(e.target.value as BudgetGroup)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                >
-                  {GROUPS.map((g) => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Nama Kategori Pos</label>
-                <input
-                  type="text"
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="misal: Makanan Kucing, Gym, Arisan"
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                  required
-                />
-              </div>
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Nominal Anggaran (Rp)</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={newCatPlanned}
-                  onChange={(e) => setNewCatPlanned(formatRpInput(e.target.value))}
-                  placeholder="500.000"
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                  required
-                />
-              </div>
+          <div className="mt-5 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between text-xs gap-3">
+            <div className="flex items-center gap-2">
+              {Math.abs(unassignedCash) < 1 ? (
+                <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">
+                  <CheckCircle2 className="w-4 h-4" /> Anggaran Berbasis Nol Sempurna! Seluruh gaji memiliki pos tugas.
+                </span>
+              ) : unassignedCash > 0 ? (
+                <span className="flex items-center gap-1.5 text-[#2563EB] font-semibold">
+                  <AlertTriangle className="w-4 h-4" /> Masih ada {formatRupiah(unassignedCash)} yang siap dialokasikan.
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-rose-700 font-semibold">
+                  <AlertTriangle className="w-4 h-4" /> Alokasi melebihi pemasukan sebesar {formatRupiah(Math.abs(unassignedCash))}.
+                </span>
+              )}
             </div>
-            <div className="flex gap-3 pt-2">
+
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => setIsAdding(false)}
-                className="flex-1 py-3 px-4 rounded-xl bg-stone-800 text-stone-300 text-sm font-medium hover:bg-stone-700 transition-colors"
+                onClick={() => setIsDataModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
-                Batal
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Ekspor / Backup</span>
               </button>
+
               <button
-                type="submit"
-                className="flex-1 py-3 px-4 rounded-xl bg-amber-500 text-stone-950 text-sm font-bold hover:bg-amber-400 transition-colors shadow-sm"
+                type="button"
+                onClick={handleApplyPreset}
+                className="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
-                Simpan
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Otomatis 50/30/20</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsAdding(!isAdding)}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Tambah Pos</span>
               </button>
             </div>
-          </form>
+          </div>
         </div>
-      )}
 
-      {/* Edit Category Form Modal */}
-      {editingCat && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <form onSubmit={handleEditCategory} className="bg-stone-900 border border-amber-500/40 p-6 rounded-2xl space-y-5 shadow-2xl w-full max-w-md">
-            <h3 className="font-bold text-stone-100 text-lg">Edit Pos Kategori Anggaran</h3>
-            <div className="space-y-4">
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Grup Kelompok</label>
-                <select
-                  value={editCatGroup}
-                  onChange={(e) => setEditCatGroup(e.target.value as BudgetGroup)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+        {/* Add Category Modal */}
+        {isAdding && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+            <form
+              onSubmit={handleCreateCategory}
+              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-slate-900 text-lg">Buat Pos Anggaran Baru</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsAdding(false)}
+                  className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
                 >
-                  {GROUPS.map((g) => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Nama Kategori Pos</label>
-                <input
-                  type="text"
-                  value={editCatName}
-                  onChange={(e) => setEditCatName(e.target.value)}
-                  placeholder="misal: Makanan Kucing, Gym, Arisan"
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                  required
-                />
-              </div>
-              <div>
-                <label className="text-xs text-stone-400 block mb-1">Nominal Anggaran (Rp)</label>
-                <div className="flex items-center bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 focus-within:border-amber-500">
-                  <span className="text-stone-500 mr-2 text-sm">Rp</span>
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Grup Kelompok</label>
+                  <select
+                    value={newCatGroup}
+                    onChange={(e) => setNewCatGroup(e.target.value as BudgetGroup)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                  >
+                    {GROUPS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Pos Anggaran</label>
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="misal: Belanja Bulanan, Transportasi, Gym"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
                   <input
                     type="text"
                     inputMode="numeric"
-                    value={formatRpInput(parseRpInput(editCatPlanned))}
-                    onChange={(e) => setEditCatPlanned(e.target.value)}
-                    placeholder="0"
-                    className="w-full bg-transparent text-sm text-stone-200 focus:outline-none"
+                    value={newCatPlanned}
+                    onChange={(e) => setNewCatPlanned(formatRpInput(e.target.value))}
+                    placeholder="500.000"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
                 </div>
               </div>
-            </div>
-            <div className="flex gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingCat(null)}
-                className="flex-1 py-3 px-4 rounded-xl bg-stone-800 text-stone-300 text-sm font-medium hover:bg-stone-700 transition-colors"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="flex-1 py-3 px-4 rounded-xl bg-amber-500 text-stone-950 text-sm font-bold hover:bg-amber-400 transition-colors shadow-sm"
-              >
-                Simpan
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAdding(false)}
+                  className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
+                >
+                  Simpan
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
-      {/* Budget Groups Accordion / Tables */}
-      <div className="space-y-6">
-        {GROUPS.map((group) => {
-          const groupCategories = budgetCategories.filter((c) => c.group === group);
-          const isIncomeGroup = group === 'Pemasukan';
-
-          const groupTotalPlanned = groupCategories.reduce((sum, c) => sum + c.planned, 0);
-          const groupTotalActual = groupCategories.reduce(
-            (sum, c) => sum + (isIncomeGroup ? getActualIncomeForCategory(c.name) : getActualForCategory(c.name)),
-            0
-          );
-
-          if (groupCategories.length === 0) return null;
-
-          return (
-            <div key={group} className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden shadow-sm">
-              {/* Group Header */}
-              <div className="bg-stone-850/90 border-b border-stone-800 px-5 py-3.5 flex items-center justify-between flex-wrap gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-stone-100 text-base">{group}</span>
-                  <span className="text-xs text-stone-400 bg-stone-800 px-2 py-0.5 rounded-full font-mono">
-                    {groupCategories.length} pos
-                  </span>
+        {/* Edit Category Modal */}
+        {editingCat && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+            <form
+              onSubmit={handleEditCategory}
+              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-slate-900 text-lg">Edit Pos Anggaran</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingCat(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Grup Kelompok</label>
+                  <select
+                    value={editCatGroup}
+                    onChange={(e) => setEditCatGroup(e.target.value as BudgetGroup)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                  >
+                    {GROUPS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-
-                <div className="flex items-center gap-4 text-xs font-mono">
-                  <div>
-                    <span className="text-stone-400 mr-2">Direncanakan:</span>
-                    <span className="font-bold text-amber-400">{formatRupiah(groupTotalPlanned)}</span>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Pos</label>
+                  <input
+                    type="text"
+                    value={editCatName}
+                    onChange={(e) => setEditCatName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
+                  <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus-within:bg-white focus-within:border-[#2563EB]">
+                    <span className="text-slate-400 mr-2 text-sm font-mono">Rp</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatRpInput(parseRpInput(editCatPlanned))}
+                      onChange={(e) => setEditCatPlanned(e.target.value)}
+                      placeholder="0"
+                      className="w-full bg-transparent text-sm font-mono text-slate-900 focus:outline-none"
+                      required
+                    />
                   </div>
-                  <div>
-                    <span className="text-stone-400 mr-2">Realisasi:</span>
-                    <span className={`font-bold ${isIncomeGroup ? 'text-emerald-400' : 'text-stone-200'}`}>
-                      {formatRupiah(groupTotalActual)}
+                </div>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCat(null)}
+                  className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
+                >
+                  Simpan
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Budget Groups */}
+        <div className="space-y-5">
+          {GROUPS.map((group) => {
+            const groupCategories = budgetCategories.filter((c) => c.group === group);
+            const isIncomeGroup = group === 'Pemasukan';
+
+            const groupTotalPlanned = groupCategories.reduce((sum, c) => sum + c.planned, 0);
+            const groupTotalActual = groupCategories.reduce(
+              (sum, c) => sum + (isIncomeGroup ? getActualIncomeForCategory(c.name) : getActualForCategory(c.name)),
+              0
+            );
+
+            if (groupCategories.length === 0) return null;
+
+            return (
+              <div
+                key={group}
+                className="bg-white border border-slate-200/80 rounded-3xl overflow-hidden shadow-[0_2px_10px_rgba(15,23,42,0.03)]"
+              >
+                <div className="bg-slate-50/80 border-b border-slate-200/70 px-5 py-4 flex items-center justify-between flex-wrap gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-bold text-slate-900 text-base">{group}</span>
+                    <span className="text-xs text-[#2563EB] bg-blue-50 px-2.5 py-0.5 rounded-full font-semibold">
+                      {groupCategories.length} pos
                     </span>
                   </div>
+
+                  <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+                    <div>
+                      <span className="text-slate-500 mr-1.5">Rencana:</span>
+                      <span className="font-bold text-[#2563EB]">{formatRupiah(groupTotalPlanned)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 mr-1.5">Realisasi:</span>
+                      <span className={`font-bold ${isIncomeGroup ? 'text-emerald-600' : 'text-slate-900'}`}>
+                        {formatRupiah(groupTotalActual)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-100">
+                  {groupCategories.map((cat) => {
+                    const actual = isIncomeGroup
+                      ? getActualIncomeForCategory(cat.name)
+                      : getActualForCategory(cat.name);
+                    const percent = cat.planned > 0 ? Math.min(Math.round((actual / cat.planned) * 100), 200) : 0;
+                    const isOver = !isIncomeGroup && actual > cat.planned;
+
+                    return (
+                      <div
+                        key={cat.id}
+                        className="p-4 sm:px-5 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between mb-1.5 gap-2">
+                            <span className="font-semibold text-slate-900 text-sm truncate">{cat.name}</span>
+                            <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+                              {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percent}%)
+                            </span>
+                          </div>
+
+                          {!isIncomeGroup && (
+                            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  isOver ? 'bg-rose-500' : percent > 85 ? 'bg-amber-500' : 'bg-[#2563EB]'
+                                }`}
+                                style={{ width: `${Math.min(percent, 100)}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 focus-within:border-[#2563EB] focus-within:bg-white rounded-xl px-3 py-1.5">
+                            <span className="text-slate-400 text-xs font-mono">Rp</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={formatRpInput(cat.planned)}
+                              onChange={(e) => onUpdateCategory(cat.id, parseRpInput(e.target.value))}
+                              className="w-28 bg-transparent text-xs text-slate-900 font-mono font-bold text-right focus:outline-none tabular-nums"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(cat)}
+                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
+                            title="Edit Pos Anggaran"
+                          >
+                            <PenLine className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCategory(cat.id)}
+                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                            title="Hapus Pos Anggaran"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-
-              {/* Group Items Table */}
-              <div className="divide-y divide-stone-800/60">
-                {groupCategories.map((cat) => {
-                  const actual = isIncomeGroup ? getActualIncomeForCategory(cat.name) : getActualForCategory(cat.name);
-                  const percent = cat.planned > 0 ? Math.min(Math.round((actual / cat.planned) * 100), 200) : 0;
-                  const isOver = !isIncomeGroup && actual > cat.planned;
-
-                  return (
-                    <div key={cat.id} className="p-4 sm:px-5 hover:bg-stone-850/40 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      {/* Name & Meter */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="font-semibold text-stone-200 text-sm truncate">{cat.name}</span>
-                          <span className="text-xs font-mono text-stone-400">
-                            {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percent}%)
-                          </span>
-                        </div>
-
-                        {/* Progress Meter */}
-                        {!isIncomeGroup && (
-                          <div className="w-full h-2 bg-stone-800 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-300 ${
-                                isOver ? 'bg-rose-500' : percent > 85 ? 'bg-amber-500' : 'bg-emerald-500'
-                              }`}
-                              style={{ width: `${Math.min(percent, 100)}%` }}
-                            ></div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Edit Planned Amount Input */}
-                      <div className="flex items-center gap-3">
-                        <div className="flex items-center gap-1 bg-stone-950 border border-stone-800 rounded-xl px-2.5 py-1">
-                          <span className="text-stone-500 text-xs">Rp</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={formatRpInput(cat.planned)}
-                            onChange={(e) => onUpdateCategory(cat.id, parseRpInput(e.target.value))}
-                            className="w-28 bg-transparent text-xs text-stone-100 font-mono font-bold text-right focus:outline-none"
-                          />
-                        </div>
-
-                        <button
-                          onClick={() => openEditModal(cat)}
-                          className="p-1.5 text-stone-500 hover:text-amber-400 hover:bg-stone-800 rounded-lg transition-colors"
-                          title="Edit Pos Anggaran"
-                        >
-                          <PenLine className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => onDeleteCategory(cat.id)}
-                          className="p-1.5 text-stone-500 hover:text-rose-400 hover:bg-stone-800 rounded-lg transition-colors"
-                          title="Hapus Pos Anggaran"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
-    </div>
-    
-    <input 
-      type="file" 
-      accept=".json" 
-      ref={fileInputRef} 
-      onChange={handleFileImport} 
-      className="hidden" 
-    />
-    
-    <DataManagementModal 
-      isOpen={isDataModalOpen} 
-      onClose={() => setIsDataModalOpen(false)} 
-      onAction={handleDataAction} 
-    />
-    
-    <PinModal 
-      isOpen={isPinModalOpen} 
-      onClose={() => setIsPinModalOpen(false)} 
-      onSuccess={handlePinSuccess} 
-      mode={pinMode} 
-    />
+
+      <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileImport} className="hidden" />
+
+      <DataManagementModal
+        isOpen={isDataModalOpen}
+        onClose={() => setIsDataModalOpen(false)}
+        onAction={handleDataAction}
+      />
+
+      <PinModal
+        isOpen={isPinModalOpen}
+        onClose={() => setIsPinModalOpen(false)}
+        onSuccess={handlePinSuccess}
+        mode={pinMode}
+      />
     </>
   );
 };
-

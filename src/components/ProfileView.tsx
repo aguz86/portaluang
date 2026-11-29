@@ -1,19 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Eye, 
-  EyeOff, 
-  User, 
-  Mail, 
-  Briefcase, 
-  Star, 
-  Clock, 
-  CreditCard, 
-  Shield, 
-  Key, 
-  LogOut, 
-  Sparkles, 
-  X, 
-  Check, 
+import {
+  Mail,
+  Briefcase,
+  Star,
+  Clock,
+  CreditCard,
+  Shield,
+  Key,
+  LogOut,
+  Sparkles,
+  X,
+  Check,
   AlertCircle,
   Calendar,
   Zap,
@@ -21,24 +18,21 @@ import {
   ShieldCheck,
   CheckCircle2,
   Download,
-  Gift
+  Gift,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { clearUserAuthSession } from '../utils/auth';
-import { 
-  getUserProfile, 
-  getUserSubscription, 
-  getRemainingTimeDisplay, 
-  SUBSCRIPTION_PLANS, 
+import {
+  getUserProfile,
+  getUserSubscription,
+  getRemainingTimeDisplay,
   RENEWAL_PLANS,
-  SubscriptionPlanId, 
-  calculateSubscriptionExpiration,
-  activateUserPlan,
+  SubscriptionPlanId,
   getPaymentHistory,
   syncUserSubscriptionFromServer,
   UserProfile,
   UserSubscription,
-  PaymentRecord
+  PaymentRecord,
 } from '../utils/subscription';
 
 interface ProfileViewProps {
@@ -48,28 +42,22 @@ interface ProfileViewProps {
 export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [profile, setProfile] = useState<UserProfile>(getUserProfile());
   const [subscription, setSubscription] = useState<UserSubscription>(getUserSubscription());
-  
+
   const [activeModal, setActiveModal] = useState<'password' | 'add_pin' | 'change_pin' | 'upgrade' | null>(null);
   const [selectedUpgradePlan, setSelectedUpgradePlan] = useState<SubscriptionPlanId>('annual');
 
-  const [oldPassword, setOldPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showOldPassword, setShowOldPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState("");
+  const [oldPassword, setOldPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
 
-  const [newPin, setNewPin] = useState("");
-  const [oldPin, setOldPin] = useState("");
-  const [pinError, setPinError] = useState("");
+  const [newPin, setNewPin] = useState('');
+  const [pinError, setPinError] = useState('');
   const [hasPin, setHasPin] = useState(false);
 
   const navigate = useNavigate();
 
-  // Refresh remaining time every 30 seconds
   const [remainingInfo, setRemainingInfo] = useState(() => getRemainingTimeDisplay(subscription.expiresAt));
-
   const [paymentHistory, setPaymentHistory] = useState<PaymentRecord[]>(() => getPaymentHistory());
 
   useEffect(() => {
@@ -119,202 +107,209 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     }
   };
 
-  const handleApplyUpgrade = (planId: SubscriptionPlanId) => {
-    const targetPlan = SUBSCRIPTION_PLANS.find(p => p.id === planId) || SUBSCRIPTION_PLANS[3];
-    const { profile: updatedProfile, subscription: updatedSub } = activateUserPlan(planId, 'Perpanjangan Akun');
-
-    setSubscription(updatedSub);
-    setProfile(updatedProfile);
-    setPaymentHistory(getPaymentHistory());
-    setRemainingInfo(getRemainingTimeDisplay(updatedSub.expiresAt));
-    setActiveModal(null);
-
-    showToast(`Selamat! Paket ${targetPlan.name} berhasil diaktifkan.`);
-  };
-
   return (
     <div className="space-y-6 max-w-5xl mx-auto animate-fadeIn">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-stone-100 tracking-tight">Profil & Langganan</h2>
-          <p className="text-stone-400 text-sm mt-1">Kelola data keanggotaan, masa aktif paket, dan keamanan akun Kamu.</p>
+          <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Profil & Langganan</h2>
+          <p className="text-slate-500 text-sm mt-0.5">Kelola data keanggotaan, masa aktif paket, dan keamanan akun Kamu.</p>
         </div>
         <button
+          type="button"
           onClick={() => setActiveModal('upgrade')}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl shadow-lg shadow-amber-500/20 text-sm transition-all"
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl shadow-md shadow-blue-600/20 text-xs sm:text-sm transition-all whitespace-nowrap shrink-0"
         >
-          <Zap className="w-4 h-4" /> Perpanjang Paket
+          <Zap className="w-4 h-4" />
+          <span>Perpanjang Paket</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Left Column: User Info & Membership Card */}
-        <div className="lg:col-span-1 space-y-6">
-          
-          {/* User Card */}
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm flex flex-col items-center text-center">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shadow-lg border-4 border-stone-950 mb-3">
-              <span className="text-3xl font-black text-stone-950">{profile.name.charAt(0).toUpperCase()}</span>
+        {/* Left Column: User Avatar & Info */}
+        <div className="lg:col-span-1 space-y-5">
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col items-center text-center">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1E3A8A] flex items-center justify-center shadow-lg shadow-blue-600/20 ring-4 ring-blue-50 mb-3">
+              <span className="text-3xl font-black text-white">{profile.name.charAt(0).toUpperCase()}</span>
             </div>
-            <h3 className="text-xl font-bold text-stone-100">{profile.name}</h3>
-            <p className="text-stone-400 text-xs flex items-center gap-1.5 justify-center mt-1">
+            <h3 className="text-lg font-bold text-slate-900">{profile.name}</h3>
+            <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1">
               <Mail className="w-3.5 h-3.5" /> {profile.email}
             </p>
-            
-            <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold uppercase tracking-wider">
+
+            <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] text-xs font-bold uppercase tracking-wider">
               <Star className="w-3.5 h-3.5" />
-              {subscription.planName}
+              <span>{subscription.planName}</span>
             </div>
           </div>
 
           {/* Personal Info */}
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm space-y-4">
-            <h4 className="font-bold text-stone-100 border-b border-stone-800 pb-3 text-sm">Informasi Akun</h4>
-            
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-4">
+            <h4 className="font-bold text-slate-900 border-b border-slate-100 pb-3 text-sm">Informasi Akun</h4>
+
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-medium text-stone-500 flex items-center gap-1.5 mb-1">
+                <label className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
                   <Briefcase className="w-3.5 h-3.5" /> Status Akun
                 </label>
-                <div className="text-xs font-semibold text-stone-200 bg-stone-950 px-3 py-2 rounded-xl border border-stone-800 flex items-center justify-between">
+                <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70 flex items-center justify-between">
                   <span>{subscription.status === 'active' ? 'Aktif' : 'Kadaluarsa'}</span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className={`w-2 h-2 rounded-full ${subscription.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                 </div>
               </div>
-              
+
               <div>
-                <label className="text-xs font-medium text-stone-500 flex items-center gap-1.5 mb-1">
+                <label className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
                   <Clock className="w-3.5 h-3.5" /> Terdaftar Sejak
                 </label>
-                <div className="text-xs font-semibold text-stone-200 bg-stone-950 px-3 py-2 rounded-xl border border-stone-800">
-                  {new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(profile.createdAt))}
+                <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70">
+                  {new Intl.DateTimeFormat('id-ID', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  }).format(new Date(profile.createdAt))}
                 </div>
               </div>
             </div>
 
-            <button 
-              onClick={() => { 
-                showToast("Berhasil Keluar"); 
+            <button
+              type="button"
+              onClick={() => {
+                showToast('Berhasil Keluar');
                 clearUserAuthSession();
-                window.location.href = "/"; 
-              }} 
-              className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-rose-950/30 hover:bg-rose-950/50 text-rose-400 text-xs font-bold border border-rose-900/50 transition-colors"
+                window.location.href = '/';
+              }}
+              className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border border-rose-200 transition-colors"
             >
               <LogOut className="w-4 h-4" /> Keluar dari Akun
             </button>
           </div>
-
         </div>
 
-        {/* Right Column: Subscription Detail & Security */}
+        {/* Right Column: Subscription Detail, Invoices & Security */}
         <div className="lg:col-span-2 space-y-6">
-          
-          {/* Active Subscription Status Banner */}
-          <div className="bg-stone-900 border-2 border-stone-800 rounded-3xl p-6 shadow-xl relative overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-6">
+          {/* Active Subscription Card */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-5">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-400">Paket Langganan Aktif</span>
-                <h3 className="text-2xl font-black text-white mt-0.5">{subscription.planName}</h3>
-                <p className="text-xs text-stone-400 mt-1">
-                  {subscription.price === 0 ? "Uji coba akses penuh seluruh fitur" : `Biaya berlangganan Rp ${subscription.price.toLocaleString('id-ID')}`}
+                <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                  Paket Langganan Aktif
+                </span>
+                <h3 className="text-2xl font-extrabold text-slate-900 mt-0.5">{subscription.planName}</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {subscription.price === 0
+                    ? 'Uji coba akses penuh seluruh fitur'
+                    : `Biaya berlangganan Rp ${subscription.price.toLocaleString('id-ID')}`}
                 </p>
               </div>
 
-              <div className="text-right sm:text-right">
-                <div className="text-xs text-stone-400 font-medium">Sisa Waktu Aktif:</div>
-                <div className={`text-lg font-black ${remainingInfo.isUrgent ? 'text-amber-400' : 'text-emerald-400'}`}>
+              <div className="sm:text-right">
+                <div className="text-xs text-slate-500 font-medium">Sisa Waktu Aktif</div>
+                <div
+                  className={`text-lg font-extrabold tabular-nums ${
+                    remainingInfo.isUrgent ? 'text-amber-600' : 'text-emerald-600'
+                  }`}
+                >
                   {remainingInfo.text}
                 </div>
               </div>
             </div>
 
-            {/* Grid of Duration & Expiry */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-stone-950 p-4 rounded-2xl border border-stone-800 mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/70 mb-5">
               <div>
-                <div className="text-[11px] text-stone-500 font-bold uppercase">Durasi Paket</div>
-                <div className="text-sm font-bold text-white mt-0.5 flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-amber-400" />
+                <div className="text-[11px] text-slate-500 font-bold uppercase">Durasi Paket</div>
+                <div className="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
                   {subscription.durationHours ? `${subscription.durationHours} Jam` : `${subscription.durationDays} Hari`}
                 </div>
               </div>
 
               <div>
-                <div className="text-[11px] text-stone-500 font-bold uppercase">Mulai Aktif</div>
-                <div className="text-xs font-semibold text-stone-300 mt-0.5">
-                  {new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(subscription.startDate))}
+                <div className="text-[11px] text-slate-500 font-bold uppercase">Mulai Aktif</div>
+                <div className="text-xs font-semibold text-slate-700 mt-0.5">
+                  {new Intl.DateTimeFormat('id-ID', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }).format(new Date(subscription.startDate))}
                 </div>
               </div>
 
               <div>
-                <div className="text-[11px] text-stone-500 font-bold uppercase">Berakhir Pada</div>
-                <div className="text-xs font-semibold text-amber-300 mt-0.5">
+                <div className="text-[11px] text-slate-500 font-bold uppercase">Berakhir Pada</div>
+                <div className="text-xs font-semibold text-[#2563EB] mt-0.5">
                   {remainingInfo.formattedExpiry}
                 </div>
               </div>
             </div>
 
-            {/* Actions */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-              <div className="text-xs text-stone-400 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Seluruh 10 fitur Portal Uang terbuka & siap digunakan</span>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+              <div className="text-xs text-slate-600 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Seluruh fitur Portal Uang aktif dan siap digunakan</span>
               </div>
               <button
+                type="button"
                 onClick={() => setActiveModal('upgrade')}
-                className="w-full sm:w-auto px-4 py-2 bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+                className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <span>Lihat Pilihan Paket Lain</span>
+                <span>Lihat Pilihan Paket</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
           {/* Payment / Invoice History */}
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-4 border-b border-stone-800 pb-3">
-              <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
-                Riwayat Pembayaran & Invois
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-[#2563EB]" />
+                <span>Riwayat Pembayaran & Invois</span>
               </h3>
               {paymentHistory[0]?.invoiceId && (
                 <button
+                  type="button"
                   onClick={() => handleDownloadInvoicePdf(paymentHistory[0].invoiceId)}
-                  className="text-xs text-amber-400 font-semibold hover:underline inline-flex items-center gap-1"
+                  className="text-xs text-[#2563EB] font-semibold hover:underline inline-flex items-center gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Unduh Invois Terbaru
+                  <span>Unduh Invois Terbaru</span>
                 </button>
               )}
             </div>
-            
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="text-stone-400 border-b border-stone-800/60">
+                  <tr className="text-slate-500 border-b border-slate-100">
                     <th className="py-2.5 px-3 font-semibold">No. Invois</th>
                     <th className="py-2.5 px-3 font-semibold">Tanggal</th>
-                    <th className="py-2.5 px-3 font-semibold">Paket / Keterangan</th>
+                    <th className="py-2.5 px-3 font-semibold">Paket</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Jumlah</th>
                     <th className="py-2.5 px-3 font-semibold text-center">Status</th>
                     <th className="py-2.5 px-3 font-semibold text-right">PDF</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-800/60">
+                <tbody className="divide-y divide-slate-100">
                   {paymentHistory.map((payment, i) => {
-                    const isComp = Boolean(payment.isCompensation || payment.status === 'compensation' || String(payment.invoiceId || '').startsWith('INV-COMP'));
+                    const isComp = Boolean(
+                      payment.isCompensation ||
+                        payment.status === 'compensation' ||
+                        String(payment.invoiceId || '').startsWith('INV-COMP')
+                    );
                     return (
-                      <tr key={payment.invoiceId || i} className="text-stone-300 hover:bg-stone-850/50 transition-colors">
-                        <td className="py-3 px-3 font-mono text-xs text-stone-300">{payment.invoiceId || payment.id}</td>
-                        <td className="py-3 px-3 whitespace-nowrap">{payment.date}</td>
+                      <tr key={payment.invoiceId || i} className="text-slate-700 hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-3 font-mono text-xs text-slate-700">{payment.invoiceId || payment.id}</td>
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-500">{payment.date}</td>
                         <td className="py-3 px-3">
-                          <div className={`font-medium flex items-center gap-1.5 ${isComp ? 'text-emerald-300' : 'text-amber-300'}`}>
+                          <div className={`font-semibold flex items-center gap-1.5 ${isComp ? 'text-emerald-600' : 'text-slate-900'}`}>
                             {isComp && <Gift className="w-3.5 h-3.5 shrink-0" />}
                             <span>{payment.planName}</span>
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-right font-mono font-semibold">
+                        <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums">
                           {isComp
                             ? 'Rp 0 (Kompensasi)'
                             : payment.amount === 0
@@ -323,12 +318,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                         </td>
                         <td className="py-3 px-3 text-center">
                           {isComp ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 text-[10px] font-bold uppercase tracking-wider">
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200 text-[10px] font-bold uppercase">
                               Kompensasi
                             </span>
                           ) : (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 text-[10px] font-bold uppercase tracking-wider">
-                              {payment.status === 'free_trial' ? 'Free Trial' : payment.status === 'pending' ? 'Menunggu' : 'Lunas'}
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
+                              {payment.status === 'free_trial'
+                                ? 'Free Trial'
+                                : payment.status === 'pending'
+                                ? 'Menunggu'
+                                : 'Lunas'}
                             </span>
                           )}
                         </td>
@@ -336,11 +335,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           <button
                             type="button"
                             onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-950 hover:bg-stone-800 border border-stone-800 text-amber-400 text-[11px] font-bold transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[#2563EB] text-[11px] font-bold transition-colors"
                             title="Unduh PDF Invoice"
                           >
                             <Download className="w-3 h-3" />
-                            PDF
+                            <span>PDF</span>
                           </button>
                         </td>
                       </tr>
@@ -352,107 +351,79 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
           </div>
 
           {/* Security Settings */}
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm">
-            <h3 className="text-base font-bold text-stone-100 flex items-center gap-2 mb-4 border-b border-stone-800 pb-3">
-              <Shield className="w-4 h-4 text-amber-500" />
-              Keamanan Akun
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-4 border-b border-slate-100 pb-3">
+              <Shield className="w-4 h-4 text-[#2563EB]" />
+              <span>Keamanan Akun</span>
             </h3>
-            
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 hover:border-amber-500/30 transition-colors">
+              <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4">
                 <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-400">
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-[#2563EB]">
                     <Key className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-stone-200 text-xs mb-1">Kata Sandi</h4>
-                    <p className="text-[11px] text-stone-500 mb-3">Maks 8 karakter, huruf besar & angka.</p>
-                    <button 
+                    <h4 className="font-bold text-slate-900 text-xs mb-1">Kata Sandi</h4>
+                    <p className="text-[11px] text-slate-500 mb-3">Maks 8 karakter, huruf besar & angka.</p>
+                    <button
+                      type="button"
                       onClick={() => setActiveModal('password')}
-                      className="text-xs font-semibold text-stone-900 bg-amber-500 hover:bg-amber-400 px-3 py-1.5 rounded-lg transition-colors"
+                      className="text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 py-2 rounded-xl transition-colors"
                     >
                       Ubah Sandi
                     </button>
                   </div>
                 </div>
               </div>
-              
-              <div className="bg-stone-950 border border-stone-800 rounded-2xl p-4 hover:border-amber-500/30 transition-colors">
+
+              <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4">
                 <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-400">
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-[#2563EB]">
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-stone-200 text-xs mb-1">PIN Aplikasi</h4>
-                    <p className="text-[11px] text-stone-500 mb-3">Gunakan PIN 6 digit untuk proteksi.</p>
-                    <div className="flex gap-2">
-                      {!hasPin ? (
-                        <button 
-                          onClick={() => setActiveModal('add_pin')}
-                          className="text-xs font-semibold text-stone-300 bg-stone-800 hover:bg-stone-700 px-3 py-1.5 rounded-lg transition-colors border border-stone-700"
-                        >
-                          Tambah PIN
-                        </button>
-                      ) : (
-                        <button 
-                          onClick={() => setActiveModal('change_pin')}
-                          className="text-xs font-semibold text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 px-3 py-1.5 rounded-lg transition-colors"
-                        >
-                          Ubah PIN
-                        </button>
-                      )}
-                    </div>
+                    <h4 className="font-bold text-slate-900 text-xs mb-1">PIN Aplikasi</h4>
+                    <p className="text-[11px] text-slate-500 mb-3">Gunakan PIN 6 digit untuk proteksi tambahan.</p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal(hasPin ? 'change_pin' : 'add_pin')}
+                      className="text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl transition-colors"
+                    >
+                      {hasPin ? 'Ubah PIN' : 'Tambah PIN'}
+                    </button>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-
         </div>
       </div>
 
-      {/* UPGRADE / CHANGE SUBSCRIPTION MODAL */}
+      {/* UPGRADE / RENEW MODAL */}
       {activeModal === 'upgrade' && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-stone-900 border-2 border-stone-800 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative max-h-[90vh] flex flex-col">
-            
-            <div className="p-5 border-b border-stone-800 flex justify-between items-center bg-stone-950/80">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative max-h-[90vh] flex flex-col">
+            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[11px] font-bold uppercase tracking-wider mb-1">
-                  <Zap className="w-3 h-3" /> Alur Perpanjangan Langganan
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] text-[11px] font-bold uppercase tracking-wider mb-1">
+                  <Zap className="w-3 h-3" /> Perpanjangan Langganan
                 </div>
-                <h3 className="font-black text-xl text-white flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-amber-400" />
+                <h3 className="font-extrabold text-xl text-slate-900 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-[#2563EB]" />
                   Pilih Paket Perpanjangan Akun
                 </h3>
-                <p className="text-xs text-stone-400 mt-0.5">
-                  Free Trial hanya berlaku 1x. Pilih paket berbayar di bawah ini untuk memperpanjang masa aktif:
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih paket berbayar di bawah ini untuk memperpanjang masa aktif secara akumulatif:
                 </p>
               </div>
-              <button 
-                onClick={() => setActiveModal(null)} 
-                className="p-1.5 text-stone-400 hover:text-white rounded-xl bg-stone-800 hover:bg-stone-700"
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="w-9 h-9 text-slate-400 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
-            </div>
-
-            {/* Step Flow Tracker */}
-            <div className="bg-stone-950 px-6 py-3 border-b border-stone-800/80 flex items-center justify-between text-xs overflow-x-auto">
-              <div className="flex items-center gap-2 text-amber-400 font-bold shrink-0">
-                <span className="w-5 h-5 rounded-full bg-amber-500 text-stone-950 flex items-center justify-center text-[10px] font-black">1</span>
-                <span>Pilih Paket</span>
-              </div>
-              <div className="w-8 h-px bg-stone-800 shrink-0 mx-2" />
-              <div className="flex items-center gap-2 text-stone-400 font-medium shrink-0">
-                <span className="w-5 h-5 rounded-full bg-stone-800 text-stone-300 flex items-center justify-center text-[10px] font-bold">2</span>
-                <span>Bayar Sesuai Paket</span>
-              </div>
-              <div className="w-8 h-px bg-stone-800 shrink-0 mx-2" />
-              <div className="flex items-center gap-2 text-stone-400 font-medium shrink-0">
-                <span className="w-5 h-5 rounded-full bg-stone-800 text-stone-300 flex items-center justify-center text-[10px] font-bold">3</span>
-                <span>Lunas & Aktif Otomatis</span>
-              </div>
             </div>
 
             <div className="p-6 overflow-y-auto space-y-4 flex-1">
@@ -466,71 +437,73 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                       key={plan.id}
                       onClick={() => setSelectedUpgradePlan(plan.id)}
                       className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
-                        isSelected 
-                          ? 'border-amber-500 bg-stone-950 shadow-lg shadow-amber-500/10 scale-[1.02]' 
-                          : 'border-stone-800 bg-stone-950/50 hover:border-stone-700'
+                        isSelected
+                          ? 'border-[#2563EB] bg-blue-50/50 shadow-md shadow-blue-600/10'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-2">
-                          <span className="text-xs font-bold uppercase text-stone-300">{plan.name}</span>
+                          <span className="text-xs font-bold uppercase text-slate-600">{plan.name}</span>
                           {plan.popular && (
-                            <span className="text-[10px] bg-amber-500 text-stone-950 font-black px-2 py-0.5 rounded-full">Populer</span>
+                            <span className="text-[10px] bg-[#2563EB] text-white font-bold px-2 py-0.5 rounded-full">
+                              Populer
+                            </span>
                           )}
                           {plan.discountText && !plan.popular && (
-                            <span className="text-[10px] bg-emerald-500 text-stone-950 font-black px-2 py-0.5 rounded-full">{plan.discountText}</span>
+                            <span className="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">
+                              {plan.discountText}
+                            </span>
                           )}
                         </div>
 
-                        <div className="text-xl font-black text-white">
+                        <div className="text-xl font-black text-slate-900 tabular-nums">
                           Rp {plan.price.toLocaleString('id-ID')}
                         </div>
-                        
-                        <div className="text-xs text-amber-400 font-medium mt-1 flex items-center gap-1">
+
+                        <div className="text-xs text-[#2563EB] font-semibold mt-1 flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           <span>{plan.durationLabel}</span>
                         </div>
 
-                        <p className="text-[11px] text-stone-400 mt-2 leading-relaxed">
-                          {plan.tagline}
-                        </p>
+                        <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">{plan.tagline}</p>
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-stone-800/80 flex items-center justify-between">
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
                         {isCurrent ? (
-                          <span className="text-[10px] text-emerald-400 font-bold">Paket Saat Ini</span>
+                          <span className="text-[10px] text-emerald-600 font-bold">Paket Saat Ini</span>
                         ) : (
-                          <span className="text-[10px] text-stone-400 font-medium">Klik untuk memilih</span>
+                          <span className="text-[10px] text-slate-400 font-medium">Klik untuk memilih</span>
                         )}
-                        <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isSelected ? 'border-amber-400 bg-amber-400 text-stone-950' : 'border-stone-600'}`}>
+                        <div
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                            isSelected ? 'border-[#2563EB] bg-[#2563EB] text-white' : 'border-slate-300'
+                          }`}
+                        >
                           {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                         </div>
                       </div>
-
                     </div>
                   );
                 })}
               </div>
 
-              {/* Free Trial Expired/1x Note */}
-              <div className="bg-stone-950 p-3 rounded-xl border border-stone-800/80 flex items-center gap-2 text-xs text-stone-400">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center gap-2 text-xs text-slate-600">
+                <AlertCircle className="w-4 h-4 text-[#2563EB] shrink-0" />
                 <span>
-                  <strong>Catatan:</strong> Masa aktif baru akan ditambahkan secara akumulatif ke akun Kamu setelah pembayaran diverifikasi lunas.
+                  <strong>Catatan:</strong> Masa aktif baru akan ditambahkan secara akumulatif setelah pembayaran lunas.
                 </span>
               </div>
             </div>
 
-            <div className="p-5 border-t border-stone-800 bg-stone-950/80 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-stone-400">
-                Langkah 1 dari 3: Pilih paket di atas
-              </div>
+            <div className="p-5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-500">Langkah 1 dari 3 · Pilih paket di atas</div>
 
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setActiveModal(null)}
-                  className="px-4 py-2.5 rounded-xl border border-stone-700 text-stone-300 text-xs font-bold hover:bg-stone-800"
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100"
                 >
                   Batal
                 </button>
@@ -540,88 +513,97 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                     setActiveModal(null);
                     navigate(`/checkout?plan=${selectedUpgradePlan}&mode=renew`);
                   }}
-                  className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.02]"
+                  className="px-6 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md shadow-blue-600/20 transition-all"
                 >
                   <span>Lanjut ke Pembayaran</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
-
           </div>
         </div>
       )}
 
       {/* Password Modal */}
       {activeModal === 'password' && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
-            <div className="p-4 border-b border-stone-800 flex justify-between items-center bg-stone-950/50">
-              <h3 className="font-bold text-stone-100 flex items-center gap-2 text-sm">
-                <Key className="w-4 h-4 text-amber-500" />
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                <Key className="w-4 h-4 text-[#2563EB]" />
                 Ubah Kata Sandi
               </h3>
-              <button onClick={() => { setActiveModal(null); setPasswordError(""); }} className="text-stone-400 hover:text-stone-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModal(null);
+                  setPasswordError('');
+                }}
+                className="text-slate-400 hover:text-slate-700"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 space-y-4">
               {passwordError && (
-                <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 p-3 rounded-xl text-xs">
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-xs">
                   {passwordError}
                 </div>
               )}
               <div>
-                <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-1.5 block">Kata Sandi Lama</label>
-                <input 
-                  type={showOldPassword ? "text" : "password"} 
-                  placeholder="••••••••" 
+                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Lama</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-xs text-stone-200 focus:outline-none focus:border-amber-500" 
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-1.5 block">Kata Sandi Baru</label>
-                <input 
-                  type={showNewPassword ? "text" : "password"} 
-                  placeholder="Max 8 kar, huruf besar, angka, spesial" 
+                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Baru</label>
+                <input
+                  type="password"
+                  placeholder="Max 8 kar, huruf besar, angka, spesial"
                   maxLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-xs text-stone-200 focus:outline-none focus:border-amber-500" 
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-stone-400 uppercase tracking-wider mb-1.5 block">Konfirmasi Kata Sandi Baru</label>
-                <input 
-                  type={showConfirmPassword ? "text" : "password"} 
-                  placeholder="••••••••" 
+                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Konfirmasi Kata Sandi Baru</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
                   maxLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-xs text-stone-200 focus:outline-none focus:border-amber-500" 
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
               </div>
-              <button 
+              <button
+                type="button"
                 onClick={() => {
                   if (!oldPassword || !newPassword || !confirmPassword) {
-                    setPasswordError("Semua kolom harus diisi.");
+                    setPasswordError('Semua kolom harus diisi.');
                     return;
                   }
                   const passwordRegex = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]).{1,8}$/;
                   if (!passwordRegex.test(newPassword)) {
-                    setPasswordError("Kata sandi maksimal 8 karakter, harus mengandung angka, huruf kapital, dan karakter spesial.");
+                    setPasswordError(
+                      'Kata sandi maksimal 8 karakter, harus mengandung angka, huruf kapital, dan karakter spesial.'
+                    );
                     return;
                   }
                   if (newPassword !== confirmPassword) {
-                    setPasswordError("Konfirmasi kata sandi tidak cocok.");
+                    setPasswordError('Konfirmasi kata sandi tidak cocok.');
                     return;
                   }
-                  showToast("Kata sandi berhasil diperbarui!");
+                  showToast('Kata sandi berhasil diperbarui!');
                   setActiveModal(null);
                 }}
-                className="w-full py-3 mt-2 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition-colors"
+                className="w-full py-3 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Simpan Kata Sandi
               </button>
@@ -630,41 +612,57 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         </div>
       )}
 
-      {/* Add PIN Modal */}
-      {activeModal === 'add_pin' && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-stone-900 border border-stone-800 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
-            <div className="p-4 border-b border-stone-800 flex justify-between items-center bg-stone-950/50">
-              <h3 className="font-bold text-stone-100 flex items-center gap-2 text-sm">
-                <ShieldCheck className="w-4 h-4 text-amber-500" />
-                Tambah PIN 6-Digit
+      {/* Add / Change PIN Modal */}
+      {(activeModal === 'add_pin' || activeModal === 'change_pin') && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
+                {hasPin ? 'Ubah PIN 6-Digit' : 'Tambah PIN 6-Digit'}
               </h3>
-              <button onClick={() => setActiveModal(null)} className="text-stone-400 hover:text-stone-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModal(null);
+                  setPinError('');
+                }}
+                className="text-slate-400 hover:text-slate-700"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 space-y-4 text-center">
-              <p className="text-xs text-stone-400">Masukkan 6 digit angka PIN baru:</p>
-              <input 
-                type="password" 
-                maxLength={6} 
+              {pinError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">
+                  {pinError}
+                </div>
+              )}
+              <p className="text-xs text-slate-500">Masukkan 6 digit angka PIN baru:</p>
+              <input
+                type="password"
+                maxLength={6}
                 value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => {
+                  setNewPin(e.target.value.replace(/\D/g, ''));
+                  setPinError('');
+                }}
                 placeholder="••••••"
-                className="w-full text-center tracking-widest text-2xl bg-stone-950 border border-stone-800 rounded-xl py-3 text-stone-200 focus:outline-none focus:border-amber-500" 
+                className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
-              <button 
+              <button
+                type="button"
                 onClick={() => {
                   if (newPin.length < 6) {
-                    setPinError("PIN harus 6 digit angka.");
+                    setPinError('PIN harus 6 digit angka.');
                     return;
                   }
-                  showToast("PIN berhasil disimpan.");
+                  showToast('PIN berhasil disimpan.');
                   setHasPin(true);
                   setActiveModal(null);
-                  setNewPin("");
+                  setNewPin('');
                 }}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition-colors"
+                className="w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Simpan PIN
               </button>
@@ -672,7 +670,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
           </div>
         </div>
       )}
-
     </div>
   );
 };

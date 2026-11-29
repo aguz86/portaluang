@@ -1,3 +1,5 @@
+import { safeParseJson } from './safeFetch';
+
 export type SubscriptionPlanId = 'free_trial' | 'monthly' | 'semi_annual' | 'annual';
 
 export interface SubscriptionPlan {
@@ -60,8 +62,8 @@ export interface UserProfile {
 export const syncSubscriptionPlans = async () => {
   try {
     const res = await fetch('/api/subscriptions');
-    const data = await res.json();
-    if (data.success && data.data && data.data.length > 0) {
+    const data = await safeParseJson(res);
+    if (data?.success && data.data && data.data.length > 0) {
       const dbPlans = data.data;
       SUBSCRIPTION_PLANS.forEach((p, idx) => {
          const match = dbPlans.find((dp: any) => dp.id === p.id);
@@ -528,8 +530,8 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
     if (!targetEmail || !targetEmail.includes('@')) return null;
 
     const res = await fetch(`/api/user/subscription-status?email=${encodeURIComponent(targetEmail)}`);
-    const data = await res.json();
-    if (!data.success) return null;
+    const data = await safeParseJson(res);
+    if (!data?.success) return null;
 
     if (data.subscription) {
       const serverSub: UserSubscription = {

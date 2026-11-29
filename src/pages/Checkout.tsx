@@ -1,287 +1,608 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import QRCode from "qrcode";
-import { 
-  Lock, 
-  ShieldCheck, 
-  Clock, 
-  CheckCircle2, 
-  Sparkles, 
-  QrCode, 
-  Building2, 
-  Wallet, 
-  Copy, 
-  Check, 
-  ArrowRight, 
-  Shield, 
-  Zap, 
-  Crown, 
-  Tag, 
+import {
+  Lock,
+  ShieldCheck,
+  Clock,
+  CheckCircle2,
+  Sparkles,
+  Building2,
+  Wallet,
+  CreditCard,
+  Copy,
+  Check,
+  ArrowRight,
+  Shield,
+  Zap,
+  Crown,
+  Tag,
   ArrowLeft,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  ExternalLink,
+  Download,
+  RefreshCw,
+  Receipt,
 } from "lucide-react";
 import { LandingLayout } from "../components/LandingLayout";
 import { checkIsAuthenticated } from "../utils/auth";
-import { 
-  SUBSCRIPTION_PLANS, 
+import {
+  SUBSCRIPTION_PLANS,
   RENEWAL_PLANS,
-  SubscriptionPlanId, 
-  getUserProfile, 
+  SubscriptionPlanId,
+  getUserProfile,
   activateUserPlan,
   calculateSubscriptionExpiration,
-  hasUserUsedTrial
+  hasUserUsedTrial,
 } from "../utils/subscription";
+import { safeParseJson } from "../utils/safeFetch";
+
+type DuitkuPaymentType = "qris" | "va" | "ewallet" | "retail" | "cc";
+
+interface DuitkuInvoiceData {
+  merchantOrderId: string;
+  reference?: string;
+  amount?: number;
+  vaNumber?: string;
+  paymentCode?: string;
+  qrString?: string;
+  paymentUrl?: string;
+  paymentMethod?: string;
+  paymentMethodName?: string;
+  paymentType?: DuitkuPaymentType;
+  status?: "PENDING" | "SUCCESS" | "FAILED" | "EXPIRED";
+  expiresAt?: string;
+  createdAt?: string;
+}
+
+const INSTANT_METHOD_CODES = new Set([
+  "NQ",
+  "SP",
+  "LQ",
+  "AQ",
+  "SQ",
+  "DQ",
+  "GQ",
+  "QR",
+  "GP",
+  "SA",
+  "OV",
+  "DA",
+  "LA",
+  "LF",
+  "SL",
+  "OL",
+  "JP",
+]);
+const QRIS_METHOD_CODES = new Set(["NQ", "SP", "LQ", "AQ", "SQ", "DQ", "GQ", "QR"]);
+const VA_METHOD_CODES = new Set([
+  "BC",
+  "M2",
+  "M1",
+  "BR",
+  "B1",
+  "I1",
+  "NC",
+  "B4",
+  "VA",
+  "BT",
+  "S1",
+  "MB",
+  "A1",
+  "BV",
+  "AG",
+  "DM",
+  "B8",
+]);
+const RETAIL_METHOD_CODES = new Set(["FT", "IR", "AL", "R1"]);
+const CC_PAYLATER_CODES = new Set(["VC", "DN", "AT", "KD"]);
+
+function inferPaymentType(code?: string, explicitType?: DuitkuPaymentType): DuitkuPaymentType {
+  if (explicitType) return explicitType;
+  const upper = String(code || "").trim().toUpperCase();
+  if (QRIS_METHOD_CODES.has(upper)) return "qris";
+  if (RETAIL_METHOD_CODES.has(upper)) return "retail";
+  if (CC_PAYLATER_CODES.has(upper)) return "cc";
+  if (INSTANT_METHOD_CODES.has(upper)) return "ewallet";
+  return "va";
+}
+
+function normalizePhoneClient(rawPhone: string): string {
+  const digits = String(rawPhone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("62")) return "0" + digits.slice(2);
+  if (digits.startsWith("8")) return "0" + digits;
+  return digits;
+}
+
+function computeRemainingSeconds(expiresAt?: string, paymentType?: DuitkuPaymentType): number {
+  if (expiresAt) {
+    const diff = Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000);
+    if (Number.isFinite(diff) && diff > 0) return diff;
+    if (Number.isFinite(diff) && diff <= 0) return 0;
+  }
+  return paymentType === "va" || paymentType === "retail" ? 24 * 60 * 60 : 60 * 60;
+}
 
 export default function Checkout() {
   const navigate = useNavigate();
-  
-  // Security handler: redirect to login if not authenticated
+
   useEffect(() => {
     if (!checkIsAuthenticated()) {
-      navigate('/login');
+      navigate("/login");
     }
   }, [navigate]);
 
   const [searchParams] = useSearchParams();
 
-  // Retrieve plan and mode from URL query param or fallback
   const planParam = searchParams.get("plan") as SubscriptionPlanId;
   const isRenewMode = searchParams.get("mode") === "renew";
-  const validPlanIds: SubscriptionPlanId[] = ['free_trial', 'monthly', 'semi_annual', 'annual'];
-  
+  const returnOrderId = searchParams.get("orderId") || searchParams.get("merchantOrderId") || "";
+  const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
+
   const userProfile = getUserProfile();
   const userHasUsedTrial = hasUserUsedTrial(userProfile.email);
   const isTrialAllowed = !userHasUsedTrial && !isRenewMode;
 
-  const initialPlanId: SubscriptionPlanId = (validPlanIds.includes(planParam))
-    ? ((planParam === 'free_trial' && !isTrialAllowed) ? 'annual' : planParam)
-    : (validPlanIds.includes(userProfile.subscription.planId) && (userProfile.subscription.planId !== 'free_trial' || isTrialAllowed) ? userProfile.subscription.planId : 'annual');
+  const initialPlanId: SubscriptionPlanId = validPlanIds.includes(planParam)
+    ? planParam === "free_trial" && !isTrialAllowed
+      ? "annual"
+      : planParam
+    : validPlanIds.includes(userProfile.subscription.planId) &&
+      (userProfile.subscription.planId !== "free_trial" || isTrialAllowed)
+    ? userProfile.subscription.planId
+    : "annual";
 
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(initialPlanId);
-  const [paymentMethod, setPaymentMethod] = useState<string>('');
+  const [paymentMethod, setPaymentMethod] = useState<string>("");
   const [ewalletPhone, setEwalletPhone] = useState("");
-  const [ewalletProvider, setEwalletProvider] = useState<'gopay' | 'ovo' | 'dana' | 'shopeepay'>('gopay');
-  
-  // Voucher state
+  const [phoneError, setPhoneError] = useState("");
+
+  const [checkoutStep, setCheckoutStep] = useState<"select" | "invoice">("select");
+
   const [voucherCode, setVoucherCode] = useState("");
-  const [appliedVoucher, setAppliedVoucher] = useState<{ code: string; discount: number; type: 'percent' | 'fixed' } | null>(null);
+  const [appliedVoucher, setAppliedVoucher] = useState<{
+    code: string;
+    discount: number;
+    type: "percent" | "fixed";
+  } | null>(null);
   const [voucherError, setVoucherError] = useState("");
   const [voucherSuccess, setVoucherSuccess] = useState("");
 
-  // Processing & Success State
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState("");
   const [isSuccess, setIsSuccess] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  // Countdown timer for payment (24 hours = 24 * 3600 seconds)
   const [timeLeft, setTimeLeft] = useState(24 * 60 * 60);
 
-  // Duitku Live Gateway State
-  const [duitkuInvoice, setDuitkuInvoice] = useState<{
-    merchantOrderId?: string;
-    reference?: string;
-    vaNumber?: string;
-    qrString?: string;
-    paymentUrl?: string;
-    paymentMethodName?: string;
-  } | null>(null);
+  const [duitkuInvoice, setDuitkuInvoice] = useState<DuitkuInvoiceData | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  const [lastCheckedAt, setLastCheckedAt] = useState<string>("");
+  const [invoiceStatusState, setInvoiceStatusState] = useState<"PENDING" | "SUCCESS" | "FAILED" | "EXPIRED">("PENDING");
 
-  const selectedPlan = SUBSCRIPTION_PLANS.find(p => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[3];
-  const isTrial = selectedPlan.id === 'free_trial';
+  const selectedPlan = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[3];
+  const isTrial = selectedPlan.id === "free_trial";
 
-  // Pricing calculations
   const originalPrice = selectedPlan.originalPrice || selectedPlan.price;
   const baseDiscount = selectedPlan.originalPrice ? selectedPlan.originalPrice - selectedPlan.price : 0;
-  
+
   let extraVoucherDiscount = 0;
   if (appliedVoucher && selectedPlan.price > 0) {
-    if (appliedVoucher.type === 'percent') {
+    if (appliedVoucher.type === "percent") {
       extraVoucherDiscount = Math.round((selectedPlan.price * appliedVoucher.discount) / 100);
     } else {
       extraVoucherDiscount = Math.min(appliedVoucher.discount, selectedPlan.price);
     }
   }
 
-  // Prorated discount calculation for upgrades
   let proratedDiscount = 0;
-  if (isRenewMode && userProfile.subscription && userProfile.subscription.status === 'active' && userProfile.subscription.planId !== 'free_trial' && selectedPlan.price > 0) {
+  if (
+    isRenewMode &&
+    userProfile.subscription &&
+    userProfile.subscription.status === "active" &&
+    userProfile.subscription.planId !== "free_trial" &&
+    selectedPlan.price > 0
+  ) {
     const expiresAt = new Date(userProfile.subscription.expiresAt).getTime();
     const now = Date.now();
     const remainingMs = expiresAt - now;
-    
+
     if (remainingMs > 0) {
       const remainingDays = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
-      const oldPlan = SUBSCRIPTION_PLANS.find(p => p.id === userProfile.subscription.planId);
+      const oldPlan = SUBSCRIPTION_PLANS.find((p) => p.id === userProfile.subscription.planId);
       if (oldPlan && oldPlan.durationDays) {
-         const dailyRate = oldPlan.price / oldPlan.durationDays;
-         proratedDiscount = Math.floor(dailyRate * remainingDays);
-         
-         // Cap the prorated discount to max 80% of new plan price so they still pay something for upgrade
-         if (proratedDiscount > selectedPlan.price * 0.8) {
-             proratedDiscount = Math.floor(selectedPlan.price * 0.8);
-         }
+        const dailyRate = oldPlan.price / oldPlan.durationDays;
+        proratedDiscount = Math.floor(dailyRate * remainingDays);
+        if (proratedDiscount > selectedPlan.price * 0.8) {
+          proratedDiscount = Math.floor(selectedPlan.price * 0.8);
+        }
       }
     }
   }
 
   const finalTotal = Math.max(0, selectedPlan.price - extraVoucherDiscount - proratedDiscount);
+  const invoicePayableTotal = duitkuInvoice?.amount ?? finalTotal;
 
   const [duitkuMethods, setDuitkuMethods] = useState<any[]>([]);
   const [methodsLoading, setMethodsLoading] = useState(true);
-  const [methodsError, setMethodsError] = useState<string>('');
-  const [invoiceError, setInvoiceError] = useState<string>('');
+  const [methodsError, setMethodsError] = useState<string>("");
+  const [invoiceError, setInvoiceError] = useState<string>("");
   const [methodsReloadKey, setMethodsReloadKey] = useState(0);
+  const [methodsSyncedAt, setMethodsSyncedAt] = useState<string>("");
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [couponError, setCouponError] = useState<string>("");
+  const [pendingLockMessage, setPendingLockMessage] = useState<string>("");
+  const phoneBoxRef = useRef<HTMLDivElement>(null);
 
-  // Fetch available methods on mount / amount change
+  const generateQrImage = useCallback(async (qrText?: string) => {
+    if (!qrText) {
+      setQrDataUrl("");
+      return;
+    }
+    try {
+      const dataUrl = await QRCode.toDataURL(qrText, {
+        width: 280,
+        margin: 2,
+        color: { dark: "#0F172A", light: "#ffffff" },
+      });
+      setQrDataUrl(dataUrl);
+    } catch {
+      setQrDataUrl("");
+    }
+  }, []);
+
+  const finalizePaidPlan = useCallback(
+    (invData: DuitkuInvoiceData) => {
+      const methodLabel =
+        invData.paymentMethodName ||
+        duitkuMethods.find((m: any) => m.paymentMethod === (invData.paymentMethod || paymentMethod))?.paymentName ||
+        "Duitku Payment Gateway";
+      const paidAmount = invData.amount ?? finalTotal;
+      activateUserPlan(selectedPlan.id, methodLabel, paidAmount, invData.merchantOrderId);
+      setInvoiceStatusState("SUCCESS");
+      setIsSuccess(true);
+    },
+    [duitkuMethods, paymentMethod, finalTotal, selectedPlan.id]
+  );
+
+  const hydrateInvoiceFromTx = useCallback(
+    async (tx: any, lockNotice?: string) => {
+      if (tx.planId && validPlanIds.includes(tx.planId)) {
+        setSelectedPlanId(tx.planId);
+      }
+      if (tx.paymentMethod) {
+        setPaymentMethod(tx.paymentMethod);
+      }
+      const restoredType = inferPaymentType(tx.paymentMethod, tx.paymentType);
+      const restored: DuitkuInvoiceData = {
+        merchantOrderId: tx.merchantOrderId,
+        reference: tx.reference,
+        amount: tx.amount,
+        vaNumber: tx.vaNumber,
+        paymentCode: tx.paymentCode,
+        qrString: tx.qrString,
+        paymentUrl: tx.paymentUrl,
+        paymentMethod: tx.paymentMethod,
+        paymentMethodName: tx.paymentMethodName,
+        paymentType: restoredType,
+        status: tx.status || "PENDING",
+        expiresAt: tx.expiresAt,
+        createdAt: tx.createdAt,
+      };
+      setDuitkuInvoice(restored);
+      setTimeLeft(computeRemainingSeconds(tx.expiresAt, restoredType));
+      setInvoiceStatusState(tx.status || "PENDING");
+      setCheckoutStep("invoice");
+      if (lockNotice) {
+        setPendingLockMessage(lockNotice);
+      }
+      setLastCheckedAt(
+        new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      );
+      await generateQrImage(tx.qrString);
+      return restored;
+    },
+    [generateQrImage]
+  );
+
   useEffect(() => {
-    if (isTrial) {
+    let isMounted = true;
+    const initPendingOrReturnOrder = async () => {
+      if (returnOrderId) {
+        setInvoiceLoading(true);
+        setCheckoutStep("invoice");
+        try {
+          const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(returnOrderId)}`, {
+            cache: "no-store",
+          });
+          const data = await safeParseJson(res);
+          if (!isMounted) return;
+          if (data.success && data.transaction) {
+            const restored = await hydrateInvoiceFromTx(data.transaction);
+            if (data.isPaid) {
+              finalizePaidPlan(restored);
+            }
+          } else {
+            setCheckoutStep("select");
+            setInvoiceError(data.error || "Invoice tidak ditemukan.");
+          }
+        } catch {
+          if (isMounted) {
+            setCheckoutStep("select");
+            setInvoiceError("Gagal memuat detail invoice pembayaran.");
+          }
+        } finally {
+          if (isMounted) setInvoiceLoading(false);
+        }
+        return;
+      }
+
+      const userEmail = String(userProfile.email || "").trim();
+      if (!userEmail) return;
+      try {
+        const res = await fetch(
+          `/api/payment/duitku/active-pending?email=${encodeURIComponent(userEmail)}&_t=${Date.now()}`,
+          { cache: "no-store" }
+        );
+        const data = await safeParseJson(res);
+        if (!isMounted) return;
+        if (data.success && data.hasPending && data.pendingInvoice) {
+          await hydrateInvoiceFromTx(
+            data.pendingInvoice,
+            "Anda masih memiliki tagihan menunggu pembayaran. Selesaikan invoice ini terlebih dahulu atau tunggu hingga masa berlaku habis sebelum membuat order baru."
+          );
+        }
+      } catch {
+        // Ignore network failure during precheck
+      }
+    };
+
+    initPendingOrReturnOrder();
+    return () => {
+      isMounted = false;
+    };
+  }, [returnOrderId, userProfile.email]);
+
+  useEffect(() => {
+    if (isTrial || finalTotal <= 0) {
       setMethodsLoading(false);
       return;
     }
     let isMounted = true;
     setMethodsLoading(true);
-    setMethodsError('');
-    fetch('/api/payment/duitku/methods?amount=' + (finalTotal || 10000))
-      .then(res => res.json())
-      .then(data => {
+    setMethodsError("");
+    fetch(`/api/payment/duitku/methods?amount=${finalTotal || 10000}&_t=${Date.now()}`, {
+      cache: "no-store",
+    })
+      .then((res) => safeParseJson(res))
+      .then((data) => {
         if (!isMounted) return;
-        if (data.success && Array.isArray(data.methods) && data.methods.length > 0) {
+        if (data.success && Array.isArray(data.methods)) {
           setDuitkuMethods(data.methods);
-          setPaymentMethod(prev => {
-            if (prev && data.methods.some((m: any) => m.paymentMethod === prev)) {
-              return prev;
-            }
-            return data.methods[0].paymentMethod;
-          });
+          setMethodsSyncedAt(
+            new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          );
+          if (data.methods.length === 0) {
+            setMethodsError(
+              data.warning ||
+                "Tidak ada metode pembayaran yang diaktifkan atau seluruh kanal sedang pemeliharaan di Dashboard Duitku Anda."
+            );
+          }
         } else {
           setDuitkuMethods([]);
-          setMethodsError(data.error || data.message || 'Metode pembayaran tidak tersedia saat ini.');
+          setMethodsError(data.error || data.message || "Metode pembayaran tidak tersedia saat ini.");
         }
       })
-      .catch(err => {
-        console.error(err);
+      .catch(() => {
         if (isMounted) {
           setDuitkuMethods([]);
-          setMethodsError('Gagal terhubung ke server pembayaran.');
+          setMethodsError("Gagal terhubung ke server pembayaran.");
         }
       })
       .finally(() => {
         if (isMounted) setMethodsLoading(false);
       });
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [finalTotal, isTrial, methodsReloadKey]);
 
-  const [invoiceLoading, setInvoiceLoading] = useState(false);
-
-  // Generate fixed invoice ID fallback
-  const [invoiceId, setInvoiceId] = useState(() => {
-    const now = new Date();
-    const rand = Math.floor(100000 + Math.random() * 900000);
-    return `INV-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${rand}`;
-  });
-
-  // Request Duitku Invoice from backend whenever plan or payment method changes
   useEffect(() => {
-    if (isTrial || !paymentMethod || finalTotal <= 0) {
+    if (isTrial || finalTotal <= 0 || checkoutStep !== "select") return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        setMethodsReloadKey((k) => k + 1);
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [isTrial, finalTotal, checkoutStep]);
+
+  const createInvoiceForMethod = async (methodCode: string) => {
+    if (isTrial || finalTotal <= 0) return;
+
+    const normalizedPhone = normalizePhoneClient(ewalletPhone);
+    if (methodCode === "OV" && normalizedPhone.length < 10) {
+      setPaymentMethod("OV");
+      setPhoneError("Masukkan nomor handphone yang terdaftar di akun OVO Anda (contoh: 081234567890).");
+      setTimeout(() => {
+        phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+      return;
+    }
+
+    setPhoneError("");
+    setInvoiceError("");
+    setPaymentMethod(methodCode);
+    setCheckoutStep("invoice");
+    setInvoiceLoading(true);
+    setDuitkuInvoice(null);
+    setQrDataUrl("");
+    setInvoiceStatusState("PENDING");
+
+    try {
+      const selectedMethodObj = duitkuMethods.find((m: any) => m.paymentMethod === methodCode);
+      const res = await fetch("/api/payment/duitku/create-invoice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: selectedPlan.id,
+          planName: selectedPlan.name,
+          amount: finalTotal,
+          paymentMethod: methodCode,
+          paymentMethodName: selectedMethodObj?.paymentName,
+          email: userProfile.email || "user@portaluang.id",
+          customerName: userProfile.name || "Pengguna Portal Uang",
+          phoneNumber: normalizedPhone || "08123456789",
+        }),
+      });
+
+      const data = await safeParseJson(res);
+      if (data?.success) {
+        setPendingLockMessage("");
+        const createdType = inferPaymentType(data.paymentMethod || methodCode, data.paymentType);
+        const created: DuitkuInvoiceData = {
+          merchantOrderId: data.merchantOrderId,
+          reference: data.reference,
+          amount: data.amount ?? finalTotal,
+          vaNumber: data.vaNumber,
+          paymentCode: data.paymentCode,
+          qrString: data.qrString,
+          paymentUrl: data.paymentUrl,
+          paymentMethod: data.paymentMethod || methodCode,
+          paymentMethodName: data.paymentMethodName || selectedMethodObj?.paymentName,
+          paymentType: createdType,
+          status: "PENDING",
+          expiresAt: data.expiresAt,
+          createdAt: new Date().toISOString(),
+        };
+        setDuitkuInvoice(created);
+        setTimeLeft(computeRemainingSeconds(data.expiresAt, createdType));
+        setLastCheckedAt(
+          new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        );
+        await generateQrImage(data.qrString);
+      } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
+        await hydrateInvoiceFromTx(
+          data.pendingInvoice,
+          data.error ||
+            "Anda masih memiliki tagihan aktif yang belum dibayar. Selesaikan atau tunggu hingga kedaluwarsa sebelum membuat order baru."
+        );
+      } else {
+        setDuitkuInvoice(null);
+        setQrDataUrl("");
+        setCheckoutStep("select");
+        setInvoiceError(data.error || "Gagal membuat tagihan pembayaran untuk metode ini.");
+        if (data.refreshMethods) {
+          setPaymentMethod("");
+          setMethodsReloadKey((k) => k + 1);
+        }
+      }
+    } catch {
       setDuitkuInvoice(null);
-      setQrDataUrl('');
-      setInvoiceError('');
+      setQrDataUrl("");
+      setCheckoutStep("select");
+      setInvoiceError("Terjadi kesalahan jaringan saat membuat tagihan.");
+    } finally {
+      setInvoiceLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      isTrial ||
+      isSuccess ||
+      checkoutStep !== "invoice" ||
+      !duitkuInvoice?.merchantOrderId ||
+      invoiceStatusState === "EXPIRED" ||
+      invoiceStatusState === "FAILED"
+    ) {
       return;
     }
 
     let isMounted = true;
-    const createDuitkuInvoice = async () => {
-      setInvoiceLoading(true);
-      setInvoiceError('');
-      setDuitkuInvoice(null);
-      setQrDataUrl('');
+    const orderId = duitkuInvoice.merchantOrderId;
+
+    const pollStatus = async () => {
       try {
-        const selectedMethodObj = duitkuMethods.find((m: any) => m.paymentMethod === paymentMethod);
-        const res = await fetch('/api/payment/duitku/create-invoice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            planId: selectedPlan.id,
-            planName: selectedPlan.name,
-            amount: finalTotal,
-            paymentMethod: paymentMethod,
-            paymentMethodName: selectedMethodObj?.paymentName,
-            email: userProfile.email || 'user@portaluang.id',
-            customerName: userProfile.name || 'Pengguna Portal Uang',
-            phoneNumber: ewalletPhone || '08123456789'
-          })
-        });
-
-        const data = await res.json();
+        const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(orderId)}`);
+        const data = await safeParseJson(res);
         if (!isMounted) return;
-        if (data.success) {
-          setDuitkuInvoice(data);
-          if (data.merchantOrderId) {
-            setInvoiceId(data.merchantOrderId);
-          }
+        setLastCheckedAt(
+          new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        );
 
-          // Only generate QR image when this specific invoice returned a qrString
-          if (data.qrString) {
-            const dataUrl = await QRCode.toDataURL(data.qrString, {
-              width: 280,
-              margin: 2,
-              color: { dark: '#1c1917', light: '#ffffff' }
-            });
-            if (isMounted) setQrDataUrl(dataUrl);
-          } else {
-            setQrDataUrl('');
-          }
-        } else {
-          setDuitkuInvoice(null);
-          setQrDataUrl('');
-          setInvoiceError(data.error || 'Gagal membuat tagihan pembayaran untuk metode ini.');
+        if (data.success && data.isPaid) {
+          finalizePaidPlan(duitkuInvoice);
+        } else if (data.success && data.transaction?.status === "EXPIRED") {
+          setInvoiceStatusState("EXPIRED");
+        } else if (data.success && data.transaction?.status === "FAILED") {
+          setInvoiceStatusState("FAILED");
         }
-      } catch (err) {
-        console.error('Error creating Duitku invoice:', err);
-        if (isMounted) {
-          setDuitkuInvoice(null);
-          setQrDataUrl('');
-          setInvoiceError('Terjadi kesalahan jaringan saat membuat tagihan.');
-        }
-      } finally {
-        if (isMounted) setInvoiceLoading(false);
+      } catch {
+        // Silent retry on next poll interval
       }
     };
 
-    createDuitkuInvoice();
-
+    const interval = setInterval(pollStatus, 4000);
     return () => {
       isMounted = false;
+      clearInterval(interval);
     };
-  }, [selectedPlanId, paymentMethod, finalTotal, isTrial, duitkuMethods]);
+  }, [isTrial, isSuccess, checkoutStep, duitkuInvoice, invoiceStatusState, finalizePaidPlan]);
 
   useEffect(() => {
-    if (planParam && validPlanIds.includes(planParam)) {
-      if (planParam === 'free_trial' && !isTrialAllowed) {
-        setSelectedPlanId('annual');
+    if (planParam && validPlanIds.includes(planParam) && checkoutStep === "select") {
+      if (planParam === "free_trial" && !isTrialAllowed) {
+        setSelectedPlanId("annual");
       } else {
         setSelectedPlanId(planParam);
       }
     }
-  }, [planParam, isTrialAllowed]);
+  }, [planParam, isTrialAllowed, checkoutStep]);
 
-  // Timer countdown: 24 Jam (86400 detik)
   useEffect(() => {
     if (isTrial) return;
     const timer = setInterval(() => {
-      setTimeLeft(prev => (prev > 0 ? prev - 1 : 0));
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
   }, [isTrial]);
+
+  useEffect(() => {
+    if (
+      checkoutStep === "invoice" &&
+      invoiceStatusState === "PENDING" &&
+      duitkuInvoice?.merchantOrderId &&
+      timeLeft === 0
+    ) {
+      fetch(`/api/payment/duitku/check-status/${encodeURIComponent(duitkuInvoice.merchantOrderId)}`, {
+        cache: "no-store",
+      })
+        .then((res) => safeParseJson(res))
+        .then((data) => {
+          if (data.success && data.isPaid) {
+            finalizePaidPlan(duitkuInvoice);
+          } else if (data.success && data.transaction?.status === "EXPIRED") {
+            setInvoiceStatusState("EXPIRED");
+            setPendingLockMessage("");
+          }
+        })
+        .catch(() => {});
+    }
+  }, [checkoutStep, invoiceStatusState, duitkuInvoice, timeLeft, finalizePaidPlan]);
 
   const formatTimer = (seconds: number) => {
     const hours = Math.floor(seconds / 3600);
     const mins = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
-    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   };
 
   const handleApplyVoucher = (e: React.FormEvent) => {
@@ -296,16 +617,16 @@ export default function Checkout() {
 
     const cleanCode = voucherCode.trim().toUpperCase();
     if (cleanCode === "HEMAT20" || cleanCode === "DISKON20") {
-      setAppliedVoucher({ code: cleanCode, discount: 20, type: 'percent' });
+      setAppliedVoucher({ code: cleanCode, discount: 20, type: "percent" });
       setVoucherSuccess("Voucher berhasil! Diskon tambahan 20% diterapkan.");
     } else if (cleanCode === "PORTAL10") {
-      setAppliedVoucher({ code: cleanCode, discount: 10, type: 'percent' });
+      setAppliedVoucher({ code: cleanCode, discount: 10, type: "percent" });
       setVoucherSuccess("Voucher berhasil! Diskon tambahan 10% diterapkan.");
     } else if (cleanCode === "LAUNCH50") {
-      setAppliedVoucher({ code: cleanCode, discount: 50000, type: 'fixed' });
+      setAppliedVoucher({ code: cleanCode, discount: 50000, type: "fixed" });
       setVoucherSuccess("Voucher berhasil! Potongan Rp 50.000 diterapkan.");
     } else if (cleanCode === "MERDEKA") {
-      setAppliedVoucher({ code: cleanCode, discount: 15, type: 'percent' });
+      setAppliedVoucher({ code: cleanCode, discount: 15, type: "percent" });
       setVoucherSuccess("Voucher promo berhasil! Diskon 15% diterapkan.");
     } else {
       setVoucherError("Kode voucher tidak valid. Coba gunakan HEMAT20 atau LAUNCH50.");
@@ -318,96 +639,121 @@ export default function Checkout() {
     setTimeout(() => setCopiedField(null), 2500);
   };
 
-  const handleConfirmPayment = async () => {
+  const handleActivateFreeTrial = () => {
+    if (!isTrial) return;
     setIsProcessing(true);
-    
-    if (isTrial) {
-      setProcessingStep("Mengaktifkan akses Free Trial 24 Jam...");
+    setProcessingStep("Mengaktifkan akses Free Trial 24 Jam...");
+    setTimeout(() => {
+      setProcessingStep("Menyiapkan dashboard akun Anda...");
       setTimeout(() => {
-        setProcessingStep("Menyiapkan dashboard akun Anda...");
-        setTimeout(() => {
-          activateUserPlan('free_trial', 'Free Trial (Rp 0)', 0, invoiceId);
-          setIsProcessing(false);
-          setIsSuccess(true);
-        }, 600);
-      }, 500);
+        const now = new Date();
+        const trialInv = `TRIAL-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+          now.getDate()
+        ).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
+        setDuitkuInvoice({ merchantOrderId: trialInv, paymentMethodName: "Free Trial (Rp 0)", amount: 0 });
+        activateUserPlan("free_trial", "Free Trial (Rp 0)", 0, trialInv);
+        setIsProcessing(false);
+        setIsSuccess(true);
+      }, 600);
+    }, 500);
+  };
+
+  const handleActivateFreeCoupon = async () => {
+    if (isTrial || finalTotal > 0 || !appliedVoucher) return;
+    setCouponError("");
+    setIsProcessing(true);
+    setProcessingStep(`Mengaktifkan ${selectedPlan.name} dengan kupon ${appliedVoucher.code}...`);
+    try {
+      const res = await fetch("/api/payment/duitku/activate-free-coupon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: selectedPlan.id,
+          planName: selectedPlan.name,
+          voucherCode: appliedVoucher.code,
+          email: userProfile.email || "user@portaluang.id",
+          customerName: userProfile.name || "Pengguna Portal Uang",
+          userId: userProfile.email,
+        }),
+      });
+      const data = await safeParseJson(res);
+      if (data?.success) {
+        setDuitkuInvoice({
+          merchantOrderId: data.merchantOrderId,
+          paymentMethodName: data.paymentMethodName || `Kupon Promo (${appliedVoucher.code})`,
+          amount: 0,
+        });
+        activateUserPlan(
+          selectedPlan.id,
+          data.paymentMethodName || `Kupon ${appliedVoucher.code}`,
+          0,
+          data.merchantOrderId
+        );
+        setIsSuccess(true);
+      } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
+        await hydrateInvoiceFromTx(
+          data.pendingInvoice,
+          data.error || "Anda masih memiliki tagihan aktif yang belum dibayar."
+        );
+      } else {
+        setCouponError(data.error || "Gagal mengaktifkan paket dengan kupon ini.");
+      }
+    } catch {
+      setCouponError("Terjadi kesalahan jaringan saat mengaktifkan kupon.");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleBackToMethods = () => {
+    if (invoiceStatusState === "PENDING" && duitkuInvoice?.merchantOrderId) {
       return;
     }
-
-    setProcessingStep("Mengecek status pembayaran ke sistem...");
-    
-    try {
-      const currentOrderId = duitkuInvoice?.merchantOrderId || invoiceId;
-      const res = await fetch(`/api/payment/duitku/check-status/${currentOrderId}`);
-      const data = await res.json();
-      
-      if (data.success && data.isPaid) {
-        setProcessingStep("Pelunasan terverifikasi! Mengaktifkan paket secara otomatis...");
-        setTimeout(() => {
-          let methodLabel = duitkuInvoice?.paymentMethodName || duitkuMethods.find(m => m.paymentMethod === paymentMethod)?.paymentName || "Payment Gateway";
-          if (paymentMethod === 'qris') {
-            methodLabel = "QRIS Instan";
-          } else if (paymentMethod?.startsWith('va_')) {
-            methodLabel = `Virtual Account ${paymentMethod.replace('va_', '').toUpperCase()}`;
-          } else if (paymentMethod === 'ewallet') {
-            methodLabel = `E-Wallet (${ewalletProvider.toUpperCase()})`;
-          }
-          activateUserPlan(selectedPlan.id, methodLabel, finalTotal, currentOrderId);
-          setIsProcessing(false);
-          setIsSuccess(true);
-        }, 600);
-      } else {
-        setIsProcessing(false);
-        alert("Pembayaran belum lunas/diterima oleh Portal Uang. Silakan selesaikan pembayaran terlebih dahulu (atau tunggu beberapa menit jika sudah bayar).");
-      }
-    } catch (err) {
-      setIsProcessing(false);
-      alert("Terjadi kesalahan saat mengecek status pembayaran ke server.");
-    }
+    setCheckoutStep("select");
+    setDuitkuInvoice(null);
+    setQrDataUrl("");
+    setInvoiceError("");
+    setPendingLockMessage("");
+    setInvoiceStatusState("PENDING");
   };
 
-  // Virtual Account Numbers fallback
-  const vaNumbers: Record<string, { bank: string; number: string }> = {
-    va_bca: { bank: 'BCA', number: '82710812' + invoiceId.replace(/\D/g, '').slice(-6) },
-    va_mandiri: { bank: 'Bank Mandiri', number: '88708' + invoiceId.replace(/\D/g, '').slice(-8) },
-    va_bri: { bank: 'BRI (BRIVA)', number: '12800' + invoiceId.replace(/\D/g, '').slice(-8) },
-    va_bni: { bank: 'BNI', number: '98800' + invoiceId.replace(/\D/g, '').slice(-8) },
-    va_cimb: { bank: 'CIMB Niaga', number: '1149' + invoiceId.replace(/\D/g, '').slice(-8) },
-    va_permata: { bank: 'Permata', number: '8856' + invoiceId.replace(/\D/g, '').slice(-8) },
-    va_atmbersama: { bank: 'ATM Bersama', number: '014' + invoiceId.replace(/\D/g, '').slice(-8) }
-  };
-  
-  // Dynamic fallback for any unknown VA
-  const getVaInfo = (key: string) => {
-    if (vaNumbers[key]) return vaNumbers[key];
-    const name = key.replace('va_', '').toUpperCase();
-    return { bank: name, number: '8880' + invoiceId.replace(/\D/g, '').slice(-8) };
+  const handleDownloadQr = () => {
+    if (!qrDataUrl || !duitkuInvoice?.merchantOrderId) return;
+    const a = document.createElement("a");
+    a.href = qrDataUrl;
+    a.download = `QRIS_${duitkuInvoice.merchantOrderId}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const calculatedExpiry = calculateSubscriptionExpiration(selectedPlan.id);
-  const formattedExpiryDate = new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric'
+  const formattedExpiryDate = new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
   }).format(calculatedExpiry.expiresAt);
+
+  const displayedInvoiceId =
+    duitkuInvoice?.merchantOrderId || (isTrial ? "TRIAL-OTOMATIS" : "Dibuat saat pilih metode");
+  const step3Active = checkoutStep === "invoice" && !isTrial;
 
   return (
     <LandingLayout>
       <div className="flex-1 py-8 sm:py-12 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
-        
         {/* Header Breadcrumb & Title */}
         <div className="mb-8">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <Link 
-              to="/" 
-              className="inline-flex items-center gap-2 text-xs font-bold text-stone-400 hover:text-amber-400 transition-colors"
+            <Link
+              to="/app/dashboard"
+              className="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-[#2563EB] transition-colors min-h-[36px]"
             >
               <ArrowLeft className="w-4 h-4" /> Kembali ke Dashboard
             </Link>
 
             {userHasUsedTrial && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-stone-900 border border-stone-800 text-stone-400 text-xs">
-                <Shield className="w-3.5 h-3.5 text-amber-400" />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-medium">
+                <Shield className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>Free Trial 1x sudah terpakai untuk akun ini</span>
               </div>
             )}
@@ -415,41 +761,63 @@ export default function Checkout() {
 
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-bold uppercase tracking-wider mb-2">
-                <Lock className="w-3.5 h-3.5" /> Checkout & Aktivasi Otomatis
+              <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Checkout &amp; Aktivasi Otomatis</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
-                {isTrial ? "Aktivasi Free Trial 24 Jam" : (isRenewMode ? "Perpanjang & Upgrade Paket" : "Pembayaran & Aktivasi Otomatis")}
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
+                {isTrial
+                  ? "Aktivasi Free Trial 24 Jam"
+                  : checkoutStep === "invoice"
+                  ? "Halaman Pembayaran Invoice"
+                  : isRenewMode
+                  ? "Perpanjang & Upgrade Paket"
+                  : "Pembayaran & Aktivasi Otomatis"}
               </h1>
-              <p className="text-xs sm:text-sm text-stone-400 mt-2">
-                {isTrial 
+              <p className="text-xs sm:text-sm text-slate-600 mt-2 max-w-2xl">
+                {isTrial
                   ? "Nikmati akses gratis seluruh 10 fitur Portal Uang selama 24 jam."
-                  : "Selesaikan pembayaran sesuai paket terpilih. Paket akan aktif otomatis secara instan setelah status lunas."}
+                  : checkoutStep === "invoice"
+                  ? "Selesaikan pembayaran sesuai instruksi invoice di bawah ini. Paket aktif otomatis tanpa konfirmasi manual."
+                  : "Pilih metode pembayaran untuk memunculkan halaman tagihan invoice. Aktivasi berjalan otomatis setelah pembayaran diterima."}
               </p>
 
-              {/* User Identity Banner */}
-              <div className="mt-6 flex items-center gap-4 bg-stone-900/60 border border-stone-800 p-3.5 rounded-2xl inline-flex shadow-inner">
-                <div className="w-11 h-11 rounded-full bg-amber-500 flex items-center justify-center text-stone-950 font-black text-lg">
-                  {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : 'U'}
+              {/* User Identity Card */}
+              <div className="mt-5 inline-flex items-center gap-3.5 bg-white border border-slate-200/90 px-4 py-3 rounded-2xl shadow-[0_2px_8px_rgba(15,23,42,0.03)]">
+                <div className="w-10 h-10 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-base shrink-0">
+                  {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : "U"}
                 </div>
                 <div className="pr-2">
-                  <div className="text-[11px] font-bold text-stone-400 uppercase tracking-wider mb-0.5">Checkout untuk Akun:</div>
-                  <div className="text-sm font-bold text-white leading-tight">{userProfile.name}</div>
-                  <div className="text-xs text-stone-500">{userProfile.email}</div>
+                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    Checkout untuk Akun
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 leading-tight">{userProfile.name}</div>
+                  <div className="text-xs text-slate-500">{userProfile.email}</div>
                 </div>
               </div>
             </div>
 
-            {/* 24-HOUR COUNTDOWN TIMER BADGE */}
-            {!isTrial && (
-              <div className="bg-stone-900 border border-stone-800 px-4 py-3 rounded-2xl flex items-center gap-3 shrink-0 self-start lg:self-auto shadow-lg">
-                <Clock className="w-5 h-5 text-amber-400 animate-pulse" />
+            {/* Countdown Timer Card */}
+            {!isTrial && finalTotal > 0 && (
+              <div className="bg-white border border-slate-200/90 px-4 py-3.5 rounded-2xl flex items-center gap-3 shrink-0 self-start lg:self-auto shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB] shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
                 <div>
-                  <div className="text-[10px] uppercase font-bold text-stone-400 flex items-center gap-1">
+                  <div className="text-[10px] uppercase font-bold text-slate-500 flex items-center gap-1">
                     <span>Batas Pembayaran</span>
-                    <span className="text-amber-400/80 font-mono">(24 Jam)</span>
+                    <span className="text-[#2563EB] font-mono">
+                      (
+                      {duitkuInvoice &&
+                      (inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "qris" ||
+                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "ewallet" ||
+                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "cc")
+                        ? "60 Menit"
+                        : "24 Jam"}
+                      )
+                    </span>
                   </div>
-                  <div className="text-xl font-black text-amber-400 font-mono tracking-wider">
+                  <div className="text-xl font-extrabold text-slate-900 font-mono tracking-wider tabular-nums">
                     {formatTimer(timeLeft)}
                   </div>
                 </div>
@@ -457,55 +825,83 @@ export default function Checkout() {
             )}
           </div>
 
-          {/* 4-STEP FLOW PROGRESS TRACKER */}
-          <div className="mt-6 bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
-            <div className="text-[11px] font-bold text-stone-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
-              <span>Alur Pembayaran & Aktivasi Otomatis:</span>
+          {/* 4-Step Flow Progress Tracker */}
+          <div className="mt-6 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Alur Pembayaran &amp; Aktivasi Otomatis</span>
             </div>
-            
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              {/* Step 1 */}
-              <div className="bg-stone-950 p-3 rounded-xl border border-amber-500/50 flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-amber-500 text-stone-950 font-black flex items-center justify-center text-xs shrink-0">
+              <div className="bg-blue-50/70 p-3 rounded-xl border border-blue-200 flex items-center gap-3">
+                <div className="w-7 h-7 rounded-lg bg-[#2563EB] text-white font-bold flex items-center justify-center text-xs shrink-0">
                   1
                 </div>
                 <div>
-                  <div className="font-bold text-amber-400">Pilih Paket</div>
-                  <div className="text-[10px] text-stone-400">{selectedPlan.name} ({selectedPlan.durationShort})</div>
+                  <div className="font-bold text-[#1D4ED8]">Pilih Paket</div>
+                  <div className="text-[11px] text-slate-600">
+                    {selectedPlan.name} ({selectedPlan.durationShort})
+                  </div>
                 </div>
               </div>
 
-              {/* Step 2 */}
-              <div className={`p-3 rounded-xl border flex items-center gap-3 ${!isTrial ? 'bg-stone-950 border-amber-500/50' : 'bg-stone-950/60 border-stone-800'}`}>
-                <div className={`w-7 h-7 rounded-full font-black flex items-center justify-center text-xs shrink-0 ${!isTrial ? 'bg-amber-500 text-stone-950' : 'bg-stone-800 text-stone-400'}`}>
+              <div
+                className={`p-3 rounded-xl border flex items-center gap-3 ${
+                  !isTrial ? "bg-blue-50/70 border-blue-200" : "bg-slate-50 border-slate-200"
+                }`}
+              >
+                <div
+                  className={`w-7 h-7 rounded-lg font-bold flex items-center justify-center text-xs shrink-0 ${
+                    !isTrial ? "bg-[#2563EB] text-white" : "bg-slate-200 text-slate-500"
+                  }`}
+                >
                   2
                 </div>
                 <div>
-                  <div className={`font-bold ${!isTrial ? 'text-amber-400' : 'text-stone-300'}`}>Bayar Sesuai Paket</div>
-                  <div className="text-[10px] text-stone-400">Rp {finalTotal.toLocaleString('id-ID')}</div>
+                  <div className={`font-bold ${!isTrial ? "text-[#1D4ED8]" : "text-slate-600"}`}>
+                    Pilih Pembayaran
+                  </div>
+                  <div className="text-[11px] text-slate-600 tabular-nums">
+                    Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                  </div>
                 </div>
               </div>
 
-              {/* Step 3 */}
-              <div className="bg-stone-950/60 p-3 rounded-xl border border-stone-800 flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-stone-800 text-stone-300 font-black flex items-center justify-center text-xs shrink-0">
+              <div
+                className={`p-3 rounded-xl border flex items-center gap-3 ${
+                  step3Active ? "bg-blue-50/80 border-[#2563EB]" : "bg-slate-50 border-slate-200"
+                }`}
+              >
+                <div
+                  className={`w-7 h-7 rounded-lg font-bold flex items-center justify-center text-xs shrink-0 ${
+                    step3Active ? "bg-[#2563EB] text-white" : "bg-slate-200 text-slate-600"
+                  }`}
+                >
                   3
                 </div>
                 <div>
-                  <div className="font-bold text-stone-300">Bayar (QRIS / VA / E-Wallet)</div>
-                  <div className="text-[10px] text-stone-400">Berlaku 24 jam</div>
+                  <div className={`font-bold ${step3Active ? "text-[#1D4ED8]" : "text-slate-700"}`}>
+                    Halaman Invoice
+                  </div>
+                  <div className="text-[11px] text-slate-500">Bayar sesuai tagihan</div>
                 </div>
               </div>
 
-              {/* Step 4 */}
-              <div className="bg-stone-950/60 p-3 rounded-xl border border-stone-800 flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-black flex items-center justify-center text-xs shrink-0">
+              <div
+                className={`p-3 rounded-xl border flex items-center gap-3 ${
+                  isSuccess ? "bg-emerald-50 border-emerald-300" : "bg-slate-50 border-slate-200"
+                }`}
+              >
+                <div
+                  className={`w-7 h-7 rounded-lg font-bold flex items-center justify-center text-xs shrink-0 ${
+                    isSuccess ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-700"
+                  }`}
+                >
                   4
                 </div>
                 <div>
-                  <div className="font-bold text-emerald-400">Lunas ➔ Aktif Otomatis</div>
-                  <div className="text-[10px] text-stone-400">Instan tanpa konfirmasi manual</div>
+                  <div className="font-bold text-emerald-700">Lunas &rarr; Aktif Otomatis</div>
+                  <div className="text-[11px] text-slate-500">Instan tanpa konfirmasi manual</div>
                 </div>
               </div>
             </div>
@@ -513,42 +909,56 @@ export default function Checkout() {
         </div>
 
         {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* LEFT COLUMN: LOCKED PLAN CARD & ORDER SUMMARY (5 Cols) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
+          {/* LEFT COLUMN: PLAN SUMMARY & TOTAL (5 Cols) */}
           <div className="lg:col-span-5 space-y-6">
-            
-            {/* Locked Plan Banner Card */}
-            <div className="bg-gradient-to-b from-stone-900 to-stone-950 border-2 border-amber-500/60 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
-              
-              {/* Lock Ribbon Indicator */}
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-stone-800">
-                <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-400">
-                  <Lock className="w-4 h-4 text-amber-400" />
+            <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)] relative overflow-hidden">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2563EB]">
+                  <Lock className="w-4 h-4" />
                   <span>Paket Terkunci Sesuai Pilihan</span>
                 </div>
-                <span className="text-[10px] bg-amber-500/20 text-amber-300 font-bold px-2.5 py-0.5 rounded-full border border-amber-500/30">
+                <span className="text-[11px] bg-blue-50 text-[#2563EB] font-bold px-2.5 py-0.5 rounded-md border border-blue-100">
                   {selectedPlan.durationShort}
                 </span>
               </div>
 
-              {/* Status Langganan Lama */}
-              {isRenewMode && userProfile.subscription && userProfile.subscription.planId !== 'free_trial' && (
-                <div className="mb-4 bg-sky-950/40 border border-sky-900/50 p-3 rounded-xl flex items-start gap-3">
-                  <Clock className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              {isRenewMode && userProfile.subscription && userProfile.subscription.planId !== "free_trial" && (
+                <div className="mb-4 bg-blue-50/70 border border-blue-200 p-3.5 rounded-xl flex items-start gap-3">
+                  <Clock className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-xs text-sky-400 font-bold mb-1">Status Saat Ini</div>
-                    <div className="text-[11px] text-stone-300 leading-relaxed space-y-1">
-                      <p>Masa aktif Anda saat ini berakhir pada <span className="font-bold text-white">{new Date(userProfile.subscription.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</span>.</p>
-                      <p>Pembelian <span className="font-bold text-amber-400">{selectedPlan.name}</span> akan menambah masa aktif selama <span className="font-bold text-amber-400">{selectedPlan.durationDays} Hari</span> dari tanggal tersebut.</p>
-                      <div className="mt-1.5 pt-1.5 border-t border-sky-900/50 text-sky-300 font-medium">
-                        Total Estimasi Berakhir: <span className="font-bold text-sky-200">
+                    <div className="text-xs text-[#1D4ED8] font-bold mb-1">Status Saat Ini</div>
+                    <div className="text-[11px] text-slate-600 leading-relaxed space-y-1">
+                      <p>
+                        Masa aktif Anda berakhir pada{" "}
+                        <span className="font-bold text-slate-900">
+                          {new Date(userProfile.subscription.expiresAt).toLocaleDateString("id-ID", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                        .
+                      </p>
+                      <p>
+                        Pembelian <span className="font-bold text-[#2563EB]">{selectedPlan.name}</span> akan menambah
+                        masa aktif <span className="font-bold text-[#2563EB]">{selectedPlan.durationDays} Hari</span>.
+                      </p>
+                      <div className="mt-1.5 pt-1.5 border-t border-blue-200/80 text-slate-700 font-medium">
+                        Total Estimasi Berakhir:{" "}
+                        <span className="font-bold text-[#1D4ED8]">
                           {(() => {
                             const currentExpiry = new Date(userProfile.subscription.expiresAt);
                             const now = new Date();
                             const baseDate = currentExpiry > now ? currentExpiry : now;
-                            const newExpiry = new Date(baseDate.getTime() + selectedPlan.durationDays * 24 * 60 * 60 * 1000);
-                            return newExpiry.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+                            const newExpiry = new Date(
+                              baseDate.getTime() + selectedPlan.durationDays * 24 * 60 * 60 * 1000
+                            );
+                            return newExpiry.toLocaleDateString("id-ID", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            });
                           })()}
                         </span>
                       </div>
@@ -557,142 +967,145 @@ export default function Checkout() {
                 </div>
               )}
 
-              {/* Quick Plan Switcher for Paid Plans */}
+              {/* Quick Plan Switcher */}
               <div className="mb-4">
-                <div className="text-[11px] font-bold text-stone-400 uppercase tracking-wider mb-2">
-                  Pilihan Perpanjangan:
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                  <span>Pilihan Perpanjangan</span>
+                  {checkoutStep === "invoice" && (
+                    <span className="text-[10px] text-[#2563EB] normal-case font-semibold">
+                      Terkunci sesuai invoice
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 bg-stone-950 p-1.5 rounded-2xl border border-stone-800">
+                <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/70">
                   {RENEWAL_PLANS.map((p) => {
                     const isCur = selectedPlanId === p.id;
+                    const disabledSwitch = checkoutStep === "invoice";
                     return (
                       <button
                         key={p.id}
                         type="button"
+                        disabled={disabledSwitch}
                         onClick={() => setSelectedPlanId(p.id)}
-                        className={`py-2 px-1 rounded-xl text-center transition-all flex flex-col items-center justify-center ${
-                          isCur 
-                            ? 'bg-amber-500 text-stone-950 font-black shadow-md' 
-                            : 'text-stone-400 hover:text-white hover:bg-stone-900'
+                        className={`min-h-[44px] py-2 px-1 rounded-xl text-center transition-all flex flex-col items-center justify-center ${
+                          isCur
+                            ? "bg-[#2563EB] text-white font-bold shadow-sm"
+                            : disabledSwitch
+                            ? "text-slate-400 cursor-not-allowed"
+                            : "text-slate-600 hover:text-slate-900 hover:bg-white"
                         }`}
                       >
                         <span className="text-[10px] uppercase">{p.durationShort}</span>
-                        <span className="text-[11px] font-bold leading-none mt-0.5">
-                          {p.id === 'monthly' ? '29rb' : p.id === 'semi_annual' ? '149rb' : '249rb'}
+                        <span className="text-[11px] font-bold leading-none mt-0.5 tabular-nums">
+                          {p.id === "monthly" ? "29rb" : p.id === "semi_annual" ? "149rb" : "249rb"}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                {selectedPlanId === 'annual' && (
-                  <div className="mt-2.5 flex items-start gap-2 bg-gradient-to-r from-amber-500/10 to-amber-500/5 p-2 rounded-lg border border-amber-500/20">
-                    <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="text-[11px] text-amber-200/90 leading-tight">
-                      <strong className="text-amber-400">Pilihan Terbaik!</strong> Upgrade ke Paket Tahunan untuk fitur terlengkap, bebas biaya bulanan, dan penghematan tertinggi.
+                {selectedPlanId === "annual" && (
+                  <div className="mt-2.5 flex items-start gap-2 bg-blue-50/70 p-2.5 rounded-xl border border-blue-200/80">
+                    <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                    <div className="text-[11px] text-slate-700 leading-tight">
+                      <strong className="text-[#1D4ED8]">Pilihan Terbaik!</strong> Upgrade ke Paket Tahunan untuk fitur
+                      terlengkap dan penghematan tertinggi.
                     </div>
                   </div>
                 )}
-                {selectedPlanId === 'semi_annual' && (
-                  <div className="mt-2.5 flex items-start gap-2 bg-gradient-to-r from-stone-800 to-stone-800/50 p-2 rounded-lg border border-stone-700">
-                    <CheckCircle2 className="w-4 h-4 text-stone-300 shrink-0 mt-0.5" />
-                    <div className="text-[11px] text-stone-300 leading-tight">
+                {selectedPlanId === "semi_annual" && (
+                  <div className="mt-2.5 flex items-start gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="text-[11px] text-slate-600 leading-tight">
                       Paket 6 Bulan adalah pilihan pas untuk komitmen jangka menengah. Lebih hemat dari paket bulanan.
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Plan Name & Tagline */}
               <div className="mb-4">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-2xl font-black text-white">{selectedPlan.name}</h2>
-                  {selectedPlan.popular && (
-                    <Crown className="w-5 h-5 text-amber-400 shrink-0" />
-                  )}
+                  <h2 className="text-2xl font-extrabold text-slate-900">{selectedPlan.name}</h2>
+                  {selectedPlan.popular && <Crown className="w-5 h-5 text-[#2563EB] shrink-0" />}
                 </div>
-                <p className="text-xs text-stone-400 mt-1 leading-relaxed">
-                  {selectedPlan.tagline}
-                </p>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">{selectedPlan.tagline}</p>
               </div>
 
-              {/* Duration Box */}
-              <div className="p-3 bg-stone-950/80 rounded-2xl border border-stone-800 mb-5 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-stone-300 font-medium">
-                  <Clock className="w-4 h-4 text-amber-400" />
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 mb-5 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-slate-600 font-medium">
+                  <Clock className="w-4 h-4 text-[#2563EB]" />
                   <span>Masa Aktif Akun:</span>
                 </div>
-                <div className="font-bold text-amber-400">
-                  {selectedPlan.durationLabel}
-                </div>
+                <div className="font-bold text-[#2563EB]">{selectedPlan.durationLabel}</div>
               </div>
 
-              {/* Features breakdown */}
               <div className="space-y-2 mb-6">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-stone-400">Termasuk Fitur Unggulan:</div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Termasuk Fitur Unggulan
+                </div>
                 {selectedPlan.features.map((feat, idx) => (
-                  <div key={idx} className="flex items-start gap-2 text-xs text-stone-300">
-                    <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div key={idx} className="flex items-start gap-2 text-xs text-slate-700">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>{feat}</span>
                   </div>
                 ))}
               </div>
 
-              {/* Customer summary */}
-              <div className="pt-4 border-t border-stone-800 text-xs space-y-2 bg-stone-950/40 p-3 rounded-xl">
+              <div className="pt-4 border-t border-slate-100 text-xs space-y-2 bg-slate-50 p-3.5 rounded-xl">
                 {proratedDiscount > 0 && (
-                  <div className="flex justify-between items-center text-emerald-400 bg-emerald-950/30 -mx-3 px-3 py-2 mb-2 border-b border-emerald-900/50">
+                  <div className="flex justify-between items-center text-emerald-700 bg-emerald-50 -mx-3.5 -mt-3.5 px-3.5 py-2.5 mb-2 border-b border-emerald-200 rounded-t-xl">
                     <span className="font-medium">Diskon Sisa Hari Paket Lama:</span>
-                    <span className="font-bold tracking-wider">-Rp {proratedDiscount.toLocaleString('id-ID')}</span>
+                    <span className="font-bold tracking-wider tabular-nums">
+                      -Rp {proratedDiscount.toLocaleString("id-ID")}
+                    </span>
                   </div>
                 )}
-                <div className="flex justify-between text-stone-400">
+                <div className="flex justify-between text-slate-500">
                   <span>Nama Akun:</span>
-                  <span className="text-white font-semibold">{userProfile.name}</span>
+                  <span className="text-slate-900 font-semibold">{userProfile.name}</span>
                 </div>
-                <div className="flex justify-between text-stone-400">
+                <div className="flex justify-between text-slate-500">
                   <span>Email Akun:</span>
-                  <span className="text-white font-semibold">{userProfile.email}</span>
+                  <span className="text-slate-900 font-semibold">{userProfile.email}</span>
                 </div>
-                <div className="flex justify-between text-stone-400">
+                <div className="flex justify-between text-slate-500">
                   <span>No. Invoice:</span>
-                  <span className="text-amber-300 font-mono">{invoiceId}</span>
+                  <span className="text-[#2563EB] font-mono font-semibold">{displayedInvoiceId}</span>
                 </div>
               </div>
-
             </div>
 
             {/* Voucher / Kupon Promo Input */}
-            {!isTrial && (
-              <div className="bg-stone-900 border border-stone-800 rounded-3xl p-5 shadow-lg">
-                <div className="flex items-center gap-2 text-xs font-bold text-stone-200 uppercase tracking-wider mb-3">
-                  <Tag className="w-4 h-4 text-amber-400" />
+            {!isTrial && checkoutStep === "select" && (
+              <div className="bg-white border border-slate-200/90 rounded-3xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
+                  <Tag className="w-4 h-4 text-[#2563EB]" />
                   <span>Punya Kode Voucher Diskon?</span>
                 </div>
-                
+
                 <form onSubmit={handleApplyVoucher} className="flex gap-2">
-                  <input 
+                  <input
                     type="text"
                     value={voucherCode}
                     onChange={(e) => setVoucherCode(e.target.value)}
                     placeholder="Contoh: HEMAT20, LAUNCH50"
-                    className="flex-1 bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white uppercase tracking-wider outline-none"
+                    className="flex-1 min-h-[42px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] rounded-xl px-3.5 py-2 text-xs text-slate-900 uppercase tracking-wider outline-none"
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-stone-800 hover:bg-stone-700 text-amber-400 font-bold rounded-xl text-xs border border-stone-700 transition-colors"
+                    className="min-h-[42px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-colors"
                   >
                     Gunakan
                   </button>
                 </form>
 
                 {voucherSuccess && (
-                  <div className="mt-2 text-xs text-emerald-400 font-semibold flex items-center gap-1.5 bg-emerald-950/30 p-2 rounded-xl border border-emerald-800/40">
+                  <div className="mt-2.5 text-xs text-emerald-700 font-semibold flex items-center gap-1.5 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
                     <Check className="w-3.5 h-3.5" />
                     <span>{voucherSuccess}</span>
                   </div>
                 )}
                 {voucherError && (
-                  <div className="mt-2 text-xs text-rose-400 font-semibold flex items-center gap-1.5 bg-rose-950/30 p-2 rounded-xl border border-rose-800/40">
+                  <div className="mt-2.5 text-xs text-rose-700 font-semibold flex items-center gap-1.5 bg-rose-50 p-2.5 rounded-xl border border-rose-200">
                     <AlertCircle className="w-3.5 h-3.5" />
                     <span>{voucherError}</span>
                   </div>
@@ -701,93 +1114,92 @@ export default function Checkout() {
             )}
 
             {/* Price Calculation Summary */}
-            <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-xl space-y-3">
-              <h3 className="text-sm font-bold text-white pb-3 border-b border-stone-800">
+            <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-3 tabular-nums">
+              <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100">
                 Rincian Pembayaran
               </h3>
 
-              <div className="flex justify-between text-xs text-stone-400">
+              <div className="flex justify-between text-xs text-slate-500">
                 <span>Harga Normal Paket</span>
-                <span className="font-semibold text-stone-200">
-                  {originalPrice === 0 ? "Rp 0" : `Rp ${originalPrice.toLocaleString('id-ID')}`}
+                <span className="font-semibold text-slate-800">
+                  {originalPrice === 0 ? "Rp 0" : `Rp ${originalPrice.toLocaleString("id-ID")}`}
                 </span>
               </div>
 
               {baseDiscount > 0 && (
-                <div className="flex justify-between text-xs text-emerald-400 font-medium">
-                  <span>Diskon Paket ({selectedPlan.badge || 'Hemat'})</span>
-                  <span>- Rp {baseDiscount.toLocaleString('id-ID')}</span>
+                <div className="flex justify-between text-xs text-emerald-700 font-medium">
+                  <span>Diskon Paket ({selectedPlan.badge || "Hemat"})</span>
+                  <span>- Rp {baseDiscount.toLocaleString("id-ID")}</span>
                 </div>
               )}
 
               {extraVoucherDiscount > 0 && (
-                <div className="flex justify-between text-xs text-amber-400 font-semibold">
+                <div className="flex justify-between text-xs text-[#2563EB] font-semibold">
                   <span>Kupon Promo ({appliedVoucher?.code})</span>
-                  <span>- Rp {extraVoucherDiscount.toLocaleString('id-ID')}</span>
+                  <span>- Rp {extraVoucherDiscount.toLocaleString("id-ID")}</span>
                 </div>
               )}
 
-              <div className="flex justify-between text-xs text-stone-400">
-                <span>Biaya Transaksi & Layanan</span>
-                <span className="text-emerald-400 font-bold">Gratis (Rp 0)</span>
+              <div className="flex justify-between text-xs text-slate-500">
+                <span>Biaya Transaksi &amp; Layanan</span>
+                <span className="text-emerald-700 font-bold">Gratis (Rp 0)</span>
               </div>
 
-              <div className="pt-3 border-t border-stone-800 flex justify-between items-baseline">
+              <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline">
                 <div>
-                  <span className="text-xs text-stone-400 block font-medium">Total Tagihan</span>
-                  <span className="text-xs text-emerald-400 font-semibold">
+                  <span className="text-xs text-slate-500 block font-medium">Total Tagihan</span>
+                  <span className="text-xs text-emerald-700 font-semibold">
                     {isTrial ? "Uji Coba 24 Jam" : "Aktivasi Instan"}
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-white">
-                  {finalTotal === 0 ? (
-                    <span className="text-emerald-400">Rp 0 (Gratis)</span>
+                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                  {invoicePayableTotal === 0 ? (
+                    <span className="text-emerald-600">Rp 0 (Gratis)</span>
                   ) : (
-                    <span>Rp {finalTotal.toLocaleString('id-ID')}</span>
+                    <span>Rp {invoicePayableTotal.toLocaleString("id-ID")}</span>
                   )}
                 </div>
               </div>
             </div>
-
           </div>
 
-          {/* RIGHT COLUMN: PAYMENT GATEWAY & METHOD SELECTION (7 Cols) */}
+          {/* RIGHT COLUMN: PAYMENT SELECTION OR INVOICE PAGE (7 Cols) */}
           <div className="lg:col-span-7 space-y-6">
-            
-            {/* If Free Trial (0 Rupiah Flow) */}
             {isTrial ? (
-              <div className="bg-stone-900 border-2 border-stone-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+              <div className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-6">
                 <div className="text-center py-4">
-                  <div className="w-16 h-16 rounded-2xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 mx-auto mb-4">
+                  <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB] mx-auto mb-4">
                     <Sparkles className="w-8 h-8" />
                   </div>
-                  <h3 className="text-2xl font-black text-white">
+                  <h2 className="text-2xl font-extrabold text-slate-900">
                     Uji Coba 24 Jam Siap Diaktifkan
-                  </h3>
-                  <p className="text-sm text-stone-300 mt-2 max-w-md mx-auto">
-                    Anda memilih paket <strong>Free Trial</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan Anda dapat langsung menikmati semua 10 fitur Portal Uang.
+                  </h2>
+                  <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
+                    Anda memilih paket <strong>Free Trial</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan Anda dapat
+                    langsung menikmati semua 10 fitur Portal Uang.
                   </p>
                 </div>
 
-                <div className="bg-stone-950 p-5 rounded-2xl border border-stone-800 space-y-3 text-xs">
-                  <div className="flex items-center gap-3 text-emerald-400 font-semibold">
+                <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200/80 space-y-3 text-xs">
+                  <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Tanpa Kartu Kredit & Tanpa Pembayaran Awal</span>
+                    <span>Tanpa Kartu Kredit &amp; Tanpa Pembayaran Awal</span>
                   </div>
-                  <div className="flex items-center gap-3 text-emerald-400 font-semibold">
+                  <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Akses Penuh Seluruh 10 Modul Keuangan & Bot Telegram</span>
+                    <span>Akses Penuh Seluruh 10 Modul Keuangan &amp; Bot Telegram</span>
                   </div>
-                  <div className="flex items-center gap-3 text-emerald-400 font-semibold">
+                  <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>Dapat diupgrade ke paket Bulanan / Tahunan kapan saja</span>
                   </div>
                 </div>
 
                 <button
-                  onClick={handleConfirmPayment}
+                  type="button"
+                  onClick={handleActivateFreeTrial}
                   disabled={isProcessing}
-                  className="w-full py-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-black text-base sm:text-lg flex items-center justify-center gap-2 transition-all shadow-xl shadow-amber-500/20 hover:scale-[1.01]"
+                  className="w-full min-h-[48px] py-3.5 px-6 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-sm shadow-blue-600/20"
                 >
                   {isProcessing ? (
                     <>
@@ -796,432 +1208,837 @@ export default function Checkout() {
                     </>
                   ) : (
                     <>
-                      <span>Aktifkan Free Trial 24 Jam & Buka Dashboard</span>
+                      <span>Aktifkan Free Trial 24 Jam &amp; Buka Dashboard</span>
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}
                 </button>
               </div>
-            ) : (
-              /* PAID PLANS PAYMENT GATEWAY METHODS (NO CREDIT CARD - CLEAN 3 TABS) */
-              <div className="bg-stone-900 border-2 border-stone-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-                <div className="border-b border-stone-800 pb-4">
-                  <h3 className="text-xl font-black text-white flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                    Pilih Metode Pembayaran
-                  </h3>
-                  <p className="text-xs text-stone-400 mt-1">
-                    Pilih salah satu metode pembayaran instan otomatis di bawah ini (Berlaku 24 Jam):
+            ) : finalTotal === 0 && checkoutStep === "select" ? (
+              <div className="bg-white border border-emerald-300 rounded-3xl p-6 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-6">
+                <div className="text-center py-4">
+                  <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 mx-auto mb-4">
+                    <Tag className="w-8 h-8" />
+                  </div>
+                  <h2 className="text-2xl font-extrabold text-slate-900">
+                    Total Tagihan Rp 0 via Kupon {appliedVoucher?.code}
+                  </h2>
+                  <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
+                    Kupon promo menutup 100% biaya paket <strong>{selectedPlan.name}</strong>. Anda tidak perlu memilih
+                    metode pembayaran.
                   </p>
                 </div>
 
-                
-  {/* Check active channels from Duitku if available */}
-  {(() => {
-    const hasDynamic = duitkuMethods && duitkuMethods.length > 0;
-    const hasQris = hasDynamic ? duitkuMethods.some(m => m.paymentMethod === 'NQ') : true;
-    const activeVA = hasDynamic 
-       ? duitkuMethods.filter(m => ['BC', 'M2', 'BR', 'B1', 'NC', 'VA', 'A1', 'I1', 'B8'].includes(m.paymentMethod)) 
-       : null;
-    const hasVA = hasDynamic ? activeVA.length > 0 : true;
-    
-    const activeEwallet = hasDynamic
-       ? duitkuMethods.filter(m => ['GP', 'SP', 'OV', 'DA', 'LA', 'SA'].includes(m.paymentMethod))
-       : null;
-    const hasEwallet = hasDynamic ? activeEwallet.length > 0 : true;
+                {couponError && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-rose-700">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{couponError}</span>
+                  </div>
+                )}
 
-    // Reset default selected tab if current tab is suddenly disabled by Duitku
-    // (This is a simplified approach, usually done in useEffect, but safe here if we just visually hide disabled tabs)
+                <button
+                  type="button"
+                  onClick={handleActivateFreeCoupon}
+                  disabled={isProcessing}
+                  className="w-full min-h-[48px] py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  {isProcessing ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>{processingStep || "Mengaktifkan Paket..."}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Aktifkan {selectedPlan.name} Gratis Sekarang</span>
+                      <ArrowRight className="w-5 h-5" />
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : checkoutStep === "select" ? (
+              <div className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-6">
+                <div className="border-b border-slate-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                      Pilih Metode Pembayaran
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Dashboard Duitku Anda.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                    {methodsSyncedAt && (
+                      <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                        Live {methodsSyncedAt}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMethodsReloadKey((k) => k + 1)}
+                      disabled={methodsLoading}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] text-[11px] font-bold text-slate-700 hover:text-[#2563EB] bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition-colors"
+                      title="Perbarui status kanal aktif dari Dashboard Duitku"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${methodsLoading ? "animate-spin" : ""}`} />
+                      <span>Perbarui</span>
+                    </button>
+                  </div>
+                </div>
 
-    // Helper to map Duitku code to our VA keys
-    const getVaKey = (code) => {
-      switch(code) {
-        case 'BC': return 'va_bca';
-        case 'M2': return 'va_mandiri';
-        case 'BR': return 'va_bri';
-        case 'B1': return 'va_bni';
-        case 'NC': return 'va_cimb';
-        case 'VA': return 'va_permata';
-        default: return 'va_'+code.toLowerCase();
-      }
-    };
-    
-    const getEwalletKey = (code) => {
-      switch(code) {
-        case 'GP': return 'gopay';
-        case 'SP': return 'shopeepay';
-        case 'OV': return 'ovo';
-        case 'DA': return 'dana';
-        case 'LA': return 'linkaja';
-        case 'SA': return 'shopeepay'; // Sometimes code varies
-        default: return code.toLowerCase();
-      }
-    };
+                {paymentMethod === "OV" && (
+                  <div ref={phoneBoxRef} className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-3">
+                    <div>
+                      <label className="text-xs font-bold text-[#1D4ED8] block mb-1.5">
+                        Nomor Handphone OVO Terdaftar (Wajib untuk OVO Push)
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="tel"
+                          value={ewalletPhone}
+                          onChange={(e) => {
+                            setEwalletPhone(e.target.value);
+                            setPhoneError("");
+                          }}
+                          placeholder="Contoh: 081234567890"
+                          className="flex-1 min-h-[42px] bg-white border border-slate-300 focus:border-[#2563EB] rounded-xl px-4 py-2 text-xs text-slate-900 outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => createInvoiceForMethod("OV")}
+                          className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <span>Buat Invoice OVO</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {phoneError && <p className="text-xs text-rose-600 mt-1.5 font-medium">{phoneError}</p>}
+                    </div>
+                  </div>
+                )}
 
-    const renderedVaList = activeVA ? activeVA.map(m => getVaKey(m.paymentMethod)) : ['va_bca', 'va_mandiri', 'va_bri', 'va_bni'];
-    const renderedEwalletList = activeEwallet ? activeEwallet.map(m => getEwalletKey(m.paymentMethod)) : ['gopay', 'ovo', 'dana', 'shopeepay'];
+                {invoiceError && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-rose-700 font-medium">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{invoiceError}</span>
+                  </div>
+                )}
 
-    return (
-      <>
-  
-                
-                
                 <div className="space-y-6">
                   {methodsLoading ? (
-                    <div className="flex flex-col items-center justify-center py-10 bg-stone-900 border border-stone-800 rounded-2xl">
-                      <Loader2 className="w-8 h-8 text-amber-400 animate-spin mb-3" />
-                      <span className="text-xs text-stone-400">Memuat metode pembayaran...</span>
+                    <div className="flex flex-col items-center justify-center py-10 bg-slate-50 border border-slate-200/80 rounded-2xl">
+                      <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin mb-3" />
+                      <span className="text-xs text-slate-500 font-medium">Memuat metode pembayaran...</span>
                     </div>
                   ) : duitkuMethods && duitkuMethods.length > 0 ? (
                     (() => {
-                      const instantCodes = ['SP', 'SA', 'OV', 'DA', 'LQ', 'NQ', 'GP', 'AQ', 'SQ', 'DQ', 'LA', 'SL', 'OL'];
-                      const vaCodes = ['BC', 'M2', 'BR', 'B1', 'NC', 'VA', 'B4', 'I1', 'M1', 'BT', 'S1', 'MB', 'A1', 'BV', 'AG'];
-                      const retailCodes = ['AL', 'FT', 'IR'];
-
-                      const instantMethods = duitkuMethods.filter((m: any) => instantCodes.includes(m.paymentMethod));
-                      const vaMethods = duitkuMethods.filter((m: any) => vaCodes.includes(m.paymentMethod));
-                      const retailMethods = duitkuMethods.filter((m: any) => retailCodes.includes(m.paymentMethod));
-                      const otherMethods = duitkuMethods.filter(
-                        (m: any) =>
-                          !instantCodes.includes(m.paymentMethod) &&
-                          !vaCodes.includes(m.paymentMethod) &&
-                          !retailCodes.includes(m.paymentMethod)
+                      const instantMethods = duitkuMethods.filter((m: any) =>
+                        INSTANT_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
                       );
-
-                      const renderMethodButton = (m: any) => (
-                        <button
-                          key={m.paymentMethod}
-                          type="button"
-                          onClick={() => setPaymentMethod(m.paymentMethod)}
-                          title={m.paymentName}
-                          className={`p-3 rounded-2xl border transition-all flex flex-col items-center justify-center gap-1.5 ${
-                            paymentMethod === m.paymentMethod
-                              ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300 ring-2 ring-emerald-500/40'
-                              : 'bg-white border-stone-200 text-stone-800 hover:border-emerald-500 hover:shadow-sm'
-                          }`}
-                        >
-                          {m.paymentImage ? (
-                            <img src={m.paymentImage} alt={m.paymentName} className="h-6 object-contain" referrerPolicy="no-referrer" />
-                          ) : null}
-                          <span className={`text-[11px] font-bold leading-tight text-center ${paymentMethod === m.paymentMethod ? 'text-emerald-300' : 'text-stone-700'}`}>
-                            {m.paymentName}
-                          </span>
-                        </button>
+                      const vaMethods = duitkuMethods.filter((m: any) =>
+                        VA_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
                       );
+                      const retailMethods = duitkuMethods.filter((m: any) =>
+                        RETAIL_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
+                      );
+                      const ccAndOtherMethods = duitkuMethods.filter((m: any) => {
+                        const code = String(m.paymentMethod || "").toUpperCase();
+                        return (
+                          !INSTANT_METHOD_CODES.has(code) &&
+                          !VA_METHOD_CODES.has(code) &&
+                          !RETAIL_METHOD_CODES.has(code)
+                        );
+                      });
+
+                      const renderMethodButton = (m: any) => {
+                        const feeAmount = Number(m.totalFee || 0);
+                        const isSelectedMethod = paymentMethod === m.paymentMethod;
+                        return (
+                          <button
+                            key={m.paymentMethod}
+                            type="button"
+                            onClick={() => createInvoiceForMethod(m.paymentMethod)}
+                            title={m.paymentName}
+                            className={`p-3.5 min-h-[104px] rounded-2xl border transition-all flex flex-col items-center justify-center gap-1.5 group ${
+                              isSelectedMethod
+                                ? "bg-blue-50/70 border-[#2563EB] text-[#1D4ED8] ring-2 ring-blue-500/20"
+                                : "bg-white border-slate-200 text-slate-800 hover:border-[#2563EB] hover:shadow-sm"
+                            }`}
+                          >
+                            {m.paymentImage ? (
+                              <img
+                                src={m.paymentImage}
+                                alt={m.paymentName}
+                                className="h-6 object-contain"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : null}
+                            <span
+                              className={`text-[11px] font-bold leading-tight text-center ${
+                                isSelectedMethod ? "text-[#1D4ED8]" : "text-slate-900"
+                              }`}
+                            >
+                              {m.paymentName}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold tabular-nums ${
+                                isSelectedMethod
+                                  ? "text-[#2563EB]"
+                                  : feeAmount > 0
+                                  ? "text-amber-700"
+                                  : "text-emerald-700"
+                              }`}
+                            >
+                              {feeAmount > 0 ? `+Biaya Rp ${feeAmount.toLocaleString("id-ID")}` : "Bebas Biaya Admin"}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold flex items-center gap-1 ${
+                                isSelectedMethod
+                                  ? "text-[#2563EB]"
+                                  : "text-slate-500 group-hover:text-[#2563EB]"
+                              }`}
+                            >
+                              Pilih &amp; Bayar <ArrowRight className="w-3 h-3" />
+                            </span>
+                          </button>
+                        );
+                      };
 
                       return (
                         <>
-                          {/* Instant Payment Section */}
                           {instantMethods.length > 0 && (
                             <div className="space-y-3">
-                              <div className="text-xs font-bold text-stone-400 uppercase tracking-wider flex items-center justify-between">
-                                <span>QRIS & E-Wallet</span>
-                                <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                                <span>QRIS &amp; E-Wallet Instan</span>
+                                <Zap className="w-3.5 h-3.5 text-emerald-600" />
                               </div>
-                              <div className="grid grid-cols-2 gap-3">
-                                {instantMethods.map(renderMethodButton)}
-                              </div>
+                              <div className="grid grid-cols-2 gap-3">{instantMethods.map(renderMethodButton)}</div>
                             </div>
                           )}
 
-                          {/* Virtual Account Section */}
                           {vaMethods.length > 0 && (
                             <div className="space-y-3">
-                              <div className="text-xs font-bold text-stone-400 uppercase tracking-wider flex items-center justify-between">
-                                <span>Virtual Account</span>
-                                <Building2 className="w-3.5 h-3.5 text-stone-500" />
+                              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                                <span>Virtual Account Bank</span>
+                                <Building2 className="w-3.5 h-3.5 text-slate-400" />
                               </div>
-                              <div className="grid grid-cols-2 gap-3">
-                                {vaMethods.map(renderMethodButton)}
-                              </div>
+                              <div className="grid grid-cols-2 gap-3">{vaMethods.map(renderMethodButton)}</div>
                             </div>
                           )}
 
-                          {/* Retail / Others Section */}
-                          {(retailMethods.length > 0 || otherMethods.length > 0) && (
+                          {retailMethods.length > 0 && (
                             <div className="space-y-3">
-                              <div className="text-xs font-bold text-stone-400 uppercase tracking-wider flex items-center justify-between">
-                                <span>Retail & Lainnya</span>
-                                <Wallet className="w-3.5 h-3.5 text-stone-500" />
+                              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                                <span>Gerai Retail (Indomaret / Alfamart / POS)</span>
+                                <Wallet className="w-3.5 h-3.5 text-slate-400" />
                               </div>
-                              <div className="grid grid-cols-2 gap-3">
-                                {[...retailMethods, ...otherMethods].map(renderMethodButton)}
+                              <div className="grid grid-cols-2 gap-3">{retailMethods.map(renderMethodButton)}</div>
+                            </div>
+                          )}
+
+                          {ccAndOtherMethods.length > 0 && (
+                            <div className="space-y-3">
+                              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
+                                <span>Kartu Kredit, Paylater &amp; Lainnya</span>
+                                <CreditCard className="w-3.5 h-3.5 text-slate-400" />
                               </div>
+                              <div className="grid grid-cols-2 gap-3">{ccAndOtherMethods.map(renderMethodButton)}</div>
                             </div>
                           )}
                         </>
                       );
                     })()
                   ) : (
-                    <div className="flex flex-col items-center justify-center py-8 px-4 bg-rose-950/20 border border-rose-500/30 rounded-2xl text-center space-y-3">
-                      <AlertCircle className="w-8 h-8 text-rose-400" />
-                      <div className="text-xs text-rose-300 font-semibold">
-                        {methodsError || 'Metode pembayaran belum tersedia saat ini.'}
+                    <div className="flex flex-col items-center justify-center py-8 px-4 bg-rose-50 border border-rose-200 rounded-2xl text-center space-y-3">
+                      <AlertCircle className="w-8 h-8 text-rose-600" />
+                      <div className="text-xs text-rose-700 font-semibold">
+                        {methodsError || "Metode pembayaran belum tersedia saat ini."}
                       </div>
                       <button
                         type="button"
                         onClick={() => setMethodsReloadKey((k) => k + 1)}
-                        className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-white border border-stone-700 transition-colors"
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-bold text-white transition-colors"
                       >
                         Muat Ulang Metode Pembayaran
                       </button>
                     </div>
                   )}
                 </div>
-                
-                {/* Cancel Anytime Trust Badge */}
-                {!isTrial && (
-                  <div className="flex justify-center items-center gap-1.5 mb-4 text-[11px] text-stone-400 bg-stone-900/40 p-2.5 rounded-xl border border-stone-800/80">
-                    <Shield className="w-3.5 h-3.5 text-stone-500" />
-                    <span>Langganan dapat dibatalkan kapan saja melalui Pengaturan. Tidak ada biaya tersembunyi.</span>
-                  </div>
-                )}
 
-                
-      </>
-    );
-  })()}
-  
-                
-                {/* Phone Number Input for E-Wallets */}
-                {['OV', 'SP', 'DA', 'LQ'].includes(paymentMethod) && (
-                  <div className="bg-stone-900 border border-stone-800 rounded-xl p-4 my-4 animate-fadeIn">
-                    <label className="text-xs font-semibold text-stone-300 block mb-1.5">
-                      Nomor Handphone Terdaftar (Wajib untuk OVO)
-                    </label>
-                    <input 
-                      type="tel"
-                      value={ewalletPhone}
-                      onChange={(e) => setEwalletPhone(e.target.value)}
-                      placeholder="Contoh: 081234567890"
-                      className="w-full bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl px-4 py-2.5 text-xs text-white outline-none"
-                    />
-                  </div>
-                )}
-                
-                {/* PAYMENT LOADING / ERROR / DETAILS BLOCK */}
-                {!isTrial && invoiceLoading && (
-                  <div className="bg-stone-950 border border-stone-800 rounded-2xl p-6 flex items-center justify-center gap-3 my-4 text-xs text-stone-300">
-                    <Loader2 className="w-5 h-5 text-amber-400 animate-spin" />
-                    <span>Membuat instruksi pembayaran untuk metode terpilih...</span>
-                  </div>
-                )}
-
-                {!isTrial && !invoiceLoading && invoiceError && (
-                  <div className="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-4 my-4 flex items-start gap-3 text-xs text-rose-300">
-                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                    <span>{invoiceError}</span>
-                  </div>
-                )}
-
-                {duitkuInvoice && !isTrial && !invoiceLoading && (
-                  <div className="bg-stone-950 border border-stone-800 rounded-2xl p-6 space-y-4 animate-fadeIn my-4">
-                    
-                    {/* QRIS / QR Code (only when this invoice returned a qrString) */}
-                    {duitkuInvoice.qrString && (
-                      <div className="text-center space-y-4">
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-950/40 px-3 py-1 rounded-full border border-emerald-800/40">
-                          <Zap className="w-3.5 h-3.5" /> Realtime Instant Settlement &bull; Berlaku 24 Jam
-                        </div>
-                        <div className="bg-white p-4 rounded-2xl inline-block shadow-2xl max-w-[240px] mx-auto border border-stone-300">
-                          <div className="text-[10px] font-black text-slate-800 uppercase tracking-wider mb-2">
-                            Scan QR Code Pembayaran
-                          </div>
-                          {qrDataUrl ? (
-                            <img 
-                              src={qrDataUrl} 
-                              alt="QR Code" 
-                              className="w-48 h-48 mx-auto rounded-lg object-contain"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="w-48 h-48 flex items-center justify-center bg-stone-100 rounded-lg">
-                              <Loader2 className="w-8 h-8 text-stone-500 animate-spin" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex items-center justify-center gap-2 text-xs text-stone-300 font-mono bg-stone-900 p-3 rounded-xl border border-stone-800 max-w-sm mx-auto">
-                          <span>Nominal Transfer:</span>
-                          <strong className="text-amber-400 text-sm">Rp {finalTotal.toLocaleString('id-ID')}</strong>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Virtual Account / Retail */}
-                    {duitkuInvoice.vaNumber && !duitkuInvoice.qrString && (
-                      <div className="space-y-2">
-                        <div className="text-xs font-bold text-stone-400 uppercase tracking-wider text-center mb-2">
-                          Kode Pembayaran / Virtual Account ({duitkuInvoice.paymentMethodName || paymentMethod})
-                        </div>
-                        <div className="bg-stone-900 p-4 rounded-xl border border-stone-800 space-y-2">
-                          <div className="flex items-center justify-between bg-stone-950 p-3 rounded-xl border border-stone-800">
-                            <span className="font-mono text-xl font-bold text-amber-400 tracking-wider">
-                              {duitkuInvoice.vaNumber}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => copyToClipboard(duitkuInvoice.vaNumber || '', 'va')}
-                              className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors"
-                            >
-                              {copiedField === 'va' ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                  <span>Tersalin!</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>Salin</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                          <div className="text-[11px] text-stone-400 leading-relaxed pt-1 text-center">
-                            Gunakan kode pembayaran di atas pada aplikasi m-Banking atau gerai retail yang Anda pilih.
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* E-Wallet / Redirect */}
-                    {duitkuInvoice.paymentUrl && !duitkuInvoice.vaNumber && !duitkuInvoice.qrString && (
-                      <div className="text-center space-y-4">
-                        <div className="text-xs text-stone-400 max-w-md mx-auto leading-relaxed">
-                          Klik tombol di bawah ini untuk membuka aplikasi E-Wallet atau melanjutkan pembayaran ({duitkuInvoice.paymentMethodName || paymentMethod}).
-                        </div>
-                        <a 
-                          href={duitkuInvoice.paymentUrl} 
-                          target="_blank" 
-                          rel="noreferrer"
-                          className="inline-block w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-bold text-sm transition-colors"
-                        >
-                          Buka Pembayaran &amp; Bayar Sekarang
-                        </a>
-                      </div>
-                    )}
-
-                  </div>
-                )}
-                
-                {/* Action Confirmation Button */}
-                <button
-                  onClick={handleConfirmPayment}
-                  disabled={isProcessing}
-                  className="w-full py-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-black text-base sm:text-lg flex items-center justify-center gap-2 transition-all shadow-xl shadow-amber-500/20 hover:scale-[1.01]"
-                >
-                  {isProcessing ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>{processingStep || "Memverifikasi Pembayaran..."}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Konfirmasi Pembayaran & Verifikasi Pelunasan</span>
-                      <ArrowRight className="w-5 h-5" />
-                    </>
-                  )}
-                </button>
-
-                {/* Security Guarantee Badges */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-[11px] text-stone-400 text-center">
-                  <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800/80 flex items-center justify-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <span>Enkripsi SSL 256-bit</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800/80 flex items-center justify-center gap-2">
-                    <Zap className="w-4 h-4 text-amber-400" />
-                    <span>Aktivasi Otomatis Instan</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800/80 flex items-center justify-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-blue-400" />
-                    <span>Garansi Sistem Pembayaran Resmi</span>
-                  </div>
+                <div className="flex justify-center items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+                  <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Langganan dapat dibatalkan kapan saja melalui Pengaturan. Tidak ada biaya tersembunyi.</span>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-[11px] text-slate-600 font-medium text-center">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>Enkripsi SSL 256-bit</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center gap-2">
+                    <Zap className="w-4 h-4 text-[#2563EB]" />
+                    <span>Aktivasi Otomatis Instan</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Garansi Payment Gateway</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* STEP 2: MODERN DEDICATED INVOICE PAYMENT PAGE */
+              <div className="bg-white border border-slate-200/90 rounded-3xl overflow-hidden shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+                {/* Top Status Bar */}
+                <div className="bg-slate-50 px-5 sm:px-8 py-4 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                  {invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? (
+                    <button
+                      type="button"
+                      onClick={handleBackToMethods}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-4 py-2 rounded-xl transition-colors shadow-sm"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Buat Invoice / Order Baru</span>
+                    </button>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-xl">
+                      <Lock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span>Order baru terkunci hingga tagihan lunas atau kedaluwarsa</span>
+                    </div>
+                  )}
+
+                  {invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold uppercase tracking-wider">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      {invoiceStatusState === "EXPIRED" ? "Invoice Kedaluwarsa" : "Pembayaran Gagal"}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold uppercase tracking-wider">
+                      <Clock className="w-3.5 h-3.5" />
+                      Menunggu Pembayaran
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-5 sm:p-8 space-y-6">
+                  {pendingLockMessage && invoiceStatusState === "PENDING" && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-700">
+                      <Clock className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                      <span>{pendingLockMessage}</span>
+                    </div>
+                  )}
+
+                  {invoiceLoading ? (
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
+                      <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
+                      <span className="font-bold text-sm text-slate-900">
+                        Menyiapkan Halaman Pembayaran Invoice...
+                      </span>
+                      <span className="text-slate-500">Menghubungkan ke Duitku Payment Gateway</span>
+                    </div>
+                  ) : duitkuInvoice ? (
+                    <div className="space-y-6">
+                      {/* Digital Invoice Header Card */}
+                      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
+                              <Receipt className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-widest text-[#2563EB]">
+                                Portal Uang &bull; Invoice Resmi
+                              </div>
+                              <div className="text-sm font-extrabold text-slate-900 font-mono">
+                                {duitkuInvoice.merchantOrderId}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(duitkuInvoice.merchantOrderId, "invoice")}
+                            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 transition-colors"
+                          >
+                            {copiedField === "invoice" ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-600">Tersalin</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 text-[#2563EB]" />
+                                <span>Salin No. Invoice</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+                          <div className="p-4">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                              Paket Layanan
+                            </div>
+                            <div className="text-xs font-bold text-slate-900">{selectedPlan.name}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{selectedPlan.durationLabel}</div>
+                          </div>
+                          <div className="p-4">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                              Metode Pembayaran
+                            </div>
+                            <div className="text-xs font-bold text-[#2563EB]">
+                              {duitkuInvoice.paymentMethodName || paymentMethod}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              Ref: {duitkuInvoice.reference || "-"}
+                            </div>
+                          </div>
+                          <div className="p-4">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                              Batas Waktu Bayar
+                            </div>
+                            <div className="text-xs font-bold text-slate-900 font-mono tabular-nums">
+                              {invoiceStatusState === "EXPIRED" ? "00:00:00" : formatTimer(timeLeft)}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {duitkuInvoice.expiresAt
+                                ? `s/d ${new Date(duitkuInvoice.expiresAt).toLocaleString("id-ID", {
+                                    day: "numeric",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}`
+                                : "Sesuai masa aktif invoice"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-[11px] font-semibold text-slate-500">Total Tagihan Exact</div>
+                            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tracking-tight tabular-nums">
+                              Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(String(invoicePayableTotal), "amount")}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-[#2563EB] transition-colors"
+                          >
+                            {copiedField === "amount" ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-600">Nominal Tersalin</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Salin Nominal</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Expired / Failed Recovery Banner */}
+                      {(invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED") && (
+                        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-3">
+                          <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                            <AlertCircle className="w-6 h-6" />
+                          </div>
+                          <div className="text-sm font-extrabold text-slate-900">
+                            {invoiceStatusState === "EXPIRED"
+                              ? "Batas Waktu Tagihan Telah Berakhir"
+                              : "Transaksi Gagal / Dibatalkan"}
+                          </div>
+                          <p className="text-xs text-rose-700 max-w-md mx-auto leading-relaxed">
+                            {invoiceStatusState === "EXPIRED"
+                              ? "Invoice sebelumnya sudah kedaluwarsa. Anda kini diperbolehkan membuat order & tagihan baru."
+                              : "Transaksi tidak dapat diselesaikan. Silakan buat tagihan pembayaran baru."}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleBackToMethods}
+                            className="inline-flex items-center gap-2 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors shadow-sm"
+                          >
+                            <span>Buat Invoice Pembayaran Baru</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Channel Specific Instructions */}
+                      {invoiceStatusState === "PENDING" &&
+                        (() => {
+                          const channelType = inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType);
+                          const retailPaymentCode =
+                            duitkuInvoice.paymentCode || (channelType === "retail" ? duitkuInvoice.vaNumber : undefined);
+                          const vaAccountNumber = channelType !== "retail" ? duitkuInvoice.vaNumber : undefined;
+
+                          return (
+                            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 sm:p-6 space-y-5">
+                              {/* 1. QRIS */}
+                              {duitkuInvoice.qrString && (
+                                <div className="text-center space-y-4">
+                                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3.5 py-1 rounded-lg border border-emerald-200">
+                                    <Zap className="w-3.5 h-3.5" /> Scan QRIS Instan &bull; Berlaku 60 Menit
+                                  </div>
+
+                                  <div className="bg-white p-4 rounded-2xl inline-block shadow-md max-w-[260px] mx-auto border border-slate-200">
+                                    <div className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2">
+                                      Portal Uang &bull; QRIS Invoice
+                                    </div>
+                                    {qrDataUrl ? (
+                                      <img
+                                        src={qrDataUrl}
+                                        alt="QR Code Pembayaran"
+                                        className="w-52 h-52 mx-auto rounded-lg object-contain"
+                                        referrerPolicy="no-referrer"
+                                      />
+                                    ) : (
+                                      <div className="w-52 h-52 flex items-center justify-center bg-slate-100 rounded-lg">
+                                        <Loader2 className="w-8 h-8 text-slate-400 animate-spin" />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {qrDataUrl && (
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={handleDownloadQr}
+                                        className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-xs font-bold transition-colors"
+                                      >
+                                        <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+                                        <span>Simpan Gambar QRIS</span>
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  <div className="text-xs text-slate-600 bg-white p-4 rounded-xl border border-slate-200 text-left space-y-1.5">
+                                    <div className="font-bold text-slate-900">Panduan Pembayaran QRIS:</div>
+                                    <p>
+                                      1. Buka aplikasi m-Banking (BCA, Mandiri, BRI, BNI) atau E-Wallet (GoPay, OVO,
+                                      DANA, ShopeePay).
+                                    </p>
+                                    <p>
+                                      2. Pilih menu Scan QR / QRIS lalu arahkan kamera ke kode di atas (atau unggah
+                                      gambar QRIS).
+                                    </p>
+                                    <p>
+                                      3. Pastikan nominal sesuai (
+                                      <strong className="tabular-nums">
+                                        Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                      </strong>
+                                      ) lalu selesaikan pembayaran.
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* 2A. Retail */}
+                              {!duitkuInvoice.qrString && retailPaymentCode && (
+                                <div className="space-y-4">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-[#1D4ED8] uppercase tracking-wider flex items-center gap-1.5">
+                                      <Wallet className="w-4 h-4" />
+                                      Kode Pembayaran Kasir Gerai Retail
+                                    </span>
+                                    <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
+                                      {duitkuInvoice.paymentMethodName || paymentMethod}
+                                    </span>
+                                  </div>
+
+                                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                                      <div>
+                                        <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-1">
+                                          Tunjukkan ke Kasir
+                                        </div>
+                                        <span className="font-mono text-2xl sm:text-3xl font-extrabold text-[#2563EB] tracking-[0.14em] break-all">
+                                          {retailPaymentCode}
+                                        </span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => copyToClipboard(retailPaymentCode, "retail_code")}
+                                        className="min-h-[42px] px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0"
+                                      >
+                                        {copiedField === "retail_code" ? (
+                                          <>
+                                            <Check className="w-4 h-4" />
+                                            <span>Tersalin!</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-4 h-4" />
+                                            <span>Salin Kode Bayar</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+
+                                    <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                                      <div className="font-bold text-slate-900 mb-1">
+                                        Cara Bayar di Kasir {duitkuInvoice.paymentMethodName || "Gerai Retail"}:
+                                      </div>
+                                      <p>
+                                        1. Kunjungi gerai{" "}
+                                        <strong>{duitkuInvoice.paymentMethodName || "Alfamart / Indomaret / POS"}</strong>{" "}
+                                        terdekat sebelum batas waktu berakhir.
+                                      </p>
+                                      <p>
+                                        2. Sampaikan ke kasir ingin membayar transaksi <strong>Duitku / Merchant</strong>.
+                                      </p>
+                                      <p>
+                                        3. Sebutkan atau tunjukkan Kode Pembayaran{" "}
+                                        <strong className="font-mono">{retailPaymentCode}</strong> dan bayar tepat sebesar{" "}
+                                        <strong className="tabular-nums">
+                                          Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                        </strong>
+                                        .
+                                      </p>
+                                      <p>
+                                        4. Simpan struk pembayaran; paket Anda aktif otomatis setelah kasir mengonfirmasi
+                                        transaksi.
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* 2B. Virtual Account Bank */}
+                              {!duitkuInvoice.qrString && !retailPaymentCode && vaAccountNumber && (
+                                <div className="space-y-4">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                      <Building2 className="w-4 h-4 text-[#2563EB]" />
+                                      Nomor Virtual Account Bank
+                                    </span>
+                                    <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
+                                      {duitkuInvoice.paymentMethodName || paymentMethod}
+                                    </span>
+                                  </div>
+
+                                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                                      <span className="font-mono text-xl sm:text-2xl font-extrabold text-[#2563EB] tracking-wider break-all">
+                                        {vaAccountNumber}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => copyToClipboard(vaAccountNumber, "va")}
+                                        className="min-h-[42px] px-4 py-2 bg-blue-50 hover:bg-blue-100 text-[#2563EB] border border-blue-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0"
+                                      >
+                                        {copiedField === "va" ? (
+                                          <>
+                                            <Check className="w-4 h-4 text-emerald-600" />
+                                            <span className="text-emerald-600">Tersalin!</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-4 h-4" />
+                                            <span>Salin Kode VA</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+
+                                    <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                                      <div className="font-bold text-slate-900 mb-1">Panduan Transfer Virtual Account:</div>
+                                      <p>1. Buka aplikasi m-Banking, Internet Banking, atau ATM bank terkait.</p>
+                                      <p>
+                                        2. Pilih menu <strong>Transfer Virtual Account</strong> dan masukkan nomor VA di
+                                        atas.
+                                      </p>
+                                      <p>
+                                        3. Pastikan nominal{" "}
+                                        <strong className="tabular-nums">
+                                          Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                        </strong>{" "}
+                                        dan rincian tagihan sesuai sebelum menyelesaikan transfer.
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* 3. Direct Hosted Payment URL */}
+                              {duitkuInvoice.paymentUrl &&
+                                (() => {
+                                  const isPrimaryRedirect =
+                                    !retailPaymentCode && !vaAccountNumber && !duitkuInvoice.qrString;
+                                  return (
+                                    <div
+                                      className={`${
+                                        isPrimaryRedirect
+                                          ? "text-center space-y-4 py-2"
+                                          : "pt-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3"
+                                      }`}
+                                    >
+                                      {isPrimaryRedirect ? (
+                                        <>
+                                          <div className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                                            {duitkuInvoice.paymentMethod === "OV"
+                                              ? `Silakan cek notifikasi push di aplikasi OVO Anda (${
+                                                  normalizePhoneClient(ewalletPhone) || ewalletPhone
+                                                }) atau klik tombol di bawah untuk menyelesaikan pembayaran invoice.`
+                                              : channelType === "cc"
+                                              ? `Klik tombol di bawah untuk melanjutkan otorisasi aman (${
+                                                  duitkuInvoice.paymentMethodName || paymentMethod
+                                                }) di halaman resmi Duitku. Anda akan diarahkan kembali otomatis setelah selesai.`
+                                              : `Klik tombol di bawah untuk membuka aplikasi / halaman pembayaran resmi (${
+                                                  duitkuInvoice.paymentMethodName || paymentMethod
+                                                }).`}
+                                          </div>
+                                          <a
+                                            href={duitkuInvoice.paymentUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center justify-center gap-2 w-full sm:w-auto min-h-[46px] px-7 py-3 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm shadow-sm shadow-blue-600/20 transition-colors"
+                                          >
+                                            <span>
+                                              Lanjutkan Pembayaran ({duitkuInvoice.paymentMethodName || paymentMethod})
+                                            </span>
+                                            <ExternalLink className="w-4 h-4" />
+                                          </a>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <span className="text-[11px] text-slate-500">
+                                            Ingin melihat instruksi lengkap di halaman Duitku?
+                                          </span>
+                                          <a
+                                            href={duitkuInvoice.paymentUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] transition-colors"
+                                          >
+                                            <span>Buka Halaman Pembayaran Resmi</span>
+                                            <ExternalLink className="w-3.5 h-3.5" />
+                                          </a>
+                                        </>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                            </div>
+                          );
+                        })()}
+
+                      {/* Automatic Payment Verification Notice */}
+                      {invoiceStatusState === "PENDING" && (
+                        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex items-start gap-3.5">
+                          <div className="w-9 h-9 rounded-xl bg-white border border-emerald-200 flex items-center justify-center shrink-0 mt-0.5">
+                            <RefreshCw
+                              className="w-4 h-4 text-emerald-600 animate-spin"
+                              style={{ animationDuration: "3s" }}
+                            />
+                          </div>
+                          <div className="space-y-1 text-xs">
+                            <div className="font-bold text-emerald-800">
+                              Verifikasi Pelunasan Berjalan Otomatis (Tanpa Konfirmasi Manual)
+                            </div>
+                            <p className="text-emerald-700 leading-relaxed">
+                              Anda tidak perlu mengunggah bukti transfer atau menekan tombol konfirmasi. Setelah pembayaran
+                              diselesaikan, sistem mendeteksi pelunasan secara otomatis dan langsung mengaktifkan akun
+                              Anda.
+                            </p>
+                            {lastCheckedAt && (
+                              <div className="text-[11px] text-emerald-700 font-mono pt-1">
+                                Sinkronisasi status otomatis terakhir: {lastCheckedAt}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             )}
-
           </div>
-
         </div>
-
       </div>
 
       {/* SUCCESS ACTIVATION MODAL */}
       {isSuccess && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-stone-900 border-2 border-emerald-500/80 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl p-6 sm:p-8 text-center space-y-5 relative">
-            
-            {/* Animated Celebration Icon */}
-            <div className="w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-500/50 flex items-center justify-center text-emerald-400 mx-auto shadow-xl">
-              <Check className="w-10 h-10 stroke-[3]" />
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl p-6 sm:p-8 text-center space-y-5 relative">
+            <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 mx-auto">
+              <Check className="w-9 h-9 stroke-[3]" />
             </div>
 
             <div>
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold uppercase tracking-wider mb-2 border border-emerald-500/30">
-                <Sparkles className="w-3.5 h-3.5" /> Status: LUNAS & Paket Aktif Otomatis
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 mb-1">
+                Status: LUNAS &amp; Paket Aktif Otomatis
               </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-white">
-                Pembayaran Lunas & Akun Aktif!
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                Pembayaran Lunas &amp; Akun Aktif!
               </h2>
-              <p className="text-xs sm:text-sm text-stone-300 mt-1 max-w-sm mx-auto">
-                Paket <strong>{selectedPlan.name}</strong> telah berhasil diaktifkan secara otomatis untuk akun <strong>{userProfile.email}</strong>.
+              <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-sm mx-auto">
+                Paket <strong>{selectedPlan.name}</strong> telah berhasil diaktifkan secara otomatis untuk akun{" "}
+                <strong>{userProfile.email}</strong>.
               </p>
             </div>
 
-            {/* Receipt Box */}
-            <div className="bg-stone-950 p-4 rounded-2xl border border-stone-800 text-xs space-y-2.5 text-left">
-              <div className="flex justify-between text-stone-400">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs space-y-2.5 text-left tabular-nums">
+              <div className="flex justify-between text-slate-500">
                 <span>Status Transaksi:</span>
-                <span className="text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-800/40">
+                <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                   LUNAS / TERVERIFIKASI
                 </span>
               </div>
-              <div className="flex justify-between text-stone-400">
+              <div className="flex justify-between text-slate-500">
                 <span>No. Invoice:</span>
-                <span className="text-amber-300 font-mono font-bold">{invoiceId}</span>
+                <span className="text-[#2563EB] font-mono font-bold">
+                  {duitkuInvoice?.merchantOrderId || displayedInvoiceId}
+                </span>
               </div>
-              <div className="flex justify-between text-stone-400">
+              <div className="flex justify-between text-slate-500">
                 <span>Paket Langganan:</span>
-                <span className="text-white font-bold">{selectedPlan.name}</span>
+                <span className="text-slate-900 font-bold">{selectedPlan.name}</span>
               </div>
-              <div className="flex justify-between text-stone-400">
+              <div className="flex justify-between text-slate-500">
                 <span>Durasi Masa Aktif:</span>
-                <span className="text-amber-400 font-bold">{selectedPlan.durationLabel}</span>
+                <span className="text-[#2563EB] font-bold">{selectedPlan.durationLabel}</span>
               </div>
-              <div className="flex justify-between text-stone-400">
+              <div className="flex justify-between text-slate-500">
                 <span>Berlaku Hingga:</span>
-                <span className="text-emerald-400 font-bold">{formattedExpiryDate}</span>
+                <span className="text-emerald-700 font-bold">{formattedExpiryDate}</span>
               </div>
-              <div className="flex justify-between text-stone-400 pt-2 border-t border-stone-800/80">
+              <div className="flex justify-between text-slate-500 pt-2 border-t border-slate-200">
                 <span>Total Pembayaran:</span>
-                <span className="text-white font-black text-sm">
-                  {finalTotal === 0 ? "Rp 0 (Free Trial)" : `Rp ${finalTotal.toLocaleString('id-ID')}`}
+                <span className="text-slate-900 font-extrabold text-sm">
+                  {invoicePayableTotal === 0
+                    ? isTrial
+                      ? "Rp 0 (Free Trial)"
+                      : "Rp 0 (Gratis via Kupon)"
+                    : `Rp ${invoicePayableTotal.toLocaleString("id-ID")}`}
                 </span>
               </div>
             </div>
 
-            <div className="space-y-3 pt-2">
+            <div className="space-y-2.5 pt-1">
               <button
-                onClick={() => navigate('/app/dashboard')}
-                className="w-full py-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-black text-base flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 transition-all"
+                type="button"
+                onClick={() => navigate("/app/dashboard")}
+                className="w-full min-h-[46px] py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm shadow-blue-600/20 transition-colors"
               >
                 <span>Buka Dashboard Portal Uang</span>
                 <ArrowRight className="w-5 h-5" />
               </button>
 
               <button
-                onClick={() => navigate('/app/profile')}
-                className="w-full py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold text-xs transition-colors"
+                type="button"
+                onClick={() => navigate("/app/profile")}
+                className="w-full min-h-[42px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors"
               >
-                Lihat Detail Profil & Invois
+                Lihat Detail Profil &amp; Invois
               </button>
             </div>
-
           </div>
         </div>
       )}
-
     </LandingLayout>
   );
 }

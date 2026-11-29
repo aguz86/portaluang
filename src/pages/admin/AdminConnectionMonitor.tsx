@@ -23,6 +23,7 @@ import {
   Terminal,
   Server,
 } from 'lucide-react';
+import { safeParseJson } from '../../utils/safeFetch';
 import { PluConnectedBadge } from '../../components/PluConnectedBadge';
 
 interface ConnectionItem {
@@ -144,8 +145,8 @@ export const AdminConnectionMonitor: React.FC = () => {
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success) {
         setConnections(Array.isArray(data.connections) ? data.connections : []);
         setErrorLogs(Array.isArray(data.errorLogs) ? data.errorLogs : []);
         setRealtimeEvents(Array.isArray(data.realtimeEvents) ? data.realtimeEvents : []);

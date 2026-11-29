@@ -1,18 +1,17 @@
 import React, { useState, useEffect } from "react";
-import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import { Loader2 } from "lucide-react";
+import { safeParseJson } from "../utils/safeFetch";
 
 export default function Terms() {
-  const { settings } = useGlobalSettings();
   const [content, setContent] = useState(`## **1. Penerimaan Syarat & Sifat Layanan**
 
 Dengan mengakses atau menggunakan layanan Portal Uang, Anda memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Zero-Based Budgeting**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
 
 ## **2. Sanggahan (Disclaimer) Asisten AI Portal Uang Advisor**
 
-Layanan kami mencakup asisten kecerdasan buatan (Portal Uang Advisor) yang memberikan saran finansial dan ekstraksi otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Anda setuju bahwa keputusan finansial tetap menjadi tanggung jawab Anda sepenuhnya, dan Anda diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
+Layanan kami mencakup asisten kecerdasan buatan (Portal Uang Advisor) yang memberikan saran finansial dan ekstraksi struk otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Anda setuju bahwa keputusan finansial tetap menjadi tanggung jawab Anda sepenuhnya, dan Anda diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
 
 ## **3. Akurasi Data Pasar (Live Market)**
 
@@ -20,7 +19,7 @@ Fitur *Investments & Net Worth* dapat menampilkan harga aset (saham, reksa dana,
 
 ## **4. Langganan, Pembayaran & Integrasi Pihak Ketiga**
 
-Akses ke beberapa fitur canggih (contoh: Portal Uang Advisor AI level pro, Notifikasi Bot Telegram) mungkin ditawarkan melalui paket **Pro**. Semua pembayaran diproses oleh gerbang pembayaran resmi. Biaya yang ditagihkan bersifat final dan tidak dapat dikembalikan *(non-refundable)*. Ketentuan penggunaan bot Telegram tunduk pada kebijakan Telegram itu sendiri.
+Akses ke beberapa fitur canggih (contoh: Portal Uang Advisor AI level pro, Bot Telegram) ditawarkan melalui paket **Pro**. Semua pembayaran diproses oleh gerbang pembayaran resmi melalui website. Biaya yang ditagihkan bersifat final dan tidak dapat dikembalikan *(non-refundable)*. Perubahan email, kata sandi, dan perpanjangan paket hanya dapat dilakukan melalui website resmi.
 
 ## **5. Tanggung Jawab Pengguna**
 
@@ -29,35 +28,41 @@ Anda bertanggung jawab penuh untuk menjaga keamanan kata sandi akun Anda serta m
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('/api/content/terms')
-      .then(res => res.json())
-      .then(data => {
+    fetch("/api/content/terms")
+      .then((res) => safeParseJson(res))
+      .then((data) => {
         if (data.success && data.data) {
           if (data.data.content) setContent(data.data.content);
           if (data.data.title) setTitle(data.data.title);
         }
         setLoading(false);
       })
-      .catch(err => {
-        console.error(err);
+      .catch(() => {
         setLoading(false);
       });
   }, []);
 
   return (
     <LandingLayout>
-      <div className="py-20 max-w-4xl mx-auto px-4 w-full">
+      <div className="py-12 sm:py-16 max-w-4xl mx-auto px-4 w-full">
         {loading ? (
-           <div className="flex justify-center items-center h-64">
-             <Loader2 className="w-8 h-8 text-stone-600 animate-spin" />
-           </div>
+          <div className="flex justify-center items-center h-64">
+            <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
+          </div>
         ) : (
-          <>
-            <h1 className="text-4xl md:text-5xl font-bold text-white mb-8">{title}</h1>
-            <div className="prose prose-invert prose-stone lg:prose-lg max-w-none">
-              <SafeMarkdown>{content}</SafeMarkdown>
+          <article className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-10 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+            <div className="mb-8 pb-5 border-b border-slate-100">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+                Dokumen Legal
+              </div>
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
+                {title}
+              </h1>
             </div>
-          </>
+            <div className="prose prose-slate lg:prose-lg max-w-none prose-headings:text-slate-900 prose-a:text-[#2563EB] prose-strong:text-slate-900">
+              <SafeMarkdown theme="light">{content}</SafeMarkdown>
+            </div>
+          </article>
         )}
       </div>
     </LandingLayout>

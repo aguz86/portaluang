@@ -1,125 +1,47 @@
-
 import React, { useState, useEffect } from "react";
-import { motion } from "motion/react";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
+import { safeParseJson } from "../utils/safeFetch";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
-import { 
-  ArrowRight, 
-  BarChart3, 
-  Wallet, 
-  Zap, 
-  TrendingUp, 
-  Bot, 
-  Calendar, 
-  FileSpreadsheet, 
-  Smartphone, 
+import {
+  ArrowRight,
+  Zap,
+  TrendingUp,
+  Bot,
+  Calendar,
+  Smartphone,
   ShieldCheck,
   Target,
   Calculator,
-  Flame,
-  PiggyBank,
   CheckCircle2,
   PieChart,
   ChevronRight,
   Star,
   Check,
-  X,
-  Sparkles
+  Camera,
 } from "lucide-react";
-
-
-const TypewriterHeadline = ({ appName, heroTitle1, heroTitle2Prefix, font }: { appName: string, heroTitle1: string, heroTitle2Prefix: string, font: string }) => {
-  const [displayedText, setDisplayedText] = useState("");
-  const [isDeleting, setIsDeleting] = useState(false);
-  
-  const fullText1 = heroTitle1;
-  const prefix2 = heroTitle2Prefix;
-  const fullText2 = `${prefix2}${appName}.`;
-  const fullText = `${fullText1}\n${fullText2}`;
-  
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    
-    if (isDeleting) {
-      if (displayedText === "") {
-        setIsDeleting(false);
-        timer = setTimeout(() => {}, 500);
-      } else {
-        timer = setTimeout(() => {
-          setDisplayedText(prev => prev.slice(0, -1));
-        }, 20);
-      }
-    } else {
-      if (displayedText === fullText) {
-        timer = setTimeout(() => {
-          setIsDeleting(true);
-        }, 3000);
-      } else {
-        timer = setTimeout(() => {
-          setDisplayedText(fullText.slice(0, displayedText.length + 1));
-        }, 50);
-      }
-    }
-    
-    return () => clearTimeout(timer);
-  }, [displayedText, isDeleting, fullText]);
-
-  const lines = displayedText.split('\n');
-
-  const renderLine2 = (text: string) => {
-    if (text.length <= prefix2.length) {
-      return <span>{text}</span>;
-    } else {
-      const remaining = text.slice(prefix2.length);
-      return (
-        <>
-          <span>{prefix2}</span>
-          <span className="text-amber-400 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 bg-clip-text text-transparent">
-            {remaining}
-          </span>
-        </>
-      );
-    }
-  };
-
-  return (
-    <h1 className="text-3xl sm:text-5xl md:text-6xl font-black text-white tracking-tight mb-4 leading-tight min-h-[90px] sm:min-h-[130px] md:min-h-[170px]" style={{ fontFamily: font }}>
-      <span className="inline-block">{lines[0]}</span>
-      {lines.length > 1 && (
-        <>
-          <br />
-          {renderLine2(lines[1])}
-        </>
-      )}
-      <span className="inline-block w-[3px] h-[0.9em] bg-amber-400 animate-pulse ml-1 align-middle"></span>
-    </h1>
-  );
-};
 
 export default function Home() {
   const { settings } = useGlobalSettings();
-  const [activeCategory, setActiveCategory] = useState<'all' | 'budget' | 'convenience' | 'analytics'>('all');
   const [userCount, setUserCount] = useState<number>(10000);
 
   useEffect(() => {
-    fetch('/api/stats/user-count')
-      .then(res => res.json())
-      .then(data => {
-        if (data.success && data.count !== undefined) {
-          // Add base users plus dynamic live users
-          setUserCount(10000 + data.count);
+    fetch("/api/stats/user-count")
+      .then((res) => safeParseJson(res))
+      .then((data) => {
+        if (data?.success && data.count !== undefined) {
+          setUserCount(10000 + Number(data.count || 0));
         }
       })
       .catch(() => {});
   }, []);
 
-  // Custom Income State for prospective users
-  const [monthlyIncome, setMonthlyIncome] = useState<number>(5000000); // Rp 5 Juta default
+  // Custom Income State for interactive simulator
+  const [monthlyIncome, setMonthlyIncome] = useState<number>(5000000);
   const [inputIncomeText, setInputIncomeText] = useState<string>("5.000.000");
 
   const handleCustomIncomeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawValue = e.target.value.replace(/[^0-9]/g, '');
+    const rawValue = e.target.value.replace(/[^0-9]/g, "");
     if (!rawValue) {
       setInputIncomeText("");
       setMonthlyIncome(0);
@@ -127,254 +49,238 @@ export default function Home() {
     }
     const numValue = Math.min(Math.max(parseInt(rawValue, 10), 0), 1000000000);
     setMonthlyIncome(numValue);
-    setInputIncomeText(numValue.toLocaleString('id-ID'));
+    setInputIncomeText(numValue.toLocaleString("id-ID"));
   };
 
   const handlePresetIncome = (amount: number) => {
     setMonthlyIncome(amount);
-    setInputIncomeText(amount.toLocaleString('id-ID'));
+    setInputIncomeText(amount.toLocaleString("id-ID"));
   };
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = Number(e.target.value);
     setMonthlyIncome(val);
-    setInputIncomeText(val.toLocaleString('id-ID'));
+    setInputIncomeText(val.toLocaleString("id-ID"));
   };
 
-  // Estimated savings
   const estimatedSavingsMonth = Math.round(monthlyIncome * 0.18);
   const estimatedSavingsYear = estimatedSavingsMonth * 12;
 
-  // Payday Planner 50/30/20
-  const needsAmount = Math.round(monthlyIncome * 0.50);
-  const wantsAmount = Math.round(monthlyIncome * 0.30);
-  const savingsAmount = Math.round(monthlyIncome * 0.20);
+  const needsAmount = Math.round(monthlyIncome * 0.5);
+  const wantsAmount = Math.round(monthlyIncome * 0.3);
+  const savingsAmount = Math.round(monthlyIncome * 0.2);
 
   const comparisonRows = [
     {
-      category: 'budget',
-      feature: 'Metode Penganggaran (ZBB)',
-      aura: 'Zero-Based Budgeting: Setiap rupiah dialokasikan sebelum dibelanjakan',
-      sheets: 'Harus rumus manual, rawan formula error #REF!',
-      others: 'Hanya mencatat pengeluaran pasif tanpa kontrol anggaran',
+      feature: "Metode Penganggaran (ZBB)",
+      portalUang: "Zero-Based Budgeting: Setiap rupiah dialokasikan sebelum dibelanjakan",
+      sheets: "Harus rumus manual, rawan formula error #REF!",
+      others: "Hanya mencatat pengeluaran pasif tanpa kontrol anggaran",
     },
     {
-      category: 'convenience',
-      feature: 'Kecepatan Input di Smartphone',
-      aura: '3 Detik via Telegram Bot & Web App kilat',
-      sheets: 'Buka spreadsheet lambat, zoom cell rumit di HP',
-      others: 'Banyak klik form kaku, disela pop-up iklan',
+      feature: "Input Transaksi via Foto Struk",
+      portalUang: "Kirim foto struk di Telegram Bot, AI otomatis mencatat & potong saldo",
+      sheets: "Input manual satu per satu, tidak ramah layar ponsel",
+      others: "Banyak klik form kaku dan iklan mengganggu",
     },
     {
-      category: 'convenience',
-      feature: 'Pengingat Tagihan & Kalender',
-      aura: 'Kalender visual + Notifikasi Telegram (Bebas Denda)',
-      sheets: 'Tidak ada pengingat otomatis (harus cek manual)',
-      others: 'Notifikasi sering tertelan power saver sistem',
+      feature: "Pengingat Tagihan & Kalender",
+      portalUang: "Kalender jatuh tempo visual + notifikasi Telegram otomatis",
+      sheets: "Tidak ada pengingat otomatis (harus cek manual)",
+      others: "Notifikasi sering tertunda oleh penghemat baterai",
     },
     {
-      category: 'analytics',
-      feature: 'AI Financial Advisor & Kekayaan',
-      aura: 'Analisis AI deteksi bocor halus + Portofolio Net Worth',
-      sheets: 'Hanya angka mentah, rumus API sering timeout',
-      others: 'Fitur aset & hutang dikunci paket mahal',
+      feature: "AI Financial Advisor & Kekayaan",
+      portalUang: "Audit anggaran AI + portofolio investasi & pelacak Net Worth",
+      sheets: "Hanya angka mentah, sinkronisasi harga sering terputus",
+      others: "Fitur aset dan hutang dikunci di paket mahal",
     },
   ];
 
-  const coreFeatures = [
+  const capabilities = [
     {
+      num: "01",
       icon: Target,
-      color: "text-amber-400 bg-amber-500/15 border-amber-500/30",
-      title: "Zero-Based Budgeting",
-      desc: "Kunci batas belanja tiap pos sebelum bulan berjalan agar tidak overbudget."
+      accent: "bg-blue-50 text-[#2563EB] border-blue-100",
+      title: "Zero-Based Budgeting Presisi",
+      desc: "Beri tugas untuk setiap rupiah pendapatan Anda ke pos kebutuhan, tagihan, sinking fund, dan investasi sebelum bulan dimulai.",
+      span: "md:col-span-2",
     },
     {
-      icon: Smartphone,
-      color: "text-cyan-400 bg-cyan-500/15 border-cyan-500/30",
-      title: "Bot Telegram 3 Detik",
-      desc: "Catat pengeluaran & pemasukan secepat kirim pesan chat."
+      num: "02",
+      icon: Camera,
+      accent: "bg-emerald-50 text-emerald-600 border-emerald-100",
+      title: "Bot Telegram & Scan Struk Otomatis",
+      desc: "Akses seluruh fitur akun langsung di Telegram dan catat transaksi cukup dengan mengirim foto struk belanja atau bukti transfer.",
+      span: "md:col-span-2",
     },
     {
+      num: "03",
       icon: Calendar,
-      color: "text-blue-400 bg-blue-500/15 border-blue-500/30",
-      title: "Kalender Tagihan",
-      desc: "Visualisasi jatuh tempo listrik, cicilan, & langganan bebas denda."
+      accent: "bg-sky-50 text-sky-600 border-sky-100",
+      title: "Kalender Tagihan Rutin",
+      desc: "Pantau jatuh tempo listrik, internet, dan cicilan lengkap dengan tombol bayar lunas yang memotong saldo rekening otomatis.",
+      span: "md:col-span-1",
     },
     {
+      num: "04",
       icon: PieChart,
-      color: "text-emerald-400 bg-emerald-500/15 border-emerald-500/30",
+      accent: "bg-indigo-50 text-indigo-600 border-indigo-100",
       title: "Payday Planner 50/30/20",
-      desc: "Bagi gaji otomatis ke pos Kebutuhan, Keinginan, dan Tabungan."
+      desc: "Bagi gaji secara otomatis berdasarkan persentase atau nominal tetap setiap tanggal gajian.",
+      span: "md:col-span-1",
     },
     {
+      num: "05",
       icon: TrendingUp,
-      color: "text-purple-400 bg-purple-500/15 border-purple-500/30",
-      title: "Portofolio & Net Worth",
-      desc: "Pantau aset saham, emas, reksadana, dan strategi pelunasan hutang."
+      accent: "bg-emerald-50 text-emerald-600 border-emerald-100",
+      title: "Portofolio & Kekayaan Bersih",
+      desc: "Lacak aset bank, saham, emas, reksadana, dan strategi pelunasan hutang Snowball atau Avalanche.",
+      span: "md:col-span-1",
     },
     {
+      num: "06",
       icon: Bot,
-      color: "text-pink-400 bg-pink-500/15 border-pink-500/30",
-      title: "AI Financial Advisor",
-      desc: "Konsultasi 24/7 bersama Gemini AI untuk rekomendasi penghematan cerdas."
-    }
+      accent: "bg-blue-50 text-[#2563EB] border-blue-100",
+      title: "AI Financial Advisor 24/7",
+      desc: "Audit pola pengeluaran, temukan kebocoran halus, dan dapatkan rencana penghematan berbasis data nyata Anda.",
+      span: "md:col-span-1",
+    },
   ];
+
+  const heroTitle1 = settings.heroTitle1 || "Tinggalkan Spreadsheet Rumit.";
+  const heroTitle2Prefix = settings.heroTitle2Prefix || "Kuasai Uang Anda dengan ";
 
   return (
     <LandingLayout>
-      {/* 1. HERO SECTION (COMPACT & HIGH IMPACT) */}
-      <section className="relative overflow-hidden pt-8 pb-12 md:pt-14 md:pb-16 border-b border-stone-800">
-        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 md:w-[600px] h-96 md:h-[600px] bg-amber-500/10 rounded-full blur-3xl pointer-events-none -z-10" />
-
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center">
-          
-          {/* Rating Badge */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 text-amber-300 text-xs font-semibold mb-4 border border-amber-500/30">
-            <div className="flex items-center text-amber-400">
+      {/* 1. HERO SECTION */}
+      <section className="pt-10 pb-14 md:pt-16 md:pb-20 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+          {/* Plain inline trust strip (no floating pill badge) */}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-600 mb-5">
+            <div className="flex items-center gap-0.5 text-amber-500">
               {[...Array(5)].map((_, i) => (
-                <Star key={i} className="w-3 h-3 fill-amber-400 text-amber-400" />
+                <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
               ))}
             </div>
-            <span className="text-stone-300">|</span>
-            <span className="text-white font-bold">4.9/5</span>
-            <span className="text-stone-300 hidden sm:inline">Dipercaya {userCount.toLocaleString('id-ID')} Pengguna di Indonesia</span>
+            <span className="font-bold text-slate-900">4.9/5</span>
+            <span className="text-slate-300">&bull;</span>
+            <span>Dipercaya {userCount.toLocaleString("id-ID")}+ pengguna di Indonesia</span>
           </div>
 
-          {/* Headline */}
-          <TypewriterHeadline 
-            appName={settings.appName} 
-            heroTitle1={settings.heroTitle1 || 'Tinggalkan Spreadsheet Rumit.'}
-            heroTitle2Prefix={settings.heroTitle2Prefix || 'Kuasai Uang Kamu dengan '}
-            font={settings.heroFont || 'Plus Jakarta Sans, sans-serif'}
-          />
-
-          {/* Subheading */}
-          <p 
-            className="text-base sm:text-lg md:text-xl text-stone-300 mb-7 max-w-2xl mx-auto leading-relaxed"
-            style={{ fontFamily: settings.heroFont || 'Plus Jakarta Sans, sans-serif' }}
-            dangerouslySetInnerHTML={{ 
-              __html: settings.heroSubtitle || 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
+          <h1
+            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5"
+            style={{
+              fontSize: "clamp(2.1rem, 4.5vw, 3.65rem)",
+              fontFamily: settings.heroFont || undefined,
             }}
-          />
+          >
+            {heroTitle1}
+            <br />
+            <span>{heroTitle2Prefix}</span>
+            <span className="text-[#2563EB]">{settings.appName}.</span>
+          </h1>
 
-          {/* Action Triggers */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-4">
-            <Link 
-              to="/register" 
-              className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black rounded-xl text-base flex items-center justify-center gap-2.5 transition-all hover:scale-105 active:scale-95 shadow-lg shadow-amber-500/20"
+          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">
+            Hentikan kebocoran anggaran dengan <strong className="text-slate-900 font-semibold">Zero-Based Budgeting</strong>, catat transaksi dari <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, dan pantau kekayaan bersih dalam satu dashboard ringan.
+          </p>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
+            <Link
+              to="/register"
+              className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
             >
-              <Zap className="w-4 h-4 fill-stone-950" />
+              <Zap className="w-4 h-4" />
               <span>Mulai Trial 24 Jam</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
-            <a 
-              href="#calculator" 
-              className="w-full sm:w-auto px-5 py-3.5 bg-stone-900 hover:bg-stone-850 border border-stone-700 hover:border-amber-500/50 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 transition-all"
+            <a
+              href="#calculator"
+              className="w-full sm:w-auto px-5 py-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
             >
-              <Calculator className="w-4 h-4 text-amber-400" />
+              <Calculator className="w-4 h-4 text-[#2563EB]" />
               <span>Simulasi Penghematan</span>
             </a>
           </div>
 
-          <p className="text-xs text-stone-400 font-medium mb-8">
-            ⚡ Setup 60 detik &bull; Free Trial 24 Jam &bull; Tanpa Kartu Kredit
+          <p className="text-xs text-slate-500 font-medium mb-10">
+            Setup 60 detik &bull; Free Trial 24 Jam &bull; Tanpa Kartu Kredit
           </p>
 
-          {/* 4 Compact Value Pills */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 text-left">
-            <div className="p-3 rounded-xl bg-stone-900/80 border border-stone-800 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">100% Bebas Iklan</div>
-                <div className="text-[10px] text-stone-400 truncate">Privasi Terenkripsi</div>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-stone-900/80 border border-stone-800 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-cyan-500/15 text-cyan-400 flex items-center justify-center shrink-0">
-                <Smartphone className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">Bot Telegram Kilat</div>
-                <div className="text-[10px] text-stone-400 truncate">Input dalam 3 detik</div>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-stone-900/80 border border-stone-800 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
-                <Target className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">Zero-Based Budget</div>
-                <div className="text-[10px] text-stone-400 truncate">Alokasi terencana</div>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-stone-900/80 border border-stone-800 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-pink-500/15 text-pink-400 flex items-center justify-center shrink-0">
-                <Bot className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">AI Financial Advisor</div>
-                <div className="text-[10px] text-stone-400 truncate">Deteksi kebocoran</div>
-              </div>
-            </div>
+          {/* 4-Card Trust Bar */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-5xl mx-auto">
+            {[
+              { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% Bebas Iklan", sub: "Privasi terenkripsi" },
+              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk otomatis masuk" },
+              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Zero-Based Budget", sub: "Alokasi terencana" },
+              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "AI Financial Advisor", sub: "Deteksi kebocoran" },
+            ].map((item, idx) => {
+              const IconComp = item.icon;
+              return (
+                <div
+                  key={idx}
+                  className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center gap-3"
+                >
+                  <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center shrink-0`}>
+                    <IconComp className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{item.title}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{item.sub}</div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-
         </div>
       </section>
 
-      {/* 2. COMPACT SIDE-BY-SIDE SIMULATOR (HIGH INTENT & FAST CONVERSION) */}
-      <section id="calculator" className="py-10 md:py-14 bg-stone-900/40 border-b border-stone-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6">
-          <div className="p-5 sm:p-8 rounded-3xl bg-stone-900 border-2 border-amber-500/30 shadow-2xl relative overflow-hidden">
-            
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-stone-800">
+      {/* 2. INTERACTIVE SAVINGS & PAYDAY SIMULATOR */}
+      <section id="calculator" className="py-12 md:py-16 border-b border-slate-200/80 bg-[#F4F7FC]">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="p-5 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-[0_6px_28px_rgba(15,23,42,0.05)]">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-slate-100">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/15 text-amber-400 text-xs font-bold uppercase tracking-wider mb-1.5 border border-amber-500/30">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5 mb-1">
                   <Calculator className="w-3.5 h-3.5" /> Simulator Finansial Interaktif
                 </div>
-                <h2 className="text-xl sm:text-2xl font-black text-white">
-                  Hitung Potensi Penghematan & Alokasi Gaji Kamu
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                  Hitung Potensi Penghematan &amp; Alokasi Gaji Anda
                 </h2>
               </div>
-              <Link 
-                to="/register" 
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-all shadow-md"
+              <Link
+                to="/register"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-colors whitespace-nowrap"
               >
                 <span>Mulai Atur Sekarang</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>
 
-            {/* 2-Column Split: Controls on Left, Results on Right */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              
-              {/* Left Column: Inputs (5 Cols) */}
-              <div className="lg:col-span-5 bg-stone-950 p-4 sm:p-5 rounded-2xl border border-stone-800 space-y-4">
+              {/* Left Controls */}
+              <div className="lg:col-span-5 bg-slate-50/80 p-4 sm:p-5 rounded-2xl border border-slate-200/80 space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-stone-300 mb-1.5">
-                    Pemasukan Bulanan Kamu:
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Pemasukan Bulanan Anda
                   </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-amber-400 font-bold text-sm sm:text-base">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#2563EB] font-bold text-sm sm:text-base">
                       Rp
                     </div>
                     <input
                       type="text"
+                      inputMode="numeric"
                       value={inputIncomeText}
                       onChange={handleCustomIncomeChange}
                       placeholder="Contoh: 10.000.000"
-                      className="w-full pl-10 pr-3 py-2.5 bg-stone-900 border border-stone-700 focus:border-amber-500 rounded-xl text-base sm:text-lg font-black text-white focus:outline-none transition-colors"
+                      className="w-full pl-11 pr-3 py-2.5 bg-white border border-slate-200 focus:border-[#2563EB] rounded-xl text-base sm:text-lg font-extrabold text-slate-900 tabular-nums focus:outline-none transition-colors"
                     />
                   </div>
                 </div>
 
-                {/* Preset Chips */}
                 <div>
-                  <span className="text-[11px] text-stone-400 font-medium block mb-1.5">Pilihan Cepat:</span>
+                  <span className="text-[11px] text-slate-500 font-semibold block mb-1.5">Pilihan Cepat:</span>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
                       { label: "5 Jt", val: 5000000 },
@@ -388,10 +294,10 @@ export default function Home() {
                         key={preset.val}
                         type="button"
                         onClick={() => handlePresetIncome(preset.val)}
-                        className={`py-1.5 px-2 rounded-lg text-xs font-bold text-center transition-all ${
+                        className={`py-2 px-2 rounded-xl text-xs font-bold text-center transition-colors min-h-[36px] ${
                           monthlyIncome === preset.val
-                            ? "bg-amber-500 text-stone-950 shadow-sm"
-                            : "bg-stone-900 hover:bg-stone-800 text-stone-300 border border-stone-800"
+                            ? "bg-[#2563EB] text-white shadow-sm"
+                            : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
                         }`}
                       >
                         Rp {preset.label}
@@ -400,251 +306,215 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Range Slider */}
                 <div>
-                  <div className="flex justify-between items-center text-[11px] text-stone-400 mb-1">
+                  <div className="flex justify-between items-center text-[11px] text-slate-500 mb-1.5">
                     <span>Slider Cepat</span>
-                    <span className="text-amber-400 font-semibold">Maks Rp 100 Jt</span>
+                    <span className="text-[#2563EB] font-semibold">Maks Rp 100 Jt</span>
                   </div>
-                  <input 
-                    type="range" 
-                    min={1000000} 
-                    max={100000000} 
+                  <input
+                    type="range"
+                    min={1000000}
+                    max={100000000}
                     step={500000}
                     value={Math.min(monthlyIncome, 100000000)}
                     onChange={handleSliderChange}
-                    className="w-full h-2 bg-stone-900 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                    className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-[#2563EB]"
                   />
                 </div>
               </div>
 
-              {/* Right Column: Dynamic Breakdown & Savings Output (7 Cols) */}
-              <div className="lg:col-span-7 space-y-3.5">
-                {/* Savings Highlights (2 Cards) */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-xl bg-stone-950 border border-stone-800">
-                    <div className="text-[11px] text-stone-400 font-medium">Potensi Hemat/Bln (~18%)</div>
-                    <div className="text-lg sm:text-xl font-black text-emerald-400 mt-0.5">
-                      + Rp {estimatedSavingsMonth.toLocaleString('id-ID')}
+              {/* Right Outputs */}
+              <div className="lg:col-span-7 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-xs text-emerald-700 font-semibold">Potensi Hemat / Bulan (~18%)</div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
+                      + Rp {estimatedSavingsMonth.toLocaleString("id-ID")}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
-                    <div className="text-[11px] text-amber-300 font-medium">Tabungan Ekstra / Tahun</div>
-                    <div className="text-lg sm:text-xl font-black text-amber-400 mt-0.5">
-                      + Rp {estimatedSavingsYear.toLocaleString('id-ID')}
+                  <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200">
+                    <div className="text-xs text-[#1D4ED8] font-semibold">Tabungan Ekstra / Tahun</div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-[#2563EB] tabular-nums mt-1">
+                      + Rp {estimatedSavingsYear.toLocaleString("id-ID")}
                     </div>
                   </div>
                 </div>
 
-                {/* Payday 50/30/20 Breakdown */}
-                <div className="p-4 rounded-xl bg-stone-950 border border-stone-800">
-                  <div className="text-xs font-bold text-stone-200 mb-2.5 flex items-center justify-between">
+                <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/80 border border-slate-200/80">
+                  <div className="text-xs font-bold text-slate-800 mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5">
-                      <PieChart className="w-3.5 h-3.5 text-cyan-400" />
+                      <PieChart className="w-4 h-4 text-[#2563EB]" />
                       Simulasi Alokasi Gajian (Metode 50/30/20)
                     </span>
-                    <span className="text-[11px] text-stone-400">Total: Rp {monthlyIncome.toLocaleString('id-ID')}</span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      Total: Rp {monthlyIncome.toLocaleString("id-ID")}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-left">
-                    <div className="p-2.5 rounded-lg bg-stone-900 border border-stone-800">
-                      <div className="text-[11px] text-stone-400 font-medium">50% Pokok</div>
-                      <div className="text-xs sm:text-sm font-bold text-white mt-0.5">
-                        Rp {needsAmount.toLocaleString('id-ID')}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="p-3 rounded-xl bg-white border border-slate-200">
+                      <div className="text-[11px] text-slate-500 font-semibold">50% Kebutuhan Pokok</div>
+                      <div className="text-sm font-extrabold text-slate-900 tabular-nums mt-0.5">
+                        Rp {needsAmount.toLocaleString("id-ID")}
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-stone-900 border border-stone-800">
-                      <div className="text-[11px] text-stone-400 font-medium">30% Keinginan</div>
-                      <div className="text-xs sm:text-sm font-bold text-white mt-0.5">
-                        Rp {wantsAmount.toLocaleString('id-ID')}
+                    <div className="p-3 rounded-xl bg-white border border-slate-200">
+                      <div className="text-[11px] text-slate-500 font-semibold">30% Keinginan</div>
+                      <div className="text-sm font-extrabold text-slate-900 tabular-nums mt-0.5">
+                        Rp {wantsAmount.toLocaleString("id-ID")}
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/30">
-                      <div className="text-[11px] text-emerald-300 font-semibold">20% Tabungan</div>
-                      <div className="text-xs sm:text-sm font-bold text-emerald-400 mt-0.5">
-                        Rp {savingsAmount.toLocaleString('id-ID')}
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <div className="text-[11px] text-emerald-700 font-semibold">20% Tabungan &amp; Aset</div>
+                      <div className="text-sm font-extrabold text-emerald-700 tabular-nums mt-0.5">
+                        Rp {savingsAmount.toLocaleString("id-ID")}
                       </div>
                     </div>
                   </div>
                 </div>
-
               </div>
-
             </div>
-
           </div>
         </div>
       </section>
 
-      {/* 3. CORE 6 SUPERPOWERS (BENTO GRID - CONCISE & NO SCROLL BLOAT) */}
-      <section id="features" className="py-10 md:py-16 bg-stone-950 border-b border-stone-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6">
-          
+      {/* 3. ASYMMETRIC BENTO CAPABILITIES */}
+      <section id="features" className="py-12 md:py-16 bg-white border-b border-slate-200/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
             <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2 border border-emerald-500/20">
-                Fitur Unggulan
+              <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
+                Kapabilitas Inti
               </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-white">
-                Solusi Lengkap Finansial Kamu
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                Satu Ekosistem untuk Keuangan Anda
               </h2>
             </div>
-            <Link 
-              to="/features" 
-              className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-amber-400 hover:text-amber-300 self-start sm:self-auto"
+            <Link
+              to="/features"
+              className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
             >
               <span>Lihat Detail Semua Fitur</span>
               <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
 
-          {/* Compact 3x2 Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-            {coreFeatures.map((feat, index) => {
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {capabilities.map((feat) => {
               const IconComp = feat.icon;
               return (
-                <div 
-                  key={index} 
-                  className="p-4 sm:p-5 rounded-2xl bg-stone-900/80 border border-stone-800 hover:border-amber-500/40 transition-all group"
+                <div
+                  key={feat.num}
+                  className={`${feat.span} p-5 sm:p-6 rounded-2xl bg-[#F4F7FC]/60 border border-slate-200/80 hover:border-blue-300 transition-colors flex flex-col justify-between`}
                 >
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 border ${feat.color}`}>
-                    <IconComp className="w-5 h-5" />
+                  <div>
+                    <div className="flex items-center justify-between mb-4">
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${feat.accent}`}>
+                        <IconComp className="w-5 h-5" />
+                      </div>
+                      <span className="font-mono text-xs font-bold text-slate-400">{feat.num}.</span>
+                    </div>
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
+                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
                   </div>
-                  <h3 className="text-base font-bold text-white mb-1 group-hover:text-amber-300 transition-colors">
-                    {feat.title}
-                  </h3>
-                  <p className="text-stone-400 text-xs leading-relaxed">
-                    {feat.desc}
-                  </p>
                 </div>
               );
             })}
           </div>
-
         </div>
       </section>
 
-      {/* 4. COMPACT COMPARISON HIGHLIGHTS (BEFORE/AFTER & HEAD-TO-HEAD) */}
-      <section id="comparison" className="py-10 md:py-16 bg-stone-900/30 border-b border-stone-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6">
-          
+      {/* 4. COMPARISON TABLE */}
+      <section id="comparison" className="py-12 md:py-16 bg-[#F4F7FC] border-b border-slate-200/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-8">
-            <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/10 text-amber-400 text-xs font-bold uppercase tracking-wider mb-2 border border-amber-500/20">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
               Perbandingan Transparan
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-white">
-              Mengapa Berpindah ke {settings.appName}?
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+              Mengapa Beralih ke {settings.appName}?
             </h2>
           </div>
 
-          {/* Compact Comparison Table */}
-          <div className="overflow-x-auto rounded-2xl border border-stone-800 bg-stone-900/90 shadow-xl mb-6">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-8">
             <table className="w-full text-left border-collapse min-w-[640px]">
               <thead>
-                <tr className="border-b border-stone-800 bg-stone-950 text-xs">
-                  <th className="py-3 px-4 font-bold text-stone-400 w-1/4">Aspek</th>
-                  <th className="py-3 px-4 font-extrabold text-amber-300 bg-amber-500/15 border-x border-amber-500/40 w-1/3">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-400" />
-                      <span>{settings.appName}</span>
-                    </div>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs">
+                  <th className="py-3.5 px-4 font-bold text-slate-500 w-1/4">Aspek</th>
+                  <th className="py-3.5 px-4 font-extrabold text-[#1E3A8A] bg-blue-50/90 border-x border-blue-200/80 w-1/3">
+                    {settings.appName}
                   </th>
-                  <th className="py-3 px-4 font-bold text-stone-300 w-1/4">Google Sheets / Excel</th>
-                  <th className="py-3 px-4 font-bold text-stone-300 w-1/4">Aplikasi Lain</th>
+                  <th className="py-3.5 px-4 font-bold text-slate-600 w-1/4">Google Sheets / Excel</th>
+                  <th className="py-3.5 px-4 font-bold text-slate-600 w-1/4">Aplikasi Lain</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-800 text-xs">
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
                 {comparisonRows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-stone-800/40 transition-colors">
-                    <td className="py-3 px-4 font-semibold text-white">{row.feature}</td>
-                    <td className="py-3 px-4 bg-amber-500/10 border-x border-amber-500/30 text-stone-100 font-medium">
-                      <div className="flex items-start gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                        <span>{row.aura}</span>
+                  <tr key={idx} className="hover:bg-slate-50/60 transition-colors">
+                    <td className="py-3.5 px-4 font-semibold text-slate-900">{row.feature}</td>
+                    <td className="py-3.5 px-4 bg-blue-50/40 border-x border-blue-100 text-slate-800 font-medium">
+                      <div className="flex items-start gap-2">
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>{row.portalUang}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-stone-400">{row.sheets}</td>
-                    <td className="py-3 px-4 text-stone-400">{row.others}</td>
+                    <td className="py-3.5 px-4 text-slate-500">{row.sheets}</td>
+                    <td className="py-3.5 px-4 text-slate-500">{row.others}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {/* Quick CTA */}
           <div className="text-center">
-            <Link 
-              to="/register" 
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black rounded-xl text-sm transition-all hover:scale-105 shadow-md shadow-amber-500/15"
+            <Link
+              to="/register"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
             >
-              <span>Coba Gratis Sekarang (Free Trial 24 Jam)</span>
+              <span>Coba Gratis Sekarang (Trial 24 Jam)</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
-
         </div>
       </section>
 
-      {/* 5. STREAMLINED FINAL CTA */}
-      <section className="py-12 md:py-16 bg-stone-950 text-center relative">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6">
-          <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight mb-3">
-            Siap Mengambil Kendali Keuangan Kamu?
-          </h2>
-          <p className="text-stone-300 text-sm sm:text-base mb-6 max-w-xl mx-auto">
-            Daftar dalam 60 detik dan nikmati pengelolaan anggaran yang rapi, otomatis, dan bebas stres.
-          </p>
+      {/* 5. FINAL CONVERSION BANNER (COBALT GRADIENT) */}
+      <section className="py-12 md:py-16 bg-white">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-8 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight mb-3">
+              Siap Mengambil Kendali Keuangan Anda?
+            </h2>
+            <p className="text-blue-100 text-sm sm:text-base mb-7 max-w-xl mx-auto">
+              Daftar dalam 60 detik, hubungkan Bot Telegram Anda, dan nikmati pengelolaan anggaran yang rapi dan otomatis.
+            </p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-6">
-            <Link 
-              to="/register" 
-              className="w-full sm:w-auto flex-1 px-8 py-3.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black rounded-xl text-base flex items-center justify-center gap-2 transition-all hover:scale-105 shadow-xl shadow-amber-500/25"
-            >
-              <Flame className="w-4 h-4 fill-stone-950 text-stone-950" />
-              <span>Mulai Trial 24 Jam</span>
-              <ChevronRight className="w-4 h-4" />
-            </Link>
-          </div>
+            <div className="flex justify-center mb-6">
+              <Link
+                to="/register"
+                className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
+              >
+                <Zap className="w-4 h-4 text-[#2563EB]" />
+                <span>Mulai Trial 24 Jam</span>
+                <ChevronRight className="w-4 h-4" />
+              </Link>
+            </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-4 text-xs font-semibold text-stone-400">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Free Trial 24 Jam
-            </span>
-            <span className="flex items-center gap-1.5 text-amber-300">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Tanpa Kartu Kredit
-            </span>
-            <span className="flex items-center gap-1.5 text-cyan-400">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Ekspor Data Kapan Saja
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-blue-100">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Free Trial 24 Jam
+              </span>
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Tanpa Kartu Kredit
+              </span>
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Ekspor Data Kapan Saja
+              </span>
+            </div>
           </div>
         </div>
       </section>
-
-      {/* 6. STICKY FLOATING CTA */}
-      <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-8 z-40 max-w-sm pointer-events-auto">
-        <div className="p-3 rounded-2xl bg-stone-900/95 border border-amber-500/50 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 shadow-amber-500/10">
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-white truncate">
-              Kuasai Finansial Kamu
-            </div>
-            <div className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
-              Trial 24 Jam &bull; Setup 60 Detik
-            </div>
-          </div>
-          <Link
-            to="/register"
-            className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-stone-950 font-black text-xs rounded-xl shrink-0 transition-all hover:scale-105 active:scale-95 shadow-md flex items-center gap-1"
-          >
-            <span>Daftar</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-      </div>
     </LandingLayout>
   );
 }
-
-
-

@@ -1,15 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, generateId } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
-import { TrendingUp, Plus, ArrowDownCircle, ArrowUpCircle, Trash2, Loader2, RefreshCw, X, AlertCircle, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { safeParseJson } from '../utils/safeFetch';
+import {
+  TrendingUp,
+  Plus,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Trash2,
+  Loader2,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 
 interface InvestmentsViewProps {
   investments: Investment[];
   setInvestments: React.Dispatch<React.SetStateAction<Investment[]>>;
   accounts: Account[];
   setAccounts: React.Dispatch<React.SetStateAction<Account[]>>;
-  marketPrices: Record<string, { price: number, loading: boolean }>;
-  setMarketPrices: React.Dispatch<React.SetStateAction<Record<string, { price: number, loading: boolean }>>>;
+  marketPrices: Record<string, { price: number; loading: boolean }>;
+  setMarketPrices: React.Dispatch<React.SetStateAction<Record<string, { price: number; loading: boolean }>>>;
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   showToast: (msg: string) => void;
 }
@@ -22,14 +32,23 @@ const getUnitLabel = (cat: InvestmentCategory) => {
 
 const getMultiplier = (cat: InvestmentCategory) => (cat === 'saham' ? 100 : 1);
 
-export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, setInvestments, accounts, setAccounts, marketPrices, setMarketPrices, onAddTransaction, showToast }) => {
+export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
+  investments,
+  setInvestments,
+  accounts,
+  setAccounts,
+  marketPrices,
+  setMarketPrices,
+  onAddTransaction,
+  showToast,
+}) => {
   const [isAdding, setIsAdding] = useState(false);
   const [category, setCategory] = useState<InvestmentCategory>('saham');
   const [name, setName] = useState('');
   const [ticker, setTicker] = useState('');
   const [quantity, setQuantity] = useState('');
   const [averageBuyPrice, setAverageBuyPrice] = useState('');
-  
+
   const [isTxOpen, setIsTxOpen] = useState(false);
   const [txType, setTxType] = useState<'buy' | 'sell'>('buy');
   const [txTargetId, setTxTargetId] = useState<string | null>(null);
@@ -42,7 +61,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
   const [isSearchingTicker, setIsSearchingTicker] = useState(false);
   const [showTickerDropdown, setShowTickerDropdown] = useState(false);
   const [isTickerLocked, setIsTickerLocked] = useState(false);
-  
+
   const [addAccountId, setAddAccountId] = useState('');
 
   const handleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -62,29 +81,28 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
     }
   };
 
-  const assetAccounts = accounts.filter(a => a.category === 'asset');
+  const assetAccounts = accounts.filter((a) => a.category === 'asset');
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(async () => {
-      if (tickerQuery.trim().length >= 2 && (category === 'saham' || category === 'obligasi' || category === 'logam_mulia')) {
+      if (
+        tickerQuery.trim().length >= 2 &&
+        (category === 'saham' || category === 'obligasi' || category === 'logam_mulia')
+      ) {
         setIsSearchingTicker(true);
         try {
-          // If Indonesian stock, user might just type 'arto' without '.jk'
           let q = tickerQuery.trim();
           if (category === 'saham' && !q.includes('.') && q.length === 4) {
-             q = q + '.JK';
+            q = q + '.JK';
           }
-          
+
           const res = await fetch(`/api/search-ticker?q=${encodeURIComponent(q)}`);
-          const data = await res.json();
-          if (data.success) {
+          const data = await safeParseJson(res);
+          if (data?.success) {
             let results = data.results || [];
-            
-            // "pastikan saham yang boleh di input hanya saham yang ada di bei"
             if (category === 'saham') {
               results = results.filter((r: any) => r.exchange === 'JKT' || r.symbol.endsWith('.JK'));
             }
-            
             setTickerResults(results);
             setShowTickerDropdown(true);
           }
@@ -108,12 +126,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
     setTickerQuery(selected.symbol);
     setShowTickerDropdown(false);
     setIsTickerLocked(true);
-    
-    // Auto-fetch current price
+
     try {
-      const res = await fetch(`/api/market-price?ticker=${selected.symbol}`);
-      const data = await res.json();
-      if (data.success && data.price) {
+      const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(selected.symbol)}`);
+      const data = await safeParseJson(res);
+      if (data?.success && data.price) {
         setAverageBuyPrice(data.price.toString());
         showToast(`Harga terkini ${selected.symbol} berhasil diambil`);
       }
@@ -124,23 +141,23 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
 
   const fetchMarketPrice = async (t: string) => {
     if (!t) return;
-    setMarketPrices(prev => ({ ...prev, [t]: { ...prev[t], loading: true } }));
+    setMarketPrices((prev) => ({ ...prev, [t]: { ...prev[t], loading: true } }));
     try {
-      const res = await fetch(`/api/market-price?ticker=${t}`);
-      const data = await res.json();
-      if (data.success && data.price) {
-        setMarketPrices(prev => ({ ...prev, [t]: { price: data.price, loading: false } }));
+      const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(t)}`);
+      const data = await safeParseJson(res);
+      if (data?.success && data.price) {
+        setMarketPrices((prev) => ({ ...prev, [t]: { price: data.price, loading: false } }));
       } else {
-        setMarketPrices(prev => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
+        setMarketPrices((prev) => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
       }
     } catch (err) {
       console.error(err);
-      setMarketPrices(prev => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
+      setMarketPrices((prev) => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
     }
   };
 
   const refreshAllPrices = () => {
-    investments.forEach(inv => {
+    investments.forEach((inv) => {
       if (inv.ticker) fetchMarketPrice(inv.ticker);
     });
   };
@@ -152,7 +169,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
   const handleAddInvestment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    
+
     const mult = getMultiplier(category);
     const qty = parseFloat(quantity) || 0;
     const px = parseRpInput(averageBuyPrice) || 0;
@@ -164,16 +181,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
     }
 
     if (totalValue > 0) {
-      const account = accounts.find(a => a.id === addAccountId);
+      const account = accounts.find((a) => a.id === addAccountId);
       if (account && totalValue > account.balance) {
         showToast('Saldo rekening tidak mencukupi');
         return;
       }
     }
-    
-    let finalTicker = ticker.trim().toUpperCase();
-    
-    // "pastikan saham yang boleh di input hanya saham yang ada di bei"
+
+    const finalTicker = ticker.trim().toUpperCase();
+
     if (category === 'saham' && finalTicker) {
       if (!finalTicker.endsWith('.JK')) {
         showToast('Hanya saham BEI yang diperbolehkan. Ticker harus memiliki akhiran .JK (Pilih dari hasil pencarian).');
@@ -189,9 +205,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
       quantity: qty,
       averageBuyPrice: px,
     };
-    
+
     if (totalValue > 0 && addAccountId) {
-      setAccounts(prev => prev.map(a => a.id === addAccountId ? { ...a, balance: a.balance - totalValue } : a));
+      setAccounts((prev) => prev.map((a) => (a.id === addAccountId ? { ...a, balance: a.balance - totalValue } : a)));
       onAddTransaction({
         date: new Date().toISOString().substring(0, 10),
         amount: totalValue,
@@ -199,17 +215,18 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
         category: 'Investasi',
         accountId: addAccountId,
         payee: `Beli ${newInv.name}`,
-        notes: category === 'saham'
-          ? `Pembelian awal ${qty} lot (${qty * 100} lembar) ${newInv.name} @ ${formatRupiah(px)}/lembar`
-          : `Pembelian awal ${qty} ${getUnitLabel(newInv.category)} ${newInv.name} @ ${formatRupiah(px)}`,
+        notes:
+          category === 'saham'
+            ? `Pembelian awal ${qty} lot (${qty * 100} lembar) ${newInv.name} @ ${formatRupiah(px)}/lembar`
+            : `Pembelian awal ${qty} ${getUnitLabel(newInv.category)} ${newInv.name} @ ${formatRupiah(px)}`,
         status: 'cleared',
       });
     }
-    
-    setInvestments(prev => [...prev, newInv]);
+
+    setInvestments((prev) => [...prev, newInv]);
     showToast(`Investasi ${newInv.name} berhasil ditambahkan`);
     if (newInv.ticker) fetchMarketPrice(newInv.ticker);
-    
+
     setIsAdding(false);
     setName('');
     setTicker('');
@@ -224,33 +241,33 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
     e.preventDefault();
     if (!txTargetId || !txAccountId) return;
 
-    let qty = parseFloat(txQuantity) || 0;
+    const qty = parseFloat(txQuantity) || 0;
     const px = parseRpInput(txPrice) || 0;
     if (qty <= 0) return;
 
-    const account = accounts.find(a => a.id === txAccountId);
+    const account = accounts.find((a) => a.id === txAccountId);
     if (!account) return;
 
-    const inv = investments.find(i => i.id === txTargetId);
+    const inv = investments.find((i) => i.id === txTargetId);
     if (!inv) return;
 
     const mult = getMultiplier(inv.category);
-    let totalTransactionValue = qty * px * mult;
+    const totalTransactionValue = qty * px * mult;
 
     if (txType === 'buy') {
       if (totalTransactionValue > account.balance) {
-        // Can't afford
         showToast('Saldo rekening tidak mencukupi untuk pembelian ini');
         return;
       }
-      setAccounts(prev => prev.map(a => a.id === txAccountId ? { ...a, balance: a.balance - totalTransactionValue } : a));
+      setAccounts((prev) => prev.map((a) => (a.id === txAccountId ? { ...a, balance: a.balance - totalTransactionValue } : a)));
     } else {
-      // Sell validation
       if (qty > inv.quantity) {
-        showToast(`Kuantitas penjualan (${qty} ${getUnitLabel(inv.category)}) melebihi jumlah terkumpul (Maksimal: ${inv.quantity} ${getUnitLabel(inv.category)})`);
+        showToast(
+          `Kuantitas penjualan (${qty} ${getUnitLabel(inv.category)}) melebihi jumlah terkumpul (Maksimal: ${inv.quantity} ${getUnitLabel(inv.category)})`
+        );
         return;
       }
-      setAccounts(prev => prev.map(a => a.id === txAccountId ? { ...a, balance: a.balance + totalTransactionValue } : a));
+      setAccounts((prev) => prev.map((a) => (a.id === txAccountId ? { ...a, balance: a.balance + totalTransactionValue } : a)));
     }
 
     onAddTransaction({
@@ -260,30 +277,36 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
       category: 'Investasi',
       accountId: txAccountId,
       payee: txType === 'buy' ? `Beli ${inv.name}` : `Jual ${inv.name}`,
-      notes: `${txType === 'buy' ? 'Pembelian' : 'Penjualan'} ${qty} ${getUnitLabel(inv.category)}${inv.category === 'saham' ? ` (${qty * 100} lembar)` : ''} ${inv.name} @ ${formatRupiah(px)}${inv.category === 'saham' ? '/lembar' : ''}`,
+      notes: `${txType === 'buy' ? 'Pembelian' : 'Penjualan'} ${qty} ${getUnitLabel(inv.category)}${
+        inv.category === 'saham' ? ` (${qty * 100} lembar)` : ''
+      } ${inv.name} @ ${formatRupiah(px)}${inv.category === 'saham' ? '/lembar' : ''}`,
       status: 'cleared',
     });
 
-    setInvestments(prev => prev.map(invItem => {
-      if (invItem.id !== txTargetId) return invItem;
+    setInvestments((prev) =>
+      prev.map((invItem) => {
+        if (invItem.id !== txTargetId) return invItem;
 
-      if (txType === 'buy') {
-        const itemMult = getMultiplier(invItem.category);
-        const totalValueOld = invItem.quantity * invItem.averageBuyPrice * itemMult;
-        const totalValueNew = qty * px * itemMult;
-        const newQty = invItem.quantity + qty;
-        const newAvg = (totalValueOld + totalValueNew) / (newQty * itemMult);
-        return { ...invItem, quantity: newQty, averageBuyPrice: newAvg };
-      } else {
-        const newQty = Math.max(0, invItem.quantity - qty);
-        return { ...invItem, quantity: newQty };
-      }
-    }));
+        if (txType === 'buy') {
+          const itemMult = getMultiplier(invItem.category);
+          const totalValueOld = invItem.quantity * invItem.averageBuyPrice * itemMult;
+          const totalValueNew = qty * px * itemMult;
+          const newQty = invItem.quantity + qty;
+          const newAvg = (totalValueOld + totalValueNew) / (newQty * itemMult);
+          return { ...invItem, quantity: newQty, averageBuyPrice: newAvg };
+        } else {
+          const newQty = Math.max(0, invItem.quantity - qty);
+          return { ...invItem, quantity: newQty };
+        }
+      })
+    );
 
     if (txType === 'sell') {
       const remainingQty = Math.max(0, inv.quantity - qty);
       if (remainingQty === 0) {
-        showToast(`Penjualan berhasil. Seluruh aset ${inv.name} telah terjual (Kuantitas & Valuasi Rp 0). Kamu sekarang dapat menghapus aset ini dari daftar portofolio jika diinginkan.`);
+        showToast(
+          `Penjualan berhasil. Seluruh aset ${inv.name} telah terjual (Kuantitas & Valuasi Rp 0). Kamu dapat menghapus aset ini jika diinginkan.`
+        );
       } else {
         showToast(`Penjualan berhasil. Sisa kuantitas ${inv.name}: ${remainingQty} ${getUnitLabel(inv.category)}`);
       }
@@ -299,31 +322,31 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
   };
 
   const handleDelete = (id: string) => {
-    const target = investments.find(inv => inv.id === id);
+    const target = investments.find((inv) => inv.id === id);
     if (!target) return;
 
-    const currentPrice = (target.ticker && marketPrices[target.ticker]?.price) ? marketPrices[target.ticker].price : target.averageBuyPrice;
+    const currentPrice =
+      target.ticker && marketPrices[target.ticker]?.price ? marketPrices[target.ticker].price : target.averageBuyPrice;
     const mult = getMultiplier(target.category);
     const marketValuation = target.quantity * currentPrice * mult;
 
-    // Strict validation: Can only delete if quantity is 0 AND valuation is 0
     if (target.quantity > 0 || marketValuation > 0) {
       showToast(
-        `Aset "${target.name}" tidak dapat dihapus karena masih memiliki valuasi (${formatRupiah(marketValuation)}) dengan kepemilikan ${target.quantity.toLocaleString('id-ID')} ${getUnitLabel(target.category)}. Silakan lakukan 'Jual / Tarik' seluruh unit aset hingga valuasi menjadi Rp 0 terlebih dahulu.`
+        `Aset "${target.name}" tidak dapat dihapus karena masih memiliki valuasi (${formatRupiah(marketValuation)}). Silakan lakukan 'Jual / Tarik' seluruh unit hingga Rp 0 terlebih dahulu.`
       );
       return;
     }
 
-    if (window.confirm(`Konfirmasi Hapus: Apakah Kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0) dari daftar investasi?`)) {
-      setInvestments(prev => prev.filter(inv => inv.id !== id));
+    if (window.confirm(`Konfirmasi Hapus: Apakah Kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0)?`)) {
+      setInvestments((prev) => prev.filter((inv) => inv.id !== id));
       showToast(`Aset investasi "${target.name}" berhasil dihapus dari portofolio.`);
     }
   };
 
   const openTx = (id: string, type: 'buy' | 'sell') => {
-    const target = investments.find(i => i.id === id);
+    const target = investments.find((i) => i.id === id);
     if (type === 'sell' && target && target.quantity <= 0) {
-      showToast(`Kuantitas aset "${target.name}" sudah 0 (terjual habis / valuasi Rp 0). Kamu dapat langsung menghapus aset ini dari daftar portofolio.`);
+      showToast(`Kuantitas aset "${target.name}" sudah 0. Kamu dapat langsung menghapus aset ini.`);
       return;
     }
     setTxTargetId(id);
@@ -334,88 +357,107 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
   };
 
   const totalInvestmentValue = investments.reduce((sum, inv) => {
-    const currentPrice = (inv.ticker && marketPrices[inv.ticker]?.price) ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
+    const currentPrice =
+      inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
     const mult = getMultiplier(inv.category);
-    return sum + (inv.quantity * currentPrice * mult);
+    return sum + inv.quantity * currentPrice * mult;
   }, 0);
 
   const totalCostBasis = investments.reduce((sum, inv) => {
     const mult = getMultiplier(inv.category);
-    return sum + (inv.quantity * inv.averageBuyPrice * mult);
+    return sum + inv.quantity * inv.averageBuyPrice * mult;
   }, 0);
   const totalReturn = totalInvestmentValue - totalCostBasis;
   const returnPercentage = totalCostBasis > 0 ? (totalReturn / totalCostBasis) * 100 : 0;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 animate-fadeIn">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="max-w-5xl mx-auto space-y-6 animate-fadeIn">
+      {/* Header Banner */}
+      <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h2 className="text-xl font-bold text-stone-100 flex items-center gap-2">
-            <TrendingUp className="text-amber-500 w-5 h-5" />
-            Portofolio Investasi
+          <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <TrendingUp className="text-[#2563EB] w-5 h-5" />
+            <span>Portofolio Investasi</span>
           </h2>
-          <p className="text-sm text-stone-400">Kelola dan pantau saham, reksadana, SBN, dan logam mulia Kamu.</p>
-          <p className="text-xs text-stone-500 mt-1">
-            Transaksi pembelian & penjualan akan otomatis tercatat di menu Riwayat Transaksi.
+          <p className="text-xs text-slate-500 mt-0.5">
+            Pantau saham BEI, reksadana, SBN, dan emas. Pembelian & penjualan otomatis tercatat ke riwayat transaksi.
           </p>
         </div>
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={refreshAllPrices}
-            className="flex items-center gap-2 bg-stone-800 hover:bg-stone-700 text-stone-200 px-4 py-2 rounded-xl text-sm font-bold transition-colors"
+            className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap"
           >
-            <RefreshCw className="w-4 h-4" /> Refresh Harga
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh Harga</span>
           </button>
           <button
+            type="button"
             onClick={() => setIsAdding(true)}
-            className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-stone-950 px-4 py-2 rounded-xl text-sm font-bold transition-colors shadow-sm"
+            className="flex items-center gap-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" /> Tambah Aset
+            <Plus className="w-4 h-4" />
+            <span>Tambah Aset</span>
           </button>
         </div>
       </div>
 
+      {/* KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 shadow-sm">
-          <p className="text-sm text-stone-400 font-medium mb-1">Total Nilai Pasar</p>
-          <p className="text-2xl lg:text-3xl font-extrabold text-stone-100 font-mono tracking-tight truncate">{formatRupiah(totalInvestmentValue)}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+          <p className="text-xs text-slate-500 font-semibold mb-1">Total Nilai Pasar</p>
+          <p className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums truncate">
+            {formatRupiah(totalInvestmentValue)}
+          </p>
         </div>
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 shadow-sm">
-          <p className="text-sm text-stone-400 font-medium mb-1">Total Modal Disetor</p>
-          <p className="text-2xl lg:text-3xl font-extrabold text-stone-300 font-mono tracking-tight truncate">{formatRupiah(totalCostBasis)}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+          <p className="text-xs text-slate-500 font-semibold mb-1">Total Modal Disetor</p>
+          <p className="text-2xl font-extrabold text-slate-700 font-mono tabular-nums truncate">
+            {formatRupiah(totalCostBasis)}
+          </p>
         </div>
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 shadow-sm">
-          <p className="text-sm text-stone-400 font-medium mb-1">Total Return</p>
-          <div className={`flex flex-wrap items-baseline gap-x-2 text-2xl lg:text-3xl font-extrabold font-mono tracking-tight ${totalReturn >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            <span className="truncate max-w-full">{totalReturn >= 0 ? '+' : ''}{formatRupiah(totalReturn)}</span>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+          <p className="text-xs text-slate-500 font-semibold mb-1">Total Return</p>
+          <div
+            className={`flex flex-wrap items-baseline gap-x-2 text-2xl font-extrabold font-mono tabular-nums ${
+              totalReturn >= 0 ? 'text-emerald-600' : 'text-rose-600'
+            }`}
+          >
+            <span>
+              {totalReturn >= 0 ? '+' : ''}
+              {formatRupiah(totalReturn)}
+            </span>
             <span className="text-sm shrink-0">({returnPercentage.toFixed(2)}%)</span>
           </div>
         </div>
       </div>
 
+      {/* Add Asset Modal */}
       {isAdding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-5 border-b border-stone-800 flex justify-between items-center shrink-0">
-              <h3 className="font-bold text-stone-100 flex items-center gap-2">
-                <Plus className="w-5 h-5 text-amber-500" />
-                Tambah Aset Baru
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b border-slate-100 flex justify-between items-center shrink-0">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                <Plus className="w-5 h-5 text-[#2563EB]" />
+                <span>Tambah Aset Baru</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setIsAdding(false)}
-                className="text-stone-400 hover:text-stone-200 transition-colors p-1 rounded-lg hover:bg-stone-800"
+                className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-700 flex items-center justify-center"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleAddInvestment} className="p-5 space-y-4 overflow-y-auto custom-scrollbar">
               <div>
-                <label className="text-xs text-stone-400 block mb-1">Kategori Investasi</label>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori Investasi</label>
                 <select
                   value={category}
                   onChange={handleCategoryChange}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 >
                   <option value="saham">Saham</option>
                   <option value="reksadana">Reksadana</option>
@@ -424,10 +466,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                 </select>
               </div>
 
-              {/* 1. TICKER SIMBOL / PILIHAN KODE ASET */}
               {category === 'logam_mulia' ? (
                 <div>
-                  <label className="text-xs text-stone-400 block mb-1">Ticker / Jenis Logam Mulia</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker / Jenis Logam Mulia</label>
                   <select
                     value={ticker}
                     onChange={(e) => {
@@ -437,7 +478,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                       setTickerQuery(newTicker);
                       fetchMarketPrice(newTicker);
                     }}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500 font-mono"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                   >
                     <option value="ANTAM">ANTAM (Emas Antam)</option>
                     <option value="PERAK">PERAK (Perak Logam Mulia)</option>
@@ -445,32 +486,32 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                 </div>
               ) : isTickerLocked ? (
                 <div className="relative">
-                  <label className="text-xs text-stone-400 block mb-1">Ticker Simbol Terpilih</label>
-                  <div className="flex items-center justify-between bg-stone-950 border border-amber-500/40 rounded-xl px-4 py-2.5 text-sm">
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker Simbol Terpilih</label>
+                  <div className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-sm">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-amber-400 font-mono text-base">{ticker}</span>
-                      <span className="text-[10px] bg-amber-500/15 text-amber-300 font-semibold px-2 py-0.5 rounded border border-amber-500/30">
+                      <span className="font-bold text-[#2563EB] font-mono text-base">{ticker}</span>
+                      <span className="text-[10px] bg-white text-[#2563EB] font-semibold px-2 py-0.5 rounded border border-blue-200">
                         {category === 'saham' ? 'Saham BEI' : 'Terhubung'}
                       </span>
                     </div>
-                    <button 
-                      type="button" 
-                      onClick={() => { 
-                        setIsTickerLocked(false); 
-                        setTicker(''); 
-                        setTickerQuery(''); 
-                        setName(''); 
-                      }} 
-                      className="text-xs text-stone-400 hover:text-rose-400 flex items-center gap-1 transition-colors px-2 py-1 rounded-lg hover:bg-stone-800"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsTickerLocked(false);
+                        setTicker('');
+                        setTickerQuery('');
+                        setName('');
+                      }}
+                      className="text-xs text-slate-500 hover:text-rose-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Ganti Ticker</span>
+                      <span>Ganti</span>
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="relative">
-                  <label className="text-xs text-stone-400 block mb-1">
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                     Ticker Simbol {category === 'saham' ? '(Otomatis Cari Saham BEI)' : '(Otomatis Cek Harga)'}
                   </label>
                   <div className="relative">
@@ -485,29 +526,31 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                         if (tickerResults.length > 0) setShowTickerDropdown(true);
                       }}
                       onBlur={() => setTimeout(() => setShowTickerDropdown(false), 500)}
-                      placeholder={category === 'saham' ? 'Ketik kode saham (misal: BBCA, BBRI, BMRI, ARTO...)' : 'misal: Ticker / Kode Produk...'}
-                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500 uppercase font-mono"
+                      placeholder={category === 'saham' ? 'Ketik kode saham (BBCA, BBRI, BMRI...)' : 'misal: Kode Produk...'}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] uppercase font-mono"
                     />
                     {isSearchingTicker && (
-                      <Loader2 className="w-4 h-4 text-stone-500 animate-spin absolute right-3 top-3.5" />
+                      <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3 top-3.5" />
                     )}
                   </div>
-                  
+
                   {showTickerDropdown && tickerResults.length > 0 && (
-                    <div className="absolute z-20 w-full mt-1 bg-stone-900 border border-stone-800 rounded-xl shadow-2xl max-h-60 overflow-y-auto">
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto">
                       {tickerResults.map((res, i) => (
                         <button
                           key={i}
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleSelectTicker(res)}
-                          className="w-full text-left px-4 py-3 hover:bg-stone-800 border-b border-stone-800/50 last:border-0 transition-colors"
+                          className="w-full text-left px-4 py-3 hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors"
                         >
                           <div className="flex justify-between items-center">
-                            <span className="font-bold text-amber-400 font-mono text-sm">{res.symbol}</span>
-                            <span className="text-[10px] bg-stone-800 px-1.5 py-0.5 rounded text-stone-400">{res.exchange}</span>
+                            <span className="font-bold text-[#2563EB] font-mono text-sm">{res.symbol}</span>
+                            <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-500">
+                              {res.exchange}
+                            </span>
                           </div>
-                          <p className="text-xs text-stone-300 truncate mt-0.5">{res.shortname}</p>
+                          <p className="text-xs text-slate-600 truncate mt-0.5">{res.shortname}</p>
                         </button>
                       ))}
                     </div>
@@ -515,17 +558,20 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                 </div>
               )}
 
-              {/* 2. NAMA ASET (TERISI OTOMATIS) */}
               <div>
-                <label className="text-xs text-stone-400 block mb-1">
-                  Nama Aset {category === 'saham' ? '(Terisi Otomatis setelah Memilih Ticker)' : '(Reksadana / Saham / Emas)'}
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                  Nama Aset {category === 'saham' ? '(Otomatis setelah pilih Ticker)' : ''}
                 </label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={category === 'saham' ? 'Terisi otomatis setelah memilih Ticker di atas' : 'misal: BCA, Sucorinvest, ORI...'}
-                  className={`w-full ${(isTickerLocked || category === 'saham' || category === 'logam_mulia') ? 'bg-stone-900/80 cursor-not-allowed text-stone-300' : 'bg-stone-950 text-stone-200'} border border-stone-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-amber-500`}
+                  placeholder={category === 'saham' ? 'Terisi otomatis dari ticker' : 'misal: Sucorinvest, ORI...'}
+                  className={`w-full ${
+                    isTickerLocked || category === 'saham' || category === 'logam_mulia'
+                      ? 'bg-slate-100 cursor-not-allowed text-slate-600'
+                      : 'bg-slate-50 text-slate-900 focus:bg-white'
+                  } border border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#2563EB]`}
                   readOnly={category === 'saham' || category === 'logam_mulia'}
                   required
                 />
@@ -533,8 +579,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs text-stone-400 block mb-1">
-                    Kuantitas ({getUnitLabel(category)}) {category === 'saham' && <span className="text-amber-400 text-[11px] font-medium">(1 lot = 100 lembar)</span>}
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                    Kuantitas ({getUnitLabel(category)})
                   </label>
                   <input
                     type="number"
@@ -542,14 +588,14 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
                     placeholder="0"
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs text-stone-400 block mb-1">
-                    Harga Beli per {category === 'saham' ? 'Lembar' : getUnitLabel(category)} (Rp)
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                    Harga Beli / {category === 'saham' ? 'Lembar' : getUnitLabel(category)} (Rp)
                   </label>
                   <input
                     type="text"
@@ -557,33 +603,35 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                     value={averageBuyPrice}
                     onChange={(e) => setAverageBuyPrice(formatRpInput(e.target.value))}
                     placeholder="0"
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500 font-mono"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                     required
                   />
                 </div>
               </div>
 
               {quantity && averageBuyPrice && (
-                <div className="bg-stone-950 border border-stone-800 rounded-xl p-3 flex justify-between items-center text-xs">
-                  <span className="text-stone-400">
-                    Estimasi Total Pembelian {category === 'saham' ? `(${quantity} lot × 100 lembar)` : ''}:
-                  </span>
-                  <span className="font-bold text-amber-400 font-mono">
-                    {formatRupiah((parseFloat(quantity) || 0) * (parseRpInput(averageBuyPrice) || 0) * (category === 'saham' ? 100 : 1))}
+                <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex justify-between items-center text-xs">
+                  <span className="text-slate-600">Estimasi Total Pembelian:</span>
+                  <span className="font-bold text-[#2563EB] font-mono tabular-nums">
+                    {formatRupiah(
+                      (parseFloat(quantity) || 0) * (parseRpInput(averageBuyPrice) || 0) * (category === 'saham' ? 100 : 1)
+                    )}
                   </span>
                 </div>
               )}
 
               <div>
-                <label className="text-xs text-stone-400 block mb-1">Rekening Sumber Dana Pembelian</label>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Rekening Sumber Dana</label>
                 <select
                   value={addAccountId}
                   onChange={(e) => setAddAccountId(e.target.value)}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                   required={parseFloat(quantity) > 0 && parseRpInput(averageBuyPrice) > 0}
                 >
-                  <option value="" disabled>Pilih Rekening...</option>
-                  {assetAccounts.map(acc => (
+                  <option value="" disabled>
+                    Pilih Rekening...
+                  </option>
+                  {assetAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.name} (Saldo: {formatRupiah(acc.balance)})
                     </option>
@@ -595,15 +643,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="flex-1 py-3 px-4 rounded-xl bg-stone-800 text-stone-300 text-sm font-medium hover:bg-stone-700 transition-colors"
+                  className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-sm font-bold transition-colors shadow-sm"
+                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold transition-colors shadow-sm"
                 >
-                  Simpan
+                  Simpan Aset
                 </button>
               </div>
             </form>
@@ -611,11 +659,13 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
         </div>
       )}
 
+      {/* Portfolio Cards Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {investments.map(inv => {
-          const currentPrice = (inv.ticker && marketPrices[inv.ticker]?.price) ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
+        {investments.map((inv) => {
+          const currentPrice =
+            inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
           const isLoading = inv.ticker ? marketPrices[inv.ticker]?.loading : false;
-          
+
           const mult = getMultiplier(inv.category);
           const marketValue = inv.quantity * currentPrice * mult;
           const costBasis = inv.quantity * inv.averageBuyPrice * mult;
@@ -623,42 +673,44 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
           const returnPct = costBasis > 0 ? (unrealizedReturn / costBasis) * 100 : 0;
           const isProfit = unrealizedReturn >= 0;
           const unitLabel = getUnitLabel(inv.category);
-
           const isSoldOut = inv.quantity <= 0;
 
           return (
-            <div key={inv.id} className={`border rounded-2xl p-5 shadow-sm transition-all relative group ${
-              isSoldOut 
-                ? 'bg-stone-900/60 border-stone-800/80' 
-                : 'bg-stone-900 border-stone-800 hover:border-stone-700'
-            }`}>
-              {/* Delete Button */}
-              <button 
+            <div
+              key={inv.id}
+              className={`bg-white border rounded-3xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all relative ${
+                isSoldOut ? 'border-slate-200/70 opacity-85' : 'border-slate-200/80 hover:border-blue-300'
+              }`}
+            >
+              <button
+                type="button"
                 onClick={() => handleDelete(inv.id)}
-                title={isSoldOut ? "Hapus aset dari daftar" : "Hanya dapat dihapus jika kuantitas & valuasi Rp 0 (sudah dijual habis)"}
-                className={`absolute top-4 right-4 p-1.5 rounded-lg transition-all flex items-center gap-1 text-xs font-semibold ${
-                  isSoldOut 
-                    ? 'text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30' 
-                    : 'text-stone-500 hover:text-rose-400 opacity-60 hover:opacity-100 hover:bg-stone-800'
+                title={isSoldOut ? 'Hapus aset dari daftar' : 'Jual habis terlebih dahulu untuk menghapus aset'}
+                className={`absolute top-4 right-4 p-2 rounded-xl transition-all flex items-center gap-1 text-xs font-semibold ${
+                  isSoldOut
+                    ? 'text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200'
+                    : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
                 }`}
               >
                 <Trash2 className="w-4 h-4" />
                 {isSoldOut && <span className="hidden sm:inline">Hapus</span>}
               </button>
-              
-              <div className="flex justify-between items-start mb-4 pr-16">
+
+              <div className="flex justify-between items-start mb-4 pr-14">
                 <div>
-                  <h3 className="font-bold text-stone-100 flex items-center gap-2">
-                    <span>{inv.name}</span>
-                  </h3>
+                  <h3 className="font-bold text-slate-900 text-base">{inv.name}</h3>
                   <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
-                    <span className="px-2 py-0.5 rounded bg-stone-800 text-stone-400 capitalize">{inv.category.replace('_', ' ')}</span>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 capitalize font-medium">
+                      {inv.category.replace('_', ' ')}
+                    </span>
                     {inv.ticker && (
-                      <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 font-mono border border-amber-500/20">{inv.ticker}</span>
+                      <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono font-bold">
+                        {inv.ticker}
+                      </span>
                     )}
                     {isSoldOut && (
-                      <span className="px-2 py-0.5 rounded bg-stone-800/90 text-stone-400 border border-stone-700 text-[11px] font-medium">
-                        Terjual Habis (Valuasi Rp 0)
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-medium">
+                        Terjual Habis
                       </span>
                     )}
                   </div>
@@ -667,67 +719,73 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
 
               <div className="grid grid-cols-2 gap-4 mb-5">
                 <div>
-                  <p className="text-xs text-stone-500 mb-1">Nilai Pasar</p>
-                  <p className={`font-mono font-bold ${isSoldOut ? 'text-stone-400' : 'text-stone-200'}`}>
+                  <p className="text-xs text-slate-500 mb-0.5">Nilai Pasar</p>
+                  <p className={`font-mono font-bold tabular-nums ${isSoldOut ? 'text-slate-400' : 'text-slate-900'}`}>
                     {formatRupiah(marketValue)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-stone-500 mb-1">Return</p>
-                  <p className={`font-mono font-bold ${isSoldOut ? 'text-stone-400' : isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {isSoldOut ? 'Rp 0 (0.00%)' : `${isProfit ? '+' : ''}${formatRupiah(unrealizedReturn)} (${returnPct.toFixed(2)}%)`}
+                  <p className="text-xs text-slate-500 mb-0.5">Return</p>
+                  <p
+                    className={`font-mono font-bold tabular-nums ${
+                      isSoldOut ? 'text-slate-400' : isProfit ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
+                    {isSoldOut
+                      ? 'Rp 0 (0.00%)'
+                      : `${isProfit ? '+' : ''}${formatRupiah(unrealizedReturn)} (${returnPct.toFixed(2)}%)`}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-stone-500 mb-1">Avg Buy Price</p>
-                  <p className="font-mono text-sm text-stone-300">
-                    {formatRupiah(inv.averageBuyPrice)}{inv.category === 'saham' ? ' / lembar' : ''}
+                  <p className="text-xs text-slate-500 mb-0.5">Avg Buy Price</p>
+                  <p className="font-mono text-sm text-slate-700 tabular-nums">
+                    {formatRupiah(inv.averageBuyPrice)}
+                    {inv.category === 'saham' ? ' / lbr' : ''}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-stone-500 mb-1 flex items-center gap-1">
+                  <p className="text-xs text-slate-500 mb-0.5 flex items-center gap-1">
                     Market Price {isLoading && <Loader2 className="w-3 h-3 animate-spin" />}
                   </p>
-                  <p className="font-mono text-sm text-stone-300">
-                    {formatRupiah(currentPrice)}{inv.category === 'saham' ? ' / lembar' : ''}
+                  <p className="font-mono text-sm text-slate-700 tabular-nums">
+                    {formatRupiah(currentPrice)}
+                    {inv.category === 'saham' ? ' / lbr' : ''}
                   </p>
                 </div>
-                <div className="col-span-2">
-                  <p className="text-xs text-stone-500 mb-1">Kuantitas Terkumpul</p>
-                  <p className="font-mono text-sm text-stone-300">
+                <div className="col-span-2 bg-slate-50 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                  <span className="text-xs text-slate-500 font-medium">Kepemilikan</span>
+                  <span className="font-mono text-xs font-bold text-slate-800 tabular-nums">
                     {inv.quantity.toLocaleString('id-ID')} {unitLabel}
                     {inv.category === 'saham' && (
-                      <span className="text-stone-400 text-xs ml-1.5 font-sans">
-                        ({(inv.quantity * 100).toLocaleString('id-ID')} lembar)
+                      <span className="text-slate-500 font-sans font-normal ml-1">
+                        ({(inv.quantity * 100).toLocaleString('id-ID')} lbr)
                       </span>
                     )}
-                    {isSoldOut && (
-                      <span className="text-amber-400 text-xs ml-2 font-sans font-medium">
-                        (Dapat dihapus sekarang)
-                      </span>
-                    )}
-                  </p>
+                  </span>
                 </div>
               </div>
 
               <div className="flex gap-2">
-                <button 
+                <button
+                  type="button"
                   onClick={() => openTx(inv.id, 'buy')}
-                  className="flex-1 py-2 flex items-center justify-center gap-1.5 text-xs font-bold text-stone-900 bg-amber-500 hover:bg-amber-400 rounded-lg transition-colors"
+                  className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
                 >
                   <ArrowDownCircle className="w-3.5 h-3.5" /> Beli / Setor
                 </button>
                 {isSoldOut ? (
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => handleDelete(inv.id)}
-                    className="flex-1 py-2 flex items-center justify-center gap-1.5 text-xs font-bold text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-lg transition-colors"
+                    className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Hapus Aset (Rp 0)
+                    <Trash2 className="w-3.5 h-3.5" /> Hapus Aset
                   </button>
                 ) : (
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => openTx(inv.id, 'sell')}
-                    className="flex-1 py-2 flex items-center justify-center gap-1.5 text-xs font-bold text-stone-300 bg-stone-800 hover:bg-stone-700 rounded-lg transition-colors"
+                    className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
                   >
                     <ArrowUpCircle className="w-3.5 h-3.5" /> Jual / Tarik
                   </button>
@@ -738,130 +796,134 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({ investments, s
         })}
       </div>
 
-      {isTxOpen && (() => {
-        const targetInv = investments.find(i => i.id === txTargetId);
-        const unitLabel = targetInv ? getUnitLabel(targetInv.category) : 'unit';
-        const isStock = targetInv?.category === 'saham';
-        const mult = isStock ? 100 : 1;
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-            <div className="bg-stone-900 border border-stone-800 rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
-              <div className="p-5 border-b border-stone-800 flex justify-between items-center">
-                <div>
-                  <h3 className="font-bold text-stone-100">
-                    {txType === 'buy' ? 'Beli / Setor Investasi' : 'Jual / Tarik Investasi'}
-                  </h3>
-                  {targetInv && (
-                    <p className="text-xs text-amber-400 font-medium">{targetInv.name}</p>
-                  )}
-                </div>
-                <button
-                  onClick={() => setIsTxOpen(false)}
-                  className="text-stone-400 hover:text-stone-200 transition-colors p-1 rounded-lg hover:bg-stone-800"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              
-              <form onSubmit={handleTransaction} className="p-5 space-y-4">
-                <div>
-                  <label className="text-xs text-stone-400 block mb-1">
-                    Pilih Rekening {txType === 'buy' ? 'Sumber Dana' : 'Tujuan Dana'}
-                  </label>
-                  <select
-                    value={txAccountId}
-                    onChange={(e) => setTxAccountId(e.target.value)}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                    required
-                  >
-                    <option value="" disabled>Pilih Rekening Aset...</option>
-                    {assetAccounts.map(acc => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} (Saldo: {formatRupiah(acc.balance)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="text-xs text-stone-400 block">
-                      Kuantitas ({txType === 'buy' ? 'Beli' : 'Jual'}) ({unitLabel}) {isStock && <span className="text-amber-400 font-medium">(1 lot = 100 lembar)</span>}
-                    </label>
-                    {txType === 'sell' && targetInv && (
-                      <span className="text-[11px] text-amber-400 font-medium">
-                        Maks: {targetInv.quantity.toLocaleString('id-ID')} {unitLabel} {isStock && `(${(targetInv.quantity * 100).toLocaleString('id-ID')} lembar)`}
-                      </span>
-                    )}
+      {/* Buy / Sell Modal */}
+      {isTxOpen &&
+        (() => {
+          const targetInv = investments.find((i) => i.id === txTargetId);
+          const unitLabel = targetInv ? getUnitLabel(targetInv.category) : 'unit';
+          const isStock = targetInv?.category === 'saham';
+          const mult = isStock ? 100 : 1;
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+              <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden">
+                <div className="p-5 border-b border-slate-100 flex justify-between items-center">
+                  <div>
+                    <h3 className="font-bold text-slate-900">
+                      {txType === 'buy' ? 'Beli / Setor Investasi' : 'Jual / Tarik Investasi'}
+                    </h3>
+                    {targetInv && <p className="text-xs text-[#2563EB] font-semibold">{targetInv.name}</p>}
                   </div>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    max={txType === 'sell' && targetInv ? targetInv.quantity : undefined}
-                    value={txQuantity}
-                    onChange={(e) => setTxQuantity(e.target.value)}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                    autoFocus
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs text-stone-400 block mb-1">
-                    Harga per {isStock ? 'Lembar' : unitLabel} (Rp)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={txPrice}
-                    onChange={(e) => setTxPrice(formatRpInput(e.target.value))}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500 font-mono"
-                    required
-                  />
-                </div>
-
-                {txQuantity && txPrice && (
-                  <div className="bg-stone-900 border border-stone-800 rounded-xl p-3 flex justify-between items-center text-sm">
-                    <span className="text-stone-400">Estimasi Total Nilai {txType === 'buy' ? 'Pembelian' : 'Penjualan'}:</span>
-                    <span className="font-bold text-amber-400 font-mono">
-                      {formatRupiah((parseFloat(txQuantity) || 0) * (parseRpInput(txPrice) || 0) * mult)}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => setIsTxOpen(false)}
-                    className="flex-1 py-3 px-4 rounded-xl bg-stone-800 text-stone-300 text-sm font-medium hover:bg-stone-700 transition-colors"
+                    className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
                   >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-sm font-bold transition-colors shadow-sm"
-                  >
-                    Konfirmasi
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              </form>
+
+                <form onSubmit={handleTransaction} className="p-5 space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                      Pilih Rekening {txType === 'buy' ? 'Sumber Dana' : 'Tujuan Dana'}
+                    </label>
+                    <select
+                      value={txAccountId}
+                      onChange={(e) => setTxAccountId(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                      required
+                    >
+                      <option value="" disabled>
+                        Pilih Rekening Aset...
+                      </option>
+                      {assetAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} (Saldo: {formatRupiah(acc.balance)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center mb-1.5">
+                      <label className="text-xs font-semibold text-slate-600">
+                        Kuantitas ({unitLabel})
+                      </label>
+                      {txType === 'sell' && targetInv && (
+                        <span className="text-[11px] text-[#2563EB] font-semibold">
+                          Maks: {targetInv.quantity.toLocaleString('id-ID')} {unitLabel}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.0001"
+                      max={txType === 'sell' && targetInv ? targetInv.quantity : undefined}
+                      value={txQuantity}
+                      onChange={(e) => setTxQuantity(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                      Harga per {isStock ? 'Lembar' : unitLabel} (Rp)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={txPrice}
+                      onChange={(e) => setTxPrice(formatRpInput(e.target.value))}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
+                      required
+                    />
+                  </div>
+
+                  {txQuantity && txPrice && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex justify-between items-center text-xs">
+                      <span className="text-slate-600">Estimasi Total:</span>
+                      <span className="font-bold text-[#2563EB] font-mono tabular-nums">
+                        {formatRupiah((parseFloat(txQuantity) || 0) * (parseRpInput(txPrice) || 0) * mult)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsTxOpen(false)}
+                      className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold transition-colors shadow-sm"
+                    >
+                      Konfirmasi
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
 
       {investments.length === 0 && !isAdding && (
-        <div className="text-center py-16 px-4 border-2 border-dashed border-stone-800 rounded-2xl">
-          <div className="w-16 h-16 bg-stone-900 rounded-full flex items-center justify-center mx-auto mb-4">
-            <TrendingUp className="w-8 h-8 text-stone-600" />
+        <div className="text-center py-16 px-4 bg-white border-2 border-dashed border-slate-200 rounded-3xl">
+          <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4">
+            <TrendingUp className="w-8 h-8 text-[#2563EB]" />
           </div>
-          <h3 className="text-lg font-bold text-stone-200 mb-2">Belum ada portofolio investasi</h3>
-          <p className="text-stone-500 max-w-sm mx-auto mb-6 text-sm">
-            Mulai bangun kekayaan Kamu dengan menambahkan saham, reksadana, emas, atau obligasi.
+          <h3 className="text-lg font-bold text-slate-900 mb-2">Belum ada portofolio investasi</h3>
+          <p className="text-slate-500 max-w-sm mx-auto mb-6 text-sm">
+            Mulai bangun kekayaan Kamu dengan menambahkan saham BEI, reksadana, emas, atau obligasi.
           </p>
           <button
+            type="button"
             onClick={() => setIsAdding(true)}
-            className="inline-flex items-center gap-2 bg-amber-500 text-stone-950 font-bold px-5 py-2.5 rounded-xl hover:bg-amber-400 transition-colors shadow-sm"
+            className="inline-flex items-center gap-2 bg-[#2563EB] text-white font-bold px-5 py-2.5 rounded-xl hover:bg-[#1D4ED8] transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" /> Tambah Aset Pertama
           </button>

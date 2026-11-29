@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
-import { 
-  Send, 
-  Check, 
-  Copy, 
-  ExternalLink, 
-  QrCode, 
-  Loader2, 
-  ShieldCheck, 
-  Sparkles, 
-  RefreshCw, 
-  X, 
+import {
+  Send,
+  Check,
+  Copy,
+  ExternalLink,
+  QrCode,
+  Loader2,
+  Sparkles,
+  RefreshCw,
+  X,
   AlertCircle,
   Smartphone,
   CheckCircle2,
@@ -97,7 +96,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             width: 256,
             margin: 2,
             color: {
-              dark: '#000000',
+              dark: '#0f172a',
               light: '#ffffff'
             }
           });
@@ -162,7 +161,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
               telegramEnabled: true
             });
 
-            showToast(`🎉 Berhasil terhubung ke Telegram @${data.telegramUsername || 'User'}!`);
+            showToast(`Berhasil terhubung ke Telegram @${data.telegramUsername || 'User'}!`);
 
             // Auto close after 2.5 seconds
             setTimeout(() => {
@@ -201,7 +200,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
     try {
       const cleanName = userId.split('@')[0] || 'pengguna';
       const fakeUsername = `${cleanName}_aura`;
-      
+
       const res = await fetch('/api/telegram/simulate-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -215,7 +214,6 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        // Polling will catch it or we trigger directly
         cleanupTimers();
         setStatus('linked');
         setLinkedData({
@@ -233,7 +231,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
           telegramEnabled: true
         });
 
-        showToast(`🎉 Simulasi berhasil! Terhubung ke Telegram @${data.telegramUsername}`);
+        showToast(`Simulasi berhasil! Terhubung ke Telegram @${data.telegramUsername}`);
         setTimeout(() => onClose(), 2000);
       }
     } catch (e) {
@@ -250,28 +248,26 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
   const formattedTime = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/80 backdrop-blur-sm animate-fadeIn">
-      <div 
-        className="bg-stone-900 border border-stone-800 rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl relative overflow-hidden text-stone-100"
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+      <div
+        className="bg-white border border-slate-200/80 rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-[0_20px_50px_rgba(15,23,42,0.14)] relative overflow-hidden text-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Glow ambient background */}
-        <div className="absolute top-0 right-0 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none -z-10" />
-
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-stone-800 mb-5">
+        <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-sky-50 border border-sky-200/70 text-[#2563EB] flex items-center justify-center shrink-0">
               <Send className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-white">Hubungkan Bot Telegram</h3>
-              <p className="text-xs text-stone-400">Terima pengingat tagihan & update keuangan instan</p>
+              <h3 className="text-base font-bold text-slate-900">Hubungkan Bot Telegram</h3>
+              <p className="text-xs text-slate-500">Terima pengingat tagihan & update keuangan instan</p>
             </div>
           </div>
-          <button 
+          <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-800 hover:bg-stone-700 text-stone-400 hover:text-white flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors"
+            aria-label="Tutup"
           >
             <X className="w-4 h-4" />
           </button>
@@ -280,128 +276,132 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
         {/* Content Body */}
         {loading || status === 'generating' ? (
           <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
-            <Loader2 className="w-10 h-10 text-cyan-400 animate-spin" />
-            <div className="text-sm font-bold text-white">Menghasilkan Kode Unik Pairing...</div>
-            <p className="text-xs text-stone-400 max-w-xs">Menyiapkan token aman dan tautan integrasi bot Telegram untuk akun Kamu.</p>
+            <Loader2 className="w-10 h-10 text-[#2563EB] animate-spin" />
+            <div className="text-sm font-bold text-slate-900">Menghasilkan Kode Unik Pairing...</div>
+            <p className="text-xs text-slate-500 max-w-xs">Menyiapkan token aman dan tautan integrasi bot Telegram untuk akun Kamu.</p>
           </div>
         ) : status === 'linked' ? (
           /* SUCCESS STATE */
-          <div className="py-8 flex flex-col items-center justify-center text-center space-y-4 animate-scaleUp">
-            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-500/50 text-emerald-400 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+          <div className="py-8 flex flex-col items-center justify-center text-center space-y-4">
+            <div className="w-16 h-16 rounded-full bg-emerald-50 border-2 border-emerald-200 text-emerald-600 flex items-center justify-center">
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <div>
-              <h4 className="text-xl font-black text-white">Telegram Berhasil Terhubung!</h4>
-              <p className="text-sm text-stone-300 mt-1">
-                Akun web Kamu kini tersinkronisasi dengan Telegram <strong className="text-cyan-400">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
+              <h4 className="text-xl font-bold text-slate-900">Telegram Berhasil Terhubung!</h4>
+              <p className="text-sm text-slate-600 mt-1">
+                Akun web Kamu kini tersinkronisasi dengan Telegram <strong className="text-[#2563EB]">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
               </p>
             </div>
-            
-            <div className="w-full bg-stone-950/80 border border-stone-800 rounded-2xl p-4 text-xs text-left space-y-2">
+
+            <div className="w-full bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-xs text-left space-y-2">
               <div className="flex justify-between">
-                <span className="text-stone-400">Username Telegram:</span>
-                <span className="font-bold text-cyan-400">@{linkedData?.telegramUsername || '-'}</span>
+                <span className="text-slate-500">Username Telegram:</span>
+                <span className="font-bold text-[#2563EB]">@{linkedData?.telegramUsername || '-'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-stone-400">Telegram Chat ID:</span>
-                <span className="font-mono text-stone-200">{linkedData?.telegramChatId || '-'}</span>
+                <span className="text-slate-500">Telegram Chat ID:</span>
+                <span className="font-mono text-slate-800">{linkedData?.telegramChatId || '-'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-stone-400">Status Notifikasi:</span>
-                <span className="font-bold text-emerald-400">Aktif & Siap Menerima Alarm</span>
+                <span className="text-slate-500">Status Notifikasi:</span>
+                <span className="font-bold text-emerald-600">Aktif & Siap Menerima Alarm</span>
               </div>
             </div>
 
-            <div className="text-xs text-stone-400 flex items-center gap-1.5 pt-2">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <div className="text-xs text-slate-500 flex items-center gap-1.5 pt-2">
+              <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>Pesan selamat datang telah dikirimkan ke Telegram Kamu.</span>
             </div>
           </div>
         ) : status === 'expired' ? (
           /* EXPIRED STATE */
           <div className="py-8 flex flex-col items-center justify-center text-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
+            <div className="w-14 h-14 rounded-full bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
               <AlertCircle className="w-7 h-7" />
             </div>
             <div>
-              <h4 className="text-lg font-bold text-white">Tautan Pairing Kedaluwarsa</h4>
-              <p className="text-xs text-stone-400 mt-1">Kode unik berlaku selama 15 menit demi keamanan akun Kamu.</p>
+              <h4 className="text-lg font-bold text-slate-900">Tautan Pairing Kedaluwarsa</h4>
+              <p className="text-xs text-slate-500 mt-1">Kode unik berlaku selama 15 menit demi keamanan akun Kamu.</p>
             </div>
             <button
               onClick={generatePairingLink}
-              className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs flex items-center gap-2 transition-all shadow-md"
+              className="px-6 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-2xl text-xs flex items-center gap-2 transition-colors shadow-sm whitespace-nowrap"
             >
               <RefreshCw className="w-4 h-4" />
-              Buat Tautan Baru
+              <span>Buat Tautan Baru</span>
             </button>
           </div>
         ) : (
           /* ACTIVE PAIRING FLOW */
-          <div className="space-y-5">
-            {/* Live Waiting Status Banner */}
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+          <div className="space-y-4">
+            {!isConfigured && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                <span>Bot belum terkonfigurasi penuh di server; gunakan mode simulasi jika diperlukan.</span>
+              </div>
+            )}
+
+            {/* Waiting Status Banner */}
+            <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200/80 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="relative flex h-3 w-3 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-cyan-500"></span>
-                </span>
-                <span className="text-xs font-semibold text-amber-200 truncate">
-                  Menunggu Kamu membuka & menekan tombol Start di Telegram...
+                <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
+                <span className="text-xs font-semibold text-blue-900 truncate">
+                  Menunggu Kamu menekan tombol Start di Telegram...
                 </span>
               </div>
-              <div className="px-2 py-0.5 rounded-md bg-stone-900 border border-stone-800 text-[11px] font-mono text-stone-300 shrink-0">
+              <div className="px-2.5 py-0.5 rounded-lg bg-white border border-blue-200 text-[11px] font-mono font-bold text-[#1D4ED8] tabular-nums shrink-0">
                 {formattedTime}
               </div>
             </div>
 
             {/* Method 1: Click Link / Open App (Primary) */}
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <a
                 href={deepLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-3.5 px-4 bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-black rounded-2xl text-sm flex items-center justify-center gap-2.5 transition-all hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-cyan-500/20"
+                className="w-full py-3.5 px-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-2xl text-sm flex items-center justify-center gap-2 transition-colors shadow-sm"
               >
-                <Send className="w-4 h-4 fill-stone-950" />
-                <span>1. Klik untuk Buka Bot Telegram (@{botUsername})</span>
+                <Send className="w-4 h-4" />
+                <span>1. Buka Bot Telegram (@{botUsername})</span>
                 <ExternalLink className="w-4 h-4" />
               </a>
 
-              <div className="text-center text-[11px] text-stone-400">
-                Setelah Telegram terbuka, tekan tombol <strong>"START"</strong> di bagian bawah chat.
+              <div className="text-center text-[11px] text-slate-500">
+                Setelah Telegram terbuka, tekan tombol <strong className="text-slate-800">"START"</strong> di bagian bawah chat.
               </div>
             </div>
 
             {/* Method 2: QR Code Scan (Mobile) */}
-            <div className="p-4 bg-stone-950 rounded-2xl border border-stone-800 flex flex-col sm:flex-row items-center gap-4">
+            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col sm:flex-row items-center gap-4">
               {qrDataUrl ? (
-                <div className="p-2 bg-white rounded-xl shrink-0 shadow-md">
+                <div className="p-2 bg-white rounded-2xl border border-slate-200/80 shrink-0 shadow-xs">
                   <img src={qrDataUrl} alt="Telegram Pairing QR Code" className="w-28 h-28" />
                 </div>
               ) : (
-                <div className="w-28 h-28 bg-stone-900 rounded-xl flex items-center justify-center text-stone-600">
+                <div className="w-28 h-28 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-slate-400">
                   <QrCode className="w-8 h-8" />
                 </div>
               )}
               <div className="text-left space-y-1.5 min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-stone-200">
-                  <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <Smartphone className="w-3.5 h-3.5 text-[#2563EB]" />
                   <span>2. Atau Scan QR Code lewat HP</span>
                 </div>
-                <p className="text-[11px] text-stone-400 leading-relaxed">
+                <p className="text-[11px] text-slate-500 leading-relaxed">
                   Arahkan kamera smartphone Kamu ke QR code ini untuk langsung membuka aplikasi Telegram secara otomatis.
                 </p>
-                <div className="pt-1 flex gap-2">
+                <div className="pt-1 flex flex-wrap gap-2">
                   <button
                     onClick={handleCopyLink}
-                    className="px-3 py-1 bg-stone-900 hover:bg-stone-800 border border-stone-700 rounded-lg text-[11px] font-medium text-stone-300 flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
-                    {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                     <span>Salin Link</span>
                   </button>
                   <button
                     onClick={handleCopyCommand}
-                    className="px-3 py-1 bg-stone-900 hover:bg-stone-800 border border-stone-700 rounded-lg text-[11px] font-medium text-stone-300 flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
                     <Copy className="w-3 h-3" />
                     <span>Salin /start</span>
@@ -411,27 +411,25 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             </div>
 
             {/* Token details */}
-            <div className="text-center text-[10px] text-stone-500 font-mono">
+            <div className="text-center text-[10px] text-slate-400 font-mono">
               Token ID: {token} &bull; Sesi aman terenkripsi
             </div>
 
             {/* Quick Sandbox / Simulation option for testing */}
-            <div className="pt-2 border-t border-stone-800/80 flex items-center justify-between text-xs">
-              <span className="text-stone-400">Ingin menguji alur verifikasi langsung?</span>
+            <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500">Ingin menguji alur verifikasi langsung?</span>
               <button
                 type="button"
                 onClick={handleSimulateConnection}
                 disabled={simulating}
-                className="text-[11px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1 transition-colors disabled:opacity-50"
+                className="text-[11px] font-bold text-[#2563EB] hover:text-[#1D4ED8] flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
               >
                 {simulating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-                <span>Simulasi Cepat (Sandbox)</span>
+                <span>Simulasi Cepat</span>
               </button>
             </div>
-
           </div>
         )}
-
       </div>
     </div>
   );

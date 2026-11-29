@@ -14,6 +14,7 @@ interface DuitkuTransactionRecord {
   customerName: string;
   status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'EXPIRED';
   vaNumber?: string;
+  paymentCode?: string;
   qrString?: string;
   createdAt: string;
   paidAt?: string;
@@ -266,9 +267,11 @@ export const AdminPayments: React.FC = () => {
                           {isComp ? 'Rp 0 (Kompensasi)' : formatRupiah(tx.amount)}
                         </div>
                         <div className="text-xs text-stone-400">{tx.paymentMethodName || tx.paymentMethod}</div>
-                        {tx.vaNumber && (
+                        {tx.paymentCode ? (
+                          <div className="text-[11px] font-mono text-amber-300 mt-0.5">Kode Bayar: {tx.paymentCode}</div>
+                        ) : tx.vaNumber ? (
                           <div className="text-[11px] font-mono text-stone-400 mt-0.5">VA: {tx.vaNumber}</div>
-                        )}
+                        ) : null}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         {tx.status === 'SUCCESS' && (
