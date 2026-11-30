@@ -439,6 +439,132 @@ h1, h2, h3, h4, h5, h6, .font-display {
   fill: var(--ut-chart-tick);
 }
 
+/* Modern Tactile 3D / Embossed Depth for Cards & Buttons */
+.user-theme-scope .rounded-3xl.border,
+.user-theme-scope .rounded-2xl.border {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 6px 20px -6px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.user-theme-scope[data-theme-dark="true"] .rounded-3xl.border,
+.user-theme-scope[data-theme-dark="true"] .rounded-2xl.border {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 10px 26px -8px rgba(0, 0, 0, 0.48),
+    0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+/* Primary Solid 3D Extruded CTA Buttons */
+.user-theme-scope button.bg-\[\#2563EB\],
+.user-theme-scope a.bg-\[\#2563EB\],
+.user-theme-scope button.bg-emerald-600,
+.user-theme-scope a.bg-emerald-600,
+.user-theme-scope button.bg-rose-600,
+.user-theme-scope a.bg-rose-600,
+.user-theme-scope button.bg-slate-900,
+.user-theme-scope a.bg-slate-900,
+.user-theme-scope button.bg-gradient-to-br.rounded-full,
+.user-theme-scope [class*="from-[#"] a.bg-white {
+  transition: transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 130ms ease, filter 130ms ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.22),
+    0 4px 12px -2px rgba(15, 23, 42, 0.22),
+    0 2px 0 rgba(15, 23, 42, 0.16);
+}
+
+.user-theme-scope button.bg-\[\#2563EB\]:hover:not(:disabled),
+.user-theme-scope a.bg-\[\#2563EB\]:hover,
+.user-theme-scope button.bg-emerald-600:hover:not(:disabled),
+.user-theme-scope button.bg-rose-600:hover:not(:disabled),
+.user-theme-scope button.bg-slate-900:hover:not(:disabled),
+.user-theme-scope button.bg-gradient-to-br.rounded-full:hover:not(:disabled),
+.user-theme-scope [class*="from-[#"] a.bg-white:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.24),
+    0 8px 18px -3px rgba(37, 99, 235, 0.32),
+    0 3px 0 rgba(15, 23, 42, 0.16);
+}
+
+.user-theme-scope button.bg-\[\#2563EB\]:active:not(:disabled),
+.user-theme-scope a.bg-\[\#2563EB\]:active,
+.user-theme-scope button.bg-emerald-600:active:not(:disabled),
+.user-theme-scope button.bg-rose-600:active:not(:disabled),
+.user-theme-scope button.bg-slate-900:active:not(:disabled),
+.user-theme-scope button.bg-gradient-to-br.rounded-full:active:not(:disabled),
+.user-theme-scope [class*="from-[#"] a.bg-white:active {
+  transform: translateY(1.5px) scale(0.99);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(15, 23, 42, 0.15);
+}
+
+/* Secondary / Surface / Icon Embossed Buttons */
+.user-theme-scope button[class*="rounded-xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):not(.hover\:underline),
+.user-theme-scope button[class*="rounded-2xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900),
+.user-theme-scope button[class*="rounded-full"]:not(.bg-gradient-to-br):not(.bg-\[\#2563EB\]),
+.user-theme-scope a[class*="rounded-xl"][class*="border"],
+.user-theme-scope a[class*="rounded-full"][class*="border"] {
+  transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease, background-color 150ms ease, border-color 150ms ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1.5px 0 rgba(15, 23, 42, 0.08),
+    0 2px 5px -1px rgba(15, 23, 42, 0.08);
+}
+
+.user-theme-scope[data-theme-dark="true"] button[class*="rounded-xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):not(.hover\:underline),
+.user-theme-scope[data-theme-dark="true"] button[class*="rounded-2xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900),
+.user-theme-scope[data-theme-dark="true"] button[class*="rounded-full"]:not(.bg-gradient-to-br):not(.bg-\[\#2563EB\]),
+.user-theme-scope[data-theme-dark="true"] a[class*="rounded-xl"][class*="border"],
+.user-theme-scope[data-theme-dark="true"] a[class*="rounded-full"][class*="border"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.45),
+    0 3px 8px -2px rgba(0, 0, 0, 0.42);
+}
+
+.user-theme-scope button[class*="rounded-xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):not(.hover\:underline):hover:not(:disabled),
+.user-theme-scope button[class*="rounded-2xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):hover:not(:disabled),
+.user-theme-scope a[class*="rounded-xl"][class*="border"]:hover {
+  transform: translateY(-1px);
+}
+
+.user-theme-scope button[class*="rounded-xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):not(.hover\:underline):active:not(:disabled),
+.user-theme-scope button[class*="rounded-2xl"]:not(.bg-\[\#2563EB\]):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-slate-900):active:not(:disabled),
+.user-theme-scope button[class*="rounded-full"]:not(.bg-gradient-to-br):not(.bg-\[\#2563EB\]):active:not(:disabled),
+.user-theme-scope a[class*="rounded-xl"][class*="border"]:active {
+  transform: translateY(1.5px) scale(0.99);
+  box-shadow:
+    inset 0 2px 4px rgba(15, 23, 42, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+/* Tactile Emboss for Hero Quick-Action Circular Orbs */
+.user-theme-scope [class*="from-[#"] button span.rounded-full {
+  transition: transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 130ms ease;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2.5px 0 rgba(0, 0, 0, 0.22),
+    0 6px 14px rgba(15, 23, 42, 0.24);
+}
+.user-theme-scope [class*="from-[#"] button:active span.rounded-full {
+  transform: translateY(2px) scale(0.95);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.28);
+}
+
+/* Keep Sidebar & Mobile Bottom Bar Nav Links Clean */
+.user-theme-scope aside nav a,
+.user-theme-scope nav[aria-label="Navigasi Mobile"] a,
+.user-theme-scope nav[aria-label="Navigasi Mobile"] button:not(.bg-gradient-to-br) {
+  box-shadow: none;
+  transform: none;
+}
+
 @media print {
   body *, [class*="theme-"] *, .member-portal-shell *, .user-theme-scope * {
     background-color: #ffffff !important;
