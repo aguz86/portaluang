@@ -361,8 +361,9 @@ export function resolveDuitkuChannel(
 export async function getAllTransactions(pool: any): Promise<DuitkuTransaction[]> {
   try {
     const result = await pool.query("SELECT data FROM app_state WHERE id = 'duitku_transactions'");
-    if (result.rows.length > 0 && Array.isArray(result.rows[0].data)) {
-      return result.rows[0].data;
+    if (result.rows.length > 0) {
+      const data = typeof result.rows[0].data === 'string' ? JSON.parse(result.rows[0].data) : result.rows[0].data;
+      if (Array.isArray(data)) return data;
     }
   } catch (err) {
     console.error('Error fetching transactions:', err);

@@ -614,7 +614,12 @@ async function startServer() {
     }
   };
 
-  app.use('/api/admin', adminAuthMiddleware);
+  app.use('/api/admin', (req, res, next) => {
+    // User registration/login tracking is called by logged-in users without
+    // an admin token; it only writes that user's own profile row.
+    if (req.path === '/track-user' || req.path === '/track-login') return next();
+    return adminAuthMiddleware(req, res, next);
+  });
 
   // Verify current admin Bearer token is still valid
   app.get('/api/admin/session-check', (_req, res) => {
@@ -709,9 +714,11 @@ async function startServer() {
       if (!email.includes('@') || !(rating >= 1 && rating <= 5) || text.length < 10 || text.length > 500) {
         return res.status(400).json({ success: false, error: 'Rating 1-5 dan review 10-500 karakter wajib diisi.' });
       }
-      const profileRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_profile_' + email]);
+      const profileRes = await pool.query('SELECT id, data FROM app_state WHERE id = $1 OR id = $2', ['user_profile_' + email, email]);
       if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang bisa mengirim review.' });
-      const name = String(profileRes.rows[0].data?.name || email.split('@')[0]).slice(0, 60);
+      const profileRow = profileRes.rows.find((r: any) => String(r.id).startsWith('user_profile_')) || profileRes.rows[0];
+      const pd: any = typeof profileRow.data === 'string' ? JSON.parse(profileRow.data) : profileRow.data;
+      const name = String(pd?.name || pd?.profile?.name || pd?.userProfile?.name || email.split('@')[0]).slice(0, 60);
       const reviews = await loadReviews();
       const now = new Date().toISOString();
       const existing = reviews.find((r: any) => r.email === email);
@@ -741,8 +748,9 @@ async function startServer() {
   // API Route: Public Settings (for Pixel, App config, and AI Personality)
   app.get('/api/stats/user-count', async (req, res) => {
     try {
-      const result = await pool.query("SELECT COUNT(*) as count FROM app_state WHERE id LIKE '%@%' AND id NOT LIKE 'user_profile_%'");
-      const count = parseInt((result.rows[0] as any).count, 10);
+      const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
+      const emails = new Set(result.rows.map((r: any) => String(r.id).replace(/^user_profile_/, '').toLowerCase()));
+      const count = emails.size;
       res.json({ success: true, count });
     } catch (err: any) {
       console.error('Failed to get user count:', err);
@@ -752,11 +760,17 @@ async function startServer() {
 
   app.get('/api/admin/users', adminAuthMiddleware, async (req, res) => {
     try {
-      const result = await pool.query("SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%'");
-      const users = result.rows.map(r => ({
-        id: r.id.replace('user_profile_', ''),
-        ...r.data
-      }));
+      const result = await pool.query("SELECT id, data FROM app_state WHERE id LIKE '%@%'");
+      const byEmail = new Map<string, any>();
+      for (const r of result.rows) {
+        const email = String(r.id).replace(/^user_profile_/, '').toLowerCase();
+        const data: any = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
+        const existing = byEmail.get(email) || { id: email, email };
+        byEmail.set(email, String(r.id).startsWith('user_profile_')
+          ? { ...existing, ...data, id: email, email }
+          : { ...data?.profile, ...existing, id: email, email, name: existing.name || data?.profile?.name || data?.name });
+      }
+      const users = [...byEmail.values()];
       res.json({ success: true, users });
     } catch (err: any) {
       console.error('Failed to get users:', err);
@@ -4280,8 +4294,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   // 6. Admin Payment & Duitku Gateway Logs
   app.get('/api/admin/duitku/transactions', async (req, res) => {
     try {
-      const transactions = await getAllTransactions(pool);
       const config = await getDuitkuConfig(pool);
+      let transactions: any[] = [];
+      try { transactions = await getAllTransactions(pool); } catch { transactions = []; }
       res.json({
         success: true,
         config: {
@@ -4343,7 +4358,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
   const getConfiguredTelegramWebhookUrl = (req?: express.Request): string => {
     const rawWebhookEnv = (process.env.TELEGRAM_WEBHOOK_URL || '').trim().replace(/\/+$/, '');
-    if (rawWebhookEnv && /^https?:\/\//i.test(rawWebhookEnv)) {
+    if (rawWebhookEnv && /^https:\/\/[^/]+\/api\/telegram\/webhook$/i.test(rawWebhookEnv)) {
       return rawWebhookEnv;
     }
     return `${getConfiguredAppBaseUrl(req)}/api/telegram/webhook`;
@@ -5245,7 +5260,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     const rawAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
     if (tgToken) {
       const publicWebhook =
-        rawWebhookEnv && rawWebhookEnv.startsWith('https://') && !rawWebhookEnv.includes('localhost')
+        rawWebhookEnv && /^https:\/\/[^/]+\/api\/telegram\/webhook$/i.test(rawWebhookEnv) && !rawWebhookEnv.includes('localhost')
           ? rawWebhookEnv
           : rawAppUrl &&
             rawAppUrl.startsWith('https://') &&

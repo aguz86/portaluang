@@ -32,6 +32,7 @@ export const AdminPayments: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [filterEnv, setFilterEnv] = useState<string>('ALL');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
@@ -52,9 +53,13 @@ export const AdminPayments: React.FC = () => {
       if (data.success) {
         setTransactions(data.transactions || []);
         setConfig(data.config || {});
+        setLoadError('');
+      } else {
+        setLoadError(data.error || 'Gagal memuat data pembayaran dari server.');
       }
     } catch (err) {
       console.error('Failed to fetch transactions', err);
+      setLoadError('Gagal menghubungi server pembayaran. Coba muat ulang.');
     } finally {
       setLoading(false);
     }
@@ -147,6 +152,13 @@ export const AdminPayments: React.FC = () => {
         </button>
       </div>
 
+      {loadError && (
+        <div className="bg-red-950/60 border border-red-800 text-red-200 rounded-2xl px-4 py-3 text-sm flex items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button onClick={fetchTransactions} className="shrink-0 font-bold underline">Muat Ulang</button>
+        </div>
+      )}
+
       {/* Gateway Overview Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5">
@@ -165,9 +177,9 @@ export const AdminPayments: React.FC = () => {
           <div className="text-xs font-bold text-stone-400 uppercase tracking-wider">Environment Mode</div>
           <div className="text-base font-bold text-stone-200 mt-2 uppercase flex items-center gap-1.5">
             <span className={`w-2 h-2 rounded-full ${config.env === 'production' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            {config.env || 'SANDBOX'}
+            {config.env || (loading ? 'Memuat…' : 'Tidak diketahui')}
           </div>
-          <div className="text-[11px] text-stone-500 mt-1">Merchant: {config.merchantCode || 'Default'}</div>
+          <div className="text-[11px] text-stone-500 mt-1">Merchant: {config.merchantCode || (loading ? 'Memuat…' : 'Belum terbaca')}</div>
         </div>
 
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5">
