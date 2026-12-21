@@ -27,3 +27,7 @@ export const formatDateToDDMMYYYY_HHMM = (date: Date = new Date()): string => {
   const mm = String(date.getMinutes()).padStart(2, '0');
   return `${d}${m}${y}_${hh}${mm}`;
 };
+
+export const jakartaTodayStr = (): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+export const jakartaMonthStr = (): string => jakartaTodayStr().slice(0, 7);

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { jakartaTodayStr } from '../utils/format';
 import { Account, BudgetCategory, Transaction, TransactionType } from '../types';
 import { X } from 'lucide-react';
 import { formatRpInput, parseRpInput } from '../utils/format';
@@ -23,7 +24,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [type, setType] = useState<TransactionType>('expense');
   const [category, setCategory] = useState(budgetCategories[0]?.name || 'Kebutuhan Dapur & Rumah');
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
-  const [date, setDate] = useState(new Date().toISOString().substring(0, 10));
+  const [date, setDate] = useState(jakartaTodayStr());
   const [notes, setNotes] = useState('');
 
   if (!isOpen) return null;

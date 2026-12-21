@@ -1,4 +1,5 @@
 import { useGlobalSettings } from './hooks/useGlobalSettings';
+import { jakartaTodayStr } from './utils/format';
 import { FaWhatsapp, FaTiktok, FaThreads, FaInstagram, FaYoutube, FaFacebook } from 'react-icons/fa6';
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
@@ -454,7 +455,7 @@ export default function DashboardApp() {
   useEffect(() => {
     if (!hasDueBills) return;
 
-    const todayDateStr = new Date().toISOString().substring(0, 10);
+    const todayDateStr = jakartaTodayStr();
     const lastSent = localStorage.getItem('auraledger_last_notif_date');
     if (lastSent === todayDateStr) return; // Already sent today
 
@@ -663,7 +664,7 @@ export default function DashboardApp() {
       const txId = generateId('tx');
       const newTx: Transaction = {
         id: txId,
-        date: new Date().toISOString().substring(0, 10),
+        date: jakartaTodayStr(),
         amount: targetBill.amount,
         type: 'expense',
         category: targetBill.category,
@@ -795,7 +796,7 @@ export default function DashboardApp() {
     const targetFund = sinkingFunds.find((f) => f.id === id);
     if (targetFund) {
       handleAddTransaction({
-        date: new Date().toISOString().substring(0, 10),
+        date: jakartaTodayStr(),
         amount,
         type: 'sinking_fund',
         category: targetFund.category,
@@ -833,14 +834,14 @@ export default function DashboardApp() {
     const newAcc: Account = {
       ...acc,
       id: generateId('acc'),
-      updatedAt: new Date().toISOString().substring(0, 10),
+      updatedAt: jakartaTodayStr(),
     };
     setAccounts((prev) => [...prev, newAcc]);
   };
 
   const handleUpdateAccountBalance = (id: string, newBalance: number) => {
     setAccounts((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, balance: newBalance, updatedAt: new Date().toISOString().substring(0, 10) } : a))
+      prev.map((a) => (a.id === id ? { ...a, balance: newBalance, updatedAt: jakartaTodayStr() } : a))
     );
     showToast("Saldo rekening berhasil disimpan");
   };
@@ -887,7 +888,7 @@ export default function DashboardApp() {
 
   // Payday Execution
   const handleExecutePayday = (totalIncome: number) => {
-    const today = new Date().toISOString().substring(0, 10);
+    const today = jakartaTodayStr();
     // Log income deposit
     handleAddTransaction({
       date: today,

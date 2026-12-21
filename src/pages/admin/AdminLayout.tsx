@@ -24,6 +24,7 @@ import {
   Layers,
   Activity,
   Loader2,
+  Star,
 } from 'lucide-react';
 
 const ADMIN_NAV = [
@@ -31,6 +32,7 @@ const ADMIN_NAV = [
   { path: '/admin/connection-monitor', label: 'Monitoring Koneksi', icon: <Activity className="w-5 h-5" /> },
   { path: '/admin/ai-settings', label: 'Nama & Karakter AI', icon: <Bot className="w-5 h-5" /> },
   { path: '/admin/users', label: 'Pengguna', icon: <Users className="w-5 h-5" /> },
+  { path: '/admin/reviews', label: 'Review Pengguna', icon: <Star className="w-5 h-5" /> },
   { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },

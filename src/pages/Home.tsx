@@ -23,17 +23,23 @@ import {
 
 export default function Home() {
   const { settings } = useGlobalSettings();
-  const [userCount, setUserCount] = useState<number>(10000);
+  const [userCount, setUserCount] = useState<number>(0);
+  const [reviews, setReviews] = useState<any[]>([]);
+  const [reviewAverage, setReviewAverage] = useState<number>(0);
+  const [reviewCount, setReviewCount] = useState<number>(0);
 
   useEffect(() => {
-    fetch("/api/stats/user-count")
-      .then((res) => safeParseJson(res))
-      .then((data) => {
-        if (data?.success && data.count !== undefined) {
-          setUserCount(10000 + Number(data.count || 0));
-        }
-      })
-      .catch(() => {});
+    const load = () => {
+      fetch("/api/stats/user-count").then((res) => safeParseJson(res)).then((data) => {
+        if (data?.success) setUserCount(Number(data.count || 0));
+      }).catch(() => {});
+      fetch("/api/reviews").then((res) => safeParseJson(res)).then((data) => {
+        if (data?.success) { setReviews(data.reviews || []); setReviewAverage(Number(data.average || 0)); setReviewCount(Number(data.count || 0)); }
+      }).catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => clearInterval(timer);
   }, []);
 
   // Custom Income State for interactive simulator
@@ -158,14 +164,16 @@ export default function Home() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           {/* Plain inline trust strip (no floating pill badge) */}
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-600 mb-5">
-            <div className="flex items-center gap-0.5 text-amber-500">
-              {[...Array(5)].map((_, i) => (
-                <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-              ))}
-            </div>
-            <span className="font-bold text-slate-900">4.9/5</span>
+            {reviewCount > 0 ? (<>
+              <div className="flex items-center gap-0.5 text-amber-500">
+                {[...Array(5)].map((_, i) => (
+                  <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewAverage) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
+                ))}
+              </div>
+              <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} review pengguna</span>
+            </>) : <span>Review pengguna asli akan tampil di sini setelah moderasi</span>}
             <span className="text-slate-300">&bull;</span>
-            <span>Dipercaya {userCount.toLocaleString("id-ID")}+ pengguna di Indonesia</span>
+            <span>{userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
           </div>
 
           <h1
@@ -479,7 +487,32 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 5. FINAL CONVERSION BANNER (COBALT GRADIENT) */}
+      {/* 5. REAL USER REVIEWS (admin-moderated, realtime) */}
+      <section className="py-12 md:py-16 bg-[#F4F7FC] border-b border-slate-200/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-8">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Review Pengguna</div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
+            <p className="text-sm text-slate-500 mt-2">Hanya review asli pengguna terdaftar yang sudah dimoderasi admin.</p>
+          </div>
+          {reviews.length === 0 ? (
+            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada review yang disetujui. Pengguna terdaftar bisa mengirim review dari halaman Profil.</div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {reviews.map((r: any) => (
+                <article key={r.id} className="p-5 rounded-2xl bg-white border border-slate-200/80 space-y-2">
+                  <div className="flex gap-0.5 text-amber-400">{[...Array(5)].map((_, i) => <Star key={i} className={`w-4 h-4 ${i < r.rating ? "fill-amber-400" : "text-slate-300"}`} />)}</div>
+                  <p className="text-sm text-slate-700 leading-relaxed break-words">{r.text}</p>
+                  <div className="text-xs font-bold text-slate-900">{r.name}</div>
+                  <div className="text-[11px] text-slate-400">{new Date(r.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 6. FINAL CONVERSION BANNER (COBALT GRADIENT) */}
       <section className="py-12 md:py-16 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-8 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">

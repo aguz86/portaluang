@@ -56,6 +56,21 @@ interface DuitkuInvoiceData {
   createdAt?: string;
 }
 
+// Local PNG payment badges (no external hotlink that can 404)
+const PAYMENT_ICON_BY_CODE: Record<string, string> = {
+  NQ: 'qris', SP: 'shopeepay', LQ: 'linkaja', AQ: 'qris', SQ: 'qris', DQ: 'dana', GQ: 'qris', QR: 'qris',
+  BC: 'bca', M2: 'mandiri', M1: 'mandiri', BR: 'bri', B1: 'bni', I1: 'bni', NC: 'cimb', B4: 'cimb',
+  VA: 'permata', BT: 'permata', BV: 'bsi', DM: 'danamon', MB: 'maybank',
+  GP: 'gopay', SA: 'shopeepay', OV: 'ovo', DA: 'dana', LA: 'linkaja', LF: 'linkaja', SL: 'shopeepay', OL: 'ovo', JP: 'jenius',
+  AL: 'alfamart', IR: 'indomaret', FT: 'retail', R1: 'retail',
+  VC: 'card', DN: 'indodana', AT: 'atome', KD: 'kredivo',
+};
+const paymentIconSrc = (m: any): string => {
+  const code = String(m?.paymentMethod || '').toUpperCase();
+  const name = PAYMENT_ICON_BY_CODE[code] || (VA_METHOD_CODES.has(code) ? 'va' : RETAIL_METHOD_CODES.has(code) ? 'retail' : 'ewallet');
+  return `/assets/payment/${name}.png`;
+};
+
 const INSTANT_METHOD_CODES = new Set([
   "NQ",
   "SP",
@@ -455,6 +470,7 @@ export default function Checkout() {
           planId: selectedPlan.id,
           planName: selectedPlan.name,
           amount: finalTotal,
+          voucherCode: appliedVoucher?.code || '',
           paymentMethod: methodCode,
           paymentMethodName: selectedMethodObj?.paymentName,
           email: userProfile.email || "user@portaluang.id",
@@ -633,14 +649,21 @@ export default function Checkout() {
     }
   };
 
-  const copyToClipboard = (text: string, fieldName: string) => {
-    navigator.clipboard.writeText(text);
+  const copyToClipboard = async (text: string, fieldName: string) => {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+    }
     setCopiedField(fieldName);
     setTimeout(() => setCopiedField(null), 2500);
   };
 
   const handleActivateFreeTrial = () => {
-    if (!isTrial) return;
+    if (!isTrial || !isTrialAllowed) return;
     setIsProcessing(true);
     setProcessingStep("Mengaktifkan akses Free Trial 24 Jam...");
     setTimeout(() => {
@@ -980,7 +1003,7 @@ export default function Checkout() {
                 <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/70">
                   {RENEWAL_PLANS.map((p) => {
                     const isCur = selectedPlanId === p.id;
-                    const disabledSwitch = checkoutStep === "invoice";
+                    const disabledSwitch = checkoutStep === "invoice" || (p.id === "free_trial" && !isTrialAllowed);
                     return (
                       <button
                         key={p.id}
@@ -1365,14 +1388,13 @@ export default function Checkout() {
                                 : "bg-white border-slate-200 text-slate-800 hover:border-[#2563EB] hover:shadow-sm"
                             }`}
                           >
-                            {m.paymentImage ? (
-                              <img
-                                src={m.paymentImage}
-                                alt={m.paymentName}
-                                className="h-6 object-contain"
-                                referrerPolicy="no-referrer"
-                              />
-                            ) : null}
+                            <img
+                              src={paymentIconSrc(m)}
+                              alt={m.paymentName}
+                              className="h-8 w-auto max-w-[96px] object-contain"
+                              loading="lazy"
+                              onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/assets/payment/ewallet.png'; }}
+                            />
                             <span
                               className={`text-[11px] font-bold leading-tight text-center ${
                                 isSelectedMethod ? "text-[#1D4ED8]" : "text-slate-900"
@@ -1487,7 +1509,7 @@ export default function Checkout() {
               </div>
             ) : (
               /* STEP 2: MODERN DEDICATED INVOICE PAYMENT PAGE */
-              <div className="bg-white border border-slate-200/90 rounded-3xl overflow-hidden shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
+              <div className="invoice-print-area bg-white border border-slate-200/90 rounded-3xl overflow-hidden shadow-[0_6px_24px_rgba(15,23,42,0.05)]">
                 {/* Top Status Bar */}
                 <div className="bg-slate-50 px-5 sm:px-8 py-4 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
                   {invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? (
@@ -1554,6 +1576,11 @@ export default function Checkout() {
                             </div>
                           </div>
 
+                          <span className="flex flex-wrap gap-2 no-print">
+                          <button type="button" onClick={() => window.print()}
+                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-bold text-white transition-colors">
+                            <Receipt className="w-3.5 h-3.5" /><span>Cetak Invoice</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => copyToClipboard(duitkuInvoice.merchantOrderId, "invoice")}
@@ -1571,6 +1598,7 @@ export default function Checkout() {
                               </>
                             )}
                           </button>
+                          </span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
@@ -1677,13 +1705,13 @@ export default function Checkout() {
                           return (
                             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 sm:p-6 space-y-5">
                               {/* 1. QRIS */}
-                              {duitkuInvoice.qrString && (
+                              {channelType === "qris" && duitkuInvoice.qrString && (
                                 <div className="text-center space-y-4">
                                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3.5 py-1 rounded-lg border border-emerald-200">
                                     <Zap className="w-3.5 h-3.5" /> Scan QRIS Instan &bull; Berlaku 60 Menit
                                   </div>
 
-                                  <div className="bg-white p-4 rounded-2xl inline-block shadow-md max-w-[260px] mx-auto border border-slate-200">
+                                  <div className="bg-white p-4 rounded-2xl inline-block shadow-md max-w-[300px] w-full mx-auto border border-slate-200">
                                     <div className="text-[10px] font-bold text-slate-700 uppercase tracking-wider mb-2">
                                       Portal Uang &bull; QRIS Invoice
                                     </div>
@@ -1691,7 +1719,7 @@ export default function Checkout() {
                                       <img
                                         src={qrDataUrl}
                                         alt="QR Code Pembayaran"
-                                        className="w-52 h-52 mx-auto rounded-lg object-contain"
+                                        className="invoice-qr w-64 h-64 max-w-full mx-auto rounded-lg object-contain"
                                         referrerPolicy="no-referrer"
                                       />
                                     ) : (
@@ -1736,7 +1764,7 @@ export default function Checkout() {
                               )}
 
                               {/* 2A. Retail */}
-                              {!duitkuInvoice.qrString && retailPaymentCode && (
+                              {channelType === "retail" && retailPaymentCode && (
                                 <div className="space-y-4">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-xs font-bold text-[#1D4ED8] uppercase tracking-wider flex items-center gap-1.5">
@@ -1806,8 +1834,15 @@ export default function Checkout() {
                                 </div>
                               )}
 
+                              {channelType === "retail" && !retailPaymentCode && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
+                                  Kode bayar kasir belum diterima dari Duitku untuk invoice ini. Jangan bayar dulu;
+                                  tunggu beberapa saat lalu muat ulang halaman, atau pilih metode lain setelah invoice kedaluwarsa.
+                                </div>
+                              )}
+
                               {/* 2B. Virtual Account Bank */}
-                              {!duitkuInvoice.qrString && !retailPaymentCode && vaAccountNumber && (
+                              {channelType === "va" && vaAccountNumber && (
                                 <div className="space-y-4">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">

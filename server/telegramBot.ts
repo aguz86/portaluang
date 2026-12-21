@@ -15,6 +15,8 @@ export interface TelegramBotDependencies {
 
 // Track chats currently awaiting an AI advisor question (expires after 5 minutes)
 const awaitingAiQuestionMap = new Map<string, number>();
+// Receipt drafts awaiting user confirmation (chatId -> draft, 10 min expiry)
+const pendingReceiptDrafts = new Map<string, { userId: string; tx: any; notes: string; expiresAt: number }>();
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
@@ -785,12 +787,12 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
           : `Pertanyaan pengguna: "${question}"\nJawab ringkas, praktis, dalam Bahasa Indonesia (maks 220 kata) berdasarkan kondisi keuangannya:\n${JSON.stringify(payload)}`;
 
       const aiResponse = await gemini.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
-            'Anda adalah Portal Uang Advisor di Telegram. Jawab langsung dengan poin jelas, tanpa format markdown rumit (gunakan teks polos atau bold **...** seperlunya), sebutkan nominal dalam Rupiah (Rp), dan selalu ingat bahwa perpanjang paket, ganti password, serta ganti email hanya bisa dilakukan di website.',
+            'Anda adalah Portal Uang Advisor di Telegram. Format WAJIB rapi di HP: checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris, paragraf pendek maksimal 2 kalimat, baris kosong antar bagian, maksimal 8 poin. Tanpa markdown mentah: jangan pakai **, ###, tabel, atau code block; penekanan cukup huruf kapital seperlunya. Nominal konsisten format Rupiah, contoh Rp 1.250.000. Tutup dengan 1 langkah konkret. Ingat: perpanjang paket, ganti password, dan ganti email hanya bisa di website.',
         },
       });
       const out = (aiResponse.text || '').trim();
@@ -871,7 +873,7 @@ Tugas Anda:
 ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
       const aiRes = await gemini.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
         contents: [
           {
             role: 'user',
@@ -928,7 +930,6 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
       const targetAccount = pickPrimaryAssetAccount(u.accounts);
       const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-
       const newTx = {
         id: txId,
         date: validDate,
@@ -937,48 +938,29 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         category: finalCategory,
         accountId: targetAccount?.id || 'acc-1',
         payee,
-        notes: `[Struk Bot] ${String(parsed.notes || 'Dicatat otomatis dari foto struk').trim()}`.slice(0, 200),
+        notes: `[Struk Bot] ${String(parsed.notes || 'Dicatat dari foto struk').trim()}`.slice(0, 200),
         status: 'cleared',
       };
-
-      u.transactions = [newTx, ...u.transactions];
-      if (targetAccount) {
-        u.accounts = u.accounts.map((acc: any) => {
-          if (acc.id !== targetAccount.id) return acc;
-          const nextBal =
-            acc.category === 'asset'
-              ? txType === 'expense'
-                ? Number(acc.balance || 0) - amount
-                : Number(acc.balance || 0) + amount
-              : txType === 'expense'
-              ? Number(acc.balance || 0) + amount
-              : Number(acc.balance || 0) - amount;
-          return { ...acc, balance: nextBal, updatedAt: todayStr };
-        });
-      }
-
-      await saveUserAppState(pool, userId, u);
-      const updatedAccount = u.accounts.find((a: any) => a.id === newTx.accountId);
-
+      // Draft first: nothing is saved until the user confirms.
+      pendingReceiptDrafts.set(chatId, { userId, tx: newTx, notes: String(parsed.notes || '-'), expiresAt: Date.now() + 10 * 60 * 1000 });
       await sendReply(
         token,
         chatId,
-        `✅ <b>TRANSAKSI STRUK BERHASIL DICATAT</b>\n\n` +
-          `• Merchant/Pihak: <b>${escapeHtml(payee)}</b>\n` +
-          `• Nominal: <b>${txType === 'income' ? '+' : '-'}${formatRp(amount)}</b>\n` +
-          `• Tanggal: <b>${escapeHtml(validDate)}</b>\n` +
-          `• Kategori: <b>${escapeHtml(finalCategory)}</b>\n` +
-          `• Rekening: <b>${escapeHtml(updatedAccount?.name || 'Rekening Utama')}</b>` +
-          (updatedAccount ? ` (Sisa: ${formatRp(updatedAccount.balance)})` : '') +
-          `\n• Catatan: <i>${escapeHtml(parsed.notes || '-')}</i>\n\n` +
-          `🔄 <i>Otomatis tersinkronisasi ke dashboard web Portal Uang Anda.</i>`,
+        `🧾 <b>DRAFT TRANSAKSI DARI STRUK</b>\n` +
+          `Periksa dulu, belum tersimpan:\n\n` +
+          `✅ Merchant: <b>${escapeHtml(payee)}</b>\n` +
+          `✅ Nominal: <b>${txType === 'income' ? '+' : '-'}${formatRp(amount)}</b>\n` +
+          `✅ Tanggal: <b>${escapeHtml(validDate)}</b>\n` +
+          `✅ Kategori: <b>${escapeHtml(finalCategory)}</b>\n` +
+          `✅ Rekening: <b>${escapeHtml(targetAccount?.name || 'Rekening Utama')}</b>\n` +
+          `✅ Catatan: <i>${escapeHtml(parsed.notes || '-')}</i>\n\n` +
+          `Tap <b>Simpan</b> bila benar, atau <b>Batal</b> bila salah baca.`,
         {
           inline_keyboard: [
             [
-              { text: '🏦 Ganti Rekening', callback_data: `txacc:${txId}` },
-              { text: '🏷️ Ganti Kategori', callback_data: `txcat:${txId}` },
+              { text: '✅ Simpan Transaksi', callback_data: 'receipt:confirm' },
+              { text: '❌ Batal', callback_data: 'receipt:cancel' },
             ],
-            [{ text: '🗑️ Batalkan & Hapus Transaksi', callback_data: `txdel:${txId}` }],
             BACK_TO_MENU_ROW,
           ],
         }
@@ -1035,6 +1017,43 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         }
 
         const [action, arg1, arg2] = data.split(':');
+
+        if (action === 'receipt') {
+          const draft = pendingReceiptDrafts.get(chatId);
+          if (!draft || draft.expiresAt < Date.now() || draft.userId !== linked.userId) {
+            pendingReceiptDrafts.delete(chatId);
+            await editOrSendReply(botInfo.token, chatId, messageId, `⌛ Draft struk sudah kedaluwarsa. Kirim ulang foto struknya ya.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
+            return res.status(200).json({ ok: true });
+          }
+          pendingReceiptDrafts.delete(chatId);
+          if (arg1 === 'cancel') {
+            await editOrSendReply(botInfo.token, chatId, messageId, `❌ <b>Draft dibatalkan.</b>\nTidak ada transaksi yang disimpan.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
+            return res.status(200).json({ ok: true });
+          }
+          const u = ensureUserDataShape(linked.userData);
+          const tx = draft.tx;
+          u.transactions = [tx, ...u.transactions];
+          u.accounts = u.accounts.map((acc: any) => {
+            if (acc.id !== tx.accountId) return acc;
+            const delta = tx.type === 'income' ? tx.amount : -tx.amount;
+            const nextBal = acc.category === 'asset' ? Number(acc.balance || 0) + delta : Number(acc.balance || 0) - delta;
+            return { ...acc, balance: nextBal, updatedAt: getTodayWibStr() };
+          });
+          await saveUserAppState(pool, linked.userId, u);
+          const acc = u.accounts.find((a: any) => a.id === tx.accountId);
+          await editOrSendReply(
+            botInfo.token, chatId, messageId,
+            `✅ <b>TRANSAKSI STRUK TERSIMPAN</b>\n\n` +
+              `✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n` +
+              `✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
+              `✅ Tanggal: <b>${escapeHtml(tx.date)}</b>\n` +
+              `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
+              `✅ Rekening: <b>${escapeHtml(acc?.name || 'Rekening Utama')}</b>` + (acc ? ` (Sisa: ${formatRp(acc.balance)})` : '') +
+              `\n\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`,
+            { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
+          );
+          return res.status(200).json({ ok: true });
+        }
 
         // Navigation callbacks
         if (action === 'menu') {

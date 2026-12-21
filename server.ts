@@ -278,6 +278,9 @@ async function startServer() {
     standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
     legacyHeaders: false, // Disable the `X-RateLimit-*` headers
     message: { success: false, error: 'Too many requests from this IP, please try again after 15 minutes' },
+    // Health checks and the signed Duitku callback must never be rate-limited:
+    // a blocked callback would leave a paid order pending forever.
+    skip: (req) => req.path === '/health' || req.path === '/payment/duitku/callback',
     // In a proxy environment like Google Cloud Run, trust the proxy
     
   });
@@ -655,6 +658,63 @@ async function startServer() {
     }
   });
 
+  // Reviews: real in-app reviews stored in app_state, admin-moderated before public display.
+  const loadReviews = async (): Promise<any[]> => {
+    const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_reviews']);
+    return r.rows.length && Array.isArray(r.rows[0].data) ? r.rows[0].data : [];
+  };
+  const saveReviews = async (reviews: any[]) => {
+    await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+      ['user_reviews', JSON.stringify(reviews)]
+    );
+  };
+  app.get('/api/reviews', async (_req, res) => {
+    try {
+      const approved = (await loadReviews()).filter((r: any) => r.status === 'approved')
+        .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const count = approved.length;
+      const average = count ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / count) * 10) / 10 : 0;
+      res.json({ success: true, count, average, reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
+    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat review' }); }
+  });
+  app.post('/api/reviews', async (req, res) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const rating = Number(req.body?.rating);
+      const text = String(req.body?.text || '').trim();
+      if (!email.includes('@') || !(rating >= 1 && rating <= 5) || text.length < 10 || text.length > 500) {
+        return res.status(400).json({ success: false, error: 'Rating 1-5 dan review 10-500 karakter wajib diisi.' });
+      }
+      const profileRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_profile_' + email]);
+      if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang bisa mengirim review.' });
+      const name = String(profileRes.rows[0].data?.name || email.split('@')[0]).slice(0, 60);
+      const reviews = await loadReviews();
+      const now = new Date().toISOString();
+      const existing = reviews.find((r: any) => r.email === email);
+      if (existing) Object.assign(existing, { name, rating, text, status: 'pending', createdAt: now });
+      else reviews.push({ id: crypto.randomUUID(), email, name, rating, text, status: 'pending', createdAt: now });
+      await saveReviews(reviews);
+      res.json({ success: true, status: 'pending', message: 'Review terkirim dan menunggu moderasi admin.' });
+    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim review' }); }
+  });
+  app.get('/api/admin/reviews', async (_req, res) => {
+    try { res.json({ success: true, reviews: (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))) }); }
+    catch { res.status(500).json({ success: false, error: 'Gagal memuat review' }); }
+  });
+  app.post('/api/admin/reviews/:id/moderate', async (req, res) => {
+    try {
+      const status = req.body?.status === 'approved' ? 'approved' : req.body?.status === 'rejected' ? 'rejected' : '';
+      if (!status) return res.status(400).json({ success: false, error: 'Status tidak valid' });
+      const reviews = await loadReviews();
+      const review = reviews.find((r: any) => r.id === req.params.id);
+      if (!review) return res.status(404).json({ success: false, error: 'Review tidak ditemukan' });
+      review.status = status; review.moderatedAt = new Date().toISOString();
+      await saveReviews(reviews);
+      res.json({ success: true, status });
+    } catch { res.status(500).json({ success: false, error: 'Gagal moderasi review' }); }
+  });
+
   // API Route: Public Settings (for Pixel, App config, and AI Personality)
   app.get('/api/stats/user-count', async (req, res) => {
     try {
@@ -663,8 +723,7 @@ async function startServer() {
       res.json({ success: true, count });
     } catch (err: any) {
       console.error('Failed to get user count:', err);
-      // Return a fallback number on error
-      res.json({ success: true, count: 10000 });
+      res.json({ success: true, count: 0 });
     }
   });
 
@@ -1538,7 +1597,7 @@ async function startServer() {
               name: 'AI Advisor Engine',
               configured: true,
               connected: true,
-              detail: 'Google Gemini API (gemini-4-hydrogen) siap digunakan',
+              detail: 'Google Gemini API siap digunakan',
             };
           }
 
@@ -1835,7 +1894,7 @@ async function startServer() {
               envVars: 'OPENROUTER_API_KEY / GEMINI_API_KEY',
               configured: true,
               connected: true,
-              detail: 'Google Gemini API (gemini-4-hydrogen) siap digunakan',
+              detail: 'Google Gemini API siap digunakan',
             };
           }
 
@@ -3105,7 +3164,13 @@ async function startServer() {
 ${toneInstruction}
 Topik utama: penganggaran berbasis nol (Zero-Based Budgeting), alokasi gaji bulanan, stratei pelunasan hutang (Snowball vs Avalanche), pos sinking fund (mudik, pajak, servis), serta pertumbuhan kekayaan bersih.
 ${customSystemPrompt ? `Instruksi khusus tambahan dari admin:\n${customSystemPrompt}\n` : ''}
-Selalu format jawaban Anda secara rapi menggunakan Markdown, dengan angka tercetak tebal dalam Rupiah (Rp), poin-poin terstruktur, dan langkah tindakan konkret selanjutnya. Jawablah SELALU dalam Bahasa Indonesia.`;
+Format jawaban WAJIB rapi dan enak dibaca di HP:
+✅ Checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris.
+✅ Paragraf pendek maksimal 2 kalimat, beri baris kosong antar bagian.
+✅ Heading singkat seperlunya, tanpa markdown mentah berlebihan (tanpa tabel, tanpa code block, tanpa ### bertumpuk).
+✅ Semua nominal konsisten format Rupiah, contoh Rp 1.250.000, angka penting ditebalkan.
+✅ Maksimal 8 poin, tutup dengan 1 langkah konkret berikutnya.
+Jawablah SELALU dalam Bahasa Indonesia.`;
 
       let prompt = '';
 
@@ -3189,7 +3254,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!textOutput && geminiClient) {
         try {
           const geminiResp = await geminiClient.models.generateContent({
-            model: 'gemini-4-hydrogen',
+            model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
             contents: prompt,
             config: {
               systemInstruction,
@@ -3661,9 +3726,29 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
+      // Server-authoritative plan pricing: never trust the client amount alone.
+      const PLAN_PRICES: Record<string, number> = { monthly: 29000, semi_annual: 149000, annual: 249000 };
+      const planPrice = PLAN_PRICES[String(planId)];
+      if (!planPrice) {
+        return res.status(400).json({ success: false, error: 'Paket tidak valid untuk pembayaran berbayar.' });
+      }
+      const voucher = String((req.body as any)?.voucherCode || '').trim().toUpperCase();
+      const VOUCHERS: Record<string, { type: 'percent' | 'fixed'; discount: number }> = {
+        HEMAT20: { type: 'percent', discount: 20 },
+        DISKON20: { type: 'percent', discount: 20 },
+        PORTAL10: { type: 'percent', discount: 10 },
+        LAUNCH50: { type: 'fixed', discount: 50000 },
+        MERDEKA: { type: 'percent', discount: 15 },
+      };
+      const v = VOUCHERS[voucher];
+      const voucherDiscount = v ? (v.type === 'percent' ? Math.round((planPrice * v.discount) / 100) : Math.min(v.discount, planPrice)) : 0;
+      const expectedAmount = Math.max(0, planPrice - voucherDiscount);
       const paymentAmount = Math.round(Number(amount));
-      if (!Number.isFinite(paymentAmount) || paymentAmount < 1000) {
-        return res.status(400).json({ success: false, error: 'Nominal pembayaran tidak valid (minimal Rp 1.000).' });
+      // Allow renewal prorate discount (capped 80% in client) but never above
+      // the server price and never below 20% of it; exact match otherwise
+      // is enforced by the range + callback amount verification.
+      if (!Number.isFinite(paymentAmount) || paymentAmount < 1000 || paymentAmount > expectedAmount || paymentAmount < Math.floor(expectedAmount * 0.2)) {
+        return res.status(400).json({ success: false, error: 'Nominal pembayaran tidak sesuai harga paket di server.' });
       }
 
       // Enforce single active pending invoice per user: user cannot create a new order until previous pending order is paid or expired
@@ -3837,14 +3922,21 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const rawVaNumber = duitkuResponseData?.vaNumber ? String(duitkuResponseData.vaNumber).trim() : undefined;
       let paymentCode: string | undefined = channelInfo.type === 'retail' ? (rawPaymentCode || rawVaNumber) : rawPaymentCode;
       let vaNumber: string | undefined = rawVaNumber;
-      let qrString = duitkuResponseData?.qrString || undefined;
+      let qrString = channelInfo.type === 'qris' ? (duitkuResponseData?.qrString || undefined) : undefined;
+      if (channelInfo.type === 'retail' && !paymentCode && vaNumber) paymentCode = vaNumber;
       const paymentUrl = duitkuResponseData?.paymentUrl || undefined;
       const gatewayReturnedAmount = Number(duitkuResponseData?.amount);
       const payableAmount = Number.isFinite(gatewayReturnedAmount) && gatewayReturnedAmount >= 1000 ? gatewayReturnedAmount : paymentAmount;
       const expiresAt = new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString();
 
-      // Only populate synthetic VA/QRIS/Retail in sandbox when Duitku sandbox API could not be reached
+      // Fail-closed: never invent VA/QRIS/retail codes when Duitku is unreachable.
       if (!duitkuResponseData) {
+        return res.status(502).json({
+          success: false,
+          error: `Gateway Duitku (${config.env}) tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.`,
+        });
+      }
+      if (false) {
         if (channelInfo.type === 'ewallet' || channelInfo.type === 'cc') {
           return res.status(502).json({
             success: false,
@@ -3982,6 +4074,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!isValid) {
         console.error('Security Alert: Duitku Webhook signature mismatch!');
         return res.status(400).json({ success: false, error: 'Invalid MD5 signature' });
+      }
+
+      {
+        const knownList = await getAllTransactions(pool);
+        const knownTx = knownList.find((t) => t.merchantOrderId === merchantOrderId);
+        if (!knownTx) {
+          return res.status(404).json({ success: false, error: 'Unknown merchantOrderId' });
+        }
+        if (Math.round(Number(amount)) !== Math.round(Number(knownTx.amount))) {
+          console.error('Security Alert: Duitku callback amount mismatch!');
+          return res.status(400).json({ success: false, error: 'Amount mismatch' });
+        }
       }
 
       if (resultCode === '00' || resultCode === 'SUCCESS') {

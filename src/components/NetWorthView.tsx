@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { jakartaMonthStr } from '../utils/format';
 import { Account, NetWorthSnapshot, formatRupiah } from '../types';
 import { TrendingUp, Plus, Trash2 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
@@ -29,7 +30,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
   const currentNetWorth = totalAssets - totalLiabilities;
 
   const handleLogSnapshot = () => {
-    const todayYYYYMM = new Date().toISOString().substring(0, 7);
+    const todayYYYYMM = jakartaMonthStr();
     onAddSnapshot({
       date: todayYYYYMM,
       totalAssets,

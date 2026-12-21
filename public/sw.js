@@ -1,10 +1,12 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v3';
+const CACHE_NAME = 'portaluang-pwa-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
   '/robots.txt'
 ];
 
@@ -95,8 +97,8 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: data.body,
-    icon: '/icon.svg',
-    badge: '/icon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     vibrate: [100, 50, 100],
     data: {
       url: data.url || '/app/dashboard'

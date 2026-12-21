@@ -45,6 +45,7 @@ const AdminErrorMonitor = lazy(() => import('./pages/admin/AdminErrorMonitor').t
 const AdminMaintenance = lazy(() => import('./pages/admin/AdminMaintenance').then((m) => ({ default: m.AdminMaintenance })));
 const AdminPayloadCMS = lazy(() => import('./pages/admin/AdminPayloadCMS').then((m) => ({ default: m.AdminPayloadCMS })));
 const AdminConnectionMonitor = lazy(() => import('./pages/admin/AdminConnectionMonitor').then((m) => ({ default: m.AdminConnectionMonitor })));
+const AdminReviews = lazy(() => import('./pages/admin/AdminReviews').then((m) => ({ default: m.AdminReviews })));
 
 const RouteFallback = () => {
   const theme = getThemeMeta(getStoredThemeMode());
@@ -103,6 +104,7 @@ export default function App() {
               <Route path="connection-monitor" element={<AdminConnectionMonitor />} />
               <Route path="ai-settings" element={<AdminAiSettings />} />
               <Route path="users" element={<AdminUsers />} />
+              <Route path="reviews" element={<AdminReviews />} />
               <Route path="transactions" element={<AdminTransactions />} />
               <Route path="subscriptions" element={<AdminSubscriptions />} />
               <Route path="payments" element={<AdminPayments />} />

@@ -5,7 +5,7 @@ import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
 import React, { useState, useRef } from 'react';
 import { BudgetCategory, BudgetGroup, Transaction, formatRupiah } from '../types';
-import { formatRpInput, parseRpInput, formatDateToDDMMYYYY_HHMM } from '../utils/format';
+import { formatRpInput, parseRpInput, formatDateToDDMMYYYY_HHMM , jakartaMonthStr } from '../utils/format';
 import {
   Calculator,
   Plus,
@@ -222,7 +222,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     'Tabungan & Investasi',
   ];
 
-  const currentMonth = new Date().toISOString().substring(0, 7);
+  const currentMonth = jakartaMonthStr();
   const effectiveTransactions = printDateRange
     ? transactions.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)
     : transactions;

@@ -86,6 +86,8 @@ export function usePWAInstall(): PWAInstallState {
       localStorage.setItem('auraledger_pwa_installed', 'true');
     };
 
+    const early = (window as any).__deferredInstallPrompt;
+    if (early) handleBeforeInstallPrompt(early);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 

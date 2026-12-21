@@ -1,5 +1,5 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
-import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
+import { formatDateToDDMMYYYY_HHMM , jakartaMonthStr } from '../utils/format';
 import React, { useState, useMemo } from 'react';
 import { BudgetCategory, Transaction, Investment, formatRupiah } from '../types';
 import { PieChart as PieIcon, Printer, FileSpreadsheet, TrendingUp } from 'lucide-react';
@@ -26,7 +26,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     type: 'csv',
   });
   const [printDateRange, setPrintDateRange] = useState<{ start: string; end: string } | null>(null);
-  const currentMonth = new Date().toISOString().substring(0, 7);
+  const currentMonth = jakartaMonthStr();
 
   const effectiveTransactions = printDateRange
     ? transactions.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)

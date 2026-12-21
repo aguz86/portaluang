@@ -6,7 +6,7 @@ interface Plan {
   id: string;
   name: string;
   price: number;
-  users: number; // mock metric
+  users: number; // real subscriber count from /api/admin/users
   features: string[];
 }
 
@@ -32,11 +32,22 @@ export const AdminSubscriptions: React.FC = () => {
           id: p.id,
           name: p.name,
           price: p.price,
-          users: Math.floor(Math.random() * 500),
+          users: 0,
           features: p.features
         }));
         setPlans(defaultPlans);
       }
+      // Overlay real subscriber counts (never demo numbers)
+      try {
+        const token = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
+        const uRes = await fetch('/api/admin/users', { headers: { Authorization: `Bearer ${token}` } });
+        const uData = await uRes.json().catch(() => ({}));
+        const users: any[] = Array.isArray(uData?.users) ? uData.users : [];
+        setPlans((prev) => prev.map((p) => ({
+          ...p,
+          users: users.filter((u) => (u.subscription?.planId || u.planId) === p.id).length,
+        })));
+      } catch { /* keep 0 rather than inventing numbers */ }
     } catch (err) {
       console.error(err);
     } finally {

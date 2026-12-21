@@ -107,9 +107,11 @@ export async function getDuitkuConfig(pool: any): Promise<DuitkuConfig> {
       : (process.env.DUITKU_SANDBOX_API_KEY || process.env.DUITKU_API_KEY || '')
   ).trim();
 
+  // Dummy/placeholder values (e.g. '-') count as not configured, fail-closed.
+  const looksReal = (v: string) => v.length >= 6 && !/^(my_|your_|placeholder)/i.test(v);
   return {
-    merchantCode,
-    apiKey,
+    merchantCode: looksReal(merchantCode) ? merchantCode : '',
+    apiKey: looksReal(apiKey) ? apiKey : '',
     env,
     sandboxWhitelist,
   };

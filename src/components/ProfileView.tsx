@@ -57,6 +57,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
   const navigate = useNavigate();
 
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [reviewSending, setReviewSending] = useState(false);
   const [remainingInfo, setRemainingInfo] = useState(() => getRemainingTimeDisplay(subscription.expiresAt));
   const [paymentHistory, setPaymentHistory] = useState<PaymentRecord[]>(() => getPaymentHistory());
 
@@ -141,6 +144,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <Star className="w-3.5 h-3.5" />
               <span>{subscription.planName}</span>
             </div>
+          </div>
+
+          {/* Review Pengguna */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-3">
+            <h4 className="font-bold text-slate-900 text-sm">Beri Review Portal Uang</h4>
+            <p className="text-xs text-slate-500">Review tampil di landing page setelah moderasi admin.</p>
+            <div className="flex gap-1">{[1,2,3,4,5].map((n) => (
+              <button key={n} type="button" aria-label={`${n} bintang`} onClick={() => setReviewRating(n)} className="min-w-[40px] min-h-[40px] flex items-center justify-center">
+                <Star className={`w-6 h-6 ${n <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+              </button>))}</div>
+            <textarea value={reviewText} onChange={(e) => setReviewText(e.target.value)} maxLength={500} rows={4}
+              placeholder="Ceritakan pengalamanmu memakai Portal Uang (minimal 10 karakter)"
+              className="w-full p-3 rounded-xl border border-slate-200 text-base focus:outline-none focus:border-[#2563EB]" />
+            <button type="button" disabled={reviewSending || reviewText.trim().length < 10}
+              onClick={async () => { setReviewSending(true); try {
+                const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: profile.email, rating: reviewRating, text: reviewText.trim() }) });
+                const data = await res.json(); showToast(data.success ? 'Review terkirim, menunggu moderasi admin' : (data.error || 'Gagal mengirim review'));
+                if (data.success) setReviewText('');
+              } catch { showToast('Gagal mengirim review'); } finally { setReviewSending(false); } }}
+              className="w-full min-h-[44px] rounded-xl bg-[#2563EB] disabled:opacity-50 text-white text-sm font-bold">
+              {reviewSending ? 'Mengirim...' : 'Kirim Review'}
+            </button>
           </div>
 
           {/* Personal Info */}

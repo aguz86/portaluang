@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { jakartaMonthStr } from '../utils/format';
 import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
@@ -86,7 +87,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const netWorth = totalAssets - totalLiabilities;
 
-  const currentMonth = new Date().toISOString().substring(0, 7);
+  const currentMonth = jakartaMonthStr();
   const monthTransactions = useMemo(
     () => transactions.filter((t) => t.date?.startsWith(currentMonth)),
     [transactions, currentMonth]

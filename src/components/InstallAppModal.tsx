@@ -39,9 +39,9 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} role="dialog" aria-modal="true">
       {/* Modal Container */}
-      <div className="bg-white border border-slate-200/80 rounded-t-[2rem] sm:rounded-3xl max-w-lg w-full max-h-[92dvh] sm:max-h-[85vh] flex flex-col shadow-[0_20px_50px_rgba(15,23,42,0.16)] relative overflow-hidden">
+      <div className="bg-white border border-slate-200/80 rounded-t-[2rem] sm:rounded-3xl max-w-lg w-full max-h-[92dvh] sm:max-h-[85vh] flex flex-col shadow-[0_20px_50px_rgba(15,23,42,0.16)] relative overflow-hidden" onClick={(e) => e.stopPropagation()}>
 
         {/* Mobile Pull Bar Indicator */}
         <div className="pt-3 pb-1 flex justify-center sm:hidden shrink-0">

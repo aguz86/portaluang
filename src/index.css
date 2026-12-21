@@ -607,3 +607,38 @@ h1, h2, h3, h4, h5, h6, .font-display {
     font-weight: 700 !important;
   }
 }
+
+/* mobile-360-safeguards: no horizontal scroll, readable text, comfy tap targets */
+html, body { max-width: 100%; overflow-x: hidden; }
+body { -webkit-text-size-adjust: 100%; }
+img, video, canvas, svg { max-width: 100%; }
+table { max-width: 100%; }
+@media (max-width: 640px) {
+  button, a, [role="button"] { min-height: 40px; }
+  input, select, textarea { font-size: 16px; max-width: 100%; }
+  h1 { overflow-wrap: anywhere; }
+}
+
+/* modal-360-safeguards: dialogs centered, scrollable, above bottom nav */
+div.fixed.inset-0 { overscroll-behavior: contain; }
+@media (max-width: 640px) {
+  div.fixed.inset-0 { padding-bottom: max(1rem, env(safe-area-inset-bottom)); overflow-y: auto; }
+  div.fixed.inset-0 > div { max-width: calc(100vw - 2rem); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+}
+
+/* invoice-print: only the invoice prints, clean B/W, never split */
+@media print {
+  @page { margin: 12mm; }
+  body * { visibility: hidden !important; }
+  .invoice-print-area, .invoice-print-area * { visibility: visible !important; }
+  .invoice-print-area {
+    position: absolute !important; inset: 0 auto auto 0 !important;
+    width: 100% !important; max-width: 100% !important;
+    border: 1px solid #94a3b8 !important; border-radius: 0 !important;
+    box-shadow: none !important; page-break-inside: avoid; break-inside: avoid;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .invoice-print-area button, .invoice-print-area .no-print { display: none !important; }
+  .invoice-print-area .invoice-qr { width: 62mm !important; height: 62mm !important; image-rendering: pixelated; }
+  .invoice-print-area * { color: #0f172a !important; background: #ffffff !important; border-color: #cbd5e1 !important; box-shadow: none !important; }
+}
