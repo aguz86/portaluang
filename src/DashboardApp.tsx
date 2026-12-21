@@ -295,7 +295,7 @@ export default function DashboardApp() {
     const fetchCloud = async (quiet: boolean = false) => {
       if (!quiet) setIsCloudSyncing(true);
       try {
-        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store' });
+        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest' } });
         const result = await safeParseJson(res);
         if (cancelled) return;
         if (result?.success && result.data) {
@@ -330,17 +330,12 @@ export default function DashboardApp() {
         fetchCloud(true);
       }
     };
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchCloud(true);
-      }
-    }, 20000);
-
+    // No fixed-interval polling: refetch on focus/visible only. Local changes
+    // are pushed immediately by the save effect below.
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       cancelled = true;
-      clearInterval(interval);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
@@ -418,7 +413,7 @@ export default function DashboardApp() {
         lastLocalMutationAtRef.current = Date.now();
         fetch(`/api/sync/${encodeURIComponent(userId)}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-user-id": userId },
           body: JSON.stringify(fullState)
         })
           .then(() => {

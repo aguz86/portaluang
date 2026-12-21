@@ -82,8 +82,10 @@ export const useGlobalSettings = () => {
     // Fetch immediately on mount
     fetchSettingsFromServer();
     
-    // Poll every 10 seconds for real-time updates
-    const interval = setInterval(fetchSettingsFromServer, 10000);
+    // Poll every 5 minutes (settings rarely change); skip hidden tabs.
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchSettingsFromServer();
+    }, 5 * 60 * 1000);
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === 'auraledger_global_settings' && e.newValue) {

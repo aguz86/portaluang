@@ -60,6 +60,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [tickerResults, setTickerResults] = useState<any[]>([]);
   const [isSearchingTicker, setIsSearchingTicker] = useState(false);
   const [showTickerDropdown, setShowTickerDropdown] = useState(false);
+  const [tickerSearchNote, setTickerSearchNote] = useState('');
   const [isTickerLocked, setIsTickerLocked] = useState(false);
 
   const [addAccountId, setAddAccountId] = useState('');
@@ -98,7 +99,12 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
           const res = await fetch(`/api/search-ticker?q=${encodeURIComponent(q)}`);
           const data = await safeParseJson(res);
-          if (data?.success) {
+          if (!data?.success) {
+            setTickerResults([]);
+            setTickerSearchNote(data?.error || 'Pencarian ticker gagal. Kamu tetap bisa memakai kode yang diketik manual di bawah.');
+            setShowTickerDropdown(true);
+          } else if (data?.success) {
+            setTickerSearchNote(data.note || '');
             let results = data.results || [];
             if (category === 'saham') {
               results = results.filter((r: any) => r.exchange === 'JKT' || r.symbol.endsWith('.JK'));
@@ -108,6 +114,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           }
         } catch (err) {
           console.error(err);
+          setTickerResults([]);
+          setTickerSearchNote('Pencarian ticker tidak merespons. Kamu tetap bisa memakai kode yang diketik manual di bawah.');
+          setShowTickerDropdown(true);
         } finally {
           setIsSearchingTicker(false);
         }
@@ -534,6 +543,19 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     )}
                   </div>
 
+                  {showTickerDropdown && tickerResults.length === 0 && !isSearchingTicker && tickerQuery.trim().length >= 2 && (
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl p-3">
+                      <p className="text-xs text-slate-600">{tickerSearchNote || 'Tidak ada saran ticker untuk pencarian ini.'}</p>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleSelectTicker({ symbol: tickerQuery.trim().toUpperCase().endsWith('.JK') || category !== 'saham' ? tickerQuery.trim().toUpperCase() : `${tickerQuery.trim().toUpperCase()}.JK`, shortname: tickerQuery.trim().toUpperCase() })}
+                        className="mt-2 w-full text-left px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-[#2563EB]"
+                      >
+                        Pakai kode manual: {tickerQuery.trim().toUpperCase()}
+                      </button>
+                    </div>
+                  )}
                   {showTickerDropdown && tickerResults.length > 0 && (
                     <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto">
                       {tickerResults.map((res, i) => (

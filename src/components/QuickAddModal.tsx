@@ -108,7 +108,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <label className="text-xs font-semibold text-slate-600 block mb-1.5">Pos Anggaran</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  const cat = budgetCategories.find((c) => c.name === e.target.value);
+                  if (cat?.group === 'Pemasukan') setType('income');
+                  else if (type === 'income') setType('expense');
+                }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 {budgetCategories.map((c) => (

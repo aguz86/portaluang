@@ -4,7 +4,7 @@ import dns from 'dns';
 import net from 'net';
 import fs from 'fs';
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import path from 'path';
 import crypto from 'crypto';
 
@@ -271,27 +271,49 @@ async function startServer() {
     return { isMalicious: false };
   };
 
-  // Global Rate Limiting
-  const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
-    standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
-    legacyHeaders: false, // Disable the `X-RateLimit-*` headers
-    message: { success: false, error: 'Too many requests from this IP, please try again after 15 minutes' },
-    // Health checks and the signed Duitku callback must never be rate-limited:
-    // a blocked callback would leave a paid order pending forever.
-    skip: (req) => req.path === '/health' || req.path === '/payment/duitku/callback',
-    // In a proxy environment like Google Cloud Run, trust the proxy
-    
-  });
+  // Rate limiting keyed per logged-in user where identity is known, so one
+  // active user (or a shared NAT IP) cannot lock out everyone else. Identity
+  // comes from the x-user-id header, the /sync/:userId path, or a body email.
+  const userKey = (req: any) => {
+    const headerId = String(req.headers?.['x-user-id'] || '').trim().toLowerCase();
+    if (headerId) return `user:${headerId}`;
+    const syncMatch = String(req.path || '').match(/^\/sync\/(.+)$/);
+    if (syncMatch) return `user:${decodeURIComponent(syncMatch[1]).toLowerCase()}`;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (email) return `user:${email}`;
+    return ipKeyGenerator(req.ip || '');
+  };
 
-  // Apply the rate limiting middleware only to API routes
+  // Global app limiter: generous for normal app reads/writes per user.
+  const limiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 2000,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: userKey,
+    message: { success: false, error: 'Terlalu banyak permintaan, coba lagi beberapa menit lagi.' },
+    // Health, signed Duitku callback, and admin login (own strict limiter
+    // below) must never be locked out by normal user polling.
+    skip: (req) => req.path === '/health' || req.path === '/payment/duitku/callback' || req.path === '/admin/login',
+  });
   app.use('/api', limiter);
+
+  // Admin login: strict, but keyed per IP+email so user polling cannot block it.
+  const adminLoginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req: any) => `admin:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
+    message: { success: false, error: 'Terlalu banyak percobaan login admin. Coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/admin/login', adminLoginLimiter);
 
   // Stricter rate limit for AI API
   const aiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 20,
+    max: 60,
+    keyGenerator: userKey,
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Too many AI insights requests, please try again later.' },
@@ -302,6 +324,7 @@ async function startServer() {
   const otpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 15,
+    keyGenerator: (req: any) => `otp:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`, 
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Terlalu banyak permintaan OTP. Silakan coba lagi dalam beberapa menit.' },
@@ -3304,23 +3327,40 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Query is required' });
       }
       
-      const searchOptions = { newsCount: 0 };
-      const result: any = await yahooFinance.search(query, searchOptions);
-      
-      // Filter out foreign tickers by ensuring they end with .JK (Jakarta Stock Exchange)
-      const quotes = result.quotes
-        .filter((q: any) => q.isYahooFinance && q.symbol.endsWith('.JK'))
-        .map((q: any) => ({
-          symbol: q.symbol,
-          shortname: q.shortname || q.longname,
-          exchange: q.exchange,
-          type: q.quoteType
-        }));
-      
-      res.json({ success: true, results: quotes });
+      // Local IDX fallback so search still answers when Yahoo is slow/down.
+      const IDX_FALLBACK: Array<[string, string]> = [
+        ['BBCA', 'Bank Central Asia'], ['BBRI', 'Bank Rakyat Indonesia'], ['BMRI', 'Bank Mandiri'],
+        ['BBNI', 'Bank Negara Indonesia'], ['TLKM', 'Telkom Indonesia'], ['ASII', 'Astra International'],
+        ['UNVR', 'Unilever Indonesia'], ['ICBP', 'Indofood CBP'], ['INDF', 'Indofood Sukses Makmur'],
+        ['KLBF', 'Kalbe Farma'], ['ANTM', 'Aneka Tambang'], ['ADRO', 'Adaro Energy'],
+        ['PTBA', 'Bukit Asam'], ['PGAS', 'Perusahaan Gas Negara'], ['SMGR', 'Semen Indonesia'],
+        ['BRIS', 'Bank Syariah Indonesia'], ['ARTO', 'Bank Jago'], ['GOTO', 'GoTo Gojek Tokopedia'],
+        ['BUKA', 'Bukalapak'], ['EMTK', 'Elang Mahkota Teknologi'], ['MDKA', 'Merdeka Copper Gold'],
+        ['INCO', 'Vale Indonesia'], ['HMSP', 'HM Sampoerna'], ['GGRM', 'Gudang Garam'],
+        ['CPIN', 'Charoen Pokphand Indonesia'], ['JPFA', 'Japfa Comfeed'], ['MYOR', 'Mayora Indah'],
+        ['ACES', 'Ace Hardware Indonesia'], ['MAPI', 'Mitra Adiperkasa'], ['AMRT', 'Sumber Alfaria Trijaya'],
+      ];
+      const q = query.trim().toUpperCase().replace(/\.JK$/, '');
+      const fallback = IDX_FALLBACK
+        .filter(([sym, name]) => sym.includes(q) || name.toUpperCase().includes(q))
+        .map(([sym, name]) => ({ symbol: `${sym}.JK`, shortname: name, exchange: 'JKT', type: 'EQUITY' }));
+
+      try {
+        const result: any = await Promise.race([
+          yahooFinance.search(query, { newsCount: 0 }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+        ]);
+        const quotes = (result.quotes || [])
+          .filter((x: any) => x.isYahooFinance && x.symbol.endsWith('.JK'))
+          .map((x: any) => ({ symbol: x.symbol, shortname: x.shortname || x.longname, exchange: x.exchange, type: x.quoteType }));
+        const merged = [...quotes, ...fallback.filter((f) => !quotes.some((x: any) => x.symbol === f.symbol))];
+        return res.json({ success: true, results: merged, source: quotes.length ? 'yahoo' : 'fallback' });
+      } catch {
+        return res.json({ success: true, results: fallback, source: 'fallback', note: 'Pencarian online tidak merespons, menampilkan daftar lokal BEI.' });
+      }
     } catch (err: any) {
       console.error('Search Ticker Error:', err);
-      res.status(500).json({ success: false, error: 'Failed to search ticker', details: err.message });
+      res.status(500).json({ success: false, error: 'Pencarian ticker gagal, coba lagi atau isi kode manual.' });
     }
   });
 

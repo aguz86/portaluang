@@ -758,7 +758,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ) : (
             <div className="divide-y divide-slate-100">
               {transactions.slice(0, 6).map((tx) => {
-                const isIncome = tx.type === 'income';
+                const isIncome = tx.type === 'income' || /gaji|pemasukan|pendapatan/i.test(tx.category || '');
                 const isTransfer = tx.type === 'transfer';
 
                 return (
@@ -800,7 +800,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     >
                       {hideBalances
                         ? '••••••'
-                        : `${isIncome ? '+' : isTransfer ? '' : '-'}${formatRupiah(tx.amount)}`}
+                        : `${isIncome ? '+' : isTransfer ? '' : '-'}${formatRupiah(Math.abs(tx.amount))}`}
                     </div>
                   </div>
                 );
