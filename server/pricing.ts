@@ -21,15 +21,37 @@ export const DEFAULT_PLANS: PricingPlan[] = [
   { id: 'annual', name: 'Paket 1 Tahun', badge: 'Paling Populer', discountText: 'Hemat 41%', durationLabel: 'Aktif 365 Hari', durationShort: '365 Hari', durationDays: 365, price: 349000, originalPrice: 588000, popular: true, tagline: 'Nilai terbaik untuk kendali keuangan penuh.', features: ['Akses penuh ke semua fitur selama 365 hari', 'Akses prioritas ke fitur AI terbaru', 'Penyimpanan cadangan cloud tanpa batas', 'Konsultasi dan bantuan prioritas 24/7'], isActive: true, quota: null, soldCount: 0, sortOrder: 4 },
 ];
 
-// Legacy hard-coded promos become editable Supabase coupons on first seed
-// only (row absent). If admin deletes them, they never resurrect.
-export const DEFAULT_COUPONS: PricingCoupon[] = [
-  { id: 'coupon-hemat20', code: 'HEMAT20', discountType: 'percentage', discountValue: 20, validUntil: '2099-12-31', maxUses: 0, maxUsesPerEmail: 0, usedCount: 0, isActive: true, planIds: [] },
-  { id: 'coupon-diskon20', code: 'DISKON20', discountType: 'percentage', discountValue: 20, validUntil: '2099-12-31', maxUses: 0, maxUsesPerEmail: 0, usedCount: 0, isActive: true, planIds: [] },
-  { id: 'coupon-portal10', code: 'PORTAL10', discountType: 'percentage', discountValue: 10, validUntil: '2099-12-31', maxUses: 0, maxUsesPerEmail: 0, usedCount: 0, isActive: true, planIds: [] },
-  { id: 'coupon-launch50', code: 'LAUNCH50', discountType: 'fixed', discountValue: 50000, validUntil: '2099-12-31', maxUses: 0, maxUsesPerEmail: 1, usedCount: 0, isActive: true, planIds: [] },
-  { id: 'coupon-merdeka', code: 'MERDEKA', discountType: 'percentage', discountValue: 15, validUntil: '2099-12-31', maxUses: 0, maxUsesPerEmail: 0, usedCount: 0, isActive: true, planIds: [] },
+// Coupons are admin-created only. Never seed promo codes: the legacy
+// hard-coded codes were public knowledge, so seeding them (unlimited,
+// valid to 2099) would hand every visitor a permanent discount.
+export const DEFAULT_COUPONS: PricingCoupon[] = [];
+
+// A previous build briefly seeded the legacy codes above into Supabase.
+// Recognise those exact untouched rows (seed id + code + value + unlimited
+// stock) and neutralise them on read: unused ones are dropped, used ones
+// are deactivated so their history stays visible in admin. A coupon admin
+// deliberately created/edited (different id, value, stock, or expiry) is
+// never touched.
+const LEGACY_SEED_COUPONS = [
+  { id: 'coupon-hemat20', code: 'HEMAT20', discountType: 'percentage', discountValue: 20, maxUsesPerEmail: 0 },
+  { id: 'coupon-diskon20', code: 'DISKON20', discountType: 'percentage', discountValue: 20, maxUsesPerEmail: 0 },
+  { id: 'coupon-portal10', code: 'PORTAL10', discountType: 'percentage', discountValue: 10, maxUsesPerEmail: 0 },
+  { id: 'coupon-launch50', code: 'LAUNCH50', discountType: 'fixed', discountValue: 50000, maxUsesPerEmail: 1 },
+  { id: 'coupon-merdeka', code: 'MERDEKA', discountType: 'percentage', discountValue: 15, maxUsesPerEmail: 0 },
 ];
+export function sanitizeLegacySeedCoupons(coupons: PricingCoupon[]): PricingCoupon[] {
+  return coupons.flatMap((c: any) => {
+    const seed = LEGACY_SEED_COUPONS.find((s) => s.id === c.id && s.code === c.code
+      && s.discountType === c.discountType && s.discountValue === int(c.discountValue)
+      && s.maxUsesPerEmail === int(c.maxUsesPerEmail));
+    const untouched = seed && !int(c.maxUses) && !(c.planIds || []).length
+      && String(c.validUntil || '').startsWith('2099-12-31');
+    if (!untouched) return [c];
+    const used = int(c.usedCount) > 0 || (c.redemptions || []).length > 0;
+    if (!used && !(c.reservations || []).length) return [];
+    return [{ ...c, isActive: false }];
+  });
+}
 
 function parseData(raw: any): any {
   if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
@@ -158,7 +180,7 @@ async function readRows(client: any, lock = false) {
   const byId = Object.fromEntries(r.rows.map((x: any) => [x.id, x]));
   return {
     plans: normalizePlans(byId.subscriptions?.data),
-    coupons: normalizeCoupons(byId.coupons?.data),
+    coupons: sanitizeLegacySeedCoupons(normalizeCoupons(byId.coupons?.data)),
     updatedAt: [byId.subscriptions?.updated_at, byId.coupons?.updated_at].filter(Boolean)
       .map((x: any) => new Date(x).toISOString()).sort().pop() || nowIso(),
   };

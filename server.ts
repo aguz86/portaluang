@@ -59,7 +59,7 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
-import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode } from './server/pricing';
+import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, couponReservedCount, planReservedCount } from './server/pricing';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
@@ -333,7 +333,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v13-pricing-affiliate-realtime',
+      cacheVersion: 'portaluang-pwa-v14-admin-pricing-coupon-qc',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
@@ -2100,12 +2100,24 @@ async function startServer() {
         if (incoming.discountType === 'percentage' && (incoming.discountValue < 1 || incoming.discountValue > 100))
           return abortPricing({ status: 400, error: 'Diskon persen harus 1 sampai 100.' });
         if (incoming.discountValue < 1) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
+        if (incoming.discountType === 'duration' && incoming.discountValue > 3650)
+          return abortPricing({ status: 400, error: 'Bonus hari kupon maksimal 3650 hari.' });
+        const validUntilMs = new Date(String(incoming.validUntil).length <= 10 ? `${incoming.validUntil}T23:59:59.999+07:00` : incoming.validUntil).getTime();
+        if (!Number.isFinite(validUntilMs)) return abortPricing({ status: 400, error: 'Tanggal akhir kupon tidak valid.' });
+        if (incoming.validFrom) {
+          const validFromMs = new Date(incoming.validFrom).getTime();
+          if (!Number.isFinite(validFromMs) || validFromMs > validUntilMs)
+            return abortPricing({ status: 400, error: 'Tanggal mulai kupon harus sebelum tanggal akhir.' });
+        }
         const dup = coupons.find((c) => c.code === incoming.code && c.id !== incoming.id);
         if (dup) return abortPricing({ status: 409, error: 'Kode kupon ini sudah ada.' });
         const idx = coupons.findIndex((c) => c.id === incoming.id);
         const prev = idx >= 0 ? coupons[idx] : null;
+        const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
+        if (incoming.maxUses > 0 && incoming.maxUses < committed)
+          return abortPricing({ status: 409, error: `Stok kupon minimal ${committed} karena sudah terpakai/tereservasi.` });
         // Stok terpakai/reservasi dari database tidak boleh ditimpa layar admin lama.
-        const saved = { ...incoming, usedCount: prev ? prev.usedCount : incoming.usedCount,
+        const saved = { ...incoming, usedCount: prev ? prev.usedCount : 0,
           reservations: prev?.reservations || [], redemptions: prev?.redemptions || [], updatedAt: new Date().toISOString() };
         if (idx >= 0) coupons[idx] = saved; else coupons.push(saved);
         return { coupon: adminCoupon(saved), summary: pricingSummary(plans, coupons) };
@@ -2136,12 +2148,31 @@ async function startServer() {
       const check = inspectPayloadForMaliciousContent(rows);
       if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
       const result: any = await withPricing(pool, (ctx) => {
-        const prevById = new Map(ctx.coupons.map((c) => [c.id, c]));
-        ctx.coupons = rows.map((r: any) => { const n = normalizeCoupon(r); const prev = prevById.get(n.id);
-          return { ...n, usedCount: prev ? prev.usedCount : n.usedCount, reservations: prev?.reservations || [], redemptions: prev?.redemptions || [] }; })
-          .filter((c: any) => c.code);
+        // Merge per item, never replace the whole list: a stale admin screen
+        // must not wipe coupons/reservations created after it loaded.
+        const codes = new Set<string>();
+        for (const r of rows) {
+          const n = normalizeCoupon(r);
+          if (!n.code) continue;
+          if (codes.has(n.code)) return abortPricing({ status: 409, error: `Kode kupon ${n.code} duplikat.` });
+          codes.add(n.code);
+          if (n.discountType === 'percentage' && (n.discountValue < 1 || n.discountValue > 100))
+            return abortPricing({ status: 400, error: `Diskon persen kupon ${n.code} harus 1 sampai 100.` });
+          if (n.discountValue < 1) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
+          const dup = ctx.coupons.find((c) => c.code === n.code && c.id !== n.id);
+          if (dup) return abortPricing({ status: 409, error: `Kode kupon ${n.code} sudah ada.` });
+          const idx = ctx.coupons.findIndex((c) => c.id === n.id);
+          const prev = idx >= 0 ? ctx.coupons[idx] : null;
+          const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
+          if (n.maxUses > 0 && n.maxUses < committed)
+            return abortPricing({ status: 409, error: `Stok kupon ${n.code} minimal ${committed} karena sudah terpakai/tereservasi.` });
+          const saved = { ...n, usedCount: prev ? prev.usedCount : 0,
+            reservations: prev?.reservations || [], redemptions: prev?.redemptions || [], updatedAt: new Date().toISOString() };
+          if (idx >= 0) ctx.coupons[idx] = saved; else ctx.coupons.push(saved);
+        }
         return { data: ctx.coupons.map(adminCoupon), summary: pricingSummary(ctx.plans, ctx.coupons) };
       });
+      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
       res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
     } catch (err) { console.error('Error saving coupons:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan kupon.' }); }
   });
@@ -2160,11 +2191,16 @@ async function startServer() {
       const check = inspectPayloadForMaliciousContent(raw);
       if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
       const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const incoming = normalizePlan(raw);
-        if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
-        const idx = plans.findIndex((p) => p.id === incoming.id);
+        const idx = plans.findIndex((p) => p.id === String(raw?.id || '').trim().toLowerCase());
         const prev = idx >= 0 ? plans[idx] : null;
-        const saved = { ...incoming, soldCount: prev ? prev.soldCount : incoming.soldCount,
+        const incoming = normalizePlan(raw, prev || undefined);
+        if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
+        if (incoming.id !== 'free_trial' && !(incoming.price > 0))
+          return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
+        const committed = (prev ? prev.soldCount : 0) + (prev ? planReservedCount(prev) : 0);
+        if (incoming.quota !== null && incoming.quota < committed)
+          return abortPricing({ status: 409, error: `Kuota paket minimal ${committed} karena sudah terjual/tereservasi.` });
+        const saved = { ...incoming, soldCount: prev ? prev.soldCount : 0,
           reservations: prev?.reservations || [], updatedAt: new Date().toISOString() };
         if (idx >= 0) plans[idx] = saved; else plans.push(saved);
         plans.sort((a, b) => a.sortOrder - b.sortOrder || a.price - b.price);

@@ -31,11 +31,16 @@ export const AdminSubscriptions: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<Plan | null>(null);
+  const [summary, setSummary] = useState<any>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   useEffect(() => {
     fetchPlans();
     const id = window.setInterval(() => { if (!document.hidden) fetchPlans(); }, 10000);
-    return () => window.clearInterval(id);
+    const onFocus = () => { if (!document.hidden) fetchPlans(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => { window.clearInterval(id); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
   }, []);
 
   const fetchPlans = async () => {
@@ -44,6 +49,8 @@ export const AdminSubscriptions: React.FC = () => {
       const data = await res.json();
       if (data.success && data.data && data.data.length > 0) {
         setPlans(data.data);
+        setSummary(data.summary || null);
+        setUpdatedAt(data.updatedAt || new Date().toISOString());
       } else {
         // Default initial data if none, mapping from actual app plans
         const defaultPlans = SUBSCRIPTION_PLANS.map(p => ({
@@ -123,8 +130,8 @@ export const AdminSubscriptions: React.FC = () => {
     if (!editForm) return;
 
     // Filter out empty features
-    const cleanedFeatures = editForm.features.filter(f => f.trim() !== '');
-    const planToSave = { ...editForm, features: cleanedFeatures };
+    const cleanedFitur = editForm.features.filter(f => f.trim() !== '');
+    const planToSave = { ...editForm, features: cleanedFitur };
 
     if (await saveItem(planToSave)) {
       setIsEditing(false);
@@ -135,9 +142,9 @@ export const AdminSubscriptions: React.FC = () => {
 
   const updateFeature = (index: number, value: string) => {
     if (!editForm) return;
-    const newFeatures = [...editForm.features];
-    newFeatures[index] = value;
-    setEditForm({ ...editForm, features: newFeatures });
+    const newFitur = [...editForm.features];
+    newFitur[index] = value;
+    setEditForm({ ...editForm, features: newFitur });
   };
 
   const addFeatureRow = () => {
@@ -147,8 +154,8 @@ export const AdminSubscriptions: React.FC = () => {
 
   const removeFeatureRow = (index: number) => {
     if (!editForm) return;
-    const newFeatures = editForm.features.filter((_, i) => i !== index);
-    setEditForm({ ...editForm, features: newFeatures });
+    const newFitur = editForm.features.filter((_, i) => i !== index);
+    setEditForm({ ...editForm, features: newFitur });
   };
 
   if (loading) {
@@ -160,20 +167,25 @@ export const AdminSubscriptions: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100">Paket Langganan</h1>
-          <p className="text-sm text-stone-400 mt-1">Manage pricing tiers and packages.</p>
+          <p className="text-sm text-stone-400 mt-1">Harga, kuota, dan status paket dari Supabase, diperbarui realtime.</p>
         </div>
         {!isEditing && (
           <button onClick={handleAdd} className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-            <Plus className="w-4 h-4" /> Add Plan
+            <Plus className="w-4 h-4" /> Tambah Paket
           </button>
         )}
       </div>
+
+      <p className="text-xs text-stone-400" aria-live="polite">
+        Realtime Supabase{updatedAt ? ` · terakhir diperbarui ${new Date(updatedAt).toLocaleTimeString('id-ID')}` : ''}
+        {summary ? ` · ${summary.activePlanCount} paket aktif · terjual ${summary.totalSold} · reservasi ${summary.totalPlanReserved} · ${summary.activeCouponCount} kupon aktif` : ''}
+      </p>
 
       {isEditing && editForm ? (
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-xl font-bold text-stone-100">
-              {plans.find(p => p.id === editForm.id) ? 'Edit Plan' : 'Add New Plan'}
+              {plans.find(p => p.id === editForm.id) ? 'Ubah Paket' : 'Tambah Paket Baru'}
             </h2>
             <button onClick={() => setIsEditing(false)} className="p-2 text-stone-400 hover:text-stone-100"><X className="w-5 h-5"/></button>
           </div>
@@ -181,7 +193,7 @@ export const AdminSubscriptions: React.FC = () => {
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-stone-300 mb-1">Plan Name</label>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Nama Paket</label>
                 <input 
                   type="text" 
                   value={editForm.name}
@@ -191,7 +203,7 @@ export const AdminSubscriptions: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-stone-300 mb-1">Price (Rp)</label>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Harga (Rp)</label>
                 <input 
                   type="number" 
                   value={editForm.price}
@@ -232,7 +244,7 @@ export const AdminSubscriptions: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-stone-300 mb-2">Features</label>
+              <label className="block text-sm font-medium text-stone-300 mb-2">Fitur</label>
               <div className="space-y-2">
                 {editForm.features.map((feature, idx) => (
                   <div key={idx} className="flex gap-2">
@@ -241,7 +253,7 @@ export const AdminSubscriptions: React.FC = () => {
                       value={feature}
                       onChange={e => updateFeature(idx, e.target.value)}
                       className="flex-1 bg-stone-950 border border-stone-800 rounded-xl px-4 py-2 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
-                      placeholder="Feature description"
+                      placeholder="Deskripsi fitur"
                     />
                     <button type="button" onClick={() => removeFeatureRow(idx)} className="p-2 text-stone-500 hover:text-rose-500 bg-stone-950 border border-stone-800 rounded-xl">
                       <X className="w-4 h-4"/>
@@ -250,16 +262,16 @@ export const AdminSubscriptions: React.FC = () => {
                 ))}
               </div>
               <button type="button" onClick={addFeatureRow} className="mt-3 text-sm text-amber-500 hover:text-amber-400 font-medium flex items-center gap-1">
-                <Plus className="w-4 h-4"/> Add Feature
+                <Plus className="w-4 h-4"/> Tambah Fitur
               </button>
             </div>
 
             <div className="pt-4 flex justify-end gap-3">
               <button type="button" onClick={() => setIsEditing(false)} className="px-6 py-2.5 rounded-xl border border-stone-700 text-stone-300 text-sm font-medium hover:bg-stone-800 transition-colors">
-                Cancel
+                Batal
               </button>
               <button type="submit" className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors">
-                <Save className="w-4 h-4"/> Save Plan
+                <Save className="w-4 h-4"/> Simpan Paket
               </button>
             </div>
           </form>
@@ -281,7 +293,7 @@ export const AdminSubscriptions: React.FC = () => {
                
                <div className="mt-2 flex items-baseline gap-1">
                  <span className="text-2xl font-extrabold text-stone-100">Rp {plan.price.toLocaleString('id-ID')}</span>
-                 <span className="text-stone-500 text-sm">/ {plan.price > 100000 ? 'year' : 'month'}</span>
+                 <span className="text-stone-500 text-sm">/ {plan.durationShort || `${plan.durationDays || 30} Hari`}</span>
                </div>
                
                <p className="mt-4 text-sm font-medium text-emerald-400">{plan.users} pelanggan aktif</p>

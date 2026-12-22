@@ -20,3 +20,9 @@ komisi, pencairan, audit).
 - Komisi 30% level 1, masa tahan 14 hari, minimal pencairan Rp20.000,
   ID pencairan terkunci sama user ID JargonPayment.
 - Reservasi checkout yatim kedaluwarsa sesudah 25 jam, kuota kembali.
+- Kupon hanya dibuat admin; tidak ada seed kode promo hardcoded. Sisa seed
+  legacy yang belum disentuh admin dibersihkan/dinonaktifkan otomatis saat
+  dibaca, riwayat pemakaian tetap terlihat di admin.
+- Simpan kupon/paket menolak stok/kuota di bawah jumlah terpakai+tereservasi
+  dan harga paket berbayar Rp0; jalur simpan array lama merge per item,
+  tidak menimpa kupon/reservasi yang dibuat setelah layar admin dimuat.

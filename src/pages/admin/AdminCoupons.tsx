@@ -23,11 +23,16 @@ export const AdminCoupons: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<Coupon | null>(null);
+  const [summary, setSummary] = useState<any>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   useEffect(() => {
     fetchCoupons();
     const id = window.setInterval(() => { if (!document.hidden) fetchCoupons(); }, 10000);
-    return () => window.clearInterval(id);
+    const onFocus = () => { if (!document.hidden) fetchCoupons(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => { window.clearInterval(id); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
   }, []);
 
   const fetchCoupons = async () => {
@@ -38,6 +43,8 @@ export const AdminCoupons: React.FC = () => {
       const data = await res.json();
       if (data.success && data.data) {
         setCoupons(data.data);
+        setSummary(data.summary || null);
+        setUpdatedAt(data.updatedAt || new Date().toISOString());
       }
     } catch (err) {
       console.error(err);
@@ -118,6 +125,10 @@ export const AdminCoupons: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100">Manajemen Kupon</h1>
           <p className="text-sm text-stone-400 mt-1">Buat dan kelola kode promo atau kupon diskon.</p>
+          <p className="text-xs text-stone-500 mt-1" aria-live="polite">
+            Realtime Supabase{updatedAt ? ` · terakhir diperbarui ${new Date(updatedAt).toLocaleTimeString('id-ID')}` : ''}
+            {summary ? ` · ${summary.activeCouponCount} kupon aktif · terpakai ${summary.couponUsedCount} · reservasi ${summary.couponReservedCount}${summary.couponRemainingCount === null ? ' · sisa stok tanpa batas' : ` · sisa stok ${summary.couponRemainingCount}`}` : ''}
+          </p>
         </div>
         {!isEditing && (
           <button onClick={handleAdd} className="px-4 py-2 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
