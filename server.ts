@@ -332,7 +332,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v10-crashfix',
+      cacheVersion: 'portaluang-pwa-v11-qc-harga',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
@@ -352,7 +352,7 @@ async function startServer() {
         return res.sendFile(candidate);
       }
     }
-    return res.redirect(302, '/icon.svg?v=10');
+    return res.redirect(302, '/icon.svg?v=11');
   });
 
   // Kompresi gzip bawaan Node (tanpa dependensi baru) untuk teks/JSON/JS/

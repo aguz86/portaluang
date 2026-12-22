@@ -112,7 +112,7 @@ const BillingView = () => (
       onClick={() => (window.location.href = '/app/billing/checkout')}
       className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-all shadow-md shadow-blue-600/20"
     >
-      Upgrade ke Pro (Rp 29k/bln)
+      Upgrade ke Pro (Rp 49k/bln)
     </button>
   </div>
 );
@@ -124,11 +124,11 @@ const BillingCheckoutView = () => (
     <div className="bg-slate-50 p-4 rounded-2xl mb-6 w-full text-left border border-slate-200/80">
       <div className="flex justify-between text-slate-600 text-sm mb-2">
         <span>Portal Uang Pro (1 Bulan)</span>
-        <span className="tabular-nums font-semibold">Rp 29.000</span>
+        <span className="tabular-nums font-semibold">Rp 49.000</span>
       </div>
       <div className="border-t border-slate-200 my-2 pt-2 flex justify-between font-bold text-slate-900">
         <span>Total</span>
-        <span className="tabular-nums">Rp 29.000</span>
+        <span className="tabular-nums">Rp 49.000</span>
       </div>
     </div>
     <button

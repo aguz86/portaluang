@@ -1123,7 +1123,7 @@ export default function Checkout() {
                       >
                         <span className="text-[10px] uppercase">{p.durationShort}</span>
                         <span className="text-[11px] font-bold leading-none mt-0.5 tabular-nums">
-                          {p.id === "monthly" ? "Rp29.000" : p.id === "semi_annual" ? "Rp149.000" : "Rp249.000"}
+                          {p.id === "monthly" ? "Rp49.000" : p.id === "semi_annual" ? "Rp199.000" : "Rp349.000"}
                         </span>
                       </button>
                     );

@@ -1,10 +1,10 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v10-crashfix';
+const CACHE_NAME = 'portaluang-pwa-v11-qc-harga';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg?v=10',
+  '/icon.svg?v=11',
   '/favicon.ico',
   '/icon-192.png',
   '/icon-512.png',

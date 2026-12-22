@@ -235,15 +235,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-            {CURATED_THEMES.map((t) => {
-              const selected = normalizedTheme === t.id;
+            {CURATED_THEMES.map((theme) => {
+              const selected = normalizedTheme === theme.id;
               return (
                 <button
-                  key={t.id}
+                  key={theme.id}
                   type="button"
                   onClick={() => {
-                    setThemeMode(t.id);
-                    showToast(`Tema diubah ke ${t.name}`);
+                    setThemeMode(theme.id);
+                    showToast(`Tema diubah ke ${theme.name}`);
                   }}
                   className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
                     selected
@@ -254,30 +254,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {/* Mini App Preview */}
                   <div
                     className="w-full h-16 rounded-xl p-2 flex flex-col justify-between border border-slate-300/40"
-                    style={{ backgroundColor: t.swatches.canvas }}
+                    style={{ backgroundColor: theme.swatches.canvas }}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="w-6 h-1.5 rounded-full" style={{ backgroundColor: t.swatches.accent }} />
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: t.swatches.ink, opacity: 0.4 }} />
+                      <span className="w-6 h-1.5 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: theme.swatches.ink, opacity: 0.4 }} />
                     </div>
                     <div
                       className="w-full h-7 rounded-lg px-2 flex items-center justify-between"
-                      style={{ backgroundColor: t.swatches.card }}
+                      style={{ backgroundColor: theme.swatches.card }}
                     >
-                      <span className="w-8 h-1.5 rounded-full" style={{ backgroundColor: t.swatches.ink, opacity: 0.7 }} />
-                      <span className="w-4 h-2.5 rounded" style={{ backgroundColor: t.swatches.accent }} />
+                      <span className="w-8 h-1.5 rounded-full" style={{ backgroundColor: theme.swatches.ink, opacity: 0.7 }} />
+                      <span className="w-4 h-2.5 rounded" style={{ backgroundColor: theme.swatches.accent }} />
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                        {t.name}
-                        {t.recommended && (
+                        {theme.name}
+                        {theme.recommended && (
                           <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Rekomendasi</span>
                         )}
                       </div>
-                      <div className="text-[11px] leading-snug text-slate-500">{t.description}</div>
+                      <div className="text-[11px] leading-snug text-slate-500">{theme.description}</div>
                     </div>
                     {selected && (
                       <span className="w-5 h-5 rounded-full bg-[#2563EB] text-white flex items-center justify-center shrink-0">

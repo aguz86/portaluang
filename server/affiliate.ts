@@ -106,7 +106,7 @@ export function affiliateBalances(store: Store, email: string) {
 // tidak ada uang bergerak. Komisi hanya dari downline LANGSUNG (level 1);
 // downline dari downline (level 2 dst) selalu 0 untuk afiliator ini.
 export const AFFILIATE_PLAN_PRICES: Record<string, number> = {
-  monthly: 29000, semi_annual: 149000, annual: 249000,
+  monthly: 49000, semi_annual: 199000, annual: 349000,
 };
 export function simulateAffiliateLevel1(input: {
   downlineLevel1?: any; planId?: any; periods?: any;

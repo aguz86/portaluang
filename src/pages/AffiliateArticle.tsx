@@ -8,9 +8,9 @@ import AffiliateFlowchart from '../components/AffiliateFlowchart';
 const rp = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
 const PLANS = [
-  { name: 'Bulanan', price: 29000, period: 'per bulan' },
-  { name: '6 Bulan', price: 149000, period: 'per 6 bulan' },
-  { name: '1 Tahun', price: 249000, period: 'per tahun' },
+  { name: 'Bulanan', price: 49000, period: 'per bulan' },
+  { name: '6 Bulan', price: 199000, period: 'per 6 bulan' },
+  { name: '1 Tahun', price: 349000, period: 'per tahun' },
 ];
 
 export default function AffiliateArticle() {
@@ -77,8 +77,8 @@ export default function AffiliateArticle() {
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-3">
             <h2 className="text-xl font-extrabold text-slate-900">Contoh hitungan jujur</h2>
             <p className="text-sm text-slate-700 leading-relaxed">
-              Misalnya, 10 orang berlangganan paket 1 Tahun melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(74700)} per orang per tahun, dengan total{' '}
-              {rp(747000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(8700)} per orang setiap bulan mereka memperpanjang langganan.
+              Misalnya, 10 orang berlangganan paket 1 Tahun melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(104700)} per orang per tahun, dengan total{' '}
+              {rp(1047000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(14700)} per orang setiap bulan mereka memperpanjang langganan.
             </p>
             <p className="text-sm text-slate-500 leading-relaxed">
               Ini contoh hitungan, bukan janji penghasilan. Hasil sebenarnya bergantung pada jumlah orang yang benar-benar berlangganan dan memperpanjang melalui tautanmu.
