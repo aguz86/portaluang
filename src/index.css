@@ -1121,3 +1121,52 @@ body .sm\:text-\[10px\], body .sm\:text-\[11px\] {
 @media (max-width: 640px) {
   input[type="range"] { min-height: 44px; accent-color: var(--ut-accent, #1D4ED8); }
 }
+
+/* ============================================================
+   qc-refill desktop/mobile semua tema+aksen: gap antar box
+   rapat di HP (p-6/p-8/gap-6/space-y-6 belum ter-cover),
+   anchor tidak tertutup header sticky, anti overlap teks
+   panjang & media. Berlaku landing/member/admin, semua tema
+   karena hanya spacing/layout, warna tetap token tema.
+   ============================================================ */
+html { scroll-padding-top: 5rem; }
+:where(section, article, div)[id] { scroll-margin-top: 5rem; }
+:where(img, video, canvas, svg) { max-width: 100%; }
+.member-portal-shell :where(h1, h2, h3, h4),
+.admin-shell :where(h1, h2, h3, h4),
+.landing-shell :where(h1, h2, h3, h4) { overflow-wrap: break-word; }
+:where(.member-portal-shell, .admin-shell, .landing-shell) pre {
+  max-width: 100%; overflow-x: auto;
+}
+@media (max-width: 640px) {
+  /* Box tidak lagi berjauhan: padding & jarak antar box
+     dirapatkan merata, target sentuh tombol tidak diubah. */
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    :where(div, section, article, form, aside, li).p-6 { padding: 1rem !important; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    :where(div, section, article, form, aside).p-8 { padding: 1.25rem !important; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .px-6 {
+    padding-left: 1rem !important; padding-right: 1rem !important;
+  }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .px-8 {
+    padding-left: 1.25rem !important; padding-right: 1.25rem !important;
+  }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .py-8 {
+    padding-top: 1.25rem !important; padding-bottom: 1.25rem !important;
+  }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .py-10 {
+    padding-top: 1.5rem !important; padding-bottom: 1.5rem !important;
+  }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .gap-6 { gap: 1rem !important; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell) .gap-8 { gap: 1.25rem !important; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem !important; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem !important; }
+  /* Tabel admin lebar (backup 720px) tidak memaksa geser jauh. */
+  .admin-shell table.min-w-\[720px\] { min-width: 35rem !important; }
+  /* Kartu/grid tidak saling menimpa teks panjang di 360px. */
+  :where(.member-portal-shell, .admin-shell) :where(.grid > *, .flex > *) {
+    min-width: 0;
+  }
+}
