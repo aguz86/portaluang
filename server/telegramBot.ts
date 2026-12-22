@@ -21,8 +21,18 @@ type ReceiptDraft = {
   accountName: string; categoryAgreed: boolean;
   photoMessageId?: number; draftMessageId?: number;
   categories: { name: string; group: string }[]; subOptions: string[]; lang?: 'id' | 'en';
+  dedupeKey?: string; saving?: boolean;
 };
 const pendingReceiptDrafts = new Map<string, ReceiptDraft>();
+// Receipt OCR guard: one in-flight scan per chat, duplicate photo updates do
+// not re-run OCR, and scans are rate-limited per chat (in-memory, fail-safe).
+const receiptScanInFlight = new Set<string>();
+const receiptScanAttempts = new Map<string, number[]>();
+const recentReceiptKeys = new Map<string, Map<string, number>>();
+const RECEIPT_SCAN_LIMIT = 5;
+const RECEIPT_SCAN_WINDOW_MS = 10 * 60 * 1000;
+// Language choice for chats not linked yet (linked users persist it in DB).
+const chatLangPreferences = new Map<string, 'id' | 'en'>();
 // Bot message log + scheduled deletions (in-memory; Telegram deleteMessage limits apply)
 const botMessageLog = new Map<string, { id: number; at: number }[]>();
 const scheduledDeletions: { chatId: string; messageId: number; dueAt: number }[] = [];
@@ -37,7 +47,11 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'transaksi', description: 'Riwayat transaksi & cara kirim foto struk' },
   { command: 'pengingat', description: 'Pengingat & auto bersihkan chat 30 menit' },
   { command: 'status', description: 'Cek status keterhubungan Telegram' },
-  { command: 'bantuan', description: 'Panduan bot' },
+  { command: 'ai', description: 'Penasihat keuangan AI' },
+  { command: 'en', description: 'Switch bot language to English' },
+  { command: 'id', description: 'Ganti bahasa bot ke Indonesia' },
+  { command: 'language', description: 'Pilih bahasa / choose language (en|id)' },
+  { command: 'bantuan', description: 'Panduan bot / bot guide' },
 ];
 
 const escapeHtml = (value: any): string =>
@@ -62,24 +76,27 @@ const getTodayWibStr = (): string => {
 
 const getCurrentYmWib = (): string => getTodayWibStr().slice(0, 7);
 
+const objectRows = (value: any): any[] =>
+  Array.isArray(value) ? value.filter((row) => row && typeof row === 'object' && !Array.isArray(row)) : [];
+
 const ensureUserDataShape = (raw: any) => {
-  const u = raw && typeof raw === 'object' ? { ...raw } : {};
-  u.accounts = Array.isArray(u.accounts) ? u.accounts : [];
-  u.budgetCategories = Array.isArray(u.budgetCategories) ? u.budgetCategories : [];
-  u.bills = Array.isArray(u.bills) ? u.bills : [];
-  u.sinkingFunds = Array.isArray(u.sinkingFunds) ? u.sinkingFunds : [];
-  u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
-  u.netWorthSnapshots = Array.isArray(u.netWorthSnapshots) ? u.netWorthSnapshots : [];
-  u.investments = Array.isArray(u.investments) ? u.investments : [];
+  const u = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  u.accounts = objectRows(u.accounts);
+  u.budgetCategories = objectRows(u.budgetCategories);
+  u.bills = objectRows(u.bills);
+  u.sinkingFunds = objectRows(u.sinkingFunds);
+  u.transactions = objectRows(u.transactions);
+  u.netWorthSnapshots = objectRows(u.netWorthSnapshots);
+  u.investments = objectRows(u.investments);
   u.paydayConfig = u.paydayConfig && typeof u.paydayConfig === 'object'
     ? {
         frequency: u.paydayConfig.frequency || 'monthly',
         nextDate: u.paydayConfig.nextDate || getTodayWibStr(),
         expectedIncome: Number(u.paydayConfig.expectedIncome || 0),
-        rules: Array.isArray(u.paydayConfig.rules) ? u.paydayConfig.rules : [],
+        rules: objectRows(u.paydayConfig.rules),
       }
     : { frequency: 'monthly', nextDate: getTodayWibStr(), expectedIncome: 0, rules: [] };
-  u.notificationSettings = u.notificationSettings && typeof u.notificationSettings === 'object'
+  u.notificationSettings = u.notificationSettings && typeof u.notificationSettings === 'object' && !Array.isArray(u.notificationSettings)
     ? u.notificationSettings
     : { telegramChatId: '', telegramEnabled: true, pushEnabled: false, dueReminderDays: 3 };
   return u;
@@ -209,6 +226,25 @@ type BotLang = 'id' | 'en';
 const botLang = (userData: any): BotLang =>
   userData?.notificationSettings?.telegramLanguage === 'en' ? 'en' : 'id';
 const t = (lang: BotLang, id: string, en: string) => (lang === 'en' ? en : id);
+const langFromTelegramCode = (code: any): BotLang =>
+  String(code || '').toLowerCase().startsWith('en') ? 'en' : 'id';
+const resolveBotLang = (chatId: string, userData?: any, telegramLanguageCode?: any): BotLang => {
+  if (userData?.notificationSettings?.telegramLanguage === 'en') return 'en';
+  if (userData?.notificationSettings?.telegramLanguage === 'id') return 'id';
+  return chatLangPreferences.get(chatId) || langFromTelegramCode(telegramLanguageCode);
+};
+const parseLanguageArg = (rawText: string): BotLang | null => {
+  const arg = String(rawText || '').trim().split(/\s+/)[1]?.toLowerCase();
+  if (['en', 'english', 'inggris'].includes(arg || '')) return 'en';
+  if (['id', 'indonesia', 'bahasa'].includes(arg || '')) return 'id';
+  return null;
+};
+const languageKeyboard = {
+  inline_keyboard: [[
+    { text: '🇬🇧 English', callback_data: 'lang:en' },
+    { text: '🇮🇩 Indonesia', callback_data: 'lang:id' },
+  ]],
+};
 const backRow = (lang: BotLang) => [
   { text: t(lang, '⬅️ Menu Utama', '⬅️ Main Menu'), callback_data: 'menu:home' },
 ];
@@ -224,7 +260,8 @@ const guideText = (lang: BotLang, withMenu: boolean) =>
       `✅ /pengingat — reminders &amp; 30-minute chat auto-clean\n` +
       `✅ /ai — AI financial advisor\n` +
       (withMenu ? `✅ /status — connection status\n` : '') +
-      `✅ /id — switch to Indonesian\n\n` +
+      `✅ /id — switch to Indonesian\n` +
+      `✅ /language en|id — choose language\n\n` +
       `🔒 <i>Admin features, plan renewal, and password/email changes are only on the website.</i>`
     : `📖 <b>PANDUAN BOT</b>\n\n` +
       `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
@@ -236,7 +273,8 @@ const guideText = (lang: BotLang, withMenu: boolean) =>
       `✅ /pengingat — pengingat &amp; auto-bersih chat${withMenu ? ' 30 menit' : ''}\n` +
       `✅ /ai — penasihat keuangan AI\n` +
       (withMenu ? `✅ /status — status keterhubungan\n` : '') +
-      `✅ /en — switch to English\n\n` +
+      `✅ /en — switch to English\n` +
+      `✅ /language en|id — pilih bahasa\n\n` +
       `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`;
 const mainMenuKeyboard = (lang: BotLang) =>
   lang === 'en'
@@ -889,7 +927,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     };
   };
 
-  const runAiAdvisorForUser = async (
+  const runAiAdvisorInner = async (
     userId: string,
     rawUser: any,
     mode: 'budget_audit' | 'debt_strategy' | 'custom',
@@ -923,7 +961,17 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     };
 
     const fallback = () => {
-      if (lang !== 'en') return generateSmartFallback(mode, payload, question);
+      if (lang !== 'en') {
+        try {
+          const smart = generateSmartFallback(mode, payload, question);
+          if (typeof smart === 'string' && smart.trim()) return smart;
+        } catch (err) {
+          console.warn('[Telegram AI] smart fallback failed:', err);
+        }
+        const allocatedId = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.allocated || 0), 0);
+        const spentId = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.spent || 0), 0);
+        return `📌 AI sedang tidak tersedia, ini ringkasan dari datamu.\n✅ Anggaran dialokasikan: ${formatRp(allocatedId)}.\n✅ Terpakai bulan ini: ${formatRp(spentId)}.\n${payload.unassignedCash >= 0 ? `✅ Dana belum dialokasikan: ${formatRp(payload.unassignedCash)}.` : `⚠️ Anggaran defisit: ${formatRp(Math.abs(payload.unassignedCash))}.`}\n💡 Langkah berikutnya: periksa kategori pengeluaran terbesar sebelum menambah pengeluaran baru.`;
+      }
       const allocated = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.allocated || 0), 0);
       const spent = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.spent || 0), 0);
       const debts = payload.accounts.filter((a: any) => a.type === 'debt' || a.type === 'credit');
@@ -940,7 +988,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       return `✅ Budget allocated: ${formatRp(allocated)}.\n✅ Spent this month: ${formatRp(spent)}.\n${payload.unassignedCash > 0 ? `📌 Unassigned cash: ${formatRp(payload.unassignedCash)} — give it a job in savings or a goal.` : payload.unassignedCash < 0 ? `⚠️ Budget deficit: ${formatRp(Math.abs(payload.unassignedCash))} — reduce wants first.` : '✅ Every rupiah already has a job.'}\n${largest?.spent ? `⚠️ Largest spending: ${largest.name} (${formatRp(largest.spent)}).` : '📌 No category spending is recorded this month yet.'}\n💡 Next step: check one category today and set a clear limit for the rest of the month.`;
     };
 
-    const gemini = getGeminiClient();
+    let gemini: GoogleGenAI | null = null;
+    try { gemini = getGeminiClient(); } catch (err) {
+      console.warn('[Telegram AI] Gemini client unavailable:', err);
+    }
     if (!gemini) return fallback();
 
     try {
@@ -966,7 +1017,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
             : 'Anda adalah Portal Uang Advisor di Telegram. Format WAJIB rapi di HP: checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris, paragraf pendek maksimal 2 kalimat, baris kosong antar bagian, maksimal 8 poin. Tanpa markdown mentah: jangan pakai **, ###, tabel, atau code block; penekanan cukup huruf kapital seperlunya. Nominal konsisten format Rupiah, contoh Rp 1.250.000. Tutup dengan 1 langkah konkret. Ingat: perpanjang paket, ganti password, dan ganti email hanya bisa di website.',
         },
       });
-      const out = (aiResponse.text || '').trim();
+      const out = String(aiResponse?.text || '').trim().slice(0, 3500);
       if (out) return out;
     } catch (err) {
       console.warn('[Telegram AI] Gemini fallback:', err);
@@ -975,15 +1026,37 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     return fallback();
   };
 
+  // AI must never crash the webhook or leave the user hanging after
+  // "analysing...": any unexpected data/client error becomes a calm reply.
+  const runAiAdvisorForUser = async (
+    userId: string,
+    rawUser: any,
+    mode: 'budget_audit' | 'debt_strategy' | 'custom',
+    question: string
+  ): Promise<string> => {
+    const lang = botLang(rawUser);
+    try {
+      const answer = await runAiAdvisorInner(userId, rawUser, mode, String(question || '').slice(0, 1000));
+      if (typeof answer === 'string' && answer.trim()) return answer.slice(0, 3500);
+      throw new Error('empty AI answer');
+    } catch (err) {
+      console.warn('[Telegram AI] advisor failed safely:', err);
+      return t(lang,
+        '⚠️ Penasihat AI sedang bermasalah dan belum bisa menganalisis datamu.\n💡 Coba lagi beberapa saat lagi, atau cek menu Ringkasan untuk melihat kondisi keuanganmu.',
+        '⚠️ The AI advisor is having trouble and cannot analyse your data yet.\n💡 Please try again in a little while, or open Summary to check your finances.');
+    }
+  };
+
   // --- Receipt Photo Scanner via Gemini Multimodal (ONLY way to add transaction via Bot) ---
-  const handleReceiptPhotoUpload = async (
+  const handleReceiptPhotoUploadInner = async (
     token: string,
     chatId: string,
     userId: string,
     rawUser: any,
     fileId: string,
     caption: string,
-    photoMessageId?: number
+    photoMessageId?: number,
+    dedupeKey?: string
   ) => {
     const lang = botLang(rawUser);
     const gemini = getGeminiClient();
@@ -1144,7 +1217,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         userId, tx: newTx, notes: String(parsed.notes || '-'),
         expiresAt: Date.now() + 10 * 60 * 1000,
         accountName: targetAccount?.name || 'Rekening Utama',
-        categoryAgreed: false, categories, subOptions: [], photoMessageId, lang,
+        categoryAgreed: false, categories, subOptions: [], photoMessageId, lang, dedupeKey,
       };
       pendingReceiptDrafts.set(chatId, draft);
       draft.draftMessageId = await sendReply(
@@ -1171,6 +1244,58 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
     }
   };
 
+  // Draft rate-limit + dedupe gate around OCR. Duplicate Telegram updates or
+  // re-sent same photo must not burn Gemini quota or overwrite a live draft.
+  const handleReceiptPhotoUpload = async (
+    token: string,
+    chatId: string,
+    userId: string,
+    rawUser: any,
+    fileId: string,
+    caption: string,
+    photoMessageId?: number,
+    dedupeKey?: string
+  ) => {
+    const lang = botLang(rawUser);
+    const key = dedupeKey || fileId;
+    const now = Date.now();
+    const recent = recentReceiptKeys.get(chatId) || new Map<string, number>();
+    for (const [k, expiresAt] of recent) if (expiresAt <= now) recent.delete(k);
+    recentReceiptKeys.set(chatId, recent);
+    const liveDraft = pendingReceiptDrafts.get(chatId);
+    if (receiptScanInFlight.has(chatId) || recent.has(key) || (liveDraft && liveDraft.expiresAt > now && liveDraft.dedupeKey === key)) {
+      await sendReply(token, chatId, t(lang,
+        '⏳ Foto struk yang sama sedang diproses atau draftnya sudah dibuat. Periksa draft di atas, lalu setujui kategori atau batalkan dulu sebelum kirim foto lain.',
+        '⏳ The same receipt photo is already being processed or its draft already exists. Check the draft above, then approve the category or cancel it before sending another photo.'));
+      return;
+    }
+    if (liveDraft && liveDraft.expiresAt > now && liveDraft.userId === userId) {
+      await sendReply(token, chatId, t(lang,
+        '🧾 Masih ada draft struk yang belum selesai. Setujui kategori lalu simpan, atau batalkan draft itu dulu sebelum kirim foto struk baru.',
+        '🧾 A receipt draft is still unfinished. Approve its category and save it, or cancel that draft before sending a new receipt photo.'));
+      return;
+    }
+    const attempts = (receiptScanAttempts.get(chatId) || []).filter((at) => now - at < RECEIPT_SCAN_WINDOW_MS);
+    if (attempts.length >= RECEIPT_SCAN_LIMIT) {
+      const waitMinutes = Math.max(1, Math.ceil((RECEIPT_SCAN_WINDOW_MS - (now - attempts[0])) / 60000));
+      receiptScanAttempts.set(chatId, attempts);
+      await sendReply(token, chatId, t(lang,
+        `⏳ Batas pemindaian struk tercapai (${RECEIPT_SCAN_LIMIT} foto per 10 menit). Coba lagi sekitar ${waitMinutes} menit lagi.`,
+        `⏳ Receipt scan limit reached (${RECEIPT_SCAN_LIMIT} photos per 10 minutes). Please try again in about ${waitMinutes} minute(s).`));
+      return;
+    }
+    attempts.push(now);
+    receiptScanAttempts.set(chatId, attempts);
+    receiptScanInFlight.add(chatId);
+    try {
+      await handleReceiptPhotoUploadInner(token, chatId, userId, rawUser, fileId, caption, photoMessageId, key);
+      const created = pendingReceiptDrafts.get(chatId);
+      if (created?.dedupeKey === key) recent.set(key, now + RECEIPT_SCAN_WINDOW_MS);
+    } finally {
+      receiptScanInFlight.delete(chatId);
+    }
+  };
+
   // --- Main Express Webhook Handler ---
   return async (req: express.Request, res: express.Response) => {
     try {
@@ -1190,13 +1315,32 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await tgApi(botInfo.token, 'answerCallbackQuery', { callback_query_id: cqId });
         if (!chatId) return res.status(200).json({ ok: true });
 
+        if (data === 'lang:en' || data === 'lang:id') {
+          const lang: BotLang = data === 'lang:en' ? 'en' : 'id';
+          chatLangPreferences.set(chatId, lang);
+          const linkedForLang = await findLinkedUserByChatId(chatId);
+          if (linkedForLang?.userId) {
+            const u = ensureUserDataShape(linkedForLang.userData);
+            u.notificationSettings.telegramLanguage = lang;
+            await saveUserAppState(pool, linkedForLang.userId, u);
+            await editOrSendReply(botInfo.token, chatId, messageId, mainMenuText(lang, firstName), mainMenuKeyboard(lang));
+          } else {
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
+              `🌐 Bahasa bot: <b>Indonesia</b>.\n\nHubungkan akun lewat website Portal Uang &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.`,
+              `🌐 Bot language: <b>English</b>.\n\nLink your account on the Portal Uang website &gt; Settings &gt; Connect Telegram, or send /start.`));
+          }
+          return res.status(200).json({ ok: true });
+        }
+
         const linked = await findLinkedUserByChatId(chatId);
         if (!linked?.userId) {
           await editOrSendReply(
             botInfo.token,
             chatId,
             messageId,
-            `⚠️ Akun Telegram kamu belum terhubung. Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
+            t(resolveBotLang(chatId, null, cq.from?.language_code),
+              `⚠️ Akun Telegram kamu belum terhubung. Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`,
+              `⚠️ Your Telegram account is not linked yet. Open <a href="${appBaseUrl}">Portal Uang</a> &gt; Settings &gt; Connect Telegram.`)
           );
           return res.status(200).json({ ok: true });
         }
@@ -1207,7 +1351,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             botInfo.token,
             chatId,
             messageId,
-            `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langgananmu sudah habis. Perpanjangan paket hanya dapat dilakukan melalui situs web <a href="${appBaseUrl}">Portal Uang</a>.`
+            t(botLang(linked.userData),
+              `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langgananmu sudah habis. Perpanjangan paket hanya dapat dilakukan melalui situs web <a href="${appBaseUrl}">Portal Uang</a>.`,
+              `🔒 <b>Account Access Locked</b>\n\nYour subscription grace period has ended. Plan renewal is only available on the <a href="${appBaseUrl}">Portal Uang</a> website.`)
           );
           return res.status(200).json({ ok: true });
         }
@@ -1255,7 +1401,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             const used = Array.from(new Set(
               (u0.transactions || [])
                 .filter((t: any) => t.category === chosen.name && t.subcategory)
-                .map((t: any) => String(t.subcategory))
+                .map((t: any): string => String(t.subcategory))
             )).slice(0, 8);
             draft.subOptions = Array.from(new Set([...used, ...(chosen.group ? [chosen.group] : [])]));
             const buttons = draft.subOptions.map((name, i) => ({
@@ -1302,19 +1448,46 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             return res.status(200).json({ ok: true });
           }
 
-          pendingReceiptDrafts.delete(chatId);
-          // Receipt photo file is never stored on our server/DB; schedule message cleanup 5 min after recorded.
-          scheduleMessageDeletion(chatId, draft.photoMessageId, 5 * 60 * 1000);
-          scheduleMessageDeletion(chatId, draft.draftMessageId || messageId, 5 * 60 * 1000);
+          if (draft.saving) {
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
+              '⏳ Transaksi draft ini sedang disimpan. Tunggu sebentar, jangan tap Simpan berulang.',
+              '⏳ This draft transaction is already being saved. Please wait and do not tap Save repeatedly.'));
+            return res.status(200).json({ ok: true });
+          }
+          draft.saving = true;
           const u = ensureUserDataShape(linked.userData);
-          u.transactions = [tx, ...u.transactions];
+          if (!u.transactions.some((row: any) => row.id === tx.id)) {
+            u.transactions = [tx, ...u.transactions];
+          } else {
+            draft.saving = false;
+            pendingReceiptDrafts.delete(chatId);
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
+              '✅ Transaksi draft ini sudah tersimpan sebelumnya, jadi tidak disimpan dobel.',
+              '✅ This draft transaction was already saved, so it was not saved twice.'),
+              { inline_keyboard: [backRow(lang)] });
+            return res.status(200).json({ ok: true });
+          }
           u.accounts = u.accounts.map((acc: any) => {
             if (acc.id !== tx.accountId) return acc;
             const delta = tx.type === 'income' ? tx.amount : -tx.amount;
             const nextBal = acc.category === 'asset' ? Number(acc.balance || 0) + delta : Number(acc.balance || 0) - delta;
             return { ...acc, balance: nextBal, updatedAt: getTodayWibStr() };
           });
-          await saveUserAppState(pool, linked.userId, u);
+          try {
+            await saveUserAppState(pool, linked.userId, u);
+          } catch (err) {
+            draft.saving = false;
+            console.warn('[Telegram Receipt] save failed, draft kept:', err);
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
+              '⚠️ Transaksi belum berhasil disimpan karena koneksi database bermasalah. Draft tetap aman; tap Simpan Transaksi lagi beberapa saat lagi.',
+              '⚠️ The transaction could not be saved because the database connection failed. Your draft is safe; tap Save Transaction again in a little while.'),
+              receiptSaveKeyboard(lang));
+            return res.status(200).json({ ok: true });
+          }
+          pendingReceiptDrafts.delete(chatId);
+          // Receipt photo file is never stored on our server/DB; schedule message cleanup 5 min after recorded.
+          scheduleMessageDeletion(chatId, draft.photoMessageId, 5 * 60 * 1000);
+          scheduleMessageDeletion(chatId, draft.draftMessageId || messageId, 5 * 60 * 1000);
           const acc = u.accounts.find((a: any) => a.id === tx.accountId);
           await editOrSendReply(
             botInfo.token, chatId, messageId,
@@ -1868,9 +2041,45 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       const rawText = String(message.text || message.caption || '').trim();
       const command = rawText ? rawText.split(/\s+/)[0].split('@')[0].toLowerCase() : '';
 
+      // Language commands work before linking too: /en, /id,
+      // /language en|id, /bahasa en|id. No argument shows choice buttons.
+      if (command === '/en' || command === '/id' || command === '/language' || command === '/bahasa') {
+        const chosen: BotLang | null =
+          command === '/en' ? 'en' : command === '/id' ? 'id' : parseLanguageArg(rawText);
+        if (!chosen) {
+          const lang = resolveBotLang(chatId, null, from.language_code);
+          await sendReply(botInfo.token, chatId, t(lang,
+            '🌐 <b>Pilih bahasa bot</b>\nTap salah satu, atau ketik /language en / /language id.',
+            '🌐 <b>Choose bot language</b>\nTap one, or send /language en / /language id.'), languageKeyboard);
+          return res.status(200).json({ ok: true });
+        }
+        chatLangPreferences.set(chatId, chosen);
+        const linkedForLang = await findLinkedUserByChatId(chatId);
+        if (linkedForLang?.userId) {
+          const u = ensureUserDataShape(linkedForLang.userData);
+          u.notificationSettings.telegramLanguage = chosen;
+          await saveUserAppState(pool, linkedForLang.userId, u);
+          await sendReply(botInfo.token, chatId, mainMenuText(chosen, firstName), mainMenuKeyboard(chosen));
+        } else {
+          await sendReply(botInfo.token, chatId, t(chosen,
+            '🌐 Bahasa bot: <b>Indonesia</b>.\n\nHubungkan akun lewat website Portal Uang &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.',
+            '🌐 Bot language: <b>English</b>.\n\nLink your account on the Portal Uang website &gt; Settings &gt; Connect Telegram, or send /start.'));
+        }
+        return res.status(200).json({ ok: true });
+      }
+
       // Flow 1: /start <token> (Always allowed before link check)
       if (command === '/start') {
         const parts = rawText.split(/\s+/);
+        let lang = resolveBotLang(chatId, null, from.language_code);
+        if (parts.length <= 1) {
+          const existingLinked = await findLinkedUserByChatId(chatId);
+          if (existingLinked?.userId) {
+            lang = resolveBotLang(chatId, existingLinked.userData, from.language_code);
+            await sendReply(botInfo.token, chatId, mainMenuText(lang, firstName), mainMenuKeyboard(lang));
+            return res.status(200).json({ ok: true });
+          }
+        }
         if (parts.length > 1) {
           const token = parts[1].trim();
           let session = telegramLinkStore.get(token);
@@ -1887,7 +2096,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               await sendReply(
                 botInfo.token,
                 chatId,
-                `⚠️ <b>Tautan Kedaluwarsa</b>\n\nKode verifikasi akun Anda telah kedaluwarsa (berlaku 15 menit).\nSilakan kembali ke aplikasi web Portal Uang dan klik <b>Hubungkan Telegram</b> untuk membuat tautan baru.`
+                t(lang,
+                  `⚠️ <b>Tautan Kedaluwarsa</b>\n\nKode verifikasi akunmu telah kedaluwarsa (berlaku 15 menit).\nKembali ke aplikasi web Portal Uang dan klik <b>Hubungkan Telegram</b> untuk membuat tautan baru.`,
+                  `⚠️ <b>Link Expired</b>\n\nYour account verification code has expired (valid for 15 minutes).\nGo back to the Portal Uang web app and tap <b>Connect Telegram</b> to create a new link.`)
               );
               return res.status(200).json({ ok: true });
             }
@@ -1923,23 +2134,30 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             userData.notificationSettings.telegramFirstName = firstName;
             userData.notificationSettings.telegramLinkedAt = linkedAt;
             userData.notificationSettings.telegramEnabled = true;
+            if (!userData.notificationSettings.telegramLanguage) {
+              userData.notificationSettings.telegramLanguage = lang;
+            } else {
+              lang = botLang(userData);
+            }
+            chatLangPreferences.set(chatId, lang);
             await saveUserAppState(pool, session.userId, userData);
 
             await sendReply(
               botInfo.token,
               chatId,
-              `🎉 <b>Akun Portal Uang Berhasil Terhubung!</b>\n\n` +
-                `Halo <b>${escapeHtml(firstName)}</b> (@${escapeHtml(username || 'user')}), akun Anda (<code>${escapeHtml(session.userId)}</code>) kini terhubung penuh.\n\n` +
-                `✅ Anda dapat mengakses seluruh menu akun dari Telegram (cek ringkasan, bayar tagihan, top-up tabungan, anggaran ZBB, gajian, AI advisor) dan mencatat transaksi <b>cukup dengan mengirim FOTO STRUK</b>.\n\n` +
-                `🔒 <i>Perpanjang paket, ganti password, dan ganti email hanya dilakukan melalui website.</i>`,
-              MAIN_MENU_KEYBOARD
+              t(lang,
+                `🎉 <b>Akun Portal Uang Berhasil Terhubung!</b>\n\nHalo <b>${escapeHtml(firstName)}</b> (@${escapeHtml(username || 'user')}), akunmu (<code>${escapeHtml(session.userId)}</code>) kini terhubung penuh.\n\n✅ Kamu dapat mengakses menu akun dari Telegram dan mencatat transaksi <b>cukup dengan mengirim FOTO STRUK</b>.\n\n🔒 <i>Perpanjang paket, ganti password, dan ganti email hanya dilakukan melalui website.</i>`,
+                `🎉 <b>Portal Uang Account Linked!</b>\n\nHello <b>${escapeHtml(firstName)}</b> (@${escapeHtml(username || 'user')}), your account (<code>${escapeHtml(session.userId)}</code>) is now fully linked.\n\n✅ You can use your account menus from Telegram and record transactions <b>just by sending a RECEIPT PHOTO</b>.\n\n🔒 <i>Plan renewal, password changes, and email changes are website-only.</i>`),
+              mainMenuKeyboard(lang)
             );
             return res.status(200).json({ ok: true });
           } else {
             await sendReply(
               botInfo.token,
               chatId,
-              `❌ <b>Kode Tidak Ditemukan</b>\n\nKode tautan tidak valid atau sudah digunakan. Silakan buka aplikasi web Portal Uang dan klik tombol Hubungkan Telegram.`
+              t(lang,
+                `❌ <b>Kode Tidak Ditemukan</b>\n\nKode tautan tidak valid atau sudah digunakan. Buka aplikasi web Portal Uang dan klik tombol Hubungkan Telegram.`,
+                `❌ <b>Code Not Found</b>\n\nThe link code is invalid or already used. Open the Portal Uang web app and tap Connect Telegram.`)
             );
             return res.status(200).json({ ok: true });
           }
@@ -1947,13 +2165,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           await sendReply(
             botInfo.token,
             chatId,
-            `👋 <b>Selamat Datang di Bot Portal Uang!</b>\n\n` +
-              `Melalui bot ini Anda dapat mengakses seluruh fitur akun, menerima pengingat harian, dan mencatat transaksi otomatis hanya dengan mengirim <b>FOTO STRUK</b>.\n\n` +
-              `<b>Cara Menghubungkan Akun:</b>\n` +
-              `1. Buka aplikasi web <a href="${appBaseUrl}">Portal Uang</a>\n` +
-              `2. Masuk ke menu <b>Pengaturan</b>\n` +
-              `3. Klik tombol <b>Hubungkan Telegram</b>\n\n` +
-              `Jika sudah terhubung, ketik /menu atau kirim foto struk.`
+            t(lang,
+              `👋 <b>Selamat Datang di Bot Portal Uang!</b>\n\nMelalui bot ini kamu dapat mengakses fitur akun, menerima pengingat harian, dan mencatat transaksi hanya dengan mengirim <b>FOTO STRUK</b>.\n\n<b>Cara Menghubungkan Akun:</b>\n1. Buka aplikasi web <a href="${appBaseUrl}">Portal Uang</a>\n2. Masuk ke menu <b>Pengaturan</b>\n3. Klik tombol <b>Hubungkan Telegram</b>\n\n🌐 Bahasa: Indonesia — kirim /en untuk English.`,
+              `👋 <b>Welcome to the Portal Uang Bot!</b>\n\nUse this bot for your account features, daily reminders, and recording transactions just by sending a <b>RECEIPT PHOTO</b>.\n\n<b>How to Link Your Account:</b>\n1. Open the <a href="${appBaseUrl}">Portal Uang</a> web app\n2. Go to <b>Settings</b>\n3. Tap <b>Connect Telegram</b>\n\n🌐 Language: English — send /id for Indonesian.`)
           );
           return res.status(200).json({ ok: true });
         }
@@ -1962,43 +2176,33 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       // Check excluded actions FIRST regardless of message type
       const excluded = detectExcludedAction(rawText, command);
       if (excluded) {
-        const label =
-          excluded === 'renew'
-            ? 'Perpanjang / Upgrade Paket Langganan'
-            : excluded === 'password'
-            ? 'Ganti / Reset Password'
-            : 'Ganti Alamat Email';
-        await sendReply(
-          botInfo.token,
-          chatId,
-          `🔒 <b>${label} Hanya Tersedia di Website</b>\n\n` +
-            `Demi keamanan akun dan verifikasi gerbang pembayaran resmi, fitur <b>Perpanjang Paket</b>, <b>Ganti Password</b>, dan <b>Ganti Email</b> tidak dapat dilakukan lewat Bot Telegram.\n\n` +
-            `Silakan buka <a href="${appBaseUrl}">Website Portal Uang</a> untuk melakukan perubahan tersebut.`,
-          { inline_keyboard: [BACK_TO_MENU_ROW] }
-        );
+        const lang = resolveBotLang(chatId, null, from.language_code);
+        const label = excluded === 'renew'
+          ? t(lang, 'Perpanjang / Upgrade Paket Langganan', 'Plan Renewal / Upgrade')
+          : excluded === 'password'
+          ? t(lang, 'Ganti / Reset Password', 'Password Change / Reset')
+          : t(lang, 'Ganti Alamat Email', 'Email Address Change');
+        await sendReply(botInfo.token, chatId, t(lang,
+          `🔒 <b>${label} Hanya Tersedia di Website</b>\n\nDemi keamanan akun, fitur <b>Perpanjang Paket</b>, <b>Ganti Password</b>, dan <b>Ganti Email</b> tidak dapat dilakukan lewat Bot Telegram.\n\nBuka <a href="${appBaseUrl}">Website Portal Uang</a> untuk melakukan perubahan tersebut.`,
+          `🔒 <b>${label} Is Website-Only</b>\n\nFor account security, <b>plan renewal</b>, <b>password changes</b>, and <b>email changes</b> cannot be done through the Telegram bot.\n\nOpen the <a href="${appBaseUrl}">Portal Uang website</a> to make those changes.`),
+          { inline_keyboard: [backRow(lang)] });
         return res.status(200).json({ ok: true });
       }
 
       // Handle /status even before strict gate
       if (command === '/status') {
         const linked = await findLinkedUserByChatId(chatId);
+        const lang = resolveBotLang(chatId, linked?.userData, from.language_code);
         if (linked?.userId) {
-          await sendReply(
-            botInfo.token,
-            chatId,
-            `✅ <b>Status: Terhubung &amp; Aktif</b>\n\n` +
-              `• Akun: <code>${escapeHtml(linked.userId)}</code>\n` +
-              `• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n` +
-              `• Notifikasi: <b>Aktif</b>\n\n` +
-              `Ketik /menu untuk mengakses seluruh fitur atau kirim <b>FOTO STRUK</b> untuk mencatat transaksi.`,
-            MAIN_MENU_KEYBOARD
-          );
+          const notifOn = linked.userData?.notificationSettings?.telegramEnabled !== false;
+          await sendReply(botInfo.token, chatId, t(lang,
+            `✅ <b>Status: Terhubung &amp; Aktif</b>\n\n• Akun: <code>${escapeHtml(linked.userId)}</code>\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Notifikasi: <b>${notifOn ? 'Aktif' : 'Nonaktif'}</b>\n• Bahasa: <b>Indonesia</b> (/en untuk English)\n\nKetik /menu untuk mengakses fitur atau kirim <b>FOTO STRUK</b> untuk mencatat transaksi.`,
+            `✅ <b>Status: Linked &amp; Active</b>\n\n• Account: <code>${escapeHtml(linked.userId)}</code>\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Notifications: <b>${notifOn ? 'On' : 'Off'}</b>\n• Language: <b>English</b> (/id for Indonesian)\n\nSend /menu for features or send a <b>RECEIPT PHOTO</b> to record a transaction.`),
+            mainMenuKeyboard(lang));
         } else {
-          await sendReply(
-            botInfo.token,
-            chatId,
-            `ℹ️ <b>Status: Belum Terhubung</b>\n\nTelegram Anda (Chat ID: <code>${escapeHtml(chatId)}</code>) belum terhubung ke akun Portal Uang manapun.\n\nSilakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
-          );
+          await sendReply(botInfo.token, chatId, t(lang,
+            `ℹ️ <b>Status: Belum Terhubung</b>\n\nTelegram kamu (Chat ID: <code>${escapeHtml(chatId)}</code>) belum terhubung ke akun Portal Uang mana pun.\n\nBuka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.\n🌐 Kirim /en untuk English.`,
+            `ℹ️ <b>Status: Not Linked</b>\n\nYour Telegram (Chat ID: <code>${escapeHtml(chatId)}</code>) is not linked to any Portal Uang account yet.\n\nOpen <a href="${appBaseUrl}">Portal Uang</a> &gt; Settings &gt; Connect Telegram.\n🌐 Send /id for Indonesian.`));
         }
         return res.status(200).json({ ok: true });
       }
@@ -2009,7 +2213,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `⚠️ <b>Akun Belum Terhubung</b>\n\nSilakan hubungkan akun Telegram Anda terlebih dahulu melalui <a href="${appBaseUrl}">Website Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.`
+          t(resolveBotLang(chatId, null, from.language_code),
+            `⚠️ <b>Akun Belum Terhubung</b>\n\nHubungkan akun Telegram kamu terlebih dahulu melalui <a href="${appBaseUrl}">Website Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.`,
+            `⚠️ <b>Account Not Linked</b>\n\nLink your Telegram account first on the <a href="${appBaseUrl}">Portal Uang website</a> &gt; Settings &gt; Connect Telegram, or send /start.`)
         );
         return res.status(200).json({ ok: true });
       }
@@ -2020,7 +2226,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langganan Anda telah berakhir. Sesuai kebijakan keamanan, perpanjangan paket hanya dapat dilakukan melalui website <a href="${appBaseUrl}">Portal Uang</a>.`
+          t(botLang(linked.userData),
+            `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langgananmu telah berakhir. Perpanjangan paket hanya dapat dilakukan melalui website <a href="${appBaseUrl}">Portal Uang</a>.`,
+            `🔒 <b>Account Access Locked</b>\n\nYour subscription grace period has ended. Plan renewal is only available on the <a href="${appBaseUrl}">Portal Uang</a> website.`)
         );
         return res.status(200).json({ ok: true });
       }
@@ -2032,10 +2240,14 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           ? message.document.file_id
           : null;
       const receiptFileId = photos.length > 0 ? photos[photos.length - 1].file_id : docImageFileId;
+      const receiptDedupeKey = String(
+        (photos.length > 0 ? photos[photos.length - 1].file_unique_id : message.document?.file_unique_id) ||
+        receiptFileId || message.message_id || ''
+      );
 
       if (receiptFileId) {
         awaitingAiQuestionMap.delete(chatId);
-        await handleReceiptPhotoUpload(botInfo.token, chatId, linked.userId, linked.userData, receiptFileId, rawText, message.message_id);
+        await handleReceiptPhotoUpload(botInfo.token, chatId, linked.userId, linked.userData, receiptFileId, rawText, message.message_id, receiptDedupeKey);
         return res.status(200).json({ ok: true });
       }
 
@@ -2044,7 +2256,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `⚠️ <b>Format File Tidak Didukung</b>\n\nUntuk mencatat transaksi di bot, silakan kirimkan <b>FOTO STRUK</b> berformat gambar (JPG/PNG) langsung ke chat ini.`
+          t(botLang(linked.userData),
+            `⚠️ <b>Format File Tidak Didukung</b>\n\nUntuk mencatat transaksi di bot, kirimkan <b>FOTO STRUK</b> berformat gambar (JPG/PNG) langsung ke chat ini.`,
+            `⚠️ <b>Unsupported File Format</b>\n\nTo record a transaction in the bot, send a <b>RECEIPT PHOTO</b> as an image (JPG/PNG) directly to this chat.`)
         );
         return res.status(200).json({ ok: true });
       }
@@ -2052,27 +2266,15 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       // 4. Reject manual text attempts to create transactions!
       if (isManualTextTransactionAttempt(rawText, command)) {
         awaitingAiQuestionMap.delete(chatId);
-        await sendReply(
-          botInfo.token,
-          chatId,
-          `📸 <b>Pencatatan Transaksi via Bot Wajib Foto Struk</b>\n\n` +
-            `Untuk menjaga akurasi data, bot tidak menerima input transaksi lewat ketikan teks manual.\n\n` +
-            `✅ <b>Cara Mencatat Transaksi:</b> Langsung kirimkan <b>FOTO STRUK / NOTA / BUKTI TRANSFER</b> ke chat ini, dan sistem AI kami akan membaca merchant, nominal, tanggal, dan kategorinya secara otomatis!`,
-          { inline_keyboard: [BACK_TO_MENU_ROW] }
-        );
+        const lang = botLang(linked.userData);
+        await sendReply(botInfo.token, chatId, t(lang,
+          `📸 <b>Pencatatan Transaksi via Bot Wajib Foto Struk</b>\n\nUntuk menjaga akurasi data, bot tidak menerima input transaksi lewat ketikan teks manual.\n\n✅ <b>Cara Mencatat Transaksi:</b> Kirimkan <b>FOTO STRUK / NOTA / BUKTI TRANSFER</b> ke chat ini, dan AI akan membaca merchant, nominal, tanggal, dan kategorinya.`,
+          `📸 <b>Bot Transactions Require a Receipt Photo</b>\n\nFor data accuracy, the bot does not accept manual text transaction input.\n\n✅ <b>How to Record:</b> Send a <b>RECEIPT PHOTO / NOTE / TRANSFER PROOF</b> to this chat, and AI will read the merchant, amount, date, and category.`),
+          { inline_keyboard: [backRow(lang)] });
         return res.status(200).json({ ok: true });
       }
 
       // 5. Interactive Slash Commands covering ALL Web Features (minus 3 excluded actions)
-      if (command === '/en' || command === '/id' || command === '/language' || command === '/bahasa') {
-        const lang: BotLang = command === '/en' ? 'en' : 'id';
-        const u = ensureUserDataShape(linked.userData);
-        u.notificationSettings.telegramLanguage = lang;
-        await saveUserAppState(pool, linked.userId, u);
-        await sendReply(botInfo.token, chatId, mainMenuText(lang, firstName), mainMenuKeyboard(lang));
-        return res.status(200).json({ ok: true });
-      }
-
       if (command === '/menu') {
         awaitingAiQuestionMap.delete(chatId);
         await sendReply(
@@ -2084,13 +2286,13 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/ringkasan' || command === '/dashboard') {
+      if (command === '/ringkasan' || command === '/dashboard' || command === '/summary') {
         const v = buildRingkasanView(linked.userId, linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/akun' || command === '/dompet' || command === '/hutang') {
+      if (command === '/akun' || command === '/dompet' || command === '/hutang' || command === '/accounts' || command === '/wallets' || command === '/debt') {
         const v = buildAkunView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
@@ -2102,25 +2304,25 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/transaksi' || command === '/riwayat') {
+      if (command === '/transaksi' || command === '/riwayat' || command === '/transactions' || command === '/history') {
         const v = buildTransaksiView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/tagihan' || command === '/taihan') {
+      if (command === '/tagihan' || command === '/taihan' || command === '/bills') {
         const v = buildTagihanView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/tabungan' || command === '/target' || command === '/goals') {
+      if (command === '/tabungan' || command === '/target' || command === '/goals' || command === '/savings') {
         const v = buildTabunganView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/investasi' || command === '/portofolio') {
+      if (command === '/investasi' || command === '/portofolio' || command === '/investments' || command === '/portfolio') {
         const v = buildInvestasiView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
@@ -2144,7 +2346,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/pengingat' || command === '/pengaturan') {
+      if (command === '/pengingat' || command === '/pengaturan' || command === '/reminders' || command === '/settings') {
         const v = buildPengingatView(linked.userData);
         await sendReply(botInfo.token, chatId, v.text, v.markup);
         return res.status(200).json({ ok: true });
@@ -2186,7 +2388,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         return res.status(200).json({ ok: true });
       }
 
-      if (command === '/bantuan' || command === '/help' || command === '/panduan') {
+      if (command === '/bantuan' || command === '/help' || command === '/panduan' || command === '/guide') {
         await sendReply(
           botInfo.token,
           chatId,
@@ -2213,10 +2415,10 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       await sendReply(
         botInfo.token,
         chatId,
-        `Halo <b>${escapeHtml(firstName)}</b>! 👋\n\n` +
-          `Gunakan tombol menu di bawah untuk mengakses seluruh fitur akun Anda.\n` +
-          `📸 Untuk menambah transaksi baru, cukup kirimkan <b>FOTO STRUK</b> langsung ke chat ini.`,
-        MAIN_MENU_KEYBOARD
+        t(botLang(linked.userData),
+          `Halo <b>${escapeHtml(firstName)}</b>! 👋\n\nGunakan tombol menu di bawah untuk mengakses fitur akunmu.\n📸 Untuk menambah transaksi baru, kirimkan <b>FOTO STRUK</b> langsung ke chat ini.\n🌐 Kirim /en untuk English.`,
+          `Hello <b>${escapeHtml(firstName)}</b>! 👋\n\nUse the menu buttons below for your account features.\n📸 To add a new transaction, send a <b>RECEIPT PHOTO</b> directly to this chat.\n🌐 Send /id for Indonesian.`),
+        mainMenuKeyboard(botLang(linked.userData))
       );
       return res.status(200).json({ ok: true });
     } catch (err: any) {
