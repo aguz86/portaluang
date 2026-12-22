@@ -37,7 +37,7 @@ export const RunningText: React.FC = () => {
         return (
           <mark
             key={i}
-            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            className="whitespace-nowrap rounded px-1.5 py-0 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
             style={{ backgroundColor: '#065F46', color: '#FFFFFF' }}
           >
             {part}
@@ -48,7 +48,7 @@ export const RunningText: React.FC = () => {
         return (
           <mark
             key={i}
-            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            className="whitespace-nowrap rounded px-1.5 py-0 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
             style={{ backgroundColor: '#D50000', color: '#FFFFFF' }}
           >
             {part}
@@ -59,7 +59,7 @@ export const RunningText: React.FC = () => {
         return (
           <mark
             key={i}
-            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            className="whitespace-nowrap rounded px-1.5 py-0 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
             style={{ backgroundColor: '#1D4ED8', color: '#FFFFFF' }}
           >
             {part}

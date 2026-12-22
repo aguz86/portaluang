@@ -64,13 +64,16 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
       count += 1;
       setVisibleCount(count);
       if (count < words.length) {
-        timer = window.setTimeout(tick, speed);
+        // Token terakhir ("Portal Uang.") muncul utuh segera setelah kata
+        // sebelumnya, tidak menunggu satu ketukan penuh lagi.
+        const delay = count === words.length - 1 ? Math.min(speed, 180) : speed;
+        timer = window.setTimeout(tick, delay);
       } else {
         timer = window.setTimeout(() => {
           count = 0;
           setVisibleCount(0);
           timer = window.setTimeout(tick, Math.max(240, speed));
-        }, 2600);
+        }, 4200);
       }
     };
     timer = window.setTimeout(tick, 120);
@@ -101,7 +104,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
               <span
                 className={
                   highlight
-                    ? "relative rounded-[0.22em] px-[0.24em] py-[0.05em] -mx-[0.08em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+                    ? "relative rounded-[0.16em] px-[0.16em] py-0 -mx-[0.03em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
                     : "relative"
                 }
                 style={{
@@ -289,7 +292,7 @@ export default function Home() {
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.3] max-w-4xl mx-auto mb-5 min-h-[2.6em]"
+            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.42] max-w-4xl mx-auto mb-5 min-h-[2.84em]"
             style={{
               fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
               fontFamily: settings.heroFont || undefined,
