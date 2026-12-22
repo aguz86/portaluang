@@ -8,6 +8,7 @@ import {
   type SiteSettings, type SocialPlatform,
 } from '../../hooks/useSiteSettings';
 import { SocialIcons } from '../../components/SocialIcons';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
@@ -62,8 +63,8 @@ export const AdminSiteSettings: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [previewSpeed]);
 
-  const load = async () => {
-    setLoading(true); setError('');
+  const load = async (silent = false) => {
+    if (!silent) { setLoading(true); setError(''); }
     try {
       const res = await fetch('/api/admin/site-settings', {
         headers: { Authorization: `Bearer ${token()}` },
@@ -86,7 +87,7 @@ export const AdminSiteSettings: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { load(); }, []);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { if (dirty) return false; await load(true); });
 
   const updateSocial = (platform: SocialPlatform, patch: Partial<{ url: string; active: boolean }>) =>
     setSettings((prev) => ({
@@ -117,6 +118,7 @@ export const AdminSiteSettings: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-extrabold text-white sm:text-2xl">

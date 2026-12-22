@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Bot, Sparkles, Save, CheckCircle2, AlertCircle, RefreshCw, MessageSquare, ShieldCheck, Zap } from 'lucide-react';
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
+
+const adminAuthHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''}` });
 
 export const AdminAiSettings: React.FC = () => {
   const { settings, updateSettings } = useGlobalSettings();
@@ -22,10 +25,9 @@ export const AdminAiSettings: React.FC = () => {
   }, [settings]);
 
   // Load latest settings from database
-  useEffect(() => {
-    const fetchAiSettings = async () => {
+  const fetchAiSettings = async () => {
       try {
-        const res = await fetch('/api/admin/settings');
+        const res = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
         const data = await res.json();
         if (data.success && data.data) {
           if (data.data.aiName) setAiName(data.data.aiName);
@@ -39,9 +41,7 @@ export const AdminAiSettings: React.FC = () => {
         setLoading(false);
       }
     };
-
-    fetchAiSettings();
-  }, []);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(fetchAiSettings);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +53,7 @@ export const AdminAiSettings: React.FC = () => {
 
     try {
       // 1. Fetch current settings to preserve them
-      const getRes = await fetch('/api/admin/settings');
+      const getRes = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
       const curData = await getRes.json();
       const existingSettings = curData.success && curData.data ? curData.data : {};
 
@@ -68,7 +68,7 @@ export const AdminAiSettings: React.FC = () => {
       // 2. Save to backend database
       const res = await fetch('/api/admin/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...adminAuthHeaders() },
         body: JSON.stringify(payload)
       });
 
@@ -104,6 +104,7 @@ export const AdminAiSettings: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-4xl">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div>
         <div className="flex items-center gap-2 text-rose-500 font-bold text-xs uppercase tracking-wider mb-1">
           <Bot className="w-4 h-4" />

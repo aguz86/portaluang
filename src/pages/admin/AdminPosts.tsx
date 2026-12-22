@@ -31,6 +31,7 @@ import {
 import { Link } from 'react-router-dom';
 import { checkMaliciousContent, isSafeUrl } from '../../utils/security';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 export interface BlogPost {
   id: string;
@@ -66,12 +67,8 @@ export const AdminPosts: React.FC = () => {
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
-  useEffect(() => {
-    fetchPosts();
-  }, []);
-
-  const fetchPosts = async () => {
-    setLoading(true);
+  const fetchPosts = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/posts');
       const data = await res.json();
@@ -85,6 +82,7 @@ export const AdminPosts: React.FC = () => {
     }
   };
 
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { if (isEditing) return false; await fetchPosts(true); });
   // Autosave current editing draft locally for crash-proof long-form writing
   useEffect(() => {
     if (!isEditing || !currentPost || currentPost.source === 'payload') return;
@@ -284,6 +282,7 @@ export const AdminPosts: React.FC = () => {
 
   return (
     <div className={focusMode && isEditing ? 'fixed inset-0 z-50 bg-stone-950 overflow-y-auto p-4 sm:p-6' : 'space-y-6'}>
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">

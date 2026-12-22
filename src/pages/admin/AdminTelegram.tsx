@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PluConnectedBadge } from '../../components/PluConnectedBadge';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 interface WebhookStatus {
   url: string;
@@ -45,9 +46,6 @@ export const AdminTelegram: React.FC = () => {
 
   const expectedWebhookUrl = suggestedWebhookUrl;
 
-  useEffect(() => {
-    fetchTelegramStatus();
-  }, []);
 
   const fetchTelegramStatus = async () => {
     try {
@@ -206,8 +204,11 @@ export const AdminTelegram: React.FC = () => {
     setTimeout(() => setCopiedWebhook(false), 2000);
   };
 
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(fetchTelegramStatus);
   return (
     <div className="space-y-6 max-w-5xl">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">

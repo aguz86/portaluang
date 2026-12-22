@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { adminToast } from '../../components/admin/AdminFeedback';
 import { Save, Megaphone, Timer, PlusCircle } from 'lucide-react';
 import { checkMaliciousContent } from '../../utils/security';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 export const AdminMarketing: React.FC = () => {
   const [headline, setHeadline] = useState('Otomatiskan Keuangan Anda Sepenuhnya');
@@ -20,8 +21,7 @@ export const AdminMarketing: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const fetchSettings = async () => {
+  const fetchSettings = async () => {
       try {
         const token = localStorage.getItem('admin_token');
         const res = await fetch('/api/admin/marketing', {
@@ -48,8 +48,7 @@ export const AdminMarketing: React.FC = () => {
         setLoading(false);
       }
     };
-    fetchSettings();
-  }, []);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(fetchSettings);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +98,7 @@ export const AdminMarketing: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-4xl">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div>
         <h1 className="text-2xl font-bold text-stone-100">Marketing & Halaman Depan</h1>
         <p className="text-sm text-stone-400 mt-1">Atur tulisan halaman depan, penawaran terbatas, dan tambahan penawaran.</p>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import {
   Mail,
   Send,
@@ -398,8 +399,11 @@ export const AdminEmailCenter: React.FC = () => {
     }
   };
 
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { await refreshLogs(); });
   return (
     <div className="space-y-6 max-w-6xl">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
+
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">

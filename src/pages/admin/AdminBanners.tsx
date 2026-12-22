@@ -6,6 +6,7 @@ import {
 import {
   BANNER_COLOR_OPTIONS, BannerSlider, type BannerColor, type BannerPlacement, type HomeBanner,
 } from '../../components/BannerSlider';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 const MAX_BANNERS = 12;
@@ -33,8 +34,8 @@ export const AdminBanners: React.FC = () => {
   const dirty = useMemo(() => JSON.stringify(banners) !== savedSnapshot, [banners, savedSnapshot]);
   const activeCount = banners.filter((b) => b.active).length;
 
-  const load = async () => {
-    setLoading(true); setError('');
+  const load = async (silent = false) => {
+    if (!silent) { setLoading(true); setError(''); }
     try {
       const res = await fetch('/api/admin/banners', { headers: { Authorization: `Bearer ${token()}` } });
       const data = await res.json();
@@ -47,7 +48,7 @@ export const AdminBanners: React.FC = () => {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { load(); }, []);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { if (dirty) return false; await load(true); });
 
   const update = (id: string, patch: Partial<HomeBanner>) =>
     setBanners((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
@@ -97,6 +98,7 @@ export const AdminBanners: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-extrabold text-white sm:text-2xl">

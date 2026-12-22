@@ -17,13 +17,17 @@ export function useAdminRealtime(
   refreshRef.current = refresh;
   const busyRef = useRef(false);
 
-  const refreshNow = useCallback(async () => {
+  const refreshNow = useCallback(async (force?: unknown) => {
     if (busyRef.current) return;
+    // Jangan timpa form saat admin sedang mengetik; tombol manual (force) tetap jalan.
+    const el = document.activeElement as HTMLElement | null;
+    const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    if (typing && force !== true && !(force && typeof force === 'object')) return;
     busyRef.current = true;
     setRefreshing(true);
     try {
-      await refreshRef.current();
-      setLastUpdated(new Date());
+      const result = await refreshRef.current();
+      if (result !== false) setLastUpdated(new Date());
     } catch {
       // Halaman masing-masing sudah menampilkan error muatnya sendiri;
       // waktu update tidak dimajukan bila muat ulang gagal.
@@ -90,7 +94,7 @@ export function AdminRealtimeBadge({
         type="button"
         onClick={onRefresh}
         disabled={refreshing}
-        className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/30 px-3 py-1.5 font-bold text-emerald-100 hover:bg-emerald-400/15 disabled:opacity-50"
+        className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-400/30 px-3 py-1.5 font-bold text-emerald-100 hover:bg-emerald-400/15 disabled:opacity-50"
       >
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         Perbarui sekarang

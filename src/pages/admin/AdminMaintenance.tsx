@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import { adminToast } from '../../components/admin/AdminFeedback';
 import {
   Wrench,
@@ -90,8 +91,8 @@ export const AdminMaintenance: React.FC = () => {
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
-  const fetchOverview = async () => {
-    setLoading(true);
+  const fetchOverview = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/admin/maintenance-compensation', {
         headers: { Authorization: `Bearer ${getToken()}` },
@@ -116,9 +117,7 @@ export const AdminMaintenance: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    fetchOverview();
-  }, []);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(() => fetchOverview(true));
 
   const handleSaveMaintenance = async (overrideMaintenance?: boolean) => {
     setSavingMaint(true);
@@ -268,6 +267,7 @@ export const AdminMaintenance: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

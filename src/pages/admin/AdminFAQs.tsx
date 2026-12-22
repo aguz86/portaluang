@@ -3,6 +3,7 @@ import { adminConfirm } from '../../components/admin/AdminFeedback';
 import { Save, Plus, Edit, Trash2, Loader2, AlertTriangle, CheckCircle2, X, HelpCircle } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
 import { checkMaliciousContent } from '../../utils/security';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 export interface FAQItem {
   id: string;
@@ -20,12 +21,8 @@ export const AdminFAQs: React.FC = () => {
   
   const [currentFaq, setCurrentFaq] = useState<FAQItem | null>(null);
 
-  useEffect(() => {
-    fetchFaqs();
-  }, []);
-
-  const fetchFaqs = async () => {
-    setLoading(true);
+  const fetchFaqs = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/faqs');
       const data = await res.json();
@@ -39,6 +36,7 @@ export const AdminFAQs: React.FC = () => {
     }
   };
 
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { if (isEditing) return false; await fetchFaqs(true); });
   const handleSave = async () => {
     if (!currentFaq) return;
     
@@ -124,6 +122,7 @@ export const AdminFAQs: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">

@@ -15,11 +15,18 @@ const CHECKLIST = [
 export const AdminInstall: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const copyChecklist = async () => {
+    const text = CHECKLIST.join('\n');
     try {
-      await navigator.clipboard.writeText(CHECKLIST.join('\n'));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch { setCopied(false); }
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch { /* abaikan */ }
+      ta.remove();
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
   return (
     <div className="space-y-6 max-w-4xl">

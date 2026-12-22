@@ -17,6 +17,7 @@ import {
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
 import { isSafeUrl, checkMaliciousContent } from '../../utils/security';
 import { PluConnectedBadge } from '../../components/PluConnectedBadge';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 interface EnvStatus {
   database: boolean;
@@ -204,6 +205,14 @@ export const AdminSettings: React.FC = () => {
     fetchSettings();
   }, []);
 
+  const refreshEnvStatus = async () => {
+    const token = localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+    const res = await fetch('/api/admin/settings', { headers: { Authorization: `Bearer ${token}` } });
+    const data = await res.json().catch(() => ({}));
+    if (data.envStatus) setEnvStatus({ ...DEFAULT_ENV_STATUS, ...data.envStatus });
+    if (data.detectedClientIp) setDetectedClientIp(String(data.detectedClientIp));
+  };
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(refreshEnvStatus);
   const handleSaveSection = async (sectionId: string, successMessage: string) => {
     setMessages((prev) => ({ ...prev, [sectionId]: undefined } as any));
 
@@ -398,6 +407,7 @@ export const AdminSettings: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-4xl">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div>
         <h1 className="text-2xl font-bold text-stone-100">System & Gateway Settings</h1>
         <p className="text-sm text-stone-400 mt-1">

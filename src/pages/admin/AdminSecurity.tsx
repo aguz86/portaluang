@@ -3,6 +3,7 @@ import {
   ShieldCheck, Plus, Trash2, AlertTriangle, AlertCircle, KeyRound,
   Copy, Check, RefreshCw, Lock,
 } from 'lucide-react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 interface WhitelistEntry {
   value: string;
@@ -113,7 +114,7 @@ export const AdminSecurity: React.FC = () => {
       if (Array.isArray(b.audit)) setFwAudit(b.audit.slice(0, 30));
     } catch { /* abaikan */ }
   }, []);
-  useEffect(() => { loadSessionAndFirewall(); }, [loadSessionAndFirewall]);
+  const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(async () => { await Promise.all([loadWhitelist(), loadSessionAndFirewall()]); });
 
   const saveSessionCfg = async () => {
     setError(''); setSuccess('');
@@ -221,6 +222,7 @@ export const AdminSecurity: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div>
         <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">
           <ShieldCheck className="w-6 h-6 text-rose-500" />
