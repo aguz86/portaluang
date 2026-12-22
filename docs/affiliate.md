@@ -50,6 +50,11 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
   ada transfer otomatis dari sistem ini). Saldo JargonPayment tersebut bisa
   ditarik tunai (cash) ke e-wallet atau dipakai untuk kebutuhan PPOB lain di
   JargonPayment.
+- Simulasi di dashboard afiliator (`POST /api/affiliate/simulate`, login
+  afiliator): hitungan komisi 30% level 1 saja (level 2 dst selalu Rp0 untuk
+  afiliator di atasnya) + cek pencairan ke ID terkunci yang sama. Aman:
+  hanya membaca saldo komisi sendiri, tidak menulis DB, tidak membuat
+  payout, tanpa PIN, ID lain ditolak 409 sama seperti pencairan asli.
 - Admin hanya melihat statistik agregat dan saldo komisi afiliator;
   saldo dompet member per user tidak ditampilkan.
 

@@ -24,6 +24,11 @@ export default function Affiliate() {
   const [honeypot, setHoneypot] = useState('');
   const [token, setToken] = useState(() => sessionStorage.getItem('affiliate_token') || '');
   const [data, setData] = useState<any>(null);
+  const [simDownline, setSimDownline] = useState('10');
+  const [simPlan, setSimPlan] = useState('annual');
+  const [simPeriods, setSimPeriods] = useState('1');
+  const [simPayout, setSimPayout] = useState('20000');
+  const [simResult, setSimResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [jargonPaymentId, setJargonPaymentId] = useState('');
   const [amount, setAmount] = useState('');
@@ -125,6 +130,21 @@ export default function Affiliate() {
       document.body.removeChild(ta);
       setMsg(ok ? 'Tersalin.' : 'Gagal menyalin otomatis. Salin manual teks di atas.');
     }
+  };
+
+  const simulate = async () => {
+    if (busy) return;
+    if (!data?.codeLocked) { setMsg('Kode referralmu belum terkunci ke user ID JargonPayment. Keluar lalu masuk lagi dan isi ID JargonPayment milikmu sekali untuk menguncinya.'); return; }
+    setBusy('simulate'); setMsg('');
+    try {
+      const d = await apiJson('/api/affiliate/simulate', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ downlineLevel1: Number(simDownline), planId: simPlan,
+          periods: Number(simPeriods), payoutAmount: Number(simPayout), payoutId: data.code }) });
+      if (!d.success) { setSimResult(null); setMsg(d.error || 'Simulasi gagal dijalankan.'); return; }
+      setSimResult(d);
+    } catch { setMsg('Koneksi gagal saat menjalankan simulasi. Tidak ada pencairan yang diajukan.'); }
+    finally { setBusy(''); }
   };
 
   return (
@@ -285,10 +305,54 @@ export default function Affiliate() {
                   <span className="flex flex-wrap items-center gap-2">Pencairan {p.payoutId} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
                 </div>))}
             </section>
+    <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+              <h2 className="font-semibold">Simulasi Komisi Level 1 &amp; Pencairan</h2>
+              <p className="text-xs text-slate-500">Simulasi aman: hanya hitungan, tidak mengajukan pencairan, tidak mengubah saldo, dan tidak ada uang bergerak. Komisi 30% hanya dari pengguna yang langsung kamu ajak (level 1). Pengguna yang diajak oleh downline-mu (level 2 dan seterusnya) tidak memberi komisi kepadamu.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-sm font-semibold">Jumlah pengguna langsung (level 1)
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => setSimDownline(e.target.value)} />
+                </label>
+                <label className="block text-sm font-semibold">Paket langganan mereka
+                  <select className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => setSimPlan(e.target.value)}>
+                    <option value="monthly">Bulanan — Rp29.000</option>
+                    <option value="semi_annual">6 Bulan — Rp149.000</option>
+                    <option value="annual">1 Tahun — Rp249.000</option>
+                  </select>
+                </label>
+                <label className="block text-sm font-semibold">Berapa kali mereka membayar / memperpanjang
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={1} max={120} inputMode="numeric" value={simPeriods} onChange={(e) => setSimPeriods(e.target.value)} />
+                </label>
+                <label className="block text-sm font-semibold">Nominal pencairan yang disimulasikan
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} inputMode="numeric" value={simPayout} onChange={(e) => setSimPayout(e.target.value)} />
+                </label>
+              </div>
+              <label className="block text-sm font-semibold">ID pencairan simulasi = kode referralmu (terkunci)
+                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.code} />
+              </label>
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={simulate}>{busy === 'simulate' ? 'Menghitung…' : 'Jalankan Simulasi (tanpa mengajukan pencairan)'}</button>
+              {simResult && (
+                <div className="rounded-2xl border border-slate-200 p-4 space-y-1 text-sm" role="status">
+                  <div className="flex justify-between gap-3"><span>Komisi per pembayaran (30% × {rp(simResult.planPrice, lang)})</span><strong className="tabular-nums">{rp(simResult.commissionPerPayment, lang)}</strong></div>
+                  <div className="flex justify-between gap-3"><span>Komisi level 1 per periode ({simResult.downlineLevel1} pengguna langsung)</span><strong className="tabular-nums">{rp(simResult.commissionPerPeriod, lang)}</strong></div>
+                  <div className="flex justify-between gap-3"><span>Komisi level 2 dan seterusnya untukmu</span><strong className="tabular-nums">{rp(simResult.downlineLevel2Commission, lang)}</strong></div>
+                  <div className="flex justify-between gap-3"><span>Total komisi simulasi ({simResult.periods}× pembayaran)</span><strong className="tabular-nums">{rp(simResult.totalCommission, lang)}</strong></div>
+                  <div className="flex justify-between gap-3"><span>Saldo tersedia sekarang + komisi simulasi</span><strong className="tabular-nums">{rp(simResult.simulatedAvailable, lang)}</strong></div>
+                  <div className="flex justify-between gap-3"><span>Pencairan simulasi ke ID terkunci {simResult.payoutId}</span><strong className="tabular-nums">{rp(simResult.payoutAmount, lang)}</strong></div>
+                  <p className={simResult.payoutEligible ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
+                    {simResult.payoutEligible
+                      ? `Simulasi lolos: nominal mencapai minimum ${rp(simResult.minPayout, lang)} dan tidak melebihi saldo simulasi. Sisa saldo simulasi ${rp(simResult.remainingAfterPayout, lang)}. Komisi asli tetap ditahan ${simResult.holdDays} hari dan pencairan asli tetap butuh PIN serta persetujuan admin.`
+                      : !simResult.payoutChecks?.meetsMinimum
+                        ? `Simulasi belum bisa dicairkan: nominal di bawah minimum ${rp(simResult.minPayout, lang)}.`
+                        : 'Simulasi belum bisa dicairkan: nominal melebihi saldo tersedia + komisi simulasi.'}
+                  </p>
+                  <p className="text-xs text-slate-500">{simResult.note}</p>
+                </div>
+              )}
+            </section>
           </>
         )}
       </div>
-    </main>
+</main>
     </LandingLayout>
   );
 }

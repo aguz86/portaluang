@@ -101,6 +101,48 @@ export function affiliateBalances(store: Store, email: string) {
   return { pending, available: Math.max(0, available), paid };
 }
 
+// Simulasi AMAN afiliasi level 1 + pencairan ID terkunci.
+// Murni hitungan: tidak menulis DB, tidak membuat payout, tidak butuh PIN,
+// tidak ada uang bergerak. Komisi hanya dari downline LANGSUNG (level 1);
+// downline dari downline (level 2 dst) selalu 0 untuk afiliator ini.
+export const AFFILIATE_PLAN_PRICES: Record<string, number> = {
+  monthly: 29000, semi_annual: 149000, annual: 249000,
+};
+export function simulateAffiliateLevel1(input: {
+  downlineLevel1?: any; planId?: any; periods?: any;
+  payoutAmount?: any; availableBalance?: any;
+}) {
+  const clampInt = (v: any, min: number, max: number, dflt: number) => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
+  };
+  const downlineLevel1 = clampInt(input.downlineLevel1, 0, 100000, 0);
+  const periods = clampInt(input.periods, 1, 120, 1);
+  const planId = AFFILIATE_PLAN_PRICES[String(input.planId)] ? String(input.planId) : 'annual';
+  const planPrice = AFFILIATE_PLAN_PRICES[planId];
+  const commissionPerPayment = Math.floor(planPrice * AFFILIATE_COMMISSION_RATE);
+  const commissionPerPeriod = commissionPerPayment * downlineLevel1;
+  const totalCommission = commissionPerPeriod * periods;
+  const availableBalance = Math.max(0, Math.floor(Number(input.availableBalance) || 0));
+  const simulatedAvailable = availableBalance + totalCommission;
+  const payoutAmount = Math.max(0, Math.floor(Number(input.payoutAmount) || 0));
+  const payoutChecks = {
+    meetsMinimum: payoutAmount >= AFFILIATE_MIN_PAYOUT,
+    withinSimulatedAvailable: payoutAmount <= simulatedAvailable,
+  };
+  return {
+    simulation: true, level: 1, rate: AFFILIATE_COMMISSION_RATE,
+    downlineLevel1, downlineLevel2Commission: 0,
+    planId, planPrice, periods,
+    commissionPerPayment, commissionPerPeriod, totalCommission,
+    holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
+    availableBalance, simulatedAvailable, payoutAmount,
+    payoutEligible: payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable,
+    payoutChecks,
+    remainingAfterPayout: Math.max(0, simulatedAvailable - payoutAmount),
+  };
+}
+
 // Dipanggil HANYA dari callback Duitku sukses terverifikasi.
 export async function recordAffiliateCommission(pool: any, tx: any) {
   try {
@@ -328,6 +370,34 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         .map((c) => ({ ...c, buyerEmail: maskEmail(c.buyerEmail), status: commissionState(c) })).reverse(),
       payouts: store.payouts.filter((p) => p.affiliateEmail === req.affiliateEmail).reverse(),
     });
+  });
+
+  // Simulasi level 1 + pencairan ID terkunci. AMAN: hanya membaca saldo
+  // komisi sendiri, tidak menulis DB, tidak membuat payout, tanpa PIN.
+  // ID pencairan hasil simulasi selalu ID terkunci afiliator; ID lain yang
+  // dikirim klien ditolak sama seperti pencairan asli.
+  app.post('/api/affiliate/simulate', strict, auth, async (req: any, res) => {
+    try {
+      const store = await loadStore(pool);
+      const a = store.affiliates[req.affiliateEmail];
+      if (!a) return res.status(404).json({ success: false, error: 'Afiliator tidak ditemukan.' });
+      const payoutId = normalizeJargonPaymentId(a.jargonPaymentId || a.code);
+      if (!a.codeLocked || !isValidJargonPaymentId(payoutId))
+        return res.status(400).json({ success: false, needJargonPaymentId: true,
+          error: 'Kode referralmu belum terkunci ke user ID JargonPayment. Keluar lalu masuk lagi dan isi ID JargonPayment milikmu sekali untuk menguncinya.' });
+      const requestedId = normalizeJargonPaymentId(req.body?.payoutId || req.body?.jargonPaymentId);
+      if (requestedId && requestedId !== payoutId)
+        return res.status(409).json({ success: false, codeLocked: true, code: payoutId,
+          error: `ID pencairan terkunci sama dengan kode referral/user ID JargonPayment ${payoutId} dan tidak bisa diganti.` });
+      const { available } = affiliateBalances(store, req.affiliateEmail);
+      const result = simulateAffiliateLevel1({
+        downlineLevel1: req.body?.downlineLevel1, planId: req.body?.planId,
+        periods: req.body?.periods, payoutAmount: req.body?.payoutAmount,
+        availableBalance: available,
+      });
+      res.json({ success: true, ...result, payoutId, code: payoutId, codeLocked: true,
+        note: 'Simulasi saja: tidak ada pencairan diajukan, tidak ada saldo berubah, dan tidak ada uang bergerak. Komisi hanya level 1 (langsung), tidak ada level 2 dan seterusnya.' });
+    } catch { res.status(500).json({ success: false, error: 'Gagal menjalankan simulasi afiliasi.' }); }
   });
 
   // Pencairan: ID selalu sama dengan kode referral/user ID JargonPayment yang
