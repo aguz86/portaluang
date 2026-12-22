@@ -125,7 +125,8 @@ export default function Register() {
   }, [isTrialUsedForEmail, selectedPlanId]);
 
   const criteria = {
-    length: password.length > 0 && password.length <= 8,
+    length: password.length >= 8 && password.length <= 64,
+    lowercase: /[a-z]/.test(password),
     uppercase: /[A-Z]/.test(password),
     number: /\d/.test(password),
     special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password),
@@ -247,8 +248,8 @@ export default function Register() {
       return;
     }
 
-    if (!email.toLowerCase().endsWith("@gmail.com")) {
-      setError("Pendaftaran hanya diizinkan menggunakan akun @gmail.com");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      setError("Masukkan alamat email yang valid, misalnya nama@email.com");
       return;
     }
 
@@ -500,7 +501,7 @@ export default function Register() {
 
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1.5">
-                  Email Akun Gmail <span className="text-rose-500">*</span>
+                  Email Akun <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
@@ -508,11 +509,10 @@ export default function Register() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                  placeholder="nama.kamu@gmail.com"
+                  placeholder="nama@email.com"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
-                  * Pendaftaran wajib menggunakan akun berakhiran{" "}
-                  <strong className="text-[#2563EB]">@gmail.com</strong>
+                  Gunakan email aktif yang kamu miliki, misalnya Gmail, Proton Mail, atau email kantor.
                 </div>
               </div>
 
@@ -567,14 +567,14 @@ export default function Register() {
                   <input
                     type={showPassword ? "text" : "password"}
                     required
-                    maxLength={8}
+                    maxLength={64}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       setError("");
                     }}
                     className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-11 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                    placeholder="Maks 8 karakter, angka, huruf besar, spesial"
+                    placeholder="Minimal 8 karakter, huruf besar, kecil, angka, spesial"
                   />
                   <button
                     type="button"
@@ -632,7 +632,7 @@ export default function Register() {
                     ) : (
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
-                    <span>Maksimal 8 karakter</span>
+                    <span>Minimal 8 karakter</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
@@ -645,6 +645,18 @@ export default function Register() {
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     <span>Huruf kapital (A-Z)</span>
+                  </div>
+                  <div
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
+                      criteria.lowercase ? "bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/80" : "bg-slate-50 text-slate-500 border border-slate-100"
+                    }`}
+                  >
+                    {criteria.lowercase ? (
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <X className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <span>Huruf kecil (a-z)</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${

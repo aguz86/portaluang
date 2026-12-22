@@ -13,8 +13,8 @@ export default function Login() {
   const safeNext = /^\/(checkout|app)(\/|\?|$)/.test(nextParam) ? nextParam : "";
   const nextPlan = safeNext ? new URLSearchParams(safeNext.split("?")[1] || "").get("plan") : null;
 
-  const [email, setEmail] = useState(() => getRememberedEmail() || "caksuga86@gmail.com");
-  const [password, setPassword] = useState("1234");
+  const [email, setEmail] = useState(() => getRememberedEmail() || "");
+  const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -29,8 +29,12 @@ export default function Login() {
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.toLowerCase().endsWith("@gmail.com")) {
-      setError("Hanya akun @gmail.com yang diizinkan untuk masuk");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      setError("Masukkan alamat email yang valid, misalnya nama@email.com");
+      return;
+    }
+    if (!password) {
+      setError("Masukkan kata sandi kamu");
       return;
     }
 
@@ -50,7 +54,7 @@ export default function Login() {
               Selamat Datang Kembali
             </h1>
             <p className="text-slate-500 text-sm">
-              Masuk ke akun <span className="font-semibold text-slate-700">{settings.appName}</span> Kamu.
+              Masuk ke akun <span className="font-semibold text-slate-700">{settings.appName}</span> kamu.
             </p>
           </div>
 
@@ -64,14 +68,14 @@ export default function Login() {
             <div>
               <label className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400" />
-                Email Akun (@gmail.com)
+                Email Akun
               </label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@gmail.com"
+                placeholder="nama@email.com"
                 className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
               />
             </div>
@@ -86,7 +90,7 @@ export default function Login() {
                   to="/forgot-password"
                   className="text-xs text-[#2563EB] hover:text-[#1D4ED8] font-semibold"
                 >
-                  Lupa password?
+                  Lupa kata sandi?
                 </Link>
               </div>
               <div className="relative">
@@ -102,7 +106,7 @@ export default function Login() {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1.5 rounded-lg"
-                  title={showPassword ? "Sembunyikan password" : "Tampilkan password"}
+                  title={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -141,7 +145,7 @@ export default function Login() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                    Sesi login kamu akan tersimpan aman sehingga tidak perlu memasukkan password berulang kali.
+                    Sesi login kamu akan tersimpan aman sehingga tidak perlu memasukkan kata sandi berulang kali.
                   </p>
                 </div>
               </label>
@@ -151,7 +155,7 @@ export default function Login() {
               type="submit"
               className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2 mt-2 text-sm"
             >
-              <span>Masuk ke Halaman Utama</span>
+              <span>Masuk ke Dashboard</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>

@@ -1,48 +1,58 @@
-import React from 'react';
-import { Download, Terminal, FileCode2, Copy } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Copy, ShieldCheck, Terminal } from 'lucide-react';
+
+const CHECKLIST = [
+  'Runtime Node.js 22, root repo, branch main',
+  'Install: npm install --include=dev',
+  'Build: npm run build',
+  'Start: node dist/server.cjs',
+  'Health check: /api/health',
+  'NODE_ENV=production dan APP_URL=https://portaluang.id',
+  'Secret diisi pemilik di panel hosting, integrasi kosong dikosongkan total',
+  'Database Supabase lewat DATABASE_URL, autobackup 30 menit aktif',
+];
 
 export const AdminInstall: React.FC = () => {
+  const [copied, setCopied] = useState(false);
+  const copyChecklist = async () => {
+    try {
+      await navigator.clipboard.writeText(CHECKLIST.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { setCopied(false); }
+  };
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-stone-100">Pemasang Aplikasi & Reseller API</h1>
-        <p className="text-sm text-stone-400 mt-1">Unduh skrip dan panduan untuk penjual ulang yang memasang sendiri.</p>
+        <h1 className="text-2xl font-bold text-stone-100">Pemasangan Aman Portal Uang</h1>
+        <p className="text-sm text-stone-400 mt-1">
+          Panduan pasang dari repo resmi. Tidak ada skrip unduhan dan tidak ada perintah
+          curl dari domain luar: jangan pernah menjalankan skrip yang tidak kamu periksa.
+        </p>
       </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm flex flex-col items-center text-center">
-          <div className="w-16 h-16 rounded-2xl bg-rose-500/10 text-rose-500 flex items-center justify-center mb-4">
-            <Terminal className="w-8 h-8" />
-          </div>
-          <h3 className="text-xl font-bold text-stone-100">Pemasang Aplikasi Sekali Klik</h3>
-          <p className="text-sm text-stone-400 mt-2 mb-6">Unduh skrip untuk menyiapkan VPS baru berisi Portal Uang secara otomatis.</p>
-          <button className="w-full mt-auto px-4 py-3 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-            <Download className="w-5 h-5" /> Unduh install.sh
-          </button>
-        </div>
-
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm flex flex-col items-center text-center">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-4">
-            <FileCode2 className="w-8 h-8" />
-          </div>
-          <h3 className="text-xl font-bold text-stone-100">Reseller API Docs</h3>
-          <p className="text-sm text-stone-400 mt-2 mb-6">OpenAPI specification for white-label partners and resellers.</p>
-          <button className="w-full mt-auto px-4 py-3 bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors border border-stone-700">
-            <Download className="w-5 h-5" /> Unduh Swagger.json
-          </button>
-        </div>
+      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
+        <h3 className="text-lg font-bold text-stone-100 mb-4 flex items-center gap-2">
+          <Terminal className="w-5 h-5 text-emerald-400" /> Checklist Altare / VPS
+        </h3>
+        <ul className="space-y-2 text-sm text-stone-300">
+          {CHECKLIST.map((item) => (
+            <li key={item} className="flex gap-2"><Check className="w-4 h-4 mt-0.5 text-emerald-400 shrink-0" />{item}</li>
+          ))}
+        </ul>
+        <button onClick={copyChecklist} className="mt-5 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-bold rounded-xl flex items-center gap-2">
+          {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+          {copied ? 'Checklist tersalin' : 'Salin checklist'}
+        </button>
       </div>
-
-      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm mt-6">
-         <h3 className="text-lg font-bold text-stone-100 mb-4">Quick Install Command</h3>
-         <div className="relative">
-           <pre className="bg-stone-950 border border-stone-800 rounded-xl p-4 text-sm text-stone-300 font-mono overflow-x-auto">
-             <code>curl -sSL https://auraledger.com/install.sh | bash</code>
-           </pre>
-           <button className="absolute top-1/2 -translate-y-1/2 right-4 p-2 text-stone-500 hover:text-stone-300 transition-colors" title="Copy to clipboard">
-             <Copy className="w-4 h-4" />
-           </button>
-         </div>
+      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
+        <h3 className="text-lg font-bold text-stone-100 mb-2 flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5 text-emerald-400" /> Keamanan installer
+        </h3>
+        <p className="text-sm text-stone-400">
+          Menu ini hanya panduan di balik login admin dan 2FA. File kode, secret, dan
+          daftar aset tidak diekspos untuk diunduh publik. Contoh variabel ada di
+          .env.example repo, nilai asli hanya di panel hosting pemilik.
+        </p>
       </div>
     </div>
   );
