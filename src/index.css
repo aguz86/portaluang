@@ -1148,6 +1148,16 @@ body { background-color: #F7F8FA; color: #0F172A; }
    (landing, pricing, checkout, kontak, afiliasi) lewat
    .landing-shell, dashboard/admin tidak disentuh.
    ============================================================ */
+/* Halaman depan selalu Clean dan tanpa tombol ubah tema;
+   tema dashboard per user tidak disentuh. */
+.landing-shell {
+  --ut-canvas: #F7F8FA; --ut-surface: #FFFFFF; --ut-surface-alt: #F8FAFC;
+  --ut-surface-hover: #F1F5F9; --ut-elevated: #FFFFFF;
+  --ut-header-bg: rgba(255,255,255,0.94); --ut-border: #E2E8F0;
+  --ut-border-soft: #EEF2F7; --ut-ink: #0F172A; --ut-ink-2: #334155;
+  --ut-ink-muted: #475569; --ut-accent: #2563EB; --ut-accent-hover: #1D4ED8;
+  color: #0F172A; background-color: #F7F8FA;
+}
 /* Gap antar box dirapatkan: 24-48px -> 16px, section lega -> ringkas */
 .landing-shell .gap-6, .landing-shell .gap-8, .landing-shell .gap-12 { gap: 1rem !important; }
 .landing-shell .space-y-6 > :not([hidden]) ~ :not([hidden]),

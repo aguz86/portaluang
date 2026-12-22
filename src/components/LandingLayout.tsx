@@ -6,7 +6,6 @@ import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { isSafeUrl } from '../utils/security';
 import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
 import { getUserProfile } from '../utils/subscription';
-import { useUserTheme } from '../utils/theme';
 import { LanguageToggle, useLanguage } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { SocialIcons } from './SocialIcons';
@@ -17,7 +16,6 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const navigate = useNavigate();
   const location = useLocation();
   const { settings } = useGlobalSettings();
-  const { themeMode, isDark } = useUserTheme();
   const { t } = useLanguage();
   const site = useSiteSettings();
   const customTagline = site.tagline && site.tagline !== DEFAULT_TAGLINE ? site.tagline : undefined;
@@ -66,8 +64,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
   return (
     <div
-      data-user-theme={themeMode}
-      data-theme-dark={isDark ? 'true' : 'false'}
+      data-user-theme="clean"
+      data-theme-dark="false"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
       {/* Unified Top Navigation (Strict 3 Zones) */}
@@ -226,7 +224,6 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 Kontak
               </Link>
 
-
               {!isAuth && (
                 <div className="pt-2 flex items-center gap-2">
                   <Link
@@ -302,9 +299,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <span>&copy; {new Date().getFullYear()} {settings.appName}. Seluruh hak cipta dilindungi.</span>
-
 
           <span className="font-mono">v{settings.appVersion}</span>
         </div>

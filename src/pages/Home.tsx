@@ -264,7 +264,7 @@ export default function Home() {
       <RunningText />
 
       {/* 1. HERO SECTION */}
-      <section className="pt-8 pb-10 md:pt-12 md:pb-14 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
+      <section className="pt-7 pb-9 md:pt-10 md:pb-12 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           {/* Plain inline trust strip (no floating pill badge) */}
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-600 mb-5">
@@ -290,7 +290,7 @@ export default function Home() {
             <TypedHeroTitle title1={heroTitle1} title2Prefix={heroTitle2Prefix} appName={settings.appName} speedMs={siteSettings.heroTypingSpeedMs} />
           </h1>
 
-          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">
+          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-6">
             Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
@@ -312,7 +312,7 @@ export default function Home() {
             </a>
           </div>
 
-          <p className="text-xs text-slate-500 font-medium mb-6">
+          <p className="text-xs text-slate-600 font-medium mb-6">
             Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa Kartu Kredit
           </p>
 
@@ -335,7 +335,7 @@ export default function Home() {
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{item.title}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{item.sub}</div>
+                    <div className="text-xs text-slate-600 truncate">{item.sub}</div>
                   </div>
                 </div>
               );
@@ -344,7 +344,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="bg-[#F4F7FC] px-4 pt-5 sm:px-6 lg:px-8">
+      <section className="bg-[#F4F7FC] px-4 pt-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl">
           <BannerSlider placement="landing" />
         </div>
@@ -353,7 +353,7 @@ export default function Home() {
       {/* 2. INTERACTIVE SAVINGS & PAYDAY SIMULATOR */}
       <section id="calculator" className="py-8 md:py-10 border-b border-slate-200/80 bg-[#F4F7FC]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="p-5 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-[0_6px_28px_rgba(15,23,42,0.05)]">
+          <div className="p-4 sm:p-6 rounded-3xl bg-white border border-slate-200/80 shadow-[0_6px_28px_rgba(15,23,42,0.05)]">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-slate-100">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5 mb-1">
@@ -372,7 +372,7 @@ export default function Home() {
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left Controls */}
               <div className="lg:col-span-5 bg-slate-50/80 p-4 sm:p-5 rounded-2xl border border-slate-200/80 space-y-4">
                 <div>
@@ -395,7 +395,7 @@ export default function Home() {
                 </div>
 
                 <div>
-                  <span className="text-[11px] text-slate-500 font-semibold block mb-1.5">Pilihan Cepat:</span>
+                  <span className="text-xs text-slate-600 font-semibold block mb-1.5">Pilihan Cepat:</span>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
                       { label: "5 Jt", val: 5000000 },
@@ -422,7 +422,7 @@ export default function Home() {
                 </div>
 
                 <div>
-                  <div className="flex justify-between items-center text-[11px] text-slate-500 mb-1.5">
+                  <div className="flex justify-between items-center text-xs text-slate-600 mb-1.5">
                     <span>Penggeser cepat</span>
                     <span className="text-[#2563EB] font-semibold">Maks Rp 100 Jt</span>
                   </div>
@@ -462,20 +462,20 @@ export default function Home() {
                       <PieChart className="w-4 h-4 text-[#2563EB]" />
                       Simulasi pembagian gaji (metode 50/30/20)
                     </span>
-                    <span className="text-[11px] text-slate-500 tabular-nums">
+                    <span className="text-xs text-slate-600 tabular-nums">
                       Total: Rp {monthlyIncome.toLocaleString("id-ID")}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div className="p-3 rounded-xl bg-white border border-slate-200">
-                      <div className="text-[11px] text-slate-500 font-semibold">50% Kebutuhan Pokok</div>
+                      <div className="text-xs text-slate-600 font-semibold">50% Kebutuhan Pokok</div>
                       <div className="text-sm font-extrabold text-slate-900 tabular-nums mt-0.5">
                         Rp {needsAmount.toLocaleString("id-ID")}
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-white border border-slate-200">
-                      <div className="text-[11px] text-slate-500 font-semibold">30% Keinginan</div>
+                      <div className="text-xs text-slate-600 font-semibold">30% Keinginan</div>
                       <div className="text-sm font-extrabold text-slate-900 tabular-nums mt-0.5">
                         Rp {wantsAmount.toLocaleString("id-ID")}
                       </div>
@@ -497,7 +497,7 @@ export default function Home() {
       {/* 3. ASYMMETRIC BENTO CAPABILITIES */}
       <section id="features" className="py-8 md:py-10 bg-white border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
                 Fitur utama
@@ -528,7 +528,7 @@ export default function Home() {
                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${feat.accent}`}>
                         <IconComp className="w-5 h-5" />
                       </div>
-                      <span className="font-mono text-xs font-bold text-slate-400">{feat.num}.</span>
+                      <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
                     <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
                     <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
@@ -543,7 +543,7 @@ export default function Home() {
       {/* 4. COMPARISON TABLE */}
       <section id="comparison" className="py-8 md:py-10 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-8">
+          <div className="text-center max-w-2xl mx-auto mb-5">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
               Perbandingan Transparan
             </div>
@@ -552,7 +552,7 @@ export default function Home() {
             </h2>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-8">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-5">
             <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
                 <tr className="text-[13px] sm:text-sm">
@@ -597,7 +597,7 @@ export default function Home() {
       {/* 5. REAL USER REVIEWS (admin-moderated, realtime) */}
       <section className="py-8 md:py-10 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-8">
+          <div className="text-center max-w-2xl mx-auto mb-5">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
             <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
@@ -606,7 +606,7 @@ export default function Home() {
             <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
           </div>
           {reviews.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (
@@ -614,7 +614,7 @@ export default function Home() {
                   <div className="flex gap-0.5 text-amber-400">{[...Array(5)].map((_, i) => <Star key={i} className={`w-4 h-4 ${i < r.rating ? "fill-amber-400" : "text-slate-300"}`} />)}</div>
                   <p className="text-sm text-slate-700 leading-relaxed break-words">{r.text}</p>
                   <div className="text-xs font-bold text-slate-900">{r.name}</div>
-                  <div className="text-[11px] text-slate-400">{new Date(r.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>
+                  <div className="text-xs text-slate-600">{new Date(r.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>
                 </article>
               ))}
             </div>
@@ -644,7 +644,7 @@ export default function Home() {
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-blue-100">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-medium text-white">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Uji Coba Gratis 24 Jam
               </span>
