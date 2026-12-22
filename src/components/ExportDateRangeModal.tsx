@@ -133,7 +133,7 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
           </div>
         </div>
 
-        <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/70 flex justify-end gap-2.5">
+        <div className="sheet-actions px-5 py-4 border-t border-slate-100 bg-slate-50/70 flex justify-end gap-2.5">
           <button
             onClick={onClose}
             className="px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition-colors whitespace-nowrap"

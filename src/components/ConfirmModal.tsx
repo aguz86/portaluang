@@ -28,7 +28,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <h3 className="text-lg font-bold text-slate-900">{title}</h3>
           <p className="text-sm text-slate-500">{message}</p>
         </div>
-        <div className="p-4 bg-slate-50 border-t border-slate-100 flex gap-3">
+        <div className="sheet-actions p-4 bg-slate-50 border-t border-slate-100 flex gap-3">
           <button
             type="button"
             onClick={onCancel}

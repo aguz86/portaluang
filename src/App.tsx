@@ -1,33 +1,35 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
 import { getStoredThemeMode, getThemeMeta } from './utils/theme';
 import { LanguageProvider, useLanguage } from './i18n';
+import { ModalBehavior } from './components/ModalBehavior';
+import { preloadMainRoutesWhenIdle, routeLoaders } from './utils/preloadRoutes';
 // Pricing is eager (small page) so clicking Harga never keeps the homepage
 // on screen while a lazy chunk downloads.
 import Pricing from './pages/Pricing';
 
 // Lazy-loaded user & member routes for lightweight initial bundle & fast mobile load
 const DashboardApp = lazy(() => import('./DashboardApp'));
-const Home = lazy(() => import('./pages/Home'));
-const ProLanding = lazy(() => import('./pages/ProLanding'));
-const Features = lazy(() => import('./pages/Features'));
-const About = lazy(() => import('./pages/About'));
-const VisionMission = lazy(() => import('./pages/VisionMission'));
-const Affiliate = lazy(() => import('./pages/Affiliate'));
-const AffiliateArticle = lazy(() => import('./pages/AffiliateArticle'));
-const FAQ = lazy(() => import('./pages/FAQ'));
-const Blog = lazy(() => import('./pages/Blog'));
-const Contact = lazy(() => import('./pages/Contact'));
-const Login = lazy(() => import('./pages/Login'));
-const Register = lazy(() => import('./pages/Register'));
-const Checkout = lazy(() => import('./pages/Checkout'));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
-const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
-const Privacy = lazy(() => import('./pages/Privacy'));
-const Terms = lazy(() => import('./pages/Terms'));
+const Home = lazy(routeLoaders.home);
+const ProLanding = lazy(routeLoaders.proLanding);
+const Features = lazy(routeLoaders.features);
+const About = lazy(routeLoaders.about);
+const VisionMission = lazy(routeLoaders.visionMission);
+const Affiliate = lazy(routeLoaders.affiliate);
+const AffiliateArticle = lazy(routeLoaders.affiliateArticle);
+const FAQ = lazy(routeLoaders.faq);
+const Blog = lazy(routeLoaders.blog);
+const Contact = lazy(routeLoaders.contact);
+const Login = lazy(routeLoaders.login);
+const Register = lazy(routeLoaders.register);
+const Checkout = lazy(routeLoaders.checkout);
+const ForgotPassword = lazy(routeLoaders.forgotPassword);
+const VerifyEmail = lazy(routeLoaders.verifyEmail);
+const Privacy = lazy(routeLoaders.privacy);
+const Terms = lazy(routeLoaders.terms);
 
 // Lazy-loaded admin routes
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin').then((m) => ({ default: m.AdminLogin })));
@@ -54,6 +56,7 @@ const AdminConnectionMonitor = lazy(() => import('./pages/admin/AdminConnectionM
 const AdminReviews = lazy(() => import('./pages/admin/AdminReviews').then((m) => ({ default: m.AdminReviews })));
 const AdminAffiliate = lazy(() => import('./pages/admin/AdminAffiliate').then((m) => ({ default: m.AdminAffiliate })));
 const AdminBanners = lazy(() => import('./pages/admin/AdminBanners').then((m) => ({ default: m.AdminBanners })));
+const AdminSiteSettings = lazy(() => import('./pages/admin/AdminSiteSettings').then((m) => ({ default: m.AdminSiteSettings })));
 
 const RouteFallback = () => {
   const { t } = useLanguage();
@@ -72,7 +75,9 @@ const RouteFallback = () => {
   );
 };
 
-export default function App() {
+function AppRoutes() {
+  const location = useLocation();
+  useEffect(() => { preloadMainRoutesWhenIdle(); }, []);
   const isAffiliateHost = window.location.hostname === 'affiliate.portaluang.id';
   const ref = new URLSearchParams(window.location.search).get('ref');
   if (ref) localStorage.setItem('pu_affiliate_ref', ref.trim().toUpperCase());
@@ -90,12 +95,12 @@ export default function App() {
     } catch {}
   }
   return (
-    <BrowserRouter>
-      <LanguageProvider>
-      <MetaPixel />
       <MaintenanceGate>
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
+        {/* Keyed by pathname: a route change shows the clean loading
+            fallback immediately instead of keeping the previous page
+            (homepage) on screen while the next chunk downloads. */}
+        <Suspense key={location.pathname} fallback={<RouteFallback />}>
+          <Routes location={location}>
             {/* Public Landing Pages */}
             <Route path="/" element={isAffiliateHost ? <Affiliate /> : <Home />} />
             <Route path="/affiliate" element={<Affiliate />} />
@@ -136,6 +141,7 @@ export default function App() {
               <Route path="reviews" element={<AdminReviews />} />
               <Route path="affiliate" element={<AdminAffiliate />} />
               <Route path="banners" element={<AdminBanners />} />
+              <Route path="site-settings" element={<AdminSiteSettings />} />
               <Route path="transactions" element={<AdminTransactions />} />
               <Route path="subscriptions" element={<AdminSubscriptions />} />
               <Route path="payments" element={<AdminPayments />} />
@@ -158,6 +164,16 @@ export default function App() {
           </Routes>
         </Suspense>
       </MaintenanceGate>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <LanguageProvider>
+        <MetaPixel />
+        <ModalBehavior />
+        <AppRoutes />
       </LanguageProvider>
     </BrowserRouter>
   );

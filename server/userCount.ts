@@ -1,0 +1,22 @@
+// Single source of truth for "registered users".
+// A user exists when app_state holds either their profile row
+// (user_profile_<email>) or their sync row (<email>). Both rows for the
+// same person count once, and any other app_state key that merely
+// contains "@" is ignored, so homepage, admin, and affiliate totals
+// can never disagree.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function registeredUserEmails(rows: Array<{ id: unknown }>): Set<string> {
+  const emails = new Set<string>();
+  for (const row of rows || []) {
+    const raw = String(row?.id || '').trim().toLowerCase();
+    const email = raw.startsWith('user_profile_') ? raw.slice('user_profile_'.length) : raw;
+    if (EMAIL_RE.test(email)) emails.add(email);
+  }
+  return emails;
+}
+
+export async function countRegisteredUsers(pool: any): Promise<number> {
+  const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
+  return registeredUserEmails(result.rows).size;
+}

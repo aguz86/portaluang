@@ -206,7 +206,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="sheet-actions flex gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setIsAdding(false)}
@@ -282,7 +282,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                   *Nominal dibatasi otomatis sesuai saldo maksimal yang tersedia.
                 </p>
               </div>
-              <div className="flex gap-3 pt-2">
+              <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setSelectedFundForAction(null)}

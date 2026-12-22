@@ -11,6 +11,7 @@ import { LanguageToggle, useLanguage } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { SocialIcons } from './SocialIcons';
 import { DEFAULT_TAGLINE, useSiteSettings } from '../hooks/useSiteSettings';
+import { preloadRoute } from '../utils/preloadRoutes';
 
 export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
@@ -72,18 +73,20 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16 items-center gap-2 sm:gap-4">
+          <div className="flex justify-between h-16 items-center gap-2 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
             <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
 
             {/* Center Navigation Links (5 links) */}
-            <div className="hidden md:flex items-center gap-7">
+            <div className="hidden lg:flex items-center gap-6 xl:gap-7 min-w-0">
               {navLinks.map((item) => {
                 const active = location.pathname === item.to;
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
+                    onMouseEnter={() => preloadRoute(item.to)}
+                    onFocus={() => preloadRoute(item.to)}
                     className={`text-sm font-semibold whitespace-nowrap transition-colors ${
                       active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -95,17 +98,17 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             </div>
 
             {/* Right Action Zone */}
-            <div className="flex items-center gap-2.5 shrink-0">
-              <LanguageToggle className="hidden sm:inline-flex" />
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
+              <LanguageToggle className="hidden lg:inline-flex" />
               {isAuth ? (
                 <div className="relative" ref={dropdownRef}>
                   <button
                     type="button"
                     onClick={() => setShowDropdown(!showDropdown)}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[40px]"
+                    className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[40px] min-w-0 max-w-full"
                   >
-                    <div className="flex flex-col items-end text-right">
-                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[76px] sm:max-w-[170px]">
+                    <div className="flex flex-col items-end text-right min-w-0">
+                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[104px] sm:max-w-[150px] lg:max-w-[170px]">
                         {userProfile?.email || t('nav.user')}
                       </span>
                       {userProfile?.subscription &&
@@ -186,7 +189,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                className="lg:hidden inline-flex items-center justify-center w-10 h-10 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 aria-label="Toggle Menu"
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -196,13 +199,15 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
           {/* Mobile Drawer */}
           {mobileMenuOpen && (
-            <div className="md:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn">
+            <div className="lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn">
               {navLinks.map((item) => {
                 const active = location.pathname === item.to;
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
+                    onMouseEnter={() => preloadRoute(item.to)}
+                    onFocus={() => preloadRoute(item.to)}
                     className={`flex items-center px-3 py-2.5 rounded-xl text-sm font-semibold ${
                       active
                         ? 'bg-blue-50 text-[#2563EB]'

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { countRegisteredUsers } from './userCount';
 
 // Program afiliasi Portal Uang.
 // Komisi 30% RECURRING: berlaku di pembayaran pertama DAN setiap perpanjangan
@@ -312,8 +313,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   // Tidak pernah membaca/menampilkan saldo dompet member per user.
   app.get('/api/admin/affiliate', async (_req, res) => {
     const store = await loadStore(pool);
-    const usersRes = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
-    const totalUsers = new Set(usersRes.rows.map((r: any) => String(r.id).replace(/^user_profile_/, '').toLowerCase())).size;
+    const totalUsers = await countRegisteredUsers(pool);
     const affiliates = Object.values(store.affiliates).map((a: any) => ({
       email: maskEmail(a.email), code: a.code, status: a.status, createdAt: a.createdAt,
       referrals: Object.values(store.attributions).filter((v: any) => v.affiliateEmail === a.email).length,

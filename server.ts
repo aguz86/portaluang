@@ -51,6 +51,7 @@ import {
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
+import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import {
   getEmailConfig,
   extractSenderEmailAddress,
@@ -805,23 +806,26 @@ async function startServer() {
 
   // API Route: Public Settings (for Pixel, App config, and AI Personality)
   app.get('/api/stats/user-count', async (req, res) => {
+    // One shared counter (server/userCount.ts). On failure say so —
+    // never report a fake 0 that makes the homepage count jump around.
+    res.set('Cache-Control', 'no-store');
     try {
-      const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
-      const emails = new Set(result.rows.map((r: any) => String(r.id).replace(/^user_profile_/, '').toLowerCase()));
-      const count = emails.size;
+      const count = await countRegisteredUsers(pool);
       res.json({ success: true, count });
     } catch (err: any) {
       console.error('Failed to get user count:', err);
-      res.json({ success: true, count: 0 });
+      res.status(503).json({ success: false, error: 'Jumlah pengguna belum bisa dimuat.' });
     }
   });
 
   app.get('/api/admin/users', adminAuthMiddleware, async (req, res) => {
     try {
       const result = await pool.query("SELECT id, data FROM app_state WHERE id LIKE '%@%'");
+      const validEmails = registeredUserEmails(result.rows);
       const byEmail = new Map<string, any>();
       for (const r of result.rows) {
-        const email = String(r.id).replace(/^user_profile_/, '').toLowerCase();
+        const email = String(r.id).replace(/^user_profile_/, '').trim().toLowerCase();
+        if (!validEmails.has(email)) continue;
         const data: any = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
         const existing = byEmail.get(email) || { id: email, email };
         byEmail.set(email, String(r.id).startsWith('user_profile_')
