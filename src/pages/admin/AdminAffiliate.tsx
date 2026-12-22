@@ -25,22 +25,22 @@ export const AdminAffiliate: React.FC = () => {
   return (
     <div className="p-4 sm:p-6 space-y-4">
       <h1 className="text-2xl font-bold">Manajemen & Monitoring Afiliasi</h1>
-      <p className="text-sm text-slate-600">Privasi user dijaga: halaman ini hanya statistik agregat dan saldo komisi afiliator untuk pencairan. Saldo dompet member per user tidak ditampilkan.</p>
-      {msg && <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
+      <p className="text-sm text-stone-400">Privasi user dijaga: halaman ini hanya statistik agregat dan saldo komisi afiliator untuk pencairan. Saldo dompet member per user tidak ditampilkan.</p>
+      {msg && <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[['Total user', s.totalUsers], ['Total afiliator', s.totalAffiliates], ['Total referral', s.totalReferrals],
           ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)]]
           .map(([label, v]: any) => (
-            <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
-              <div className="text-xs text-slate-500">{label}</div><div className="font-bold tabular-nums">{v}</div>
+            <div key={label} className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
+              <div className="text-xs text-stone-400">{label}</div><div className="font-bold tabular-nums">{v}</div>
             </div>))}
       </section>
 
-      <section className="bg-white rounded-2xl p-5 shadow-sm">
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Approval pencairan</h2>
-        {data.payouts.length === 0 ? <p className="text-sm text-slate-500">Belum ada pencairan.</p> :
+        {data.payouts.length === 0 ? <p className="text-sm text-stone-400">Belum ada pencairan.</p> :
           data.payouts.map((p: any) => (
-            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
               <span className="flex flex-wrap items-center gap-2">{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span>
               {p.status === 'pending' && <span className="flex gap-2">
                 <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' })}>Approve</button>
@@ -49,10 +49,10 @@ export const AdminAffiliate: React.FC = () => {
             </div>))}
       </section>
 
-      <section className="bg-white rounded-2xl p-5 shadow-sm">
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Afiliator</h2>
         {data.affiliates.map((a: any) => (
-          <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+          <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
             <span>{a.email} · {a.code} · referral {a.referrals} · komisi tersedia {rp(a.balance.available)} · {a.status}</span>
             <button className="px-3 py-2 rounded-lg bg-slate-900 text-white"
               onClick={() => act(`/api/admin/affiliate/${a.code}/status`, { status: a.status === 'active' ? 'suspended' : 'active' })}>
@@ -60,10 +60,10 @@ export const AdminAffiliate: React.FC = () => {
           </div>))}
       </section>
 
-      <section className="bg-white rounded-2xl p-5 shadow-sm">
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Komisi & anti-fraud</h2>
         {data.commissions.map((c: any) => (
-          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
             <span>{c.affiliateEmail} dari {c.buyerEmail} · {c.planId} · {rp(c.commission)} · {c.status}</span>
             {['flagged', 'pending'].includes(c.status) && <span className="flex gap-2">
               {c.status === 'flagged' && <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/commission/${c.id}/decision`, { decision: 'release' })}>Lepaskan</button>}

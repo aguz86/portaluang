@@ -144,7 +144,7 @@ export const AdminLayout: React.FC = () => {
   return (
     <>
     <AdminFeedbackHost />
-    <div className="min-h-screen bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
+    <div className="admin-shell min-h-screen bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
       {/* Sidebar */}
       <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
         <div className="h-16 flex items-center px-6 border-b border-stone-800">
@@ -166,7 +166,7 @@ export const AdminLayout: React.FC = () => {
               className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 ${
                 location.pathname === item.path
                   ? 'bg-rose-500 text-stone-950 font-bold shadow-md shadow-rose-500/20'
-                  : 'text-stone-400 hover:bg-stone-850 hover:text-stone-200 font-medium'
+                  : 'text-stone-400 hover:bg-stone-800 hover:text-stone-200 font-medium'
               }`}
             >
               {item.icon}
@@ -214,7 +214,7 @@ export const AdminLayout: React.FC = () => {
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 overflow-y-auto bg-stone-950 p-4 md:p-8 custom-scrollbar">
+        <main className="flex-1 overflow-y-auto bg-stone-950 p-3 sm:p-4 md:p-6 custom-scrollbar">
           <div className="max-w-6xl mx-auto min-h-[calc(100vh-8rem)]">
             {totpEnabled === false && location.pathname !== '/admin/security' && (
               <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">

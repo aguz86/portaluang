@@ -1063,3 +1063,61 @@ body { background-color: #F7F8FA; color: #0F172A; }
   .member-portal-shell nav[aria-label="Navigasi Mobile"] button,
   .member-portal-shell nav[aria-label="Navigasi Mobile"] a { font-size: 0.8125rem; }
 }
+
+/* ============================================================
+   admin-qc: Sam — gap antar box terlalu jauh, teks tidak
+   terbaca saat ganti tema. Admin selalu gelap stone dan tidak
+   ikut tema user, jadi kontras dikunci di scope ini: teks
+   redup dinaikkan, kartu terang (bg-white/bg-*-50) dipaksa
+   teks gelap, input/placeholder terbaca, jarak box dirapatkan.
+   ============================================================ */
+.admin-shell { color: #E7E5E4; }
+.admin-shell .text-stone-500,
+.admin-shell .text-stone-600 { color: #A8A29E !important; }
+.admin-shell .text-slate-500,
+.admin-shell .text-slate-600 { color: #A8A29E !important; }
+.admin-shell .text-\[10px\],
+.admin-shell .text-\[11px\] { font-size: 0.8125rem; line-height: 1.35; }
+.admin-shell input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.admin-shell select,
+.admin-shell textarea {
+  color: #F5F5F4;
+  background-color: #1C1917;
+  border-color: #44403C;
+}
+.admin-shell input::placeholder,
+.admin-shell textarea::placeholder { color: #A8A29E; opacity: 1; }
+.admin-shell select option { color: #1C1917; background-color: #FFFFFF; }
+/* Kartu terang di dalam admin gelap: teks warisan terang jadi
+   tidak terbaca (mis. Manajemen Afiliasi). Paksa teks gelap,
+   kecuali tombol berwarna yang sudah punya teks sendiri. */
+.admin-shell .bg-white,
+.admin-shell .bg-amber-50,
+.admin-shell .bg-emerald-50,
+.admin-shell .bg-rose-50,
+.admin-shell .bg-blue-50,
+.admin-shell .bg-sky-50,
+.admin-shell .bg-indigo-50,
+.admin-shell .bg-violet-50,
+.admin-shell .bg-slate-50,
+.admin-shell .bg-slate-100 { color: #1C1917; }
+.admin-shell .bg-white .text-stone-100,
+.admin-shell .bg-white .text-stone-200,
+.admin-shell .bg-white .text-stone-300,
+.admin-shell .bg-white .text-slate-500,
+.admin-shell .bg-white .text-slate-600 { color: #44403C !important; }
+/* Gap antar box dirapatkan: 24-32px -> 16px, padding kartu
+   besar -> 18px, empty-state py-12 -> 32px. */
+.admin-shell .space-y-6 > :not([hidden]) ~ :not([hidden]),
+.admin-shell .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem !important; }
+.admin-shell .gap-6, .admin-shell .gap-8 { gap: 1rem !important; }
+.admin-shell .mb-6, .admin-shell .mb-8 { margin-bottom: 1rem !important; }
+.admin-shell .mt-6, .admin-shell .mt-8 { margin-top: 1rem !important; }
+.admin-shell :where(div, section, article, form).p-6 { padding: 1.125rem !important; }
+.admin-shell :where(div, section, article).p-8,
+.admin-shell :where(div, section, article).p-12 { padding: 1.25rem !important; }
+.admin-shell .py-12 { padding-top: 2rem !important; padding-bottom: 2rem !important; }
+.admin-shell .py-10 { padding-top: 1.75rem !important; padding-bottom: 1.75rem !important; }
+@media (max-width: 640px) {
+  .admin-shell :where(div, section, article, form).p-6 { padding: 1rem !important; }
+}
