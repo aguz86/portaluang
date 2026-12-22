@@ -166,7 +166,7 @@ export default function Blog() {
                         : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900"
                     }`}
                   >
-                    {cat}
+                    {cat === "SEMUA" ? "Semua" : cat}
                   </button>
                 ))}
               </div>
@@ -211,7 +211,7 @@ export default function Blog() {
                         </span>
                         {post.readingTime && (
                           <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
-                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} mnt baca
+                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} menit baca
                           </span>
                         )}
                       </div>

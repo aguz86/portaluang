@@ -42,7 +42,7 @@ export const RatingDistribution: React.FC<Props> = ({ distribution, count, avera
         })}
       </div>
       {total === 0 && (
-        <p className={`text-xs ${dark ? 'text-stone-500' : 'text-slate-400'}`}>Belum ada ulasan yang disetujui, semua bintang masih nol.</p>
+        <p className={`text-xs ${dark ? 'text-stone-500' : 'text-slate-400'}`}>Belum ada ulasan yang ditampilkan.</p>
       )}
     </div>
   );

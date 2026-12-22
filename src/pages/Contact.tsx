@@ -268,7 +268,7 @@ export default function Contact() {
                 <Mail className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Email Support</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Email Bantuan</div>
                 <a href={`mailto:${site.contactEmail}`} className="text-sm font-bold text-slate-900 hover:text-[#2563EB]">{site.contactEmail}</a>
               </div>
             </div>

@@ -69,9 +69,7 @@ export const syncSubscriptionPlans = async () => {
       SUBSCRIPTION_PLANS.forEach((p, idx) => {
          const match = dbPlans.find((dp: any) => dp.id === p.id);
          if (match) {
-           // Harga kanonis server (49/199/349 ribu) tidak ditimpa data lama
-           // di DB (mis. 49.999) agar pricing = checkout = server.
-           SUBSCRIPTION_PLANS[idx].price = p.price;
+           SUBSCRIPTION_PLANS[idx].price = match.price;
            SUBSCRIPTION_PLANS[idx].name = match.name;
            if (match.features && match.features.length > 0) {
              SUBSCRIPTION_PLANS[idx].features = match.features;
@@ -95,18 +93,18 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     id: 'free_trial',
     name: 'Uji Coba Gratis',
     badge: 'Uji Coba 24 Jam',
-    durationLabel: 'Trial 24 Jam sejak email daftar',
+    durationLabel: 'Aktif 24 jam sejak email terdaftar',
     durationShort: '24 Jam',
     durationDays: 1,
     durationHours: 24,
     price: 0,
-    tagline: 'Coba gratis seluruh 10 fitur tanpa komitmen & tanpa kartu kredit',
+    tagline: 'Coba semua fitur gratis, tanpa komitmen dan tanpa kartu kredit.',
     features: [
-      'Akses Penuh Semua 10 Fitur Unggulan',
-      'Aktif 24 Jam sejak waktu email terdaftar',
-      'Anggaran Terencana & Multi-Dompet',
-      'Asisten Finansial AI & Bot Telegram Kilat',
-      '100% Gratis Tanpa Biaya Tersembunyi'
+      'Akses penuh ke semua fitur unggulan',
+      'Aktif 24 jam sejak email terdaftar',
+      'Anggaran terencana dan banyak dompet',
+      'Asisten keuangan AI dan bot Telegram',
+      'Gratis, tanpa biaya tersembunyi'
     ]
   },
   {
@@ -116,53 +114,53 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationLabel: 'Aktif 30 Hari',
     durationShort: '30 Hari',
     durationDays: 30,
-    price: 49000,
-    tagline: 'Solusi fleksibel per bulan untuk mengelola arus kas pribadi',
+    price: 29000,
+    tagline: 'Pilihan fleksibel per bulan untuk mengelola arus kas pribadi.',
     features: [
-      'Akses Penuh Semua Fitur Selama 30 Hari',
-      'Konsultasi AI Penasihat Keuangan Cerdas',
-      'Pencatatan Cepat via Bot Telegram',
-      'Sinkronisasi Multi-Perangkat Cloud',
-      'Update Otomatis & Support Prioritas'
+      'Akses penuh ke semua fitur selama 30 hari',
+      'Konsultasi dengan penasihat keuangan AI',
+      'Pencatatan cepat melalui bot Telegram',
+      'Sinkronisasi di banyak perangkat',
+      'Pembaruan otomatis dan bantuan prioritas'
     ]
   },
   {
     id: 'semi_annual',
     name: 'Paket 6 Bulan',
-    badge: 'Hemat 32%',
-    discountText: 'Hemat 32%',
+    badge: 'Hemat 14%',
+    discountText: 'Hemat 14%',
     durationLabel: 'Aktif 180 Hari',
     durationShort: '180 Hari',
     durationDays: 180,
-    price: 199000,
-    originalPrice: 294000,
-    tagline: 'Pilihan hemat 6 bulan untuk membangun disiplin keuangan kuat',
+    price: 149000,
+    originalPrice: 174000,
+    tagline: 'Pilihan hemat selama 6 bulan untuk membangun disiplin keuangan.',
     features: [
-      'Akses Penuh Semua Fitur Selama 180 Hari',
-      'Hemat 32% dibanding langganan bulanan',
-      'Pelacak Investasi Saham & Logam Mulia',
+      'Akses penuh ke semua fitur selama 180 hari',
+      'Lebih hemat dibanding paket bulanan',
+      'Pelacak investasi saham dan logam mulia',
       'Panduan melunasi utang dari saldo terkecil',
-      'Unduh File Laporan Keuangan ke Excel & PDF'
+      'Unduh laporan keuangan dalam format Excel dan PDF'
     ]
   },
   {
     id: 'annual',
     name: 'Paket 1 Tahun',
     badge: 'Paling Populer',
-    discountText: 'Hemat 41%',
+    discountText: 'Hemat 28%',
     durationLabel: 'Aktif 365 Hari',
     durationShort: '365 Hari',
     durationDays: 365,
-    price: 349000,
-    originalPrice: 588000,
+    price: 249000,
+    originalPrice: 348000,
     popular: true,
-    tagline: 'Nilai terbaik & paling hemat (~Rp 29.083/bln) untuk kontrol finansial penuh',
+    tagline: 'Nilai terbaik, sekitar Rp20.750 per bulan, untuk kendali keuangan penuh.',
     features: [
-      'Akses Penuh Semua Fitur Selama 365 Hari (1 Tahun)',
-      'Hemat Maksimal 41% (Hanya ~Rp 29.083/bulan)',
-      'Prioritas Akses Fitur-Fitur AI Terbaru',
-      'Penyimpanan Backup Cloud Tanpa Batas',
-      'Layanan Konsultasi & Support VIP 24/7'
+      'Akses penuh ke semua fitur selama 365 hari',
+      'Setara sekitar Rp20.750 per bulan',
+      'Akses prioritas ke fitur AI terbaru',
+      'Penyimpanan cadangan cloud tanpa batas',
+      'Konsultasi dan bantuan prioritas 24/7'
     ]
   }
 ];

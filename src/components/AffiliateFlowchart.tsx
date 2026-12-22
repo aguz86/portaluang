@@ -39,13 +39,13 @@ export default function AffiliateFlowchart() {
       <Flow
         title="Alur pencairan komisi"
         steps={[
-          'Pengguna yang langsung kamu ajak (level 1) membayar atau memperpanjang langganan melalui tautan atau QR referralmu. Pengguna yang diajak oleh downline-mu tidak memberi komisi kepadamu.',
+          'Pengguna yang langsung kamu ajak (level 1) membayar atau memperpanjang langganan melalui tautan atau QR referralmu. Orang yang mereka ajak tidak memberi komisi kepadamu.',
           'Komisi berulang 30% masuk, lalu ditahan selama 14 hari.',
           'Setelah masa tahan berakhir, komisi masuk ke saldo yang siap dicairkan.',
           'Ajukan pencairan dan konfirmasi PIN. ID pencairan otomatis sama dengan kode referral/user ID JargonPayment terkunci milikmu. Pencairan minimum Rp20.000.',
           'Admin memeriksa pengajuan dan memberikan persetujuan.',
           'Admin mentransfer komisi secara manual sebagai saldo JargonPayment.',
-          'Saldo JargonPayment bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.',
+          'Saldo JargonPayment bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.',
         ]}
       />
     </div>

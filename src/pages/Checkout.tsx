@@ -728,10 +728,6 @@ export default function Checkout() {
     }
 
     const cleanCode = voucherCode.trim().toUpperCase();
-    if (!cleanCode) {
-      setVoucherError("Masukkan kode kupon dulu.");
-      return;
-    }
     if (cleanCode === "HEMAT20" || cleanCode === "DISKON20") {
       setAppliedVoucher({ code: cleanCode, discount: 20, type: "percent" });
       setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 20% diterapkan.");
@@ -884,7 +880,7 @@ export default function Checkout() {
             {userHasUsedTrial && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-medium">
                 <Shield className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Uji Coba Gratis 1x sudah terpakai untuk akun ini</span>
+                <span>Uji coba gratis satu kali sudah terpakai untuk akun ini</span>
               </div>
             )}
           </div>
@@ -893,7 +889,7 @@ export default function Checkout() {
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5 flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5" />
-                <span>Pembayaran dan aktivasi otomatis</span>
+                <span>Pembayaran aman</span>
               </div>
               <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
                 {isTrial
@@ -1075,7 +1071,7 @@ export default function Checkout() {
                         masa aktif <span className="font-bold text-[#2563EB]">{selectedPlan.durationDays} Hari</span>.
                       </p>
                       <div className="mt-1.5 pt-1.5 border-t border-blue-200/80 text-slate-700 font-medium">
-                        Total Estimasi Berakhir:{" "}
+                        Perkiraan masa aktif berakhir:{" "}
                         <span className="font-bold text-[#1D4ED8]">
                           {(() => {
                             const currentExpiry = new Date(userProfile.subscription.expiresAt);
@@ -1127,7 +1123,7 @@ export default function Checkout() {
                       >
                         <span className="text-[10px] uppercase">{p.durationShort}</span>
                         <span className="text-[11px] font-bold leading-none mt-0.5 tabular-nums">
-                          {p.id === "monthly" ? "49rb" : p.id === "semi_annual" ? "199rb" : "349rb"}
+                          {p.id === "monthly" ? "Rp29.000" : p.id === "semi_annual" ? "Rp149.000" : "Rp249.000"}
                         </span>
                       </button>
                     );
@@ -1137,7 +1133,7 @@ export default function Checkout() {
                   <div className="mt-2.5 flex items-start gap-2 bg-blue-50/70 p-2.5 rounded-xl border border-blue-200/80">
                     <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                     <div className="text-[11px] text-slate-700 leading-tight">
-                      <strong className="text-[#1D4ED8]">Pilihan Terbaik!</strong> Naik Paket ke Paket Tahunan untuk fitur
+                      <strong className="text-[#1D4ED8]">Pilihan Terbaik!</strong> Naik ke Paket 1 Tahun untuk fitur
                       terlengkap dan penghematan tertinggi.
                     </div>
                   </div>
@@ -1400,7 +1396,7 @@ export default function Checkout() {
                   <div className="flex items-center gap-2 self-start sm:self-auto">
                     {methodsSyncedAt && (
                       <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                        Live {methodsSyncedAt}
+                        Diperbarui {methodsSyncedAt}
                       </span>
                     )}
                     <button
@@ -1603,7 +1599,7 @@ export default function Checkout() {
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Garansi Payment Gateway</span>
+                    <span>Pembayaran aman terenkripsi</span>
                   </div>
                 </div>
               </div>
@@ -1619,12 +1615,12 @@ export default function Checkout() {
                       className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-4 py-2 rounded-xl transition-colors shadow-sm"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Buat Tagihan / Order Baru</span>
+                      <span>Buat tagihan baru</span>
                     </button>
                   ) : (
                     <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-xl">
                       <Lock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                      <span>Order baru terkunci hingga tagihan lunas atau kedaluwarsa</span>
+                      <span>Tagihan baru terkunci hingga tagihan lunas atau kedaluwarsa</span>
                     </div>
                   )}
 

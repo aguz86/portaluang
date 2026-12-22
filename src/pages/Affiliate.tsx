@@ -101,7 +101,7 @@ export default function Affiliate() {
       const d = await apiJson('/api/affiliate/payout', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ payoutId: data.code, amount: Number(amount), pin: confirmPin, confirm, website: honeypot }) });
-      setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.` : (d.error || 'Pencairan gagal diajukan.'));
+      setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.` : (d.error || 'Pencairan gagal diajukan.'));
       if (d.success) { setConfirmPin(''); setConfirm(false); await load(); }
     } catch { setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
     finally { setBusy(''); }
@@ -170,13 +170,13 @@ export default function Affiliate() {
             <li>Uji coba gratis tidak menghasilkan komisi.</li>
             <li>Komisi ditahan selama <strong>14 hari</strong> untuk mengantisipasi pengembalian dana, kemudian masuk ke saldo yang siap dicairkan.</li>
             <li>Minimal pencairan <strong>Rp20.000</strong>.</li>
-            <li>Contoh: jika pengguna yang kamu ajak memilih paket 1 Tahun seharga Rp349.000, komisimu Rp104.700 setiap tahun ia memperpanjang. Untuk paket Bulanan seharga Rp49.000, komisimu Rp14.700 setiap bulan ia memperpanjang.</li>
+            <li>Contoh: jika pengguna yang kamu ajak memilih paket 1 Tahun seharga Rp249.000, komisimu Rp74.700 setiap tahun ia memperpanjang. Untuk paket Bulanan seharga Rp29.000, komisimu Rp8.700 setiap bulan ia memperpanjang.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
-            Komisi dapat dicairkan ke mana? <strong>Ditransfer sebagai saldo JargonPayment</strong>,
+            Komisi dicairkan sebagai <strong>saldo JargonPayment</strong>
             menggunakan user ID JargonPayment milikmu (J00001 sampai J10000), yang sama persis dengan kode referralmu dan terkunci. Setelah pengajuan disetujui,
             admin mentransfer komisi secara manual (bukan transfer otomatis dari Portal Uang).
-            Saldo JargonPayment tersebut bisa kamu tarik tunai ke e-wallet atau pakai untuk kebutuhan PPOB lain di JargonPayment.
+            Saldo JargonPayment tersebut bisa kamu tarik tunai ke e-wallet atau pakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.
           </div>
           <div className="pt-2"><AffiliateFlowchart /></div>
         </section>
@@ -189,7 +189,7 @@ export default function Affiliate() {
               <li>Periksa emailmu pada formulir di bawah ini.</li>
               <li>Setelah email terverifikasi terdaftar, kamu akan dialihkan otomatis dalam 3 detik ke halaman pendaftaran JargonPayment untuk mendapatkan ID pencairan (J00001 sampai J10000). Pengalihan ini bisa dibatalkan.</li>
               <li>Bergabunglah sebagai afiliator dengan PIN afiliator dan user ID JargonPayment milikmu. ID itu langsung menjadi kode referralmu dan terkunci, tidak bisa diubah. Lalu bagikan tautan atau QR referralmu. Kamu menerima komisi berulang 30% hanya level 1 dari setiap pembayaran dan perpanjangan langganan pengguna yang langsung kamu ajak.</li>
-              <li>Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
+              <li>Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.</li>
             </ol>
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
             <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
@@ -202,7 +202,7 @@ export default function Affiliate() {
             {emailOk && (
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
-                  <p>Emailmu terdaftar di Portal Uang. Langkah berikutnya, daftar JargonPayment dan dapatkan ID pencairanmu (J00001 sampai J10000). ID tersebut digunakan untuk mencairkan komisi menjadi saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</p>
+                  <p>Emailmu terdaftar di Portal Uang. Langkah berikutnya, daftar JargonPayment dan dapatkan ID pencairanmu (J00001 sampai J10000). ID tersebut digunakan untuk mencairkan komisi menjadi saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.</p>
                   {redirectSeconds !== null && !redirectCancelled ? (
                     <p className="font-semibold" role="status" aria-live="polite">
                       {lang === 'en'
@@ -234,7 +234,7 @@ export default function Affiliate() {
                 <label className="block text-sm font-semibold">User ID JargonPayment = kode referralmu (terkunci)
                   <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J00002" maxLength={6} value={jargonPaymentId} onChange={(e) => setJargonPaymentId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ''))} />
                 </label>
-                <p className="text-xs text-slate-500">Kode referralmu sama persis dengan user ID JargonPayment ini. Sekali bergabung, kode terkunci (autolock) dan tidak bisa diubah olehmu maupun admin. Tautan dan QR referral memakai kode yang sama. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
+                <p className="text-xs text-slate-500">Kode referralmu sama persis dengan user ID JargonPayment ini. Sekali bergabung, kode terkunci otomatis dan tidak bisa diubah olehmu maupun admin. Tautan dan QR referral memakai kode yang sama. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
                 <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
                 <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
                 <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
@@ -285,7 +285,7 @@ export default function Affiliate() {
               <label className="block text-sm font-semibold">ID pencairan = kode referralmu (terkunci)
                 <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.code} />
               </label>
-              <p className="text-xs text-slate-500">🔒 ID pencairan sama persis dengan kode referral/user ID JargonPayment milikmu dan tidak bisa diganti. Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment ke ID ini, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</p>
+              <p className="text-xs text-slate-500">🔒 ID pencairan sama persis dengan kode referral/user ID JargonPayment milikmu dan tidak bisa diganti. Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment ke ID ini, yang bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.</p>
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
@@ -307,7 +307,7 @@ export default function Affiliate() {
             </section>
     <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">Simulasi Komisi Level 1 &amp; Pencairan</h2>
-              <p className="text-xs text-slate-500">Simulasi aman: hanya hitungan, tidak mengajukan pencairan, tidak mengubah saldo, dan tidak ada uang bergerak. Komisi 30% hanya dari pengguna yang langsung kamu ajak (level 1). Pengguna yang diajak oleh downline-mu (level 2 dan seterusnya) tidak memberi komisi kepadamu.</p>
+              <p className="text-xs text-slate-500">Simulasi aman: hanya hitungan, tidak mengajukan pencairan, tidak mengubah saldo, dan tidak ada uang bergerak. Komisi 30% hanya dari pengguna yang langsung kamu ajak (level 1). Orang yang mereka ajak (level 2 dan seterusnya) tidak memberi komisi kepadamu.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-sm font-semibold">Jumlah pengguna langsung (level 1)
                   <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => setSimDownline(e.target.value)} />

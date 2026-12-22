@@ -44,7 +44,7 @@ export default function Features() {
       icon: PieChart,
       iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Laporan Arus Kas & Visualisasi",
-      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres Tabungan Tujuan dengan grafik bersih dan unduh PDF/file tabel.",
+      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres tabungan untuk tujuan dengan grafik bersih dan unduh PDF/file tabel.",
     },
     {
       num: "05",

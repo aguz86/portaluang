@@ -2,13 +2,11 @@ import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { Check, Clock, Shield, ArrowRight } from "lucide-react";
-import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan, getUserProfile, hasUserUsedTrial } from "../utils/subscription";
+import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan } from "../utils/subscription";
 import { checkIsAuthenticated } from "../utils/auth";
 
 export default function Pricing() {
   const isAuth = checkIsAuthenticated();
-  const trialUsed = isAuth && hasUserUsedTrial(getUserProfile()?.email);
-  const visiblePlans = SUBSCRIPTION_PLANS.filter((p) => !(trialUsed && p.id === "free_trial"));
   // Preload the next step so choosing a plan does not stall on this page
   // while the checkout/register chunk downloads.
   useEffect(() => {
@@ -35,7 +33,7 @@ export default function Pricing() {
         </div>
 
         <div className="flex gap-4 items-stretch overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
-          {visiblePlans.map((plan) => {
+          {SUBSCRIPTION_PLANS.map((plan) => {
             const isPopular = plan.popular;
             const isTrial = plan.id === "free_trial";
 
@@ -44,7 +42,7 @@ export default function Pricing() {
                 key={plan.id}
                 to={planHref(plan.id)}
                 onClick={() => saveSelectedPlan(plan.id)}
-                aria-label={`${isTrial ? "Mulai uji coba gratis 24 jam" : `Pilih ${plan.name}`}`}
+                aria-label={`${isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}`}
                 className={`snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isPopular
                     ? "bg-white border-2 border-[#2563EB] shadow-[0_12px_32px_rgba(37,99,235,0.12)]"
@@ -54,9 +52,9 @@ export default function Pricing() {
                 <div>
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider mb-3">
                     <span className={isPopular ? "text-[#2563EB]" : "text-slate-500"}>
-                      {isPopular ? "Paling Populer" : plan.discountText || (isTrial ? "Uji Coba 24 Jam" : plan.durationShort)}
+                      {isTrial ? "Gratis" : plan.discountText || plan.badge || "Paket Berlangganan"}
                     </span>
-                    <span className="font-mono text-slate-500">{plan.durationShort}</span>
+                    <span className="font-mono text-slate-500">{isPopular ? "Paling Populer" : plan.durationShort}</span>
                   </div>
 
                   <h2 className="text-xl font-extrabold text-slate-900 mb-2">{plan.name}</h2>
@@ -85,7 +83,7 @@ export default function Pricing() {
                   </p>
 
                   <div className="space-y-2 mb-6">
-                    <div className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">Fitur Utama:</div>
+                    <div className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">Fitur utama</div>
                     {plan.features.map((feature, i) => (
                       <div key={i} className="flex items-start gap-2 text-xs sm:text-sm text-slate-700">
                         <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
@@ -105,7 +103,7 @@ export default function Pricing() {
                         : "bg-slate-100 hover:bg-slate-200 text-slate-900"
                     }`}
                   >
-                    <span>{isTrial ? "Mulai uji coba gratis 24 jam" : `Pilih ${plan.name}`}</span>
+                    <span>{isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </span>
                   <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">

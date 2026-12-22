@@ -220,7 +220,7 @@ export default function Home() {
       icon: Target,
       accent: "bg-blue-50 text-[#2563EB] border-blue-100",
       title: "Anggaran yang terencana sampai rupiah terakhir",
-      desc: "Tentukan tujuan setiap rupiah penghasilanmu untuk kebutuhan, tagihan, tabungan tujuan, dan investasi sebelum bulan dimulai.",
+      desc: "Tentukan tujuan setiap rupiah penghasilanmu untuk kebutuhan, tagihan, tabungan untuk tujuan, dan investasi sebelum bulan dimulai.",
       span: "md:col-span-2",
     },
     {
@@ -545,8 +545,8 @@ export default function Home() {
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
-                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 break-words">{feat.title}</h3>
+                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed break-words">{feat.desc}</p>
                   </div>
                 </Link>
               );
@@ -617,11 +617,11 @@ export default function Home() {
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
             <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
           </div>
-          <div className="max-w-xl mx-auto mb-6">
+          {reviewCount > 0 && (<div className="max-w-xl mx-auto mb-6">
             <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
-          </div>
+          </div>)}
           {reviews.length === 0 ? (
-            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang ditampilkan. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (

@@ -8,9 +8,9 @@ import AffiliateFlowchart from '../components/AffiliateFlowchart';
 const rp = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
 const PLANS = [
-  { name: 'Bulanan', price: 49000, period: 'per bulan' },
-  { name: '6 Bulan', price: 199000, period: 'per 6 bulan' },
-  { name: '1 Tahun', price: 349000, period: 'per tahun' },
+  { name: 'Bulanan', price: 29000, period: 'per bulan' },
+  { name: '6 Bulan', price: 149000, period: 'per 6 bulan' },
+  { name: '1 Tahun', price: 249000, period: 'per tahun' },
 ];
 
 export default function AffiliateArticle() {
@@ -36,20 +36,20 @@ export default function AffiliateArticle() {
               </Link>
             </div>
             <p className="text-xs text-slate-500">
-              Syaratnya, daftar Portal Uang dan verifikasi emailmu terlebih dahulu. Setelah terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah di jargonpayment.com/register untuk mendapatkan user ID JargonPayment (J00001 sampai J10000). ID itu menjadi kode referralmu dan terkunci, karena komisi ditransfer sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment. Untuk masuk sebagai afiliator, gunakan email akun Portal Uang yang sama dan PIN afiliator 6 digit.
+              Syaratnya, daftar Portal Uang dan verifikasi emailmu terlebih dahulu. Setelah terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah di jargonpayment.com/register untuk mendapatkan user ID JargonPayment (J00001 sampai J10000). ID itu menjadi kode referralmu dan terkunci, karena komisi ditransfer sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment. Untuk masuk sebagai afiliator, gunakan email akun Portal Uang yang sama dan PIN afiliator 6 digit.
             </p>
           </header>
 
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-4">
             <h2 className="text-xl font-extrabold text-slate-900">Skema komisi dalam bahasa sederhana</h2>
             <ul className="space-y-2 text-sm text-slate-700 leading-relaxed list-disc pl-5">
-              <li>Komisi <strong>30% hanya level 1 (langsung)</strong> dari pembayaran langganan yang terverifikasi, baik pada pembayaran pertama <strong>dan setiap perpanjangan</strong> langganan pengguna yang <strong>langsung</strong> kamu ajak.</li>
+              <li>Komisi <strong>30% hanya level 1 (langsung)</strong> dari pembayaran langganan yang terverifikasi, pada pembayaran pertama <strong>dan setiap perpanjangan</strong> langganan pengguna yang <strong>langsung</strong> kamu ajak.</li>
               <li><strong>Tidak ada level 2 dan seterusnya.</strong> Jika pengguna yang kamu ajak mengajak orang lain, komisi dari orang lain itu milik pengguna tersebut, bukan milikmu.</li>
-              <li>Kode referralmu <strong>sama persis dengan user ID JargonPayment</strong> milikmu dan <strong>terkunci (autolock)</strong>, tidak bisa diubah olehmu maupun admin. Tautan dan QR referral memakai kode yang sama.</li>
+              <li>Kode referralmu <strong>sama persis dengan user ID JargonPayment</strong> milikmu dan <strong>terkunci otomatis</strong>, tidak bisa diubah olehmu maupun admin. Tautan dan QR referral memakai kode yang sama.</li>
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Setiap akun hanya terhubung dengan satu afiliator, yaitu afiliator pertama yang mengajaknya, sehingga tidak ada perebutan pengguna.</li>
               <li>Komisi ditahan selama 14 hari untuk mengantisipasi pengembalian dana, kemudian tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(20000)}, Pencairan diajukan dari dashboard afiliator dan otomatis masuk ke user ID JargonPayment terkunci milikmu (J00001 sampai J10000), sama dengan kode referralmu. Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment (bukan transfer otomatis dari Portal Uang). Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
+              <li>Minimal pencairan {rp(20000)}. Pencairan diajukan dari dashboard afiliator dan otomatis masuk ke user ID JargonPayment terkunci milikmu (J00001 sampai J10000), sama dengan kode referralmu. Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment (bukan transfer otomatis dari Portal Uang). Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.</li>
               <li>Saldo komisi afiliator terpisah dari saldo dompet akun Portal Uangmu.</li>
             </ul>
             <div className="overflow-x-auto">
@@ -78,7 +78,7 @@ export default function AffiliateArticle() {
             <h2 className="text-xl font-extrabold text-slate-900">Contoh hitungan jujur</h2>
             <p className="text-sm text-slate-700 leading-relaxed">
               Misalnya, 10 orang berlangganan paket 1 Tahun melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(74700)} per orang per tahun, dengan total{' '}
-              {rp(1047000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(14700)} per orang setiap bulan mereka memperpanjang langganan.
+              {rp(747000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(8700)} per orang setiap bulan mereka memperpanjang langganan.
             </p>
             <p className="text-sm text-slate-500 leading-relaxed">
               Ini contoh hitungan, bukan janji penghasilan. Hasil sebenarnya bergantung pada jumlah orang yang benar-benar berlangganan dan memperpanjang melalui tautanmu.
@@ -92,7 +92,7 @@ export default function AffiliateArticle() {
               <li>Verifikasi emailmu di halaman afiliator.</li>
               <li>Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.</li>
               <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com/register</a>.</li>
-              <li>Dapatkan user ID JargonPayment milikmu dengan format J00001 sampai J10000. ID itu menjadi kode referralmu dan terkunci. Komisi akan ditransfer ke akun tersebut sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
+              <li>Dapatkan user ID JargonPayment milikmu dengan format J00001 sampai J10000. ID itu menjadi kode referralmu dan terkunci. Komisi akan ditransfer ke akun tersebut sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.</li>
               <li>Bergabunglah sebagai afiliator dengan membuat PIN afiliator 6 digit dan mengisi user ID JargonPayment milikmu sekali untuk mengunci kode referralmu.</li>
               <li>Kamu akan mendapatkan tautan dan QR referral untuk dibagikan, serta materi promosi yang siap disalin. Pengguna yang kamu ajak juga dapat memasukkan kode referralmu secara manual saat mendaftar, tetapi kolom tersebut tidak wajib diisi.</li>
             </ol>

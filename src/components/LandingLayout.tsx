@@ -189,7 +189,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 className="lg:hidden inline-flex items-center justify-center w-10 h-10 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                aria-label="Toggle Menu"
+                aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
@@ -258,13 +258,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
             <p className="text-slate-500 text-sm leading-relaxed">
-              {customTagline || t('brand.tagline')}. Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
+              {(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
               <a href={`mailto:${site.contactEmail}`} className="flex items-center gap-2 hover:text-[#2563EB] transition-colors">
                 <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail}
               </a>
-              <div className="flex items-center gap-2">
+              <div className="flex items-start gap-2 break-words">
                 <MapPin className="w-4 h-4 shrink-0" /> {site.address}
               </div>
             </div>
@@ -288,7 +288,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <li><Link to="/blog" className="hover:text-[#2563EB] transition-colors">Blog</Link></li>
               <li><Link to="/program-afiliasi" className="hover:text-[#2563EB] transition-colors">Program Afiliasi</Link></li>
               <li><Link to="/contact" className="hover:text-[#2563EB] transition-colors">Kontak</Link></li>
-              <li><Link to="/faq" className="hover:text-[#2563EB] transition-colors">FAQ</Link></li>
+              <li><Link to="/faq" className="hover:text-[#2563EB] transition-colors">Tanya Jawab</Link></li>
             </ul>
           </div>
 
