@@ -32,7 +32,6 @@ import {
   INITIAL_NOTIFICATION_SETTINGS
 } from './data/initialData';
 
-import * as SampleData from "./data/sampleData";
 
 import { Navbar } from './components/Navbar';
 import { getUserProfile, syncUserSubscriptionFromServer, UserSubscription } from './utils/subscription';
@@ -953,23 +952,6 @@ export default function DashboardApp() {
     );
   };
 
-  const handleLoadSampleData = () => {
-    requestConfirm(
-      "Muat Data Sample?",
-      "Tindakan ini akan menimpa data Anda saat ini dengan data sample untuk pembelajaran. Semua data yang ada sebelumnya akan terhapus.",
-      () => {
-        setAccounts(SampleData.INITIAL_ACCOUNTS);
-        setBudgetCategories(SampleData.INITIAL_BUDGET_CATEGORIES);
-        setBills(SampleData.INITIAL_BILLS);
-        setSinkingFunds(SampleData.INITIAL_SINKING_FUNDS);
-        setTransactions(SampleData.INITIAL_TRANSACTIONS);
-        setPaydayConfig(SampleData.INITIAL_PAYDAY_CONFIG);
-        setNetWorthSnapshots(SampleData.INITIAL_NET_WORTH_SNAPSHOTS);
-        setInvestments(SampleData.INITIAL_INVESTMENTS);
-        showToast("Data sample berhasil dimuat ke aplikasi");
-      }
-    );
-  };
 
   return (
     <div
@@ -1199,7 +1181,7 @@ export default function DashboardApp() {
         } />
 
         <Route path="guide" element={
-          <GuideView setActiveTab={handleSetActiveTab} onLoadSampleData={handleLoadSampleData} />
+          <GuideView setActiveTab={handleSetActiveTab} />
         } />
       
         <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} accentColor={accentColor} setAccentColor={setAccentColor} />} />

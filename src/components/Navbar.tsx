@@ -591,7 +591,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               onClick={onResetData}
               className="hidden md:flex min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center transition-colors"
-              title="Reset Data Contoh"
+              title="Reset Data"
               aria-label="Reset Data"
             >
               <RotateCcw className="w-[17px] h-[17px]" />

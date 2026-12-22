@@ -11,7 +11,6 @@ import {
   CheckCircle,
   ArrowRight,
   Zap,
-  Download,
 } from 'lucide-react';
 
 interface CmsGuideTopic extends GuideTopic {
@@ -21,10 +20,9 @@ interface CmsGuideTopic extends GuideTopic {
 
 interface GuideViewProps {
   setActiveTab: (tab: ActiveTab) => void;
-  onLoadSampleData?: () => void;
 }
 
-export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
+export const GuideView: React.FC<GuideViewProps> = () => {
   const navigate = useNavigate();
   const [chapters, setChapters] = useState<CmsGuideTopic[]>(GUIDE_CHAPTERS);
   const [searchTerm, setSearchTerm] = useState('');
@@ -97,19 +95,10 @@ export const GuideView: React.FC<GuideViewProps> = ({ onLoadSampleData }) => {
             <h2 className="text-xl font-bold text-slate-900">Panduan &amp; Strategi Keuangan</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Panduan lengkap penganggaran Zero-Based, pelunasan hutang Avalanche/Snowball, Sinking Fund, serta keamanan data finansial.
+            Panduan lengkap penganggaran Zero-Based, pelunasan hutang Avalanche/Snowball, Sinking Fund, serta keamanan data finansial. Baru mulai? Baca juga visi misi kami agar tahu kenapa Portal Uang dibuat.
           </p>
         </div>
-        {onLoadSampleData && (
-          <button
-            type="button"
-            onClick={onLoadSampleData}
-            className="px-4 py-2.5 bg-blue-50 text-[#2563EB] border border-blue-200 hover:bg-[#2563EB] hover:text-white transition-colors font-bold text-xs rounded-xl flex items-center gap-2 shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            <span>Muat Data Sample</span>
-          </button>
-        )}
+        <button type="button" onClick={() => navigate('/visi-misi')} className="px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">Visi Misi</button>
       </div>
 
       {/* Main Grid */}
