@@ -4,6 +4,7 @@ import { safeParseJson } from "../utils/safeFetch";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { BannerSlider } from "../components/BannerSlider";
+import { RunningText } from "../components/RunningText";
 import {
   ArrowRight,
   Zap,
@@ -160,6 +161,9 @@ export default function Home() {
 
   return (
     <LandingLayout>
+      {/* Running text strip, directly below the header */}
+      <RunningText />
+
       {/* 1. HERO SECTION */}
       <section className="pt-10 pb-14 md:pt-16 md:pb-20 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">

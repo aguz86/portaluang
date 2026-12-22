@@ -119,6 +119,46 @@ button, input, select, textarea {
   animation: scaleUp 0.2s ease-out backwards;
 }
 
+/* Front-page running text: clean strip below the header */
+.running-text {
+  overflow: hidden;
+  padding-block: 0.55rem;
+  -webkit-mask-image: linear-gradient(to right, transparent, black 2.5rem, black calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, transparent, black 2.5rem, black calc(100% - 2.5rem), transparent);
+}
+
+@keyframes runningText {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.running-text-track {
+  animation: runningText 42s linear infinite;
+  will-change: transform;
+}
+
+.running-text:hover .running-text-track,
+.running-text:focus-within .running-text-track,
+.running-text:active .running-text-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .running-text {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .running-text-track {
+    animation: none;
+  }
+}
+
 /* Multi-Theme User Scope Tokens */
 .user-theme-scope,
 .user-theme-scope[data-user-theme="fintech_light"] {

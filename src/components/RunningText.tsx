@@ -1,0 +1,60 @@
+import React from 'react';
+import { useLanguage } from '../i18n';
+
+const ITEMS_ID = [
+  'Uji coba gratis 24 jam, tanpa kartu kredit',
+  'Catat pemasukan, pengeluaran, dan anggaran dengan bahasa awam',
+  'Kirim foto struk lewat bot Telegram, kamu konfirmasi dulu sebelum tersimpan',
+  'Peringatan anggaran agar belanja tidak melewati rencana',
+  'Program afiliasi: komisi 30% recurring selama downline masih perpanjang',
+  'Uang tenang, keputusan jelas',
+];
+
+const ITEMS_EN = [
+  'Free 24-hour trial, no credit card needed',
+  'Track income, spending, and budgets in plain language',
+  'Send a receipt photo via the Telegram bot, you confirm before it is saved',
+  'Budget warnings so spending stays within plan',
+  'Affiliate program: 30% recurring commission while your downline renews',
+  'Calm money, clear decisions',
+];
+
+/**
+ * Running text strip for the front page, directly below the header.
+ * Pauses on hover, focus, and touch; static for reduced-motion users.
+ */
+export const RunningText: React.FC = () => {
+  const { lang } = useLanguage();
+  const items = lang === 'en' ? ITEMS_EN : ITEMS_ID;
+
+  const renderItems = (hidden: boolean) => (
+    <ul
+      aria-hidden={hidden || undefined}
+      className="flex shrink-0 items-center"
+    >
+      {items.map((item) => (
+        <li
+          key={item}
+          className="flex items-center whitespace-nowrap text-[13px] font-medium text-slate-700"
+        >
+          <span className="px-4">{item}</span>
+          <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" />
+        </li>
+      ))}
+    </ul>
+  );
+
+  return (
+    <div
+      role="region"
+      aria-label={lang === 'en' ? 'Portal Uang highlights' : 'Sorotan Portal Uang'}
+      className="running-text border-b border-blue-100 bg-[#EFF6FF]"
+      tabIndex={0}
+    >
+      <div className="running-text-track flex w-max">
+        {renderItems(false)}
+        {renderItems(true)}
+      </div>
+    </div>
+  );
+};
