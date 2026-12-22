@@ -192,13 +192,24 @@ async function writeRows(client: any, plans: any[], coupons: any[]) {
     [JSON.stringify(plans), JSON.stringify(coupons)],
   );
 }
+let ownPool: any = null;
+async function connectClient(pool: any) {
+  if (pool?.connect) return pool.connect();
+  if (!ownPool) {
+    const { Pool } = require('pg');
+    ownPool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false },
+      max: 4, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000, query_timeout: 15000, statement_timeout: 15000, keepAlive: true });
+    ownPool.on('error', (e: any) => console.error('[pricing] idle client error:', e?.message || e));
+  }
+  return ownPool.connect();
+}
 export async function loadPricing(pool: any) {
-  const client = await pool.connect();
+  const client = await connectClient(pool);
   try { return await readRows(client); } finally { client.release(); }
 }
 // Atomic read-modify-write. fn may return { error, status } to abort cleanly.
 export async function withPricing<T>(pool: any, fn: (ctx: { plans: any[]; coupons: any[] }) => Promise<T> | T): Promise<T> {
-  const client = await pool.connect();
+  const client = await connectClient(pool);
   try {
     await client.query('BEGIN');
     const ctx = await readRows(client, true);
