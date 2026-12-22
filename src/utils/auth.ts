@@ -17,10 +17,20 @@ const REMEMBER_ME_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 /**
  * Creates and saves user authentication session with optional 30-day "Remember Me"
  */
-export const setUserAuthSession = (email: string, rememberMe: boolean): void => {
+export const setUserAuthSession = async (email: string, rememberMe: boolean): Promise<void> => {
   const cleanEmail = email.trim().toLowerCase();
   const now = Date.now();
-  const duration = rememberMe ? REMEMBER_ME_DURATION_MS : DEFAULT_SESSION_DURATION_MS;
+  // Durasi sesi diatur admin di dashboard (Supabase), berlaku login berikutnya.
+  let duration = rememberMe ? REMEMBER_ME_DURATION_MS : DEFAULT_SESSION_DURATION_MS;
+  try {
+    const r = await fetch('/api/session-settings');
+    const d = await r.json();
+    if (d.success) {
+      duration = rememberMe
+        ? Math.min(90, Math.max(1, Number(d.userRememberDays) || 30)) * 24 * 3600e3
+        : Math.min(720, Math.max(1, Number(d.userHours) || 24)) * 3600e3;
+    }
+  } catch { /* pakai bawaan */ }
   const expiresAt = now + duration;
 
   const session: UserAuthSession = {

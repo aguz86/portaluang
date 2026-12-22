@@ -1,0 +1,209 @@
+import crypto from 'crypto';
+
+// Firewall login Portal Uang (level aplikasi, Rp0).
+// Lapisan di atas rate-limit biasa: kunci sementara setelah percobaan gagal
+// berulang, jeda bertahap, deteksi bot/scanner, honeypot, dan audit
+// percobaan login (tanpa password/PIN/OTP) tersimpan di Supabase app_state.
+//
+// Aturan batas:
+// - admin: 5 gagal/15 menit per IP+email -> kunci 15 menit, berlipat
+//   (30, lalu maks 60 menit) bila gagal lagi setelah kunci dibuka.
+//   20 gagal/15 menit per IP (semua email) -> kunci IP 30 menit.
+// - user (OTP/reset): 5 gagal/15 menit per IP+email -> kunci 5 menit,
+//   berlipat maks 30 menit. 30 gagal/15 menit per IP -> kunci IP 15 menit.
+// - PIN afiliasi: sama seperti user.
+// - Jeda bertahap: mulai gagal ke-3 respons ditahan 1 dtk, ke-4 2 dtk,
+//   ke-5+ 4 dtk, agar brute force melambat tanpa mengunci user sah.
+// - Login berhasil menghapus hitungan gagal IP+email itu. Kunci tidak
+//   pernah permanen; admin bisa membuka kunci manual dari dashboard.
+// - Honeypot: field tersembunyi "website" terisi = bot -> ditolak dan
+//   dihitung gagal. User-Agent scanner dikenal ditolak di endpoint login.
+// Hitungan kunci sengaja di memori proses (ephemeral, reset saat restart =
+// tidak mengunci siapa pun selamanya); auditnya persisten di Supabase.
+
+export type LoginScope = 'admin' | 'user' | 'affiliate_pin';
+
+const RULES: Record<LoginScope, {
+  maxFails: number; windowMs: number; lockMs: number; maxLockMs: number;
+  ipMaxFails: number; ipLockMs: number; label: string;
+}> = {
+  admin: { maxFails: 5, windowMs: 15 * 60e3, lockMs: 15 * 60e3, maxLockMs: 60 * 60e3, ipMaxFails: 20, ipLockMs: 30 * 60e3, label: 'login admin' },
+  user: { maxFails: 5, windowMs: 15 * 60e3, lockMs: 5 * 60e3, maxLockMs: 30 * 60e3, ipMaxFails: 30, ipLockMs: 15 * 60e3, label: 'login' },
+  affiliate_pin: { maxFails: 5, windowMs: 15 * 60e3, lockMs: 5 * 60e3, maxLockMs: 30 * 60e3, ipMaxFails: 30, ipLockMs: 15 * 60e3, label: 'PIN afiliator' },
+};
+
+type Entry = { fails: number[]; lockedUntil: number; lockCount: number };
+const entries = new Map<string, Entry>();
+let auditPool: any = null;
+const AUDIT_KEY = 'login_firewall_audit';
+const AUDIT_MAX = 500;
+
+export function initLoginFirewall(pool: any) { auditPool = pool; }
+
+const maskEmail = (email: string) => {
+  const [u, d] = String(email || '').split('@');
+  return d ? `${u.slice(0, 2)}***@${d}` : '***';
+};
+const ipHash = (ip: string) =>
+  crypto.createHash('sha256').update(`login-fw:${ip}`).digest('hex').slice(0, 16);
+
+async function audit(scope: LoginScope, ip: string, email: string, result: string, reason: string) {
+  const row = {
+    at: new Date().toISOString(), scope, result, reason,
+    email: maskEmail(email), ip, ipHash: ipHash(ip),
+  };
+  console.warn(`[LoginFirewall] ${scope} ${result} ${reason} email=${row.email} ip=${ip}`);
+  if (!auditPool) return;
+  try {
+    const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [AUDIT_KEY]);
+    let d = r.rows[0]?.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+    const list = Array.isArray(d?.entries) ? d.entries : [];
+    list.push(row);
+    await auditPool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+      [AUDIT_KEY, JSON.stringify({ entries: list.slice(-AUDIT_MAX) })],
+    );
+  } catch { /* audit gagal tidak boleh menghalangi login sah */ }
+}
+
+export async function readLoginAudit(): Promise<any[]> {
+  if (!auditPool) return [];
+  try {
+    const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [AUDIT_KEY]);
+    let d = r.rows[0]?.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+    return Array.isArray(d?.entries) ? [...d.entries].reverse() : [];
+  } catch { return []; }
+}
+
+function prune(e: Entry, windowMs: number, now: number) {
+  e.fails = e.fails.filter((t) => now - t < windowMs);
+}
+function get(key: string): Entry {
+  let e = entries.get(key);
+  if (!e) { e = { fails: [], lockedUntil: 0, lockCount: 0 }; entries.set(key, e); }
+  return e;
+}
+// Cegah Map membengkak oleh serangan IP/email acak.
+function sweep(now: number) {
+  if (entries.size < 5000) return;
+  for (const [k, e] of entries) {
+    if (e.lockedUntil < now && e.fails.every((t) => now - t > 60 * 60e3)) entries.delete(k);
+  }
+}
+
+const SCANNER_UA = /(sqlmap|nikto|nmap|masscan|zgrab|hydra|dirbuster|gobuster|wpscan|acunetix|nessus|python-requests|curl\/|wget\/)/i;
+
+export type FirewallVerdict = { blocked: boolean; status: number; error: string; retryAfterSec: number };
+
+// Dipanggil SEBELUM memeriksa kredensial. Mengembalikan blocked=true bila
+// sedang terkunci / honeypot / scanner; pemanggil langsung balas verdict.
+export async function checkLoginAttempt(
+  scope: LoginScope, req: any, email: string,
+): Promise<FirewallVerdict> {
+  const ip = String(req.ip || '');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const now = Date.now();
+  sweep(now);
+
+  if (String(req.body?.website || '').trim()) {
+    await recordLoginFailure(scope, req, cleanEmail, 'honeypot');
+    return { blocked: true, status: 400, retryAfterSec: 0, error: 'Permintaan ditolak. Coba lagi dari halaman login.' };
+  }
+  if (SCANNER_UA.test(String(req.headers?.['user-agent'] || ''))) {
+    await audit(scope, ip, cleanEmail, 'blocked', 'scanner_ua');
+    return { blocked: true, status: 403, retryAfterSec: 0, error: 'Permintaan ditolak.' };
+  }
+
+  const rule = RULES[scope];
+  for (const key of [`${scope}:${ip}:${cleanEmail}`, `${scope}:ip:${ip}`]) {
+    const e = entries.get(key);
+    if (e && e.lockedUntil > now) {
+      const retryAfterSec = Math.ceil((e.lockedUntil - now) / 1000);
+      const menit = Math.max(1, Math.ceil(retryAfterSec / 60));
+      await audit(scope, ip, cleanEmail, 'blocked', 'locked');
+      return {
+        blocked: true, status: 429, retryAfterSec,
+        error: `Terlalu banyak percobaan ${rule.label} yang gagal. Demi keamanan, coba lagi dalam ${menit} menit. Akunmu tidak terkunci permanen.`,
+      };
+    }
+  }
+  return { blocked: false, status: 200, error: '', retryAfterSec: 0 };
+}
+
+// Dipanggil saat kredensial/OTP/PIN salah. Mengembalikan jeda bertahap (ms)
+// yang sebaiknya ditahan sebelum membalas, dan status kunci baru.
+export async function recordLoginFailure(
+  scope: LoginScope, req: any, email: string, reason: string,
+): Promise<{ delayMs: number; locked: boolean; retryAfterSec: number }> {
+  const ip = String(req.ip || '');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const rule = RULES[scope];
+  const now = Date.now();
+
+  const pair = get(`${scope}:${ip}:${cleanEmail}`);
+  prune(pair, rule.windowMs, now);
+  pair.fails.push(now);
+  let locked = false;
+  let retryAfterSec = 0;
+  if (pair.fails.length >= rule.maxFails && pair.lockedUntil <= now) {
+    pair.lockCount += 1;
+    const lockMs = Math.min(rule.lockMs * 2 ** (pair.lockCount - 1), rule.maxLockMs);
+    pair.lockedUntil = now + lockMs;
+    pair.fails = [];
+    locked = true;
+    retryAfterSec = Math.ceil(lockMs / 1000);
+  }
+
+  const ipEntry = get(`${scope}:ip:${ip}`);
+  prune(ipEntry, rule.windowMs, now);
+  ipEntry.fails.push(now);
+  if (ipEntry.fails.length >= rule.ipMaxFails && ipEntry.lockedUntil <= now) {
+    ipEntry.lockedUntil = now + rule.ipLockMs;
+    ipEntry.fails = [];
+    locked = true;
+    retryAfterSec = Math.max(retryAfterSec, Math.ceil(rule.ipLockMs / 1000));
+  }
+
+  await audit(scope, ip, cleanEmail, locked ? 'locked_now' : 'failed', reason);
+  const n = pair.fails.length;
+  const delayMs = n >= 5 ? 4000 : n === 4 ? 2000 : n === 3 ? 1000 : 0;
+  return { delayMs, locked, retryAfterSec };
+}
+
+export async function recordLoginSuccess(scope: LoginScope, req: any, email: string) {
+  const ip = String(req.ip || '');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  entries.delete(`${scope}:${ip}:${cleanEmail}`);
+  await audit(scope, ip, cleanEmail, 'success', 'ok');
+}
+
+// Admin membuka kunci manual (mis. user sah terkunci karena salah ketik).
+export function unlockLogin(scope: LoginScope, email: string, ip?: string) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  let removed = 0;
+  for (const key of [...entries.keys()]) {
+    if (key.startsWith(`${scope}:`) && key.endsWith(`:${cleanEmail}`)) { entries.delete(key); removed++; }
+    if (ip && key === `${scope}:ip:${ip}`) { entries.delete(key); removed++; }
+  }
+  return removed;
+}
+
+export function loginFirewallStatus() {
+  const now = Date.now();
+  const locked: any[] = [];
+  for (const [key, e] of entries) {
+    if (e.lockedUntil > now) {
+      const [scope, ip, email] = key.split(':');
+      locked.push({
+        scope, ip, email: email ? maskEmail(email) : '(semua email dari IP ini)',
+        retryAfterSec: Math.ceil((e.lockedUntil - now) / 1000),
+      });
+    }
+  }
+  return { locked, rules: RULES };
+}
+
+export const sleep = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());

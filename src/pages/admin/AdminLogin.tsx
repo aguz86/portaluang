@@ -16,6 +16,7 @@ export const AdminLogin: React.FC = () => {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [pendingToken, setPendingToken] = useState('');
   const [copied, setCopied] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isExpired = searchParams.get('expired') === '1';
@@ -55,7 +56,7 @@ export const AdminLogin: React.FC = () => {
     setSubmitting(true);
     try {
       const endpoint = needsBootstrap ? '/api/admin/bootstrap' : '/api/admin/login';
-      const bodyPayload = needsBootstrap ? { email, password } : { email, password, twoFactor };
+      const bodyPayload = needsBootstrap ? { email, password, website: honeypot } : { email, password, twoFactor, website: honeypot };
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -233,6 +234,7 @@ export const AdminLogin: React.FC = () => {
             </form>
           ) : (
           <form className="space-y-6" onSubmit={handleSubmit}>
+              <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
             <div>
               <label className="block text-sm font-medium text-stone-300">Admin Email</label>
               <div className="mt-2">

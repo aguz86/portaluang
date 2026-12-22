@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import type express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { countRegisteredUsers } from './userCount';
+import { loadSessionSettings } from './sessionSettings';
+import { checkLoginAttempt, recordLoginFailure, recordLoginSuccess, sleep as firewallSleep } from './loginFirewall';
 
 // Program afiliasi Portal Uang.
 // Komisi 30% RECURRING: berlaku di pembayaran pertama DAN setiap perpanjangan
@@ -55,8 +57,8 @@ const pinHash = (pin: string, salt: string) =>
   crypto.scryptSync(pin, salt, 32).toString('hex');
 const sessionSecret = () =>
   process.env.ADMIN_SESSION_SECRET || process.env.ENCRYPTION_KEY || 'portaluang-affiliate-dev-secret';
-function signSession(email: string) {
-  const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 12 * 3600 * 1000, scope: 'affiliate' })).toString('base64url');
+function signSession(email: string, hours = 12) {
+  const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + hours * 3600 * 1000, scope: 'affiliate' })).toString('base64url');
   const sig = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
@@ -231,6 +233,11 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const pin = String(req.body?.pin || '');
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !/^\d{6}$/.test(pin))
         return res.status(400).json({ success: false, error: 'Email member dan PIN afiliator 6 digit wajib diisi.' });
+      const fw = await checkLoginAttempt('affiliate_pin', req, email);
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
       if (!(await memberExists(email)))
         return res.status(403).json({ success: false, error: 'Email belum terdaftar sebagai member Portal Uang. Daftar/login member dulu.' });
       const store = await loadStore(pool);
@@ -247,12 +254,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       } else {
         const expected = pinHash(pin, affiliate.pinSalt);
         if (expected.length !== affiliate.pinHash.length ||
-            !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(affiliate.pinHash)))
+            !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(affiliate.pinHash))) {
+          const f = await recordLoginFailure('affiliate_pin', req, email, 'bad_pin');
+          await firewallSleep(f.delayMs);
           return res.status(401).json({ success: false, error: 'PIN afiliator salah.' });
+        }
         if (affiliate.status !== 'active')
           return res.status(403).json({ success: false, error: 'Akun afiliator sedang ditangguhkan. Hubungi admin.' });
       }
-      res.json({ success: true, token: signSession(email), code: affiliate.code });
+      await recordLoginSuccess('affiliate_pin', req, email);
+      const sessCfg = await loadSessionSettings(pool);
+      res.json({ success: true, token: signSession(email, sessCfg.affiliateHours), code: affiliate.code });
     } catch { res.status(500).json({ success: false, error: 'Gagal masuk dashboard afiliator.' }); }
   });
 
@@ -287,10 +299,19 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         return res.status(400).json({ success: false, error: 'ID pencairan harus format J diikuti 5 digit, dari J00001 sampai J10000, contoh J00002.' });
       if (req.body?.confirm !== true)
         return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib dicentang.' });
+      const fwPay = await checkLoginAttempt('affiliate_pin', req, req.affiliateEmail);
+      if (fwPay.blocked) {
+        if (fwPay.retryAfterSec) res.setHeader('Retry-After', String(fwPay.retryAfterSec));
+        return res.status(fwPay.status).json({ success: false, error: fwPay.error, retryAfterSec: fwPay.retryAfterSec });
+      }
       const store = await loadStore(pool);
       const a = store.affiliates[req.affiliateEmail];
-      if (!a || pinHash(pin, a.pinSalt) !== a.pinHash)
+      if (!a || pinHash(pin, a.pinSalt) !== a.pinHash) {
+        const f = await recordLoginFailure('affiliate_pin', req, req.affiliateEmail, 'bad_payout_pin');
+        await firewallSleep(f.delayMs);
         return res.status(401).json({ success: false, error: 'Konfirmasi PIN salah.' });
+      }
+      await recordLoginSuccess('affiliate_pin', req, req.affiliateEmail);
       if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
         return res.status(400).json({ success: false, error: `Minimal pencairan Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
       if (store.payouts.some((p) => p.payoutId === payoutId && p.status !== 'rejected'))

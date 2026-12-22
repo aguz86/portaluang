@@ -83,15 +83,28 @@ export const AdminLayout: React.FC = () => {
           const data = await res.json().catch(() => ({}));
           if (active && typeof data.totpEnabled === 'boolean') setTotpEnabled(data.totpEnabled);
         }
-        if (res.status === 401) {
+        if (!res.ok) {
           localStorage.removeItem('admin_token');
           navigate('/admin/login?expired=1', { replace: true });
           return;
         }
+        const exp = data.expiresAt ? Date.parse(data.expiresAt) : 0;
+        if (exp && exp <= Date.now()) {
+          localStorage.removeItem('admin_token');
+          navigate('/admin/login?expired=1', { replace: true });
+          return;
+        }
+        if (exp) {
+          setTimeout(() => {
+            localStorage.removeItem('admin_token');
+            navigate('/admin/login?expired=1', { replace: true });
+          }, Math.max(1000, exp - Date.now()));
+        }
         setSessionVerified(true);
       })
       .catch(() => {
-        if (active) setSessionVerified(true);
+        // Gagal verifikasi = data admin tidak ditampilkan.
+        if (active) navigate('/admin/login?expired=1', { replace: true });
       });
     return () => {
       active = false;

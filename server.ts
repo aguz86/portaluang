@@ -68,6 +68,7 @@ import {
   looksLikeRecoveryCode,
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
+import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -568,6 +569,28 @@ async function startServer() {
       : crypto.randomBytes(32).toString('hex'));
   const adminSecretSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || fallbackAdminSeed).trim()
     || ADMIN_AUTH_TOKEN;
+  // Sesi admin bertanda tangan + kedaluwarsa. Durasi dari pengaturan
+  // dashboard admin (Supabase), berlaku login berikutnya. Token lama
+  // deterministik tanpa kedaluwarsa tidak lagi diterima: admin wajib
+  // login ulang dengan kode Authenticator 6 digit.
+  const issueAdminToken = async (email: string) => {
+    const cfg = await loadSessionSettings(pool);
+    const exp = Date.now() + cfg.adminMinutes * 60e3;
+    const payload = Buffer.from(JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true })).toString('base64url');
+    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
+    return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), adminMinutes: cfg.adminMinutes };
+  };
+  const verifyAdminToken = (raw: string): { email: string; exp: number } | null => {
+    const [payload, sig] = String(raw || '').split('.');
+    if (!payload || !sig) return null;
+    const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+      const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (d.scope !== 'admin' || d.twoFactor !== true || !d.exp || Date.now() > d.exp) return null;
+      return { email: String(d.email || ''), exp: d.exp };
+    } catch { return null; }
+  };
   const envTotpSecretRaw = (process.env.ADMIN_TOTP_SECRET || '').trim();
   const envTotpSecretValid = isValidBase32Secret(envTotpSecretRaw);
   const envTotpSecret = envTotpSecretValid ? normalizeBase32Secret(envTotpSecretRaw) : '';
@@ -860,7 +883,8 @@ async function startServer() {
         cred.mustEnroll2fa = false;
         await saveAppState('admin_auth_credentials', cred);
       }
-      return res.json({ success: true, token: ADMIN_AUTH_TOKEN, recoveryCodes: result.recoveryCodes });
+      const issuedBoot = await issueAdminToken(email);
+      return res.json({ success: true, token: issuedBoot.token, expiresAt: issuedBoot.expiresAt, recoveryCodes: result.recoveryCodes });
     } catch {
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
@@ -916,27 +940,24 @@ async function startServer() {
 
       const totp = await getEffectiveTotp();
       if (!totp.enabled) {
-        if (mustEnroll2fa) {
-          // Instalasi baru yang enrollment-nya belum selesai: lanjutkan
-          // enrollment, jangan beri token dashboard dulu.
-          const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(false, cleanEmail);
-          return res.json({
-            success: true,
-            needs2faEnrollment: true,
-            enrollmentToken: makeEnrollmentToken(cleanEmail),
-            qrCodeUrl,
-            manualKey,
-          });
-        }
-        // Admin lama: tidak terkunci, banner enrollment tampil di dashboard.
-        await recordLoginSuccess('admin', req, cleanEmail);
-        return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: false });
+        // Menu admin akses terbatas: tanpa 2FA aktif tidak ada token
+        // dashboard. Admin diarahkan enrollment QR Authenticator dulu,
+        // lalu login wajib kode 6 digit.
+        const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(false, cleanEmail);
+        return res.json({
+          success: true,
+          needs2faEnrollment: true,
+          enrollmentToken: makeEnrollmentToken(cleanEmail),
+          qrCodeUrl,
+          manualKey,
+        });
       }
 
       const code = String(twoFactor || '');
       if (verifyTotpCode(totp.secret, code)) {
         await recordLoginSuccess('admin', req, cleanEmail);
-        return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true });
+        const issued = await issueAdminToken(cleanEmail);
+        return res.json({ success: true, token: issued.token, expiresAt: issued.expiresAt, totpEnabled: true });
       }
       // Kode pemulihan sekali pakai (hanya untuk secret dari enrollment DB).
       if (totp.source === 'db' && looksLikeRecoveryCode(code)) {
@@ -948,7 +969,8 @@ async function startServer() {
           state.recoveryCodeHashes = hashes;
           await saveAppState('admin_2fa', state);
           await recordLoginSuccess('admin', req, cleanEmail);
-          return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true, usedRecoveryCode: true });
+          const issuedRec = await issueAdminToken(cleanEmail);
+          return res.json({ success: true, token: issuedRec.token, expiresAt: issuedRec.expiresAt, totpEnabled: true, usedRecoveryCode: true });
         }
       }
       const f2 = await recordLoginFailure('admin', req, cleanEmail, 'bad_2fa');
@@ -961,13 +983,13 @@ async function startServer() {
   });
 
   const adminAuthMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const authHeader = String(req.headers.authorization || '');
-    const expected = `Bearer ${ADMIN_AUTH_TOKEN}`;
-    if (authHeader.length === expected.length &&
-        crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))) {
+    const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const session = verifyAdminToken(raw);
+    if (session) {
+      (req as any).adminSession = session;
       next();
     } else {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
+      res.status(401).json({ success: false, error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
     }
   };
 
@@ -987,12 +1009,26 @@ async function startServer() {
 
   // Verify current admin Bearer token is still valid. totpEnabled=false
   // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
-  app.get('/api/admin/session-check', async (_req, res) => {
+  app.get('/api/admin/session-check', async (req, res) => {
     try {
       const totp = await getEffectiveTotp();
-      res.json({ success: true, authenticated: true, totpEnabled: totp.enabled, totpSource: totp.source, envTotpInvalid: totp.envInvalid });
+      const sess = (req as any).adminSession;
+      res.json({ success: true, authenticated: true, totpEnabled: totp.enabled, totpSource: totp.source, envTotpInvalid: totp.envInvalid, expiresAt: sess ? new Date(sess.exp).toISOString() : null });
     } catch {
       res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid });
+    }
+  });
+
+  // Pengaturan durasi sesi admin & user (dashboard admin, Supabase).
+  app.get('/api/admin/session-settings', async (_req, res) => {
+    res.json({ success: true, settings: await loadSessionSettings(pool) });
+  });
+  app.post('/api/admin/session-settings', async (req, res) => {
+    try {
+      const settings = await saveSessionSettings(pool, req.body || {});
+      res.json({ success: true, settings, message: 'Pengaturan sesi tersimpan. Berlaku untuk login berikutnya.' });
+    } catch {
+      res.status(500).json({ success: false, error: 'Gagal menyimpan pengaturan sesi. Pastikan database Supabase terhubung.' });
     }
   });
 
@@ -1323,6 +1359,11 @@ async function startServer() {
       console.error('Failed to track login:', err);
       console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
+  });
+
+  app.get('/api/session-settings', async (_req, res) => {
+    const cfg = await loadSessionSettings(pool);
+    res.json({ success: true, userHours: cfg.userHours, userRememberDays: cfg.userRememberDays, affiliateHours: cfg.affiliateHours });
   });
 
   app.get('/api/public-settings', async (req, res) => {
@@ -3678,7 +3719,7 @@ async function startServer() {
     try {
       const { merchantOrderId } = req.params;
       const queryEmail = String(req.query.email || '').trim().toLowerCase();
-      const isAdmin = (() => { const h = String(req.headers.authorization || ''); const e = `Bearer ${ADMIN_AUTH_TOKEN}`; return h.length === e.length && crypto.timingSafeEqual(Buffer.from(h), Buffer.from(e)); })();
+      const isAdmin = Boolean(verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);

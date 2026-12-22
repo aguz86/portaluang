@@ -57,6 +57,7 @@ export default function Register() {
   const [otpModalOpen, setOtpModalOpen] = useState(false);
   const [otpCode, setOtpCode] = useState("");
   const [otpLoading, setOtpLoading] = useState(false);
+  const [honeypot, setHoneypot] = useState("");
   const [otpError, setOtpError] = useState("");
   const [otpInfo, setOtpInfo] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -176,6 +177,7 @@ export default function Register() {
           email: email.trim().toLowerCase(),
           name: name.trim(),
           purpose: "register",
+          website: honeypot,
         }),
       });
       const data = await safeParseJson(res);
@@ -215,6 +217,7 @@ export default function Register() {
           email: email.trim().toLowerCase(),
           otp: otpCode.trim(),
           purpose: "register",
+          website: honeypot,
         }),
       });
       const data = await safeParseJson(res);
@@ -313,6 +316,7 @@ export default function Register() {
         )}
 
         <form onSubmit={handleRegister} className="space-y-8">
+          <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
           {/* STEP 1: PILIH PAKET BERLANGGANAN */}
           <div className="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6 pb-4 border-b border-slate-100">

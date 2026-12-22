@@ -55,6 +55,10 @@ export const AdminSecurity: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [lockoutPrompt, setLockoutPrompt] = useState<{ nextEnabled: boolean; nextEntries: WhitelistEntry[]; message: string } | null>(null);
   const [lockoutConfirmText, setLockoutConfirmText] = useState('');
+  const [sessionCfg, setSessionCfg] = useState({ adminMinutes: 60, userHours: 24, userRememberDays: 30, affiliateHours: 12 });
+  const [fwLocked, setFwLocked] = useState<any[]>([]);
+  const [fwAudit, setFwAudit] = useState<any[]>([]);
+  const [unlockEmail, setUnlockEmail] = useState('');
 
   const authHeaders = () => ({
     Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}`,
@@ -97,6 +101,42 @@ export const AdminSecurity: React.FC = () => {
       }
     })();
   }, [load2fa, loadWhitelist]);
+
+  const loadSessionAndFirewall = useCallback(async () => {
+    try {
+      const [a, b] = await Promise.all([
+        fetch('/api/admin/session-settings', { headers: authHeaders() }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/admin/login-firewall', { headers: authHeaders() }).then((r) => r.json()).catch(() => ({})),
+      ]);
+      if (a.settings) setSessionCfg(a.settings);
+      if (Array.isArray(b.locked)) setFwLocked(b.locked);
+      if (Array.isArray(b.audit)) setFwAudit(b.audit.slice(0, 30));
+    } catch { /* abaikan */ }
+  }, []);
+  useEffect(() => { loadSessionAndFirewall(); }, [loadSessionAndFirewall]);
+
+  const saveSessionCfg = async () => {
+    setError(''); setSuccess('');
+    const res = await fetch('/api/admin/session-settings', {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify(sessionCfg),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) { setError(data.error || 'Gagal menyimpan pengaturan sesi.'); return; }
+    setSessionCfg(data.settings);
+    setSuccess('Pengaturan durasi sesi tersimpan di Supabase. Berlaku untuk login berikutnya.');
+  };
+
+  const unlockLogin = async () => {
+    if (!unlockEmail.trim()) return;
+    for (const scope of ['admin', 'user', 'affiliate_pin']) {
+      await fetch('/api/admin/login-firewall/unlock', {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ scope, email: unlockEmail.trim().toLowerCase() }),
+      }).catch(() => {});
+    }
+    setSuccess('Kunci login untuk email itu dibuka.');
+    loadSessionAndFirewall();
+  };
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -424,6 +464,67 @@ export const AdminSecurity: React.FC = () => {
               ))}
             </ul>
           )}
+        </div>
+      </section>
+
+
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
+        <h2 className="text-lg font-bold text-stone-100 flex items-center gap-2">
+          <Lock className="w-5 h-5 text-rose-500" /> Durasi Sesi &amp; Firewall Login
+        </h2>
+        <p className="text-sm text-stone-400 mt-1">
+          Sesi admin kedaluwarsa wajib login ulang dengan kode Authenticator 6 digit.
+          Pengaturan tersimpan di Supabase dan berlaku untuk login berikutnya.
+          Firewall: 5 percobaan gagal dalam 15 menit mengunci sementara
+          (admin 15 menit berlipat maks 60, user/PIN afiliasi 5 menit berlipat maks 30),
+          jeda bertahap mulai gagal ke-3, kunci tidak pernah permanen.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-4 mt-4">
+          {([
+            ['adminMinutes', 'Sesi admin (menit, 15–1440)'],
+            ['userHours', 'Sesi user (jam, 1–720)'],
+            ['userRememberDays', 'Sesi user ingat saya (hari, 1–90)'],
+            ['affiliateHours', 'Sesi afiliasi (jam, 1–72)'],
+          ] as const).map(([key, label]) => (
+            <label key={key} className="text-sm text-stone-300">
+              {label}
+              <input type="number" value={(sessionCfg as any)[key]}
+                onChange={(e) => setSessionCfg({ ...sessionCfg, [key]: Number(e.target.value) })}
+                className="mt-1 w-full bg-stone-950 border border-stone-700 rounded-xl px-4 py-3 text-stone-100 focus:outline-none focus:border-rose-500" />
+            </label>
+          ))}
+        </div>
+        <button type="button" onClick={saveSessionCfg}
+          className="mt-4 px-4 py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold">
+          Simpan Pengaturan Sesi
+        </button>
+        <div className="mt-6">
+          <h3 className="font-bold text-stone-100">Kunci login aktif ({fwLocked.length})</h3>
+          {fwLocked.length === 0 ? (
+            <p className="text-sm text-stone-500 mt-1">Tidak ada login yang sedang terkunci.</p>
+          ) : (
+            <ul className="text-sm text-stone-300 mt-2 space-y-1">
+              {fwLocked.map((l, i) => (
+                <li key={i}>{l.scope} · {l.email} · IP {l.ip} · sisa {Math.ceil(l.retryAfterSec / 60)} menit</li>
+              ))}
+            </ul>
+          )}
+          <div className="flex gap-2 mt-3">
+            <input value={unlockEmail} onChange={(e) => setUnlockEmail(e.target.value)}
+              placeholder="Email yang mau dibuka kuncinya"
+              className="flex-1 bg-stone-950 border border-stone-700 rounded-xl px-4 py-3 text-stone-100 focus:outline-none focus:border-rose-500" />
+            <button type="button" onClick={unlockLogin}
+              className="px-4 py-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100 font-bold">Buka Kunci</button>
+          </div>
+        </div>
+        <div className="mt-6">
+          <h3 className="font-bold text-stone-100">Audit percobaan login terakhir</h3>
+          <ul className="text-xs text-stone-400 mt-2 space-y-1 max-h-64 overflow-y-auto">
+            {fwAudit.map((a, i) => (
+              <li key={i}>{new Date(a.at).toLocaleString('id-ID')} · {a.scope} · {a.result} ({a.reason}) · {a.email} · IP {a.ip}</li>
+            ))}
+            {fwAudit.length === 0 && <li>Belum ada catatan.</li>}
+          </ul>
         </div>
       </section>
 
