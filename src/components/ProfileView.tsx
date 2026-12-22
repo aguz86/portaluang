@@ -44,7 +44,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [profile, setProfile] = useState<UserProfile>(getUserProfile());
   const [subscription, setSubscription] = useState<UserSubscription>(getUserSubscription());
 
-  const [activeModal, setActiveModal] = useState<'password' | 'add_pin' | 'change_pin' | 'upgrade' | null>(null);
+  const [activeModal, setActiveModal] = useState<'password' | 'add_pin' | 'change_pin' | 'upgrade' | 'invoice_pin' | null>(null);
   const [selectedUpgradePlan, setSelectedUpgradePlan] = useState<SubscriptionPlanId>('annual');
 
   const [oldPassword, setOldPassword] = useState('');
@@ -53,6 +53,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [passwordError, setPasswordError] = useState('');
 
   const [newPin, setNewPin] = useState('');
+  const [currentPin, setCurrentPin] = useState('');
+  const [invoicePin, setInvoicePin] = useState('');
+  const [pendingInvoiceId, setPendingInvoiceId] = useState<string | null>(null);
   const [pinError, setPinError] = useState('');
   const [hasPin, setHasPin] = useState(false);
 
@@ -75,6 +78,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     };
 
     refreshLocal();
+    const pinEmail = (getUserProfile().email || '').toLowerCase();
+    if (pinEmail) {
+      fetch(`/api/user/invoice-pin/status?email=${encodeURIComponent(pinEmail)}`, { headers: userAuthHeaders() })
+        .then((r) => r.json())
+        .then((d) => { if (d?.success) setHasPin(Boolean(d.hasPin)); })
+        .catch(() => {});
+    }
     syncUserSubscriptionFromServer().then((synced) => {
       if (synced) refreshLocal();
     });
@@ -88,26 +98,91 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     return () => clearInterval(interval);
   }, []);
 
-  const handleDownloadInvoicePdf = async (invoiceId: string) => {
+  const handleDownloadInvoicePdf = async (invoiceId: string, pinOverride?: string) => {
+    if (!hasPin) {
+      showToast('Buat PIN invoice 6 digit dulu, file invoice hanya terbuka dengan PIN kamu.');
+      setPendingInvoiceId(invoiceId);
+      setActiveModal('add_pin');
+      return;
+    }
+    const pin = pinOverride ?? invoicePin;
+    if (!/^\d{6}$/.test(pin)) {
+      setPendingInvoiceId(invoiceId);
+      setPinError('');
+      setActiveModal('invoice_pin');
+      return;
+    }
     try {
-      const targetEmail = encodeURIComponent((profile.email || '').toLowerCase());
-      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}?email=${targetEmail}`, { headers: userAuthHeaders() });
+      const email = (profile.email || '').toLowerCase();
+      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+        body: JSON.stringify({ email, pin }),
+      });
       if (!res.ok) {
-        showToast('PDF tagihan belum tersedia di server untuk transaksi ini.');
+        const data = await res.json().catch(() => ({}));
+        if (data?.code === 'INVOICE_PIN_NOT_SET') {
+          setHasPin(false);
+          setPendingInvoiceId(invoiceId);
+          setActiveModal('add_pin');
+          return;
+        }
+        setPinError(data?.error || 'PDF tagihan belum tersedia di server untuk transaksi ini.');
+        setPendingInvoiceId(invoiceId);
+        setActiveModal('invoice_pin');
         return;
       }
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Invoice_${invoiceId}.pdf`;
+      a.download = `Invoice_Portal_Uang_${invoiceId}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      showToast(`Tagihan ${invoiceId}.pdf berhasil diunduh.`);
+      setInvoicePin('');
+      setPendingInvoiceId(null);
+      setActiveModal(null);
+      showToast(`Invoice Portal Uang ${invoiceId}.pdf berhasil diunduh. Buka file dengan PIN kamu.`);
     } catch {
       showToast('Gagal mengunduh file tagihan PDF.');
+    }
+  };
+
+  const handleSavePin = async () => {
+    if (!/^\d{6}$/.test(newPin)) {
+      setPinError('PIN harus 6 digit angka.');
+      return;
+    }
+    if (hasPin && !/^\d{6}$/.test(currentPin)) {
+      setPinError('Masukkan PIN saat ini 6 digit.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/user/invoice-pin/set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+        body: JSON.stringify({ email: (profile.email || '').toLowerCase(), pin: newPin, currentPin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setPinError(data?.error || 'Gagal menyimpan PIN invoice.');
+        return;
+      }
+      setHasPin(true);
+      setCurrentPin('');
+      const savedPin = newPin;
+      setNewPin('');
+      showToast('PIN invoice berhasil disimpan. File invoice hanya terbuka dengan PIN ini.');
+      if (pendingInvoiceId) {
+        setInvoicePin(savedPin);
+        await handleDownloadInvoicePdf(pendingInvoiceId, savedPin);
+      } else {
+        setActiveModal(null);
+      }
+    } catch {
+      setPinError('Gagal menyimpan PIN invoice.');
     }
   };
 
@@ -400,8 +475,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-xs mb-1">PIN Aplikasi</h4>
-                    <p className="text-[11px] text-slate-500 mb-3">Gunakan PIN 6 digit untuk proteksi tambahan.</p>
+                    <h4 className="font-bold text-slate-900 text-xs mb-1">PIN Invoice</h4>
+                    <p className="text-[11px] text-slate-500 mb-3">PIN 6 digit untuk membuka file PDF invoice Portal Uang. Buat PIN dulu sebelum unduh invoice.</p>
                     <button
                       type="button"
                       onClick={() => setActiveModal(hasPin ? 'change_pin' : 'add_pin')}
@@ -655,7 +730,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   {pinError}
                 </div>
               )}
-              <p className="text-xs text-slate-500">Masukkan 6 digit angka PIN baru:</p>
+              <p className="text-xs text-slate-500">PIN ini dipakai membuka file PDF invoice Portal Uang. Masukkan 6 digit angka PIN baru:</p>
+              {hasPin && (
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={currentPin}
+                  onChange={(e) => { setCurrentPin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
+                  placeholder="PIN saat ini"
+                  className="w-full text-center tracking-widest text-lg bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              )}
               <input
                 type="password"
                 maxLength={6}
@@ -669,19 +755,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               />
               <button
                 type="button"
-                onClick={() => {
-                  if (newPin.length < 6) {
-                    setPinError('PIN harus 6 digit angka.');
-                    return;
-                  }
-                  showToast('PIN berhasil disimpan.');
-                  setHasPin(true);
-                  setActiveModal(null);
-                  setNewPin('');
-                }}
+                onClick={handleSavePin}
                 className="w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Simpan PIN
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invoice PIN Modal */}
+      {activeModal === 'invoice_pin' && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" /> PIN Invoice Portal Uang
+              </h3>
+              <button type="button" onClick={() => { setActiveModal(null); setPinError(''); }} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-center">
+              {pinError && <div className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">{pinError}</div>}
+              <p className="text-xs text-slate-500">Masukkan PIN 6 digit kamu. File PDF invoice terenkripsi dan hanya terbuka dengan PIN ini.</p>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={invoicePin}
+                onChange={(e) => { setInvoicePin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
+                placeholder="••••••"
+                className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              />
+              <button
+                type="button"
+                onClick={() => pendingInvoiceId && handleDownloadInvoicePdf(pendingInvoiceId)}
+                className="w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
+              >
+                Unduh Invoice PDF
               </button>
             </div>
           </div>

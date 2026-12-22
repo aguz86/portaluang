@@ -135,6 +135,9 @@ const VA_METHOD_CODES = new Set([
 const RETAIL_METHOD_CODES = new Set(["FT", "IR", "AL", "R1"]);
 const CC_PAYLATER_CODES = new Set(["VC", "DN", "AT", "KD"]);
 
+const cleanPaymentName = (value?: string) =>
+  String(value || "Pembayaran Aman Portal Uang").replace(/duitku/gi, "Portal Uang").replace(/\s+/g, " ").trim();
+
 function inferPaymentType(
   code?: string,
   explicitType?: DuitkuPaymentType,
@@ -350,7 +353,7 @@ export default function Checkout() {
       const methodLabel =
         invData.paymentMethodName ||
         duitkuMethods.find((m: any) => m.paymentMethod === (invData.paymentMethod || paymentMethod))?.paymentName ||
-        "Duitku Payment Gateway";
+        "Pembayaran Aman Portal Uang";
       const paidAmount = invData.amount ?? finalTotal;
       activateUserPlan(selectedPlan.id, methodLabel, paidAmount, invData.merchantOrderId);
       // Samakan salinan lokal dengan masa berlaku otoritatif server
@@ -1375,7 +1378,7 @@ export default function Checkout() {
                       {t('checkout.chooseMethod')}
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Duitku kamu.
+                      Menampilkan metode pembayaran aman yang aktif untuk Portal Uang.
                     </p>
                   </div>
                   <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1389,7 +1392,7 @@ export default function Checkout() {
                       onClick={() => setMethodsReloadKey((k) => k + 1)}
                       disabled={methodsLoading}
                       className="inline-flex items-center gap-1.5 min-h-[36px] text-[11px] font-bold text-slate-700 hover:text-[#2563EB] bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition-colors"
-                      title="Perbarui status kanal aktif dari Dashboard Duitku"
+                      title="Perbarui status metode pembayaran Portal Uang"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${methodsLoading ? "animate-spin" : ""}`} />
                       <span>Perbarui</span>
@@ -1638,12 +1641,13 @@ export default function Checkout() {
                       <span className="font-bold text-sm text-slate-900">
                         Menyiapkan Halaman Pembayaran Tagihan...
                       </span>
-                      <span className="text-slate-500">Menghubungkan ke Duitku Payment Gateway</span>
+                      <span className="text-slate-500">Menghubungkan ke pembayaran aman Portal Uang</span>
                     </div>
                   ) : duitkuInvoice ? (
                     <div className="space-y-6">
                       {/* Digital Invoice Header Card */}
-                      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                      <div className="relative bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className={`-rotate-[24deg] text-5xl sm:text-7xl font-black tracking-widest whitespace-nowrap ${invoiceStatusState === "SUCCESS" ? "text-emerald-600/10" : invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? "text-red-600/10" : "text-amber-600/10"}`}>{invoiceStatusState === "SUCCESS" ? "LUNAS" : invoiceStatusState === "EXPIRED" ? "KEDALUWARSA" : invoiceStatusState === "FAILED" ? "GAGAL" : "BELUM LUNAS"}</span></div>
                         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
                           <div className="flex items-center gap-2.5">
                             <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
@@ -1697,7 +1701,7 @@ export default function Checkout() {
                               Metode Pembayaran
                             </div>
                             <div className="text-xs font-bold text-[#2563EB]">
-                              {duitkuInvoice.paymentMethodName || paymentMethod}
+                              {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
                             </div>
                             <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                               Ref: {duitkuInvoice.reference || "-"}
@@ -1867,7 +1871,7 @@ export default function Checkout() {
                                       Kode Pembayaran Kasir Gerai Retail
                                     </span>
                                     <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
-                                      {duitkuInvoice.paymentMethodName || paymentMethod}
+                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
                                     </span>
                                   </div>
 
@@ -1902,15 +1906,15 @@ export default function Checkout() {
 
                                     <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
                                       <div className="font-bold text-slate-900 mb-1">
-                                        Cara Bayar di Kasir {duitkuInvoice.paymentMethodName || "Gerai Retail"}:
+                                        Cara Bayar di Kasir {cleanPaymentName(duitkuInvoice.paymentMethodName || "Gerai Retail")}:
                                       </div>
                                       <p>
                                         1. Kunjungi gerai{" "}
-                                        <strong>{duitkuInvoice.paymentMethodName || "Alfamart / Indomaret / POS"}</strong>{" "}
+                                        <strong>{cleanPaymentName(duitkuInvoice.paymentMethodName || "Alfamart / Indomaret / POS")}</strong>{" "}
                                         terdekat sebelum batas waktu berakhir.
                                       </p>
                                       <p>
-                                        2. Sampaikan ke kasir ingin membayar transaksi <strong>Duitku / Merchant</strong>.
+                                        2. Sampaikan ke kasir ingin membayar transaksi <strong>Portal Uang</strong>.
                                       </p>
                                       <p>
                                         3. Sebutkan atau tunjukkan Kode Pembayaran{" "}
@@ -1931,7 +1935,7 @@ export default function Checkout() {
 
                               {channelType === "retail" && !retailPaymentCode && (
                                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
-                                  Kode pembayaran kasir untuk tagihan ini belum diterima dari Duitku. Jangan membayar dulu;
+                                  Kode pembayaran kasir untuk tagihan ini belum diterima. Jangan membayar dulu;
                                   tunggu beberapa saat, muat ulang halaman, atau pilih metode lain setelah tagihan ini kedaluwarsa.
                                 </div>
                               )}
@@ -1945,7 +1949,7 @@ export default function Checkout() {
                                       Nomor Virtual Account Bank
                                     </span>
                                     <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
-                                      {duitkuInvoice.paymentMethodName || paymentMethod}
+                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
                                     </span>
                                   </div>
 
@@ -1985,7 +1989,7 @@ export default function Checkout() {
                                         <strong className="tabular-nums">
                                           Rp {invoicePayableTotal.toLocaleString("id-ID")}
                                         </strong>{" "}
-                                        , nama penerima Portal Uang/Duitku, dan rincian tagihan sesuai sebelum
+                                        , nama penerima Portal Uang, dan rincian tagihan sesuai sebelum
                                         menyelesaikan transfer. Jangan transfer nominal yang berbeda.
                                       </p>
                                     </div>
@@ -1995,7 +1999,7 @@ export default function Checkout() {
 
                               {channelType === "va" && !vaAccountNumber && (
                                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
-                                  Nomor Virtual Account untuk tagihan ini belum diterima dari Duitku. Jangan transfer
+                                  Nomor Virtual Account untuk tagihan ini belum diterima. Jangan transfer
                                   dulu; tunggu beberapa saat, muat ulang halaman, atau pilih metode lain setelah
                                   tagihan ini kedaluwarsa.
                                 </div>
@@ -2012,7 +2016,7 @@ export default function Checkout() {
                                     tombol pembayaran resmi di bawah.
                                   </p>
                                   <p>
-                                    2. Periksa nama penerima Portal Uang/Duitku dan nominal tepat{" "}
+                                    2. Periksa nama penerima Portal Uang dan nominal tepat{" "}
                                     <strong className="tabular-nums">
                                       Rp {invoicePayableTotal.toLocaleString("id-ID")}
                                     </strong>{" "}
@@ -2024,7 +2028,7 @@ export default function Checkout() {
                                   </p>
                                   {!duitkuInvoice.paymentUrl && !duitkuInvoice.qrString && (
                                     <p className="font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                                      Tautan pembayaran e-wallet belum diterima dari Duitku. Jangan membayar ke nomor
+                                      Tautan pembayaran e-wallet belum diterima. Jangan membayar ke nomor
                                       atau tautan lain; tunggu beberapa saat lalu muat ulang halaman ini.
                                     </p>
                                   )}
@@ -2054,7 +2058,7 @@ export default function Checkout() {
                                               : channelType === "cc"
                                               ? `Klik tombol di bawah untuk melanjutkan otorisasi aman (${
                                                   duitkuInvoice.paymentMethodName || paymentMethod
-                                                }) di halaman resmi Duitku. Kamu akan diarahkan kembali otomatis setelah selesai.`
+                                                }) di halaman pembayaran aman Portal Uang. Kamu akan diarahkan kembali otomatis setelah selesai.`
                                               : `Klik tombol di bawah untuk membuka aplikasi / halaman pembayaran resmi (${
                                                   duitkuInvoice.paymentMethodName || paymentMethod
                                                 }).`}
@@ -2066,7 +2070,7 @@ export default function Checkout() {
                                             className="inline-flex items-center justify-center gap-2 w-full sm:w-auto min-h-[46px] px-7 py-3 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm shadow-sm shadow-blue-600/20 transition-colors"
                                           >
                                             <span>
-                                              Lanjutkan Pembayaran ({duitkuInvoice.paymentMethodName || paymentMethod})
+                                              Lanjutkan Pembayaran ({cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)})
                                             </span>
                                             <ExternalLink className="w-4 h-4" />
                                           </a>
@@ -2074,7 +2078,7 @@ export default function Checkout() {
                                       ) : (
                                         <>
                                           <span className="text-[11px] text-slate-500">
-                                            Ingin melihat instruksi lengkap di halaman Duitku?
+                                            Ingin melihat instruksi lengkap di halaman pembayaran aman?
                                           </span>
                                           <a
                                             href={duitkuInvoice.paymentUrl}

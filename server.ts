@@ -48,7 +48,8 @@ import {
   saveTransaction,
   saveTransactionsBatch,
   updateTransactionStatus,
-  DuitkuTransaction
+  DuitkuTransaction,
+  cleanPaymentName
 } from './server/duitku';
 import {
   sendInvoiceEmail,
@@ -59,7 +60,7 @@ import {
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
 import { registerBannerRoutes } from './server/banners';
-import { registerSiteSettingsRoutes } from './server/siteSettings';
+import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
 import { scheduleRelationalSchemaSync } from './server/relationalSchema';
@@ -4105,7 +4106,7 @@ async function startServer() {
         amount: Number(tx.amount || 0),
         originalAmount: Number(tx.amount || 0),
         discount: 0,
-        method: tx.paymentMethodName || tx.paymentMethod || 'Duitku',
+        method: cleanPaymentName(tx.paymentMethodName || tx.paymentMethod),
         status: tx.isCompensation ? 'compensation' : tx.status === 'SUCCESS' ? 'paid' : 'pending',
         isCompensation: Boolean(tx.isCompensation),
         bonusDays: tx.bonusDays,
@@ -4127,11 +4128,57 @@ async function startServer() {
     }
   });
 
-  // API Route: Download Official PDF Invoice (Duitku Paid & Admin Compensation Invoices)
-  app.get('/api/user/invoice-pdf/:merchantOrderId', async (req, res) => {
+  // PIN invoice user: hash scrypt di app_state, tidak pernah plaintext.
+  const invoicePinKey = (email: string) => `invoice_pin_${email}`;
+  const getInvoicePinHash = async (email: string): Promise<string> => {
+    const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [invoicePinKey(email)]);
+    let data = r.rows[0]?.data;
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+    return String(data?.pinHash || '');
+  };
+  const invoicePinAttempts = new Map<string, { count: number; until: number }>();
+
+  app.get('/api/user/invoice-pin/status', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.query.email);
+      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email tidak valid.' });
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      res.json({ success: true, hasPin: Boolean(await getInvoicePinHash(email)) });
+    } catch {
+      res.status(500).json({ success: false, error: 'Gagal memeriksa PIN invoice.' });
+    }
+  });
+
+  app.post('/api/user/invoice-pin/set', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const pin = String(req.body?.pin || '');
+      const currentPin = String(req.body?.currentPin || '');
+      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email tidak valid.' });
+      if (!/^\d{6}$/.test(pin)) return res.status(400).json({ success: false, error: 'PIN invoice harus 6 digit angka.' });
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      const existing = await getInvoicePinHash(email);
+      if (existing && !verifyPassword(currentPin, existing)) {
+        return res.status(401).json({ success: false, code: 'INVOICE_PIN_CURRENT_WRONG', error: 'PIN saat ini salah.' });
+      }
+      await pool.query(
+        'INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()',
+        [invoicePinKey(email), JSON.stringify({ pinHash: hashPassword(pin), updatedAt: new Date().toISOString() })]
+      );
+      res.json({ success: true, hasPin: true });
+    } catch {
+      res.status(500).json({ success: false, error: 'Gagal menyimpan PIN invoice.' });
+    }
+  });
+
+  // API Route: Download Official PDF Invoice Portal Uang (watermark status,
+  // logo + tabel rapi, username sosmed admin terbaru, terenkripsi PIN user)
+  const handleInvoicePdf = async (req: express.Request, res: express.Response) => {
     try {
       const { merchantOrderId } = req.params;
-      const queryEmail = String(req.query.email || '').trim().toLowerCase();
+      const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
       const isAdmin = Boolean(verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
 
       const allTx = await getAllTransactions(pool);
@@ -4141,22 +4188,55 @@ async function startServer() {
       }
 
       const txEmail = String(tx.email || tx.userId || '').toLowerCase();
+      let pin = '';
       if (!isAdmin) {
         const access = await checkUserAccess(pool, req, txEmail);
         if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      }
-      if (!isAdmin && (!queryEmail || txEmail !== queryEmail)) {
-        return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
+        if (!queryEmail || txEmail !== queryEmail) {
+          return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
+        }
+        const pinHash = await getInvoicePinHash(txEmail);
+        if (!pinHash) {
+          return res.status(428).json({
+            success: false,
+            code: 'INVOICE_PIN_NOT_SET',
+            error: 'Buat PIN invoice 6 digit dulu di menu Profil, lalu unduh lagi. File invoice hanya terbuka dengan PIN kamu.',
+          });
+        }
+        pin = String(req.body?.pin || req.headers['x-invoice-pin'] || '');
+        const attemptKey = `${txEmail}:${req.ip || ''}`;
+        const attempt = invoicePinAttempts.get(attemptKey);
+        if (attempt && attempt.until > Date.now()) {
+          return res.status(429).json({ success: false, error: 'Terlalu banyak PIN salah. Coba lagi beberapa menit lagi.' });
+        }
+        if (!/^\d{6}$/.test(pin) || !verifyPassword(pin, pinHash)) {
+          const count = (attempt?.count || 0) + 1;
+          invoicePinAttempts.set(attemptKey, { count, until: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0 });
+          return res.status(401).json({ success: false, code: 'INVOICE_PIN_WRONG', error: 'PIN invoice salah.' });
+        }
+        invoicePinAttempts.delete(attemptKey);
       }
 
-      const pdfBuffer = await generateInvoicePDFBuffer(tx);
+      // Username sosmed admin dibaca realtime dari Pengaturan Situs saat
+      // file dibuat, jadi perubahan username langsung diikuti invoice yang
+      // belum diunduh.
+      const site = await loadSiteSettings(pool).catch(() => null);
+      const pdfBuffer = await generateInvoicePDFBuffer(tx, {
+        pin,
+        socials: site ? socialUsernames(site) : [],
+        contactEmail: site?.contactEmail,
+        address: site?.address,
+      });
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="Invoice_${tx.merchantOrderId}.pdf"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Disposition', `attachment; filename="Invoice_Portal_Uang_${tx.merchantOrderId}.pdf"`);
       res.send(pdfBuffer);
     } catch (err: any) {
       res.status(500).json({ success: false, error: 'Gagal membuat PDF tagihan.' });
     }
-  });
+  };
+  app.get('/api/user/invoice-pdf/:merchantOrderId', handleInvoicePdf);
+  app.post('/api/user/invoice-pdf/:merchantOrderId', handleInvoicePdf);
 
   // Helper for Hybrid Mode (Smart Algorithmic Engine)
   const generateSmartFallback = (mode: string, payload: any, userPrompt?: string): string => {
@@ -4595,7 +4675,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const config = await getDuitkuConfig(pool);
       res.json({
         success: true,
-        gateway: 'Duitku Payment Gateway',
+        gateway: 'Pembayaran Aman Portal Uang',
         environment: config.env,
         merchantCodeMasked: config.merchantCode ? `${config.merchantCode.slice(0, 3)}***` : 'Not Configured',
         channels: Object.entries(DUITKU_CHANNELS).map(([key, val]) => ({
@@ -4642,7 +4722,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         success: false,
         environment: config.env,
         methods: null,
-        error: result.error || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
+        error: result.error || 'Gagal memuat metode pembayaran aman Portal Uang. Silakan coba lagi.',
       });
     } catch (err: any) {
       console.error('Error fetching payment methods:', err);
@@ -4699,7 +4779,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         startDate: now.toISOString(),
         expiresAt,
         status: 'active',
-        paymentMethod: source === 'free_coupon' ? tx.paymentMethodName : `Duitku (${tx.paymentMethodName})`,
+        paymentMethod: cleanPaymentName(tx.paymentMethodName),
         invoiceId: tx.merchantOrderId,
         source,
       };
@@ -4889,7 +4969,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!config.merchantCode || !config.apiKey) {
         return res.status(503).json({
           success: false,
-          error: `Kredensial Duitku (${config.env}) belum dikonfigurasi di server (.env).`,
+          error: 'Pembayaran aman Portal Uang belum aktif. Silakan coba lagi nanti.',
         });
       }
 
@@ -5046,10 +5126,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         if (apiRes.ok) {
           const parsedBody: any = await apiRes.json().catch(() => ({}));
           if (parsedBody?.statusCode && parsedBody.statusCode !== '00') {
-            const errMsg = parsedBody?.Message || parsedBody?.statusMessage || `Duitku statusCode ${parsedBody.statusCode}`;
+            const errMsg = cleanPaymentName(parsedBody?.Message || parsedBody?.statusMessage || 'Pembayaran ditolak penyedia.');
             return res.status(400).json({
               success: false,
-              error: `Duitku menolak pembuatan tagihan (${channelCode}): ${errMsg}`,
+              error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
             });
           }
           duitkuResponseData = parsedBody;
@@ -5072,7 +5152,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           return res.status(apiRes.status >= 400 ? apiRes.status : 502).json({
             success: false,
             refreshMethods: isChannelOutageOrDisabled,
-            error: `Duitku menolak pembuatan tagihan (${channelCode}): ${errMsg}`,
+            error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
           });
         }
       } catch (callErr: any) {
@@ -5088,7 +5168,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           }).catch(() => {});
           return res.status(502).json({
             success: false,
-            error: 'Gagal menghubungi server Duitku. Coba lagi sebentar lagi.',
+            error: 'Gagal menghubungi pembayaran aman Portal Uang. Coba lagi sebentar lagi.',
           });
         }
       }
@@ -5109,14 +5189,14 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!duitkuResponseData) {
         return res.status(502).json({
           success: false,
-          error: `Gateway Duitku (${config.env}) tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.`,
+          error: 'Pembayaran aman Portal Uang tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.',
         });
       }
       if (false) {
         if (channelInfo.type === 'ewallet' || channelInfo.type === 'cc') {
           return res.status(502).json({
             success: false,
-            error: `Gateway Duitku (${config.env}) sedang tidak dapat dijangkau untuk membuat halaman pembayaran ${channelInfo.name}. Silakan coba lagi atau gunakan QRIS / Virtual Account.`,
+            error: `Pembayaran aman Portal Uang sedang tidak dapat dijangkau untuk membuat halaman pembayaran ${cleanPaymentName(channelInfo.name)}. Silakan coba lagi atau gunakan QRIS / Virtual Account.`,
           });
         }
 
@@ -5230,7 +5310,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       const config = await getDuitkuConfig(pool);
       if (!config.merchantCode || !config.apiKey) {
-        return res.status(503).json({ success: false, error: 'Duitku gateway credentials not configured' });
+        return res.status(503).json({ success: false, error: 'Payment gateway not configured' });
       }
 
       if (merchantCode && String(merchantCode).trim() !== config.merchantCode) {

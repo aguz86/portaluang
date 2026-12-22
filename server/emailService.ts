@@ -12,95 +12,151 @@ import {
 
 const PDFDocument = (pdfkit as any).default || pdfkit;
 
-export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
+export type InvoicePdfOptions = {
+  /** PIN user: file PDF terenkripsi dan hanya terbuka dengan PIN ini. */
+  pin?: string;
+  /** Username sosmed admin terbaru dari Pengaturan Situs saat file dibuat. */
+  socials?: Array<{ label: string; username: string; url?: string }>;
+  contactEmail?: string;
+  address?: string;
+};
+
+const cleanInvoiceLabel = (value: any) =>
+  String(value || 'Pembayaran Aman Portal Uang').replace(/duitku/gi, 'Portal Uang').replace(/\s+/g, ' ').trim();
+
+export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOptions = {}): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
     try {
-      const doc = new PDFDocument({ margin: 50, compress: true, size: 'A5' });
+      const pin = String(options.pin || '').trim();
+      const doc = new PDFDocument({
+        margin: 42,
+        compress: true,
+        size: 'A5',
+        info: {
+          Title: `Invoice Portal Uang ${invoiceData.merchantOrderId || ''}`.trim(),
+          Author: 'Portal Uang',
+          Subject: 'Invoice resmi Portal Uang',
+        },
+        ...(pin
+          ? {
+              userPassword: pin,
+              ownerPassword: `portal-uang-${Math.random().toString(36).slice(2)}-${Date.now()}`,
+              permissions: { printing: 'highResolution', modifying: false, copying: false, annotating: false },
+            }
+          : {}),
+      });
       const buffers: Buffer[] = [];
-
       doc.on('data', buffers.push.bind(buffers));
       doc.on('end', () => resolve(Buffer.concat(buffers)));
       doc.on('error', reject);
 
       const isComp = Boolean(invoiceData.isCompensation);
+      const rawStatus = String(invoiceData.status || invoiceData.resultCode || '').toUpperCase();
+      const isPaid = isComp || ['SUCCESS', 'PAID', '00', 'LUNAS'].includes(rawStatus);
+      const isExpired = ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus);
+      const isFailed = ['FAILED', 'GAGAL', '02'].includes(rawStatus);
+      const watermark = isPaid ? 'LUNAS' : isExpired ? 'KEDALUWARSA' : isFailed ? 'GAGAL' : 'BELUM LUNAS';
+      const statusLabel = isPaid ? 'LUNAS / PAID' : isExpired ? 'KEDALUWARSA / EXPIRED' : isFailed ? 'GAGAL / FAILED' : 'MENUNGGU PEMBAYARAN / PENDING';
+      const statusColor = isPaid ? '#059669' : isExpired || isFailed ? '#DC2626' : '#D97706';
+      const pageW = doc.page.width;
+      const left = 42;
+      const right = pageW - 42;
+      const width = right - left;
+
+      // Watermark transparan miring sesuai status, di belakang isi.
+      doc.save();
+      doc.opacity(0.1);
+      doc.rotate(-28, { origin: [pageW / 2, doc.page.height / 2] });
+      doc.font('Helvetica-Bold').fontSize(watermark.length > 8 ? 40 : 58).fillColor(statusColor);
+      doc.text(watermark, 0, doc.page.height / 2 - 30, { width: pageW, align: 'center' });
+      doc.restore();
+      doc.opacity(1);
+
+      // Header: logo Portal Uang (kotak biru, lengkung portal putih, koin emas).
+      const lx = left;
+      const ly = 36;
+      doc.roundedRect(lx, ly, 44, 44, 10).fill('#2563EB');
+      doc.save();
+      doc.lineWidth(4).strokeColor('#FFFFFF');
+      doc.path(`M ${lx + 10} ${ly + 34} A 13 13 0 0 1 ${lx + 34} ${ly + 34}`).stroke();
+      doc.restore();
+      doc.circle(lx + 33, ly + 12, 6).fill('#F59E0B');
+      doc.font('Helvetica-Bold').fontSize(17).fillColor('#0F172A').text('Portal Uang', lx + 54, ly + 2);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#64748B').text('Uang tenang, keputusan jelas', lx + 54, ly + 23);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#2563EB').text('INVOICE RESMI', left, ly + 2, { width, align: 'right' });
+      doc.font('Helvetica-Bold').fontSize(9).fillColor(statusColor).text(statusLabel, left, ly + 16, { width, align: 'right' });
+      doc.font('Helvetica').fontSize(8).fillColor('#64748B')
+        .text(`Atas nama: Portal Uang`, left, ly + 29, { width, align: 'right' });
+
+      let y = ly + 58;
+      doc.moveTo(left, y).lineTo(right, y).lineWidth(1.4).stroke('#2563EB');
+      y += 12;
+
+      const rows: Array<[string, string]> = [
+        ['Nomor tagihan / Invoice no.', String(invoiceData.merchantOrderId || '-')],
+        ...(invoiceData.reference ? [['Referensi pembayaran / Payment ref.', String(invoiceData.reference)] as [string, string]] : []),
+        ['Tanggal terbit / Issued', new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')],
+        ['Pelanggan / Customer', `${invoiceData.customerName || invoiceData.email || '-'} (${invoiceData.email || '-'})`],
+        ['Paket langganan / Plan', String(invoiceData.planName || '-')],
+        ['Metode pembayaran / Payment method', cleanInvoiceLabel(invoiceData.paymentMethodName)],
+      ];
       const paymentType = String(invoiceData.paymentType || '').toLowerCase();
-
-      doc
-        .fontSize(9)
-        .font('Helvetica-Bold')
-        .fillColor('#d97706')
-        .text('PORTAL UANG • OFFICIAL DIGITAL RECEIPT', { align: 'center' });
-      doc.moveDown(0.3);
-      doc
-        .fontSize(16)
-        .font('Helvetica-Bold')
-        .fillColor('#111827')
-        .text(isComp ? 'TAGIHAN KOMPENSASI & BONUS DURASI / COMPENSATION INVOICE' : 'TAGIHAN LUNAS / PAID INVOICE', { align: 'center' });
-      doc.moveDown(0.6);
-
-      doc.moveTo(50, doc.y).lineTo(370, doc.y).lineWidth(1).stroke('#e5e7eb');
-      doc.moveDown(0.8);
-
-      doc.fontSize(10).font('Helvetica').fillColor('#374151');
-      doc.text(`Nomor tagihan / Invoice no. : ${invoiceData.merchantOrderId}`);
-      if (invoiceData.reference) {
-        doc.text(`Referensi pembayaran / Payment ref. : ${invoiceData.reference}`);
-      }
-      doc.text(
-        `Tanggal terbit / Issued : ${new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')}`
-      );
-      doc.text(`Pelanggan / Customer : ${invoiceData.customerName || invoiceData.email} (${invoiceData.email || '-'})`);
-      doc.moveDown(0.7);
-
-      doc.font('Helvetica-Bold').fillColor('#111827').text('Rincian Layanan / Service Details');
-      doc.moveDown(0.2);
-      doc.font('Helvetica').fillColor('#374151');
-      doc.text(`Paket langganan / Plan : ${invoiceData.planName}`);
-      doc.text(`Metode pembayaran / Payment method : ${invoiceData.paymentMethodName || 'Penyedia pembayaran Portal Uang'}`);
       if (paymentType === 'retail' && (invoiceData.paymentCode || invoiceData.vaNumber)) {
-        doc.text(`Kode bayar gerai / Retail payment code : ${invoiceData.paymentCode || invoiceData.vaNumber}`);
+        rows.push(['Kode bayar gerai / Retail payment code', String(invoiceData.paymentCode || invoiceData.vaNumber)]);
       } else if (invoiceData.vaNumber) {
-        doc.text(`Nomor akun virtual / Virtual account : ${invoiceData.vaNumber}`);
+        rows.push(['Nomor akun virtual / Virtual account', String(invoiceData.vaNumber)]);
       }
-      if (isComp && invoiceData.bonusDays) {
-        doc.text(`Tambahan masa aktif / Bonus days : +${invoiceData.bonusDays} hari (days)`);
-      }
-      if (invoiceData.reason) {
-        doc.text(`Keterangan / Note : ${invoiceData.reason}`);
-      }
+      if (isComp && invoiceData.bonusDays) rows.push(['Tambahan masa aktif / Bonus days', `+${invoiceData.bonusDays} hari (days)`]);
+      if (invoiceData.reason) rows.push(['Keterangan / Note', cleanInvoiceLabel(invoiceData.reason)]);
       if (invoiceData.newExpiresAt) {
-        doc.text(
-          `Aktif hingga / Active until : ${new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', {
-            dateStyle: 'long',
-            timeStyle: 'short',
-          })}`
-        );
+        rows.push(['Aktif hingga / Active until', new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })]);
       }
-      doc.moveDown(0.8);
+      rows.push(['Status / Status', statusLabel]);
 
-      doc.moveTo(50, doc.y).lineTo(370, doc.y).lineWidth(1).stroke('#e5e7eb');
-      doc.moveDown(0.7);
+      // Tabel rapi baris label-nilai.
+      const labelW = width * 0.42;
+      rows.forEach(([label, value], i) => {
+        const rowH = Math.max(21, doc.heightOfString(value, { width: width - labelW - 16 }) + 9);
+        if (i % 2 === 0) doc.rect(left, y, width, rowH).fill('#F1F5F9');
+        doc.rect(left, y, width, rowH).lineWidth(0.5).stroke('#E2E8F0');
+        doc.moveTo(left + labelW, y).lineTo(left + labelW, y + rowH).lineWidth(0.5).stroke('#E2E8F0');
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155').text(label, left + 8, y + 6, { width: labelW - 14 });
+        doc.font('Helvetica').fontSize(9).fillColor('#0F172A').text(value, left + labelW + 8, y + 6, { width: width - labelW - 16 });
+        y += rowH;
+      });
 
-      doc
-        .fontSize(13)
-        .font('Helvetica-Bold')
-        .fillColor('#111827')
+      y += 14;
+      doc.roundedRect(left, y, width, 40, 8).fill(isPaid ? '#ECFDF5' : '#FFFBEB');
+      doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Total pembayaran / Total paid', left + 12, y + 7);
+      doc.font('Helvetica-Bold').fontSize(15).fillColor('#0F172A')
+        .text(isComp ? 'Rp 0 (kompensasi / compensation)' : `Rp ${Number(invoiceData.amount || 0).toLocaleString('id-ID')}`, left + 12, y + 19);
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(statusColor)
+        .text(watermark, left, y + 14, { width: width - 12, align: 'right' });
+      y += 54;
+
+      const socials = (options.socials || []).filter((s) => s && s.username);
+      if (socials.length > 0 || options.contactEmail || options.address) {
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155').text('Portal Uang', left, y);
+        y += 12;
+        const lines: string[] = [];
+        if (options.address) lines.push(String(options.address));
+        if (options.contactEmail) lines.push(String(options.contactEmail));
+        for (const s of socials) lines.push(`${s.label}: ${s.username}`);
+        doc.font('Helvetica').fontSize(8.5).fillColor('#475569');
+        for (const line of lines) {
+          doc.text(line, left, y, { width });
+          y += 11;
+        }
+        y += 4;
+      }
+
+      doc.font('Helvetica').fontSize(7.5).fillColor('#94A3B8')
         .text(
-          isComp
-            ? `Total pembayaran / Total paid: Rp 0 (kompensasi gratis / free compensation)`
-            : `Total pembayaran / Total paid: Rp ${Number(invoiceData.amount || 0).toLocaleString('id-ID')}`
+          pin
+            ? 'Invoice resmi atas nama Portal Uang. File ini terenkripsi dan hanya terbuka dengan PIN user Portal Uang kamu.'
+            : 'Invoice resmi atas nama Portal Uang.',
+          left, Math.max(y, doc.page.height - 52), { width, align: 'center' }
         );
-      doc.moveDown(0.9);
-
-      doc.roundedRect(doc.x, doc.y, 220, 34, 6).stroke('#10b981');
-      doc
-        .fontSize(12)
-        .font('Helvetica-Bold')
-        .fillColor('#10b981')
-        .text(isComp ? 'KOMPENSASI AKTIF / ACTIVE' : 'LUNAS / PAID & VERIFIED', doc.x, doc.y + 10, {
-          align: 'center',
-          width: 220,
-        });
 
       doc.end();
     } catch (error) {
@@ -119,7 +175,6 @@ export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool
       return { success: true, messageId: 'skipped_disabled_by_admin' };
     }
 
-    const pdfBuffer = await generateInvoicePDFBuffer(invoiceData);
     const vars: Record<string, string> = {
       name: String(invoiceData.customerName || userEmail),
       email: String(userEmail),
@@ -133,20 +188,13 @@ export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool
     const localized = localizedEmailTemplate(tpl, lang);
     const subject = renderTemplateText(localized.subject, vars, false);
     const title = renderTemplateText(localized.title, vars, false);
-    const plainBody = renderTemplateText(localized.body, vars, false);
+    const plainBody = renderTemplateText(localized.body, vars, false) + (lang === 'en' ? '\n\nYour Portal Uang invoice PDF is available in Profile & Subscription. The file is encrypted and opens only with your Portal Uang PIN; set your PIN there first if you have not yet.' : '\n\nFile PDF invoice Portal Uang tersedia di menu Profil & Langganan. File terenkripsi dan hanya terbuka dengan PIN Portal Uang kamu; buat PIN dulu di menu itu bila belum ada.');
 
     const result = await sendEmail(pool, {
       to: userEmail,
       subject,
       text: plainBody,
       html: wrapEmailLayout(cfg.appName, title, textToHtmlParagraphs(plainBody), cfg.appUrl, lang),
-      attachments: [
-        {
-          filename: `Invoice_Lunas_${invoiceData.merchantOrderId}.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf',
-        },
-      ],
     });
 
     if (result.success) {
@@ -192,7 +240,7 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
       planName: String(invoiceData.planName || 'Pro'),
       amount: Number(invoiceData.amount || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: String(invoiceData.merchantOrderId || '-'),
-      paymentMethodName: String(invoiceData.paymentMethodName || invoiceData.paymentMethod || 'Payment Gateway'),
+      paymentMethodName: cleanInvoiceLabel(invoiceData.paymentMethodName || invoiceData.paymentMethod),
       paymentInstruction: instructionParts.join('\n'),
       appName: cfg.appName,
       appVersion: cfg.appVersion,
@@ -259,7 +307,7 @@ export const sendPaymentStatusEmail = async (
       planName: String(invoiceData.planName || 'Pro'),
       amount: Number(invoiceData.amount || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: String(invoiceData.merchantOrderId || '-'),
-      paymentMethodName: String(invoiceData.paymentMethodName || invoiceData.paymentMethod || 'Payment Gateway'),
+      paymentMethodName: cleanInvoiceLabel(invoiceData.paymentMethodName || invoiceData.paymentMethod),
       statusLabel,
       statusDetail,
       appName: cfg.appName,
@@ -347,18 +395,6 @@ export const sendCompensationEmail = async (
       .join('\n');
 
     const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [];
-    if (data.invoiceData) {
-      try {
-        const pdfBuffer = await generateInvoicePDFBuffer(data.invoiceData);
-        attachments.push({
-          filename: `Invoice_Kompensasi_${data.invoiceData.merchantOrderId}.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf',
-        });
-      } catch (pdfErr) {
-        console.warn('[Email Service] Failed generating compensation PDF attachment:', pdfErr);
-      }
-    }
 
     const result = await sendEmail(pool, {
       to: userEmail,

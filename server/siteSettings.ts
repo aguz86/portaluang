@@ -91,7 +91,7 @@ export function sanitizeSiteSettings(input: any): { settings: SiteSettings } | {
   return { settings: { tagline, contactEmail, address, socials, heroTypingSpeedMs: clampHeroTypingSpeed(input?.heroTypingSpeedMs) } };
 }
 
-async function loadSiteSettings(pool: any): Promise<SiteSettings> {
+export async function loadSiteSettings(pool: any): Promise<SiteSettings> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [STORE_KEY]);
   let data = r.rows[0]?.data;
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
@@ -179,4 +179,23 @@ export function registerSiteSettingsRoutes(app: express.Express, pool: any) {
       res.status(500).json({ success: false, error: 'Gagal menyimpan pengaturan situs.' });
     }
   });
+}
+
+const SOCIAL_LABELS: Record<string, string> = {
+  instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok', youtube: 'YouTube',
+  telegram: 'Telegram', x: 'X', whatsapp: 'WhatsApp', threads: 'Threads',
+};
+
+/** Username sosmed admin dari link Pengaturan Situs terbaru (realtime saat dipanggil). */
+export function socialUsernames(settings: SiteSettings): Array<{ platform: string; label: string; username: string; url: string }> {
+  return settings.socials
+    .filter((s) => s.active && s.url)
+    .map((s) => {
+      let username = '';
+      try {
+        const parts = new URL(s.url).pathname.split('/').filter(Boolean);
+        username = decodeURIComponent(parts[parts.length - 1] || '').replace(/^@/, '');
+      } catch { username = ''; }
+      return { platform: s.platform, label: SOCIAL_LABELS[s.platform] || s.platform, username: username ? `@${username}` : s.url, url: s.url };
+    });
 }

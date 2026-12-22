@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import { decrypt } from './cryptoUtils';
 
+export function cleanPaymentName(value?: string): string {
+  return String(value || '').replace(/duitku/gi, 'Portal Uang').replace(/\s+/g, ' ').trim();
+}
+
 export interface DuitkuConfig {
   merchantCode: string;
   apiKey: string;
@@ -239,7 +243,7 @@ export async function fetchLiveActiveDuitkuMethods(
       ok: false,
       status: 503,
       methods: [],
-      error: `Kredensial Duitku (${config.env}) belum diset pada Environment Variables server.`,
+      error: 'Pembayaran aman Portal Uang belum aktif. Silakan coba lagi nanti.',
     };
   }
 
@@ -291,14 +295,14 @@ export async function fetchLiveActiveDuitkuMethods(
         }
         return true;
       });
-      return { ok: true, status: 200, methods: activeMethods };
+      return { ok: true, status: 200, methods: activeMethods.map((m: any) => ({ ...m, paymentName: cleanPaymentName(m.paymentName) })) };
     }
 
     return {
       ok: false,
       status: response.ok ? 400 : response.status,
       methods: [],
-      error: data.Message || data.responseMessage || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
+      error: 'Gagal memuat metode pembayaran aman Portal Uang. Silakan coba lagi.',
     };
   } catch (err: any) {
     clearTimeout(timer);
@@ -306,7 +310,7 @@ export async function fetchLiveActiveDuitkuMethods(
       ok: false,
       status: 502,
       methods: [],
-      error: err?.message || `Gagal menghubungi API Duitku (${config.env})`,
+      error: 'Gagal menghubungi pembayaran aman Portal Uang. Silakan coba lagi.',
     };
   }
 }
@@ -360,13 +364,13 @@ export function resolveDuitkuChannel(
   const raw = (paymentMethod || '').trim();
   if (DUITKU_CHANNELS[raw]) {
     const ch = DUITKU_CHANNELS[raw];
-    return customName ? { ...ch, name: customName } : ch;
+    return customName ? { ...ch, name: cleanPaymentName(customName) } : ch;
   }
 
   const upper = raw.toUpperCase();
   const byCode = Object.values(DUITKU_CHANNELS).find(c => c.code === upper);
   if (byCode) {
-    return customName ? { ...byCode, name: customName } : byCode;
+    return customName ? { ...byCode, name: cleanPaymentName(customName) } : byCode;
   }
 
   // Always preserve valid 2-character Duitku channel codes (never overwrite to QRIS!)
@@ -396,7 +400,7 @@ export function resolveDuitkuChannel(
 
     return {
       code: upper,
-      name: customName || `Duitku (${upper})`,
+      name: cleanPaymentName(customName) || `Pembayaran Aman (${upper})`,
       type,
       icon: type === 'qris' ? 'QrCode' : type === 'va' ? 'Building2' : 'Wallet',
     };
