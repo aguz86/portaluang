@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { FaWhatsapp } from 'react-icons/fa6';
-import { ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X, Palette, Check, Mail, MapPin } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X, Mail, MapPin } from 'lucide-react';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { isSafeUrl } from '../utils/security';
 import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
 import { getUserProfile } from '../utils/subscription';
-import { CURATED_THEMES, useUserTheme } from '../utils/theme';
+import { useUserTheme } from '../utils/theme';
 import { LanguageToggle, useLanguage } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { SocialIcons } from './SocialIcons';
@@ -17,7 +17,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const navigate = useNavigate();
   const location = useLocation();
   const { settings } = useGlobalSettings();
-  const { themeMode, setThemeMode, isDark } = useUserTheme();
+  const { themeMode, isDark } = useUserTheme();
   const { t } = useLanguage();
   const site = useSiteSettings();
   const customTagline = site.tagline && site.tagline !== DEFAULT_TAGLINE ? site.tagline : undefined;
@@ -226,38 +226,6 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                 Kontak
               </Link>
 
-              {/* Mobile Theme Switcher */}
-              <div className="pt-2 mt-1 border-t border-slate-100">
-                <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Mode Warna</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1.5 px-1 pt-1">
-                  {CURATED_THEMES.map((t) => {
-                    const selected = themeMode === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setThemeMode(t.id)}
-                        className={`min-h-[44px] py-1.5 px-1.5 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-1 transition-all ${
-                          selected
-                            ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB]'
-                            : 'bg-slate-50 border-slate-200 text-slate-600'
-                        }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full border border-slate-300/70"
-                          style={{
-                            background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
-                          }}
-                        />
-                        <span className="truncate max-w-full">{t.shortName}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
               {!isAuth && (
                 <div className="pt-2 flex items-center gap-2">
@@ -337,37 +305,6 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <span>&copy; {new Date().getFullYear()} {settings.appName}. Seluruh hak cipta dilindungi.</span>
 
-          {/* Theme Color Picker Strip in Footer */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 mr-1 flex items-center gap-1">
-              <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Tampilan:</span>
-            </span>
-            {CURATED_THEMES.map((t) => {
-              const selected = themeMode === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setThemeMode(t.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-all whitespace-nowrap ${
-                    selected
-                      ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB]'
-                      : 'bg-slate-50 border-slate-200/80 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <span
-                    className="w-3 h-3 rounded-full border border-slate-300/60"
-                    style={{
-                      background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
-                    }}
-                  />
-                  <span>{t.name}</span>
-                  {selected && <Check className="w-3 h-3" />}
-                </button>
-              );
-            })}
-          </div>
 
           <span className="font-mono">v{settings.appVersion}</span>
         </div>
