@@ -4,6 +4,7 @@ import {
   Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
   Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText, Upload,
   HelpCircle, LayoutTemplate, GalleryHorizontal, Image as ImageIcon,
+  ArrowUp, ArrowDown, Copy, Heading2, Quote, List, Minus, Type, Code2,
 } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
 
@@ -54,7 +55,7 @@ const COLLECTIONS: Array<{ id: Collection; label: string; hint: string; icon: Re
   { id: 'faq', label: 'FAQ', hint: 'Tampil di halaman tanya jawab', icon: <HelpCircle className="w-4 h-4" /> },
   { id: 'page', label: 'Halaman', hint: 'Tentang, fitur, privasi, syarat, dan lainnya', icon: <LayoutTemplate className="w-4 h-4" /> },
   { id: 'banner', label: 'Banner', hint: 'Banner geser beranda dan dashboard', icon: <GalleryHorizontal className="w-4 h-4" /> },
-  { id: 'media', label: 'Media', hint: 'Unggah gambar PNG/JPEG/WebP/GIF maks 2 MB, atau pakai URL media', icon: <ImageIcon className="w-4 h-4" /> },
+  { id: 'media', label: 'Media', hint: 'Unggah gambar PNG/JPEG/WebP/GIF, resize aman otomatis, atau pakai URL media', icon: <ImageIcon className="w-4 h-4" /> },
 ];
 
 const blankEntry = (collection: Collection): CmsEntry => ({
@@ -65,6 +66,159 @@ const blankEntry = (collection: Collection): CmsEntry => ({
   hasUnpublishedChanges: false, publishedSnapshot: null,
   updatedAt: new Date().toISOString(), publishedAt: null, version: 0, history: [],
 });
+
+// Editor blok sederhana: blok adalah tampilan edit saja. Sumber kebenaran
+// tetap Markdown di field content, jadi pratinjau SafeMarkdown, validasi
+// server, riwayat versi, dan publish tidak berubah formatnya.
+type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code';
+interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string }
+
+const BLOCK_LABELS: Record<BlockType, string> = {
+  paragraph: 'Paragraf', heading: 'Judul', subheading: 'Subjudul', quote: 'Kutipan',
+  list: 'Daftar', image: 'Gambar', divider: 'Garis pemisah', code: 'Kode',
+};
+const newBlock = (type: BlockType = 'paragraph', text = ''): CmsBlock => ({
+  id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+  type, text, alt: '', url: '',
+});
+
+function parseBlocks(content: string): CmsBlock[] {
+  const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+  const blocks: CmsBlock[] = [];
+  let i = 0;
+  const isSpecial = (line: string) => /^(#{1,3}\s|>\s?|[-*]\s|\d+[.)]\s|!\[|---+$|```)/.test(line.trim());
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) { i += 1; continue; }
+    if (trimmed.startsWith('```')) {
+      const buf = [line]; i += 1;
+      while (i < lines.length) { buf.push(lines[i]); if (lines[i].trim().startsWith('```')) { i += 1; break; } i += 1; }
+      blocks.push(newBlock('code', buf.join('\n')));
+      continue;
+    }
+    const heading = trimmed.match(/^(#{1,3})\s+(.*)$/);
+    if (heading) { blocks.push(newBlock(heading[1].length <= 2 ? 'heading' : 'subheading', heading[2])); i += 1; continue; }
+    if (/^---+$/.test(trimmed)) { blocks.push(newBlock('divider')); i += 1; continue; }
+    const image = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    if (image) { blocks.push({ ...newBlock('image'), alt: image[1], url: image[2] }); i += 1; continue; }
+    if (trimmed.startsWith('>')) {
+      const buf: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) { buf.push(lines[i].trim().replace(/^>\s?/, '')); i += 1; }
+      blocks.push(newBlock('quote', buf.join('\n')));
+      continue;
+    }
+    if (/^([-*]|\d+[.)])\s+/.test(trimmed)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^([-*]|\d+[.)])\s+/.test(lines[i].trim())) { buf.push(lines[i].trim()); i += 1; }
+      blocks.push(newBlock('list', buf.join('\n')));
+      continue;
+    }
+    const buf = [line]; i += 1;
+    while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) { buf.push(lines[i]); i += 1; }
+    blocks.push(newBlock('paragraph', buf.join('\n')));
+  }
+  return blocks.length ? blocks : [newBlock('paragraph')];
+}
+
+function serializeBlocks(blocks: CmsBlock[]): string {
+  return blocks.map((block) => {
+    const text = block.text.trim();
+    switch (block.type) {
+      case 'heading': return text ? `## ${text.replace(/\s*\n\s*/g, ' ')}` : '';
+      case 'subheading': return text ? `### ${text.replace(/\s*\n\s*/g, ' ')}` : '';
+      case 'quote': return text ? text.split('\n').map((line) => `> ${line}`).join('\n') : '';
+      case 'list': return text ? text.split('\n').filter(Boolean).map((line) => (/^([-*]|\d+[.)])\s+/.test(line.trim()) ? line.trim() : `- ${line.trim()}`)).join('\n') : '';
+      case 'image': {
+        const url = String(block.url || '').trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
+        const alt = String(block.alt || '').replace(/[\[\]]/g, '').trim();
+        return url ? `![${alt}](${url})` : '';
+      }
+      case 'divider': return '---';
+      case 'code': return text ? (text.startsWith('```') ? text : `\`\`\`\n${text}\n\`\`\``) : '';
+      default: return text;
+    }
+  }).filter(Boolean).join('\n\n');
+}
+
+const CMS_UPLOAD_MAX_SOURCE_BYTES = 15 * 1024 * 1024;
+const CMS_UPLOAD_MAX_STORED_BYTES = 2 * 1024 * 1024;
+const CMS_UPLOAD_TARGET_BYTES = Math.floor(1.8 * 1024 * 1024);
+const CMS_UPLOAD_MAX_DIMENSION = 1920;
+
+interface PreparedCmsImage { blob: Blob; mime: string; fileName: string; note: string }
+
+// Resize aman di browser sebelum unggah: gambar besar dikecilkan ke maks
+// 1920px dan target <=1,8 MB, metadata ikut hilang karena digambar ulang ke
+// canvas. Server tetap memvalidasi magic byte/dimensi dan membuang metadata,
+// jadi resize klien tidak menggantikan pemeriksaan server. GIF dibiarkan
+// apa adanya agar animasi tidak hilang, dengan batas simpan 2 MB.
+async function prepareCmsImage(file: File): Promise<PreparedCmsImage> {
+  if (file.type === 'image/gif') {
+    if (file.size > CMS_UPLOAD_MAX_STORED_BYTES) {
+      throw new Error('GIF maksimal 2 MB karena tidak di-resize agar animasinya tetap jalan. Kecilkan GIF lalu unggah lagi.');
+    }
+    return { blob: file, mime: file.type, fileName: file.name, note: '' };
+  }
+  if (file.size > CMS_UPLOAD_MAX_SOURCE_BYTES) {
+    throw new Error('Gambar asal maksimal 15 MB untuk di-resize aman di browser. Kecilkan berkasnya lalu unggah lagi.');
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Gambar tidak bisa dibaca browser. Unggah PNG, JPEG, atau WebP yang sah.'));
+      img.src = objectUrl;
+    });
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height || width > 12000 || height > 12000 || width * height > 60_000_000) {
+      throw new Error('Dimensi gambar terlalu besar untuk di-resize aman (maks 12000x12000 dan 60 megapiksel). Kecilkan gambar lalu unggah lagi.');
+    }
+    if (file.size <= CMS_UPLOAD_MAX_STORED_BYTES && Math.max(width, height) <= CMS_UPLOAD_MAX_DIMENSION) {
+      return { blob: file, mime: file.type, fileName: file.name, note: '' };
+    }
+    const dimensionSteps = [1920, 1600, 1280, 1024].filter((step, index, arr) => step < Math.max(width, height) || index === 0 || arr[index - 1] > Math.max(width, height));
+    let best: Blob | null = null;
+    let bestWidth = width;
+    let bestHeight = height;
+    for (const maxDimension of dimensionSteps) {
+      const scale = Math.min(1, maxDimension / Math.max(width, height));
+      const targetWidth = Math.max(1, Math.round(width * scale));
+      const targetHeight = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Browser tidak mendukung resize gambar. Kecilkan gambar manual lalu unggah lagi.');
+      context.drawImage(image, 0, 0, targetWidth, targetHeight);
+      for (const quality of [0.86, 0.78, 0.7, 0.62]) {
+        let blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+        if (!blob || blob.type !== 'image/webp') {
+          context.fillStyle = '#ffffff';
+          context.globalCompositeOperation = 'destination-over';
+          context.fillRect(0, 0, targetWidth, targetHeight);
+          context.globalCompositeOperation = 'source-over';
+          blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+        }
+        if (!blob) continue;
+        if (!best || blob.size < best.size) { best = blob; bestWidth = targetWidth; bestHeight = targetHeight; }
+        if (blob.size <= CMS_UPLOAD_TARGET_BYTES) break;
+      }
+      if (best && best.size <= CMS_UPLOAD_TARGET_BYTES) break;
+    }
+    if (!best || best.size > CMS_UPLOAD_MAX_STORED_BYTES) {
+      throw new Error('Gambar masih lebih dari 2 MB sesudah resize aman. Kecilkan/kompres gambar lalu unggah lagi.');
+    }
+    const ext = best.type === 'image/webp' ? 'webp' : 'jpg';
+    const fileName = `${file.name.replace(/\.[^.]+$/, '') || 'media'}.${ext}`;
+    const note = ` Di-resize aman dari ${width}x${height} (${(file.size / 1024 / 1024).toFixed(1)} MB) menjadi ${bestWidth}x${bestHeight} (${(best.size / 1024 / 1024).toFixed(1)} MB).`;
+    return { blob: best, mime: best.type, fileName, note };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 const inputCls = 'w-full bg-stone-950 border border-stone-800 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500';
 const labelCls = 'block text-xs font-bold uppercase tracking-wide text-stone-400 mb-1.5';
@@ -82,6 +236,8 @@ export const AdminPayloadCMS: React.FC = () => {
   const [mediaUsage, setMediaUsage] = useState<any>(null);
   const [conflict, setConflict] = useState<CmsEntry | null>(null);
   const [previewSrc, setPreviewSrc] = useState('');
+  const [editorMode, setEditorMode] = useState<'blocks' | 'markdown'>('blocks');
+  const [blocks, setBlocks] = useState<CmsBlock[]>([newBlock('paragraph')]);
 
   const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
   const headers = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` });
@@ -107,6 +263,12 @@ export const AdminPayloadCMS: React.FC = () => {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (selected) setBlocks(parseBlocks(selected.content));
+    // Sinkron hanya saat entri/versi berganti, bukan tiap ketikan blok.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.version, selected?.updatedAt]);
 
   const visible = useMemo(() => entries
     .filter((e) => e.collection === collection)
@@ -166,30 +328,40 @@ export const AdminPayloadCMS: React.FC = () => {
 
   const update = (patch: Partial<CmsEntry>) => setSelected((prev) => (prev ? { ...prev, ...patch } : prev));
 
+  const updateBlocks = (next: CmsBlock[]) => {
+    setBlocks(next);
+    update({ content: serializeBlocks(next) });
+  };
+  const patchBlock = (id: string, patch: Partial<CmsBlock>) => updateBlocks(blocks.map((block) => (block.id === id ? { ...block, ...patch } : block)));
+  const moveBlock = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= blocks.length) return;
+    const next = [...blocks];
+    [next[index], next[target]] = [next[target], next[index]];
+    updateBlocks(next);
+  };
+
   const uploadImage = async (file: File | undefined) => {
     if (!file || !selected) return;
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
       setMessage({ type: 'error', text: 'Format tidak didukung. Unggah gambar PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.' });
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setMessage({ type: 'error', text: 'Gambar maksimal 2 MB agar kuota Supabase gratis aman. Kecilkan/kompres gambar lalu unggah lagi.' });
-      return;
-    }
     setBusy('upload');
     setMessage(null);
     try {
+      const prepared = await prepareCmsImage(file);
       const dataBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
         reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(prepared.blob);
       });
       const res = await fetch('/api/admin/cms/studio/media/upload', {
         method: 'POST',
         headers: headers(),
         body: JSON.stringify({
-          fileName: file.name, mime: file.type, dataBase64,
+          fileName: prepared.fileName, mime: prepared.mime, dataBase64,
           createEntry: collection === 'media' && !selected.id,
           title: selected.title, altText: selected.altText, content: selected.content,
         }),
@@ -203,11 +375,11 @@ export const AdminPayloadCMS: React.FC = () => {
       } else {
         update({
           mediaUrl: data.media.url,
-          title: selected.title || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
-          altText: selected.altText || selected.title || file.name,
+          title: selected.title || prepared.fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+          altText: selected.altText || selected.title || prepared.fileName,
         });
       }
-      setMessage({ type: 'success', text: data.message || 'Gambar terunggah ke Supabase.' });
+      setMessage({ type: 'success', text: `${data.message || 'Gambar terunggah ke Supabase.'}${prepared.note}` });
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar.' });
     } finally {
@@ -384,11 +556,11 @@ export const AdminPayloadCMS: React.FC = () => {
                     <input value={selected.mediaUrl} onChange={(e) => update({ mediaUrl: e.target.value })} className={inputCls} placeholder="/assets/... atau https://..." />
                     <label className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 cursor-pointer">
                       {busy === 'upload' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                      Unggah gambar maks 2 MB
+                      Unggah gambar, resize aman otomatis
                       <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadImage(e.target.files?.[0]); e.target.value = ''; }} />
                     </label>
                     <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
-                      PNG/JPEG/WebP/GIF tervalidasi isi berkasnya, metadata EXIF dibuang, tersimpan di Supabase.
+                      PNG/JPEG/WebP asal maks 15 MB di-resize di browser ke maks 1920px dan target 1,8 MB; GIF maks 2 MB agar animasi tetap jalan. Isi berkas divalidasi server, metadata EXIF dibuang, tersimpan di Supabase.
                       {mediaUsage ? ` Terpakai ${mediaUsage.count}/${mediaUsage.maxFiles} berkas, ${(mediaUsage.totalBytes / 1024 / 1024).toFixed(1)}/${mediaUsage.maxTotalBytes / 1024 / 1024} MB.` : ''}
                     </p>
                     {previewSrc && <img src={previewSrc} alt={selected.altText || selected.title || 'Pratinjau media'} className="mt-2 max-h-44 w-auto rounded-xl border border-stone-800 object-contain bg-stone-950" />}
@@ -431,8 +603,68 @@ export const AdminPayloadCMS: React.FC = () => {
                   <textarea value={selected.excerpt} onChange={(e) => update({ excerpt: e.target.value })} rows={2} className={inputCls} placeholder="Ringkasan singkat untuk daftar dan SEO" />
                 </div>
                 <div className="md:col-span-2">
-                  <label className={labelCls}>{collection === 'faq' ? 'Jawaban' : collection === 'banner' ? 'Teks Banner' : collection === 'media' ? 'Keterangan Media' : 'Isi Konten (Markdown)'}</label>
-                  <textarea value={selected.content} onChange={(e) => update({ content: e.target.value })} rows={14} className={`${inputCls} leading-relaxed`} placeholder="Tulis konten di sini..." />
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className={`${labelCls} mb-0`}>{collection === 'faq' ? 'Jawaban' : collection === 'banner' ? 'Teks Banner' : collection === 'media' ? 'Keterangan Media' : 'Isi Konten'}</label>
+                    {collection !== 'banner' && (
+                      <div className="inline-flex rounded-xl border border-stone-800 overflow-hidden text-xs font-bold">
+                        <button type="button" onClick={() => { setBlocks(parseBlocks(selected.content)); setEditorMode('blocks'); }} className={`px-3 py-2 ${editorMode === 'blocks' ? 'bg-amber-500 text-stone-950' : 'bg-stone-950 text-stone-300'}`}>Editor Blok</button>
+                        <button type="button" onClick={() => setEditorMode('markdown')} className={`px-3 py-2 ${editorMode === 'markdown' ? 'bg-amber-500 text-stone-950' : 'bg-stone-950 text-stone-300'}`}>Markdown</button>
+                      </div>
+                    )}
+                  </div>
+                  {collection === 'banner' || editorMode === 'markdown' ? (
+                    <textarea value={selected.content} onChange={(e) => update({ content: e.target.value })} rows={14} className={`${inputCls} leading-relaxed`} placeholder="Tulis konten di sini..." />
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="text-xs text-stone-500 leading-relaxed">Susun konten per blok. Hasilnya tetap Markdown aman yang sama untuk pratinjau dan publish.</p>
+                      {blocks.map((block, index) => (
+                        <div key={block.id} className="rounded-2xl border border-stone-800 bg-stone-950 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select value={block.type} onChange={(e) => patchBlock(block.id, { type: e.target.value as BlockType })} className="bg-stone-900 border border-stone-800 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-200">
+                              {(Object.keys(BLOCK_LABELS) as BlockType[]).map((type) => <option key={type} value={type}>{BLOCK_LABELS[type]}</option>)}
+                            </select>
+                            <span className="text-xs text-stone-600">Blok {index + 1}</span>
+                            <div className="ml-auto flex gap-1">
+                              <button type="button" title="Naikkan blok" disabled={index === 0} onClick={() => moveBlock(index, -1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
+                              <button type="button" title="Turunkan blok" disabled={index === blocks.length - 1} onClick={() => moveBlock(index, 1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
+                              <button type="button" title="Duplikat blok" onClick={() => updateBlocks([...blocks.slice(0, index + 1), { ...block, id: newBlock(block.type).id }, ...blocks.slice(index + 1)])} className="p-2 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-4 h-4" /></button>
+                              <button type="button" title="Hapus blok" onClick={() => updateBlocks(blocks.length > 1 ? blocks.filter((item) => item.id !== block.id) : [newBlock('paragraph')])} className="p-2 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-4 h-4" /></button>
+                            </div>
+                          </div>
+                          {block.type === 'divider' ? (
+                            <div className="py-3"><div className="border-t border-stone-700" /></div>
+                          ) : block.type === 'image' ? (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                              <input value={block.url || ''} onChange={(e) => patchBlock(block.id, { url: e.target.value })} className={inputCls} placeholder="URL gambar /api/cms/media/... atau https://..." />
+                              <input value={block.alt || ''} onChange={(e) => patchBlock(block.id, { alt: e.target.value })} className={inputCls} placeholder="Teks alternatif gambar" />
+                              <p className="md:col-span-2 text-xs text-stone-500">Unggah gambar lewat kolom media di atas, lalu salin URL-nya ke blok ini. Hanya tautan internal atau https yang tampil aman.</p>
+                            </div>
+                          ) : block.type === 'heading' || block.type === 'subheading' ? (
+                            <input value={block.text} onChange={(e) => patchBlock(block.id, { text: e.target.value })} className={`${inputCls} font-bold`} placeholder={block.type === 'heading' ? 'Judul bagian' : 'Subjudul bagian'} />
+                          ) : (
+                            <textarea
+                              value={block.text}
+                              onChange={(e) => patchBlock(block.id, { text: e.target.value })}
+                              rows={block.type === 'paragraph' ? 4 : Math.max(3, Math.min(10, block.text.split('\n').length + 1))}
+                              className={`${inputCls} leading-relaxed ${block.type === 'code' ? 'font-mono text-xs' : ''}`}
+                              placeholder={block.type === 'list' ? '- Poin pertama\n- Poin kedua' : block.type === 'quote' ? 'Tulis kutipan...' : block.type === 'code' ? 'Tulis kode...' : 'Tulis paragraf...'}
+                            />
+                          )}
+                        </div>
+                      ))}
+                      <div className="flex flex-wrap gap-2">
+                        {([
+                          ['paragraph', Type, 'Paragraf'], ['heading', Heading2, 'Judul'], ['subheading', Heading2, 'Subjudul'],
+                          ['quote', Quote, 'Kutipan'], ['list', List, 'Daftar'], ['image', ImageIcon, 'Gambar'],
+                          ['divider', Minus, 'Garis'], ['code', Code2, 'Kode'],
+                        ] as Array<[BlockType, any, string]>).map(([type, Icon, label]) => (
+                          <button key={type} type="button" onClick={() => updateBlocks([...blocks, newBlock(type, type === 'list' ? '- ' : '')])} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
+                            <Plus className="w-3.5 h-3.5" /><Icon className="w-3.5 h-3.5" />{label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 {(collection === 'article' || collection === 'page') && (
                   <>
@@ -524,10 +756,10 @@ export const AdminPayloadCMS: React.FC = () => {
         Payload CMS adalah aplikasi Next.js tersendiri dengan runtime, login admin, skema database, dan media sendiri.
         Portal Uang berjalan sebagai satu aplikasi Express di Altare, jadi memasang Payload asli berarti proses kedua,
         reverse proxy, atau pindah framework. CMS terintegrasi ini memberi fungsi yang dibutuhkan Portal Uang di domain
-        yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Media gambar kini bisa diunggah biner
-        tervalidasi (maks 2 MB per berkas, kuota total terbatas) dan edit bersamaan antar-admin dilindungi kunci
-        serta deteksi konflik versi. Batasnya: belum editor blok visual, pemotongan gambar, atau penyimpanan objek
-        seperti Payload.
+        yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Media gambar bisa diunggah dengan
+        resize aman, konten disusun lewat editor blok sederhana, dan edit bersamaan antar-admin dilindungi kunci
+        serta deteksi konflik versi. Batasnya: belum editor visual drag-and-drop, pemotongan gambar, atau
+        penyimpanan objek seperti Payload.
       </div>
     </div>
   );

@@ -38,6 +38,10 @@ Setiap entri mendukung:
 - Simpan draf tanpa mengubah konten publik.
 - Terbitkan snapshot draf ke situs.
 - Tarik dari publik kembali menjadi draf.
+- Editor blok sederhana (paragraf, judul, subjudul, kutipan, daftar,
+  gambar, garis pemisah, kode; naik/turun/duplikat/hapus) plus mode
+  Markdown mentah. Blok diserialkan ke Markdown yang sama di field
+  `content`, jadi pratinjau SafeMarkdown dan publish tidak berubah format.
 - Pratinjau Markdown aman di editor.
 - Riwayat versi maksimal 20 dan pemulihan versi lama sebagai draf.
 - Pencarian, slug unik per koleksi, urutan, kategori, SEO, warna dan
@@ -58,7 +62,12 @@ tidak dikelola CMS dipertahankan saat publish.
 
 - Semua rute `/api/admin/cms/studio/*` berada di belakang autentikasi admin
   global yang sama dengan dashboard admin.
-- Unggahan gambar divalidasi magic byte dan struktur berkas (bukan hanya
+- Unggahan gambar di-resize aman di browser sebelum dikirim: PNG/JPEG/WebP
+  asal maks 15 MB dan 12000x12000/60 megapiksel dikecilkan ke maks 1920px
+  dan target 1,8 MB (WebP, fallback JPEG) lewat canvas, sehingga metadata
+  asal ikut hilang. GIF tidak di-resize agar animasi tetap jalan dan tetap
+  maks 2 MB. Resize klien bukan pengganti pemeriksaan server: unggahan
+  tetap divalidasi magic byte dan struktur berkas (bukan hanya
   ekstensi/MIME), dimensi maks 6000x6000/25 megapiksel, SVG dan format
   lain ditolak, metadata EXIF/XMP/teks PNG dibuang, dedupe SHA-256, dan
   berkas disajikan dengan `nosniff` + CSP sandbox. Blob yatim yang tidak
@@ -76,9 +85,12 @@ tidak dikelola CMS dipertahankan saat publish.
 - Ini bukan Payload CMS asli dan tidak kompatibel dengan plugin atau skema
   Payload.
 - Media biner hanya gambar raster kecil di `app_state` (base64, +33% ukuran),
-  bukan penyimpanan objek/CDN: belum ada pemotongan/resize otomatis, video,
-  PDF, atau berkas besar. GIF tidak dibersihkan metadata komentarnya.
-- Editor memakai Markdown dan pratinjau, belum editor blok visual.
+  bukan penyimpanan objek/CDN: resize otomatis ada di browser, tetapi belum
+  ada pemotongan/crop, video, PDF, atau berkas besar. GIF tidak dibersihkan
+  metadata komentarnya.
+- Editor blok sederhana menyerialkan ke Markdown; belum editor visual
+  drag-and-drop, blok kolom/galeri, atau unggah gambar langsung dari blok
+  gambar (unggah lewat kolom media lalu salin URL-nya).
 - Seluruh entri CMS disimpan dalam satu baris JSON `app_state` dengan kunci
   lease + CAS revisi + konflik versi per entri, jadi edit bersamaan tidak
   lagi saling menimpa diam-diam; admin yang kalah versi harus memuat ulang
