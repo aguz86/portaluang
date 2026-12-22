@@ -3,11 +3,12 @@
 @tailwind utilities;
 
 :root {
-  /* Notion/WordPress-style system typography: no external font download,
-     native rendering on every device, clean and readable at 360px. */
-  --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-display: "Inter Display", Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, Cambria, "Times New Roman", serif;
+  /* Plus Jakarta Sans (variable, OFL, bundled locally via Fontsource —
+     no external hotlink): modern Indonesian fintech type, one family for
+     heading + body so every device renders identically, clean at 360px. */
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
@@ -41,8 +42,9 @@
 
 body {
   font-family: var(--font-sans);
-  line-height: 1.55;
-  letter-spacing: -0.011em;
+  font-weight: 450;
+  line-height: 1.6;
+  letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -51,14 +53,16 @@ body {
 
 h1, h2, h3, h4, h5, h6, .font-display {
   font-family: var(--font-display);
-  letter-spacing: -0.022em;
-  line-height: 1.15;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
   text-wrap: balance;
 }
 
-/* Elegant serif accent (WordPress editorial style) for hero/quote text */
+/* Elegant accent for hero/quote text: same clean family, semibold */
 .font-serif-elegant {
   font-family: var(--font-serif);
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
