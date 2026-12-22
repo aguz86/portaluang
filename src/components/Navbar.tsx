@@ -245,6 +245,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         { id: 'reports', path: '/app/reports', label: t('menu.reportsFull'), icon: <PieChart className="w-[18px] h-[18px]" /> },
         { id: 'guide', path: '/app/guide', label: t('menu.guide'), icon: <BookOpen className="w-[18px] h-[18px]" /> },
         { id: 'settings', path: '/app/settings', label: t('menu.settings'), icon: <Settings className="w-[18px] h-[18px]" /> },
+        { id: 'profile', path: '/app/profile', label: t('menu.profile'), icon: <User className="w-[18px] h-[18px]" /> },
       ],
     },
   ];
@@ -294,7 +295,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar">
+        <nav aria-label={t('menu.allMenus')} className="flex-1 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar">
           {navSections.map((section) => (
             <div key={section.title}>
               <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -302,12 +303,13 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
               <div className="space-y-0.5">
                 {section.items.map((item) => {
-                  const isActive = currentPath.startsWith(item.path);
+                  const isActive = isPathActive(item.path);
                   return (
                     <Link
                       key={item.id}
                       to={item.path}
-                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] transition-all whitespace-nowrap ${
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] transition-all whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                         isActive
                           ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold'
                           : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
@@ -318,7 +320,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <span className="truncate">{item.label}</span>
                       </span>
                       {item.id === 'bills' && hasDueBills && (
-                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Ada tagihan jatuh tempo" />
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title={t('menu.dueBills')}><span className="sr-only">{t('menu.dueBills')}</span></span>
                       )}
                     </Link>
                   );
@@ -330,13 +332,20 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Bottom Theme Quick-Select + Plan Card & Quick Add */}
         <div className="p-3.5 border-t border-slate-100 space-y-2.5 shrink-0 bg-slate-50/60">
+          <Link
+            to="/"
+            className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200/80 text-slate-700 text-[13px] font-semibold hover:border-blue-300 hover:text-[#2563EB] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+          >
+            <Home className="w-[18px] h-[18px] text-[#2563EB]" />
+            <span>{t('menu.landing')}</span>
+          </Link>
           {/* Quick 4-Mode Color Bar */}
-          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
             <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
               <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Warna</span>
+              <span>{t('menu.themeMode')}</span>
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               {CURATED_THEMES.map((t) => {
                 const selected = normalizedTheme === t.id;
                 return (
@@ -345,8 +354,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     onClick={() => setThemeMode(t.id)}
                     title={`${t.name} — ${t.description}`}
-                    aria-label={`Pilih tema ${t.name}`}
-                    className={`w-5 h-5 rounded-full border transition-transform flex items-center justify-center ${
+                    aria-label={`${t('menu.themeMode')}: ${t.name}`}
+                    aria-pressed={selected}
+                    className={`w-7 h-7 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
                     }`}
                     style={{
@@ -361,8 +371,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={() => navigate('/app/profile')}
-            className="w-full text-left p-3 rounded-2xl bg-white border border-slate-200/80 hover:border-blue-300 transition-colors flex items-center justify-between gap-2 group"
+            aria-current={isPathActive('/app/profile') ? 'page' : undefined}
+            className="w-full text-left p-3 rounded-2xl bg-white border border-slate-200/80 hover:border-blue-300 transition-colors flex items-center justify-between gap-2 group outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2563EB]">
@@ -376,15 +388,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="truncate">{sub.planName}</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
-                Sisa: {remaining.text}
+                {t('menu.remaining')}: {remaining.text}
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#2563EB] shrink-0" />
           </button>
 
           <button
+            type="button"
             onClick={onOpenQuickAdd}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
+            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>{t('menu.record')} {t('menu.transactions')}</span>
