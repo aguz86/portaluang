@@ -305,9 +305,13 @@ export const DUITKU_CHANNELS: Record<string, { code: string; name: string; type:
   ewallet_dana: { code: 'DA', name: 'DANA Checkout', type: 'ewallet', icon: 'Smartphone' },
   ewallet_linkaja: { code: 'LA', name: 'LinkAja App', type: 'ewallet', icon: 'Smartphone' },
   ewallet_jenius: { code: 'JP', name: 'Jenius Pay', type: 'ewallet', icon: 'Smartphone' },
+  ewallet_linkaja_lf: { code: 'LF', name: 'LinkAja App', type: 'ewallet', icon: 'Smartphone' },
+  ewallet_shopee_sl: { code: 'SL', name: 'ShopeePay App', type: 'ewallet', icon: 'Smartphone' },
+  ewallet_ovo_ol: { code: 'OL', name: 'OVO App', type: 'ewallet', icon: 'Smartphone' },
   retail_pos: { code: 'FT', name: 'Retail (Alfamart / Pegadaian / POS)', type: 'retail', icon: 'Wallet' },
   retail_indomaret: { code: 'IR', name: 'Indomaret', type: 'retail', icon: 'Wallet' },
   retail_alfamart: { code: 'AL', name: 'Alfamart', type: 'retail', icon: 'Wallet' },
+  retail_r1: { code: 'R1', name: 'Gerai Retail', type: 'retail', icon: 'Wallet' },
   credit_card: { code: 'VC', name: 'Kartu Kredit (Visa / Mastercard / JCB)', type: 'cc', icon: 'CreditCard' },
   paylater_indodana: { code: 'DN', name: 'Indodana Paylater', type: 'cc', icon: 'CreditCard' },
   paylater_atome: { code: 'AT', name: 'ATOME Paylater', type: 'cc', icon: 'CreditCard' },
@@ -336,6 +340,7 @@ export function resolveDuitkuChannel(
     const retailCodes = new Set(['FT', 'IR', 'AL', 'R1']);
     const ewalletCodes = new Set(['GP', 'SA', 'OV', 'DA', 'LA', 'LF', 'SL', 'OL', 'JP']);
     const ccCodes = new Set(['VC', 'DN', 'AT', 'KD']);
+    const name = String(customName || '');
     const type: 'qris' | 'va' | 'ewallet' | 'retail' | 'cc' = qrisCodes.has(upper)
       ? 'qris'
       : retailCodes.has(upper)
@@ -343,6 +348,14 @@ export function resolveDuitkuChannel(
       : ewalletCodes.has(upper)
       ? 'ewallet'
       : ccCodes.has(upper)
+      ? 'cc'
+      : /alfamart|indomaret|retail|gerai|kasir|pegadaian|\bpos\b/i.test(name)
+      ? 'retail'
+      : /qris/i.test(name)
+      ? 'qris'
+      : /ovo|dana|linkaja|gopay|shopeepay|jenius/i.test(name)
+      ? 'ewallet'
+      : /kartu kredit|paylater|kredivo|indodana|atome/i.test(name)
       ? 'cc'
       : 'va';
 

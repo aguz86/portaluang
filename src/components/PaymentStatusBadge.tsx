@@ -30,7 +30,7 @@ const LABELS: Record<PaymentStatusKind, string> = {
   failed: 'Gagal',
   free_trial: 'Uji Coba Gratis',
   compensation: 'Kompensasi',
-  unknown: 'Menunggu',
+  unknown: 'Status belum diketahui',
 };
 
 const LIGHT: Record<PaymentStatusKind, string> = {
@@ -40,7 +40,7 @@ const LIGHT: Record<PaymentStatusKind, string> = {
   failed: 'bg-red-700 text-white border-red-800',
   free_trial: 'bg-blue-100 text-blue-800 border-blue-300',
   compensation: 'bg-cyan-100 text-cyan-800 border-cyan-300',
-  unknown: 'bg-yellow-100 text-yellow-900 border-yellow-400',
+  unknown: 'bg-slate-100 text-slate-700 border-slate-300',
 };
 
 const DARK: Record<PaymentStatusKind, string> = {
@@ -50,7 +50,7 @@ const DARK: Record<PaymentStatusKind, string> = {
   failed: 'bg-red-800 text-red-50 border-red-600',
   free_trial: 'bg-blue-500/20 text-blue-300 border-blue-400/50',
   compensation: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50',
-  unknown: 'bg-yellow-400/20 text-yellow-200 border-yellow-400/60',
+  unknown: 'bg-slate-500/20 text-slate-200 border-slate-400/50',
 };
 
 const ICONS: Record<PaymentStatusKind, React.ComponentType<{ className?: string }>> = {

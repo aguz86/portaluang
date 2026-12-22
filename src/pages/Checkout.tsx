@@ -132,13 +132,27 @@ const VA_METHOD_CODES = new Set([
 const RETAIL_METHOD_CODES = new Set(["FT", "IR", "AL", "R1"]);
 const CC_PAYLATER_CODES = new Set(["VC", "DN", "AT", "KD"]);
 
-function inferPaymentType(code?: string, explicitType?: DuitkuPaymentType): DuitkuPaymentType {
-  if (explicitType) return explicitType;
+function inferPaymentType(
+  code?: string,
+  explicitType?: DuitkuPaymentType,
+  methodName?: string
+): DuitkuPaymentType {
   const upper = String(code || "").trim().toUpperCase();
+  // Kode kanal yang dikenal adalah sumber kebenaran; paymentType dari respons
+  // lama bisa tertinggal/tertulis salah dan tidak boleh mengubah retail
+  // menjadi VA atau e-wallet menjadi QRIS.
   if (QRIS_METHOD_CODES.has(upper)) return "qris";
   if (RETAIL_METHOD_CODES.has(upper)) return "retail";
   if (CC_PAYLATER_CODES.has(upper)) return "cc";
+  if (VA_METHOD_CODES.has(upper)) return "va";
   if (INSTANT_METHOD_CODES.has(upper)) return "ewallet";
+  const name = String(methodName || "");
+  if (/alfamart|indomaret|retail|gerai|kasir|pegadaian|\bpos\b/i.test(name)) return "retail";
+  if (/qris/i.test(name)) return "qris";
+  if (/ovo|dana|linkaja|gopay|shopeepay|jenius/i.test(name)) return "ewallet";
+  if (/virtual account|\bva\b|briva/i.test(name)) return "va";
+  if (/kartu kredit|paylater|kredivo|indodana|atome/i.test(name)) return "cc";
+  if (explicitType) return explicitType;
   return "va";
 }
 
@@ -317,7 +331,7 @@ export default function Checkout() {
       if (tx.paymentMethod) {
         setPaymentMethod(tx.paymentMethod);
       }
-      const restoredType = inferPaymentType(tx.paymentMethod, tx.paymentType);
+      const restoredType = inferPaymentType(tx.paymentMethod, tx.paymentType, tx.paymentMethodName);
       const restored: DuitkuInvoiceData = {
         merchantOrderId: tx.merchantOrderId,
         reference: tx.reference,
@@ -502,7 +516,7 @@ export default function Checkout() {
           paymentMethodName: selectedMethodObj?.paymentName,
           email: userProfile.email || "user@portaluang.id",
           customerName: userProfile.name || "Pengguna Portal Uang",
-          phoneNumber: normalizedPhone || "08123456789",
+          phoneNumber: normalizedPhone || undefined,
           affiliateCode: localStorage.getItem('pu_affiliate_ref') || '',
         }),
       });
@@ -510,7 +524,7 @@ export default function Checkout() {
       const data = await safeParseJson(res);
       if (data?.success) {
         setPendingLockMessage("");
-        const createdType = inferPaymentType(data.paymentMethod || methodCode, data.paymentType);
+        const createdType = inferPaymentType(data.paymentMethod || methodCode, data.paymentType, data.paymentMethodName || selectedMethodObj?.paymentName);
         const created: DuitkuInvoiceData = {
           merchantOrderId: data.merchantOrderId,
           reference: data.reference,
@@ -860,9 +874,9 @@ export default function Checkout() {
                     <span className="text-[#2563EB] font-mono">
                       (
                       {duitkuInvoice &&
-                      (inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "qris" ||
-                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "ewallet" ||
-                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType) === "cc")
+                      (inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType, duitkuInvoice.paymentMethodName) === "qris" ||
+                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType, duitkuInvoice.paymentMethodName) === "ewallet" ||
+                        inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType, duitkuInvoice.paymentMethodName) === "cc")
                         ? "60 Menit"
                         : "24 Jam"}
                       )
@@ -1383,23 +1397,14 @@ export default function Checkout() {
                     </div>
                   ) : duitkuMethods && duitkuMethods.length > 0 ? (
                     (() => {
+                      const methodType = (m: any) =>
+                        inferPaymentType(m.paymentMethod, undefined, m.paymentName);
                       const instantMethods = duitkuMethods.filter((m: any) =>
-                        INSTANT_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
+                        ["qris", "ewallet"].includes(methodType(m))
                       );
-                      const vaMethods = duitkuMethods.filter((m: any) =>
-                        VA_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
-                      );
-                      const retailMethods = duitkuMethods.filter((m: any) =>
-                        RETAIL_METHOD_CODES.has(String(m.paymentMethod || "").toUpperCase())
-                      );
-                      const ccAndOtherMethods = duitkuMethods.filter((m: any) => {
-                        const code = String(m.paymentMethod || "").toUpperCase();
-                        return (
-                          !INSTANT_METHOD_CODES.has(code) &&
-                          !VA_METHOD_CODES.has(code) &&
-                          !RETAIL_METHOD_CODES.has(code)
-                        );
-                      });
+                      const vaMethods = duitkuMethods.filter((m: any) => methodType(m) === "va");
+                      const retailMethods = duitkuMethods.filter((m: any) => methodType(m) === "retail");
+                      const ccAndOtherMethods = duitkuMethods.filter((m: any) => methodType(m) === "cc");
 
                       const renderMethodButton = (m: any) => {
                         const feeAmount = Number(m.totalFee || 0);
@@ -1559,8 +1564,10 @@ export default function Checkout() {
                   <PaymentStatusBadge
                     status={invoiceStatusState}
                     label={
-                      invoiceStatusState === "EXPIRED"
-                        ? "Invoice Kedaluwarsa"
+                      invoiceStatusState === "SUCCESS"
+                        ? "Lunas"
+                        : invoiceStatusState === "EXPIRED"
+                        ? "Tagihan Kedaluwarsa"
                         : invoiceStatusState === "FAILED"
                         ? "Pembayaran Gagal"
                         : "Menunggu Pembayaran"
@@ -1737,7 +1744,7 @@ export default function Checkout() {
                       {/* Channel Specific Instructions */}
                       {invoiceStatusState === "PENDING" &&
                         (() => {
-                          const channelType = inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType);
+                          const channelType = inferPaymentType(duitkuInvoice.paymentMethod, duitkuInvoice.paymentType, duitkuInvoice.paymentMethodName);
                           const retailPaymentCode =
                             duitkuInvoice.paymentCode || (channelType === "retail" ? duitkuInvoice.vaNumber : undefined);
                           const vaAccountNumber = channelType !== "retail" ? duitkuInvoice.vaNumber : undefined;
@@ -1930,10 +1937,49 @@ export default function Checkout() {
                                         <strong className="tabular-nums">
                                           Rp {invoicePayableTotal.toLocaleString("id-ID")}
                                         </strong>{" "}
-                                        dan rincian tagihan sesuai sebelum menyelesaikan transfer.
+                                        , nama penerima Portal Uang/Duitku, dan rincian tagihan sesuai sebelum
+                                        menyelesaikan transfer. Jangan transfer nominal yang berbeda.
                                       </p>
                                     </div>
                                   </div>
+                                </div>
+                              )}
+
+                              {channelType === "va" && !vaAccountNumber && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
+                                  Nomor Virtual Account untuk tagihan ini belum diterima dari Duitku. Jangan transfer
+                                  dulu; tunggu beberapa saat, muat ulang halaman, atau pilih metode lain setelah
+                                  tagihan ini kedaluwarsa.
+                                </div>
+                              )}
+
+                              {channelType === "ewallet" && (
+                                <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-white p-4 rounded-xl border border-slate-200">
+                                  <div className="font-bold text-slate-900">
+                                    Cara Bayar {duitkuInvoice.paymentMethodName || "E-Wallet"}:
+                                  </div>
+                                  <p>
+                                    1. Buka aplikasi {duitkuInvoice.paymentMethodName || "e-wallet"} yang sama dengan
+                                    metode yang kamu pilih, lalu setujui permintaan pembayaran atau lanjutkan lewat
+                                    tombol pembayaran resmi di bawah.
+                                  </p>
+                                  <p>
+                                    2. Periksa nama penerima Portal Uang/Duitku dan nominal tepat{" "}
+                                    <strong className="tabular-nums">
+                                      Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                    </strong>{" "}
+                                    sebelum memasukkan PIN di aplikasi e-wallet.
+                                  </p>
+                                  <p>
+                                    3. Jangan bagikan PIN atau kode OTP kepada siapa pun. Portal Uang tidak pernah
+                                    meminta PIN/OTP lewat chat, email, atau telepon.
+                                  </p>
+                                  {!duitkuInvoice.paymentUrl && !duitkuInvoice.qrString && (
+                                    <p className="font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                      Tautan pembayaran e-wallet belum diterima dari Duitku. Jangan membayar ke nomor
+                                      atau tautan lain; tunggu beberapa saat lalu muat ulang halaman ini.
+                                    </p>
+                                  )}
                                 </div>
                               )}
 
