@@ -33,7 +33,8 @@ const RECEIPT_SCAN_LIMIT = 5;
 const RECEIPT_SCAN_WINDOW_MS = 10 * 60 * 1000;
 // Language choice for chats not linked yet (linked users persist it in DB).
 const chatLangPreferences = new Map<string, 'id' | 'en'>();
-// Bot message log + scheduled deletions (in-memory; Telegram deleteMessage limits apply)
+// Bot message log + scheduled deletions (persisted to Supabase app_state;
+// Telegram deleteMessage limits still apply)
 const botMessageLog = new Map<string, { id: number; at: number }[]>();
 const scheduledDeletions: { chatId: string; messageId: number; dueAt: number }[] = [];
 const autoCleanChats = new Map<string, boolean>();
@@ -366,6 +367,130 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     findLinkedUserByChatId,
   } = deps;
 
+  // --- Persistent bot state (Supabase app_state, survives Altare restart) ---
+  // Receipt drafts, scheduled deletions, auto-clean opt-ins, bot message
+  // log, language prefs, and receipt dedupe/rate-limit windows used to live
+  // only in process memory: a restart lost unfinished drafts and the whole
+  // auto-clean queue. They now snapshot to one app_state row; in-memory maps
+  // stay the working copy, writes are serialized + debounced.
+  const BOT_STATE_ID = 'telegram_bot_state';
+  let botStateLoaded = false;
+  let botStateLoadPromise: Promise<void> | null = null;
+  let persistQueue: Promise<void> = Promise.resolve();
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const snapshotBotState = () => ({
+    version: 1,
+    savedAt: Date.now(),
+    drafts: Object.fromEntries(
+      [...pendingReceiptDrafts.entries()]
+        .filter(([, d]) => d.expiresAt > Date.now())
+        .map(([k, d]) => [k, { ...d, saving: false }])
+    ),
+    scheduledDeletions: scheduledDeletions.slice(-500),
+    autoCleanChats: Object.fromEntries(autoCleanChats),
+    botMessageLog: Object.fromEntries(
+      [...botMessageLog.entries()].map(([k, v]) => [k, v.slice(-200)])
+    ),
+    chatLangPreferences: Object.fromEntries(chatLangPreferences),
+    recentReceiptKeys: Object.fromEntries(
+      [...recentReceiptKeys.entries()].map(([k, v]) => [k, Object.fromEntries(v)])
+    ),
+    receiptScanAttempts: Object.fromEntries(receiptScanAttempts),
+  });
+
+  const persistBotStateNow = (): Promise<void> => {
+    persistQueue = persistQueue.then(async () => {
+      try {
+        await pool.query(
+          `INSERT INTO app_state (id, data, updated_at)
+           VALUES ($1, $2, NOW())
+           ON CONFLICT (id)
+           DO UPDATE SET data = $2, updated_at = NOW()`,
+          [BOT_STATE_ID, JSON.stringify(snapshotBotState())]
+        );
+      } catch (err) {
+        console.warn('[Telegram] persist bot state failed (kept in memory):', err);
+      }
+    });
+    return persistQueue;
+  };
+
+  // Coalesce frequent mutations (every bot message) into one write.
+  const schedulePersistBotState = () => {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      void persistBotStateNow();
+    }, 1500);
+    if (typeof (persistTimer as any)?.unref === 'function') (persistTimer as any).unref();
+  };
+
+  const loadBotState = (): Promise<void> => {
+    if (botStateLoaded) return Promise.resolve();
+    if (botStateLoadPromise) return botStateLoadPromise;
+    botStateLoadPromise = (async () => {
+      try {
+        const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [BOT_STATE_ID]);
+        let data = res.rows[0]?.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch { data = null; }
+        }
+        const now = Date.now();
+        if (data && typeof data === 'object') {
+          for (const [chatId, draft] of Object.entries<any>(data.drafts || {})) {
+            if (draft && Number(draft.expiresAt) > now && !pendingReceiptDrafts.has(chatId)) {
+              pendingReceiptDrafts.set(chatId, { ...draft, saving: false });
+            }
+          }
+          for (const d of Array.isArray(data.scheduledDeletions) ? data.scheduledDeletions : []) {
+            if (d?.chatId && Number(d.messageId) &&
+                !scheduledDeletions.some((x) => x.chatId === String(d.chatId) && x.messageId === Number(d.messageId))) {
+              scheduledDeletions.push({ chatId: String(d.chatId), messageId: Number(d.messageId), dueAt: Number(d.dueAt) || now });
+            }
+          }
+          for (const [chatId, on] of Object.entries<any>(data.autoCleanChats || {})) {
+            if (!autoCleanChats.has(chatId)) autoCleanChats.set(chatId, Boolean(on));
+          }
+          for (const [chatId, log] of Object.entries<any>(data.botMessageLog || {})) {
+            if (!botMessageLog.has(chatId) && Array.isArray(log)) {
+              // Telegram only deletes messages younger than 48 hours.
+              botMessageLog.set(chatId, log.filter((m: any) => now - Number(m?.at || 0) < 48 * 60 * 60 * 1000).slice(-200));
+            }
+          }
+          for (const [chatId, lang] of Object.entries<any>(data.chatLangPreferences || {})) {
+            if (!chatLangPreferences.has(chatId) && (lang === 'en' || lang === 'id')) {
+              chatLangPreferences.set(chatId, lang);
+            }
+          }
+          for (const [chatId, keys] of Object.entries<any>(data.recentReceiptKeys || {})) {
+            if (!recentReceiptKeys.has(chatId) && keys && typeof keys === 'object') {
+              recentReceiptKeys.set(chatId, new Map(
+                Object.entries<any>(keys).filter(([, exp]) => Number(exp) > now)
+                  .map(([k, exp]) => [k, Number(exp)] as [string, number])
+              ));
+            }
+          }
+          for (const [chatId, attempts] of Object.entries<any>(data.receiptScanAttempts || {})) {
+            if (!receiptScanAttempts.has(chatId) && Array.isArray(attempts)) {
+              receiptScanAttempts.set(chatId, attempts.map(Number).filter((at: number) => now - at < RECEIPT_SCAN_WINDOW_MS));
+            }
+          }
+        }
+        botStateLoaded = true;
+      } catch (err) {
+        // DB not ready yet: retry on next webhook/janitor tick.
+        console.warn('[Telegram] load bot state failed, will retry:', err);
+      } finally {
+        botStateLoadPromise = null;
+      }
+    })();
+    return botStateLoadPromise;
+  };
+  // Hydrate at boot so the janitor resumes auto-clean even before the
+  // first webhook after a restart.
+  void loadBotState();
+
   const tgApi = async (token: string, method: string, body: any) => {
     if (!token) return null;
     try {
@@ -405,6 +530,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       const log = botMessageLog.get(chatId) || [];
       log.push({ id: sentId, at: Date.now() });
       botMessageLog.set(chatId, log.slice(-200));
+      schedulePersistBotState();
     }
     return sentId as number | undefined;
   };
@@ -412,11 +538,13 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
   const scheduleMessageDeletion = (chatId: string, messageId?: number, delayMs = 5 * 60 * 1000) => {
     if (!messageId) return;
     scheduledDeletions.push({ chatId, messageId, dueAt: Date.now() + delayMs });
+    void persistBotStateNow();
   };
 
   // Janitor: due deletions every 30s; auto-clean bot messages older than 30 min for opted-in chats
   const janitor = setInterval(async () => {
     try {
+      await loadBotState();
       const now = Date.now();
       const due = scheduledDeletions.filter((d) => d.dueAt <= now);
       for (const d of due) scheduledDeletions.splice(scheduledDeletions.indexOf(d), 1);
@@ -433,6 +561,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         for (const m of old) await tgApi(info.token, 'deleteMessage', { chat_id: chatId, message_id: m.id });
         botMessageLog.set(chatId, log.filter((m) => now - m.at < 30 * 60 * 1000));
       }
+      if (due.length || autoCleanChats.size) schedulePersistBotState();
     } catch (err) {
       console.warn('[Telegram] janitor:', err);
     }
@@ -1252,6 +1381,8 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         receiptDraftText(draft, receiptAgreeQuestion(lang, finalCategory, subcategory || undefined)),
         receiptCategoryKeyboard(lang)
       );
+      // Draft must survive a restart before the user taps Save/Cancel.
+      await persistBotStateNow();
     } catch (err: any) {
       console.error('[Telegram Receipt OCR Error]:', err?.message || err);
       const msg = String(err?.message || err || '').toLowerCase();
@@ -1326,6 +1457,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
   return async (req: express.Request, res: express.Response) => {
     try {
       const update = req.body;
+      await loadBotState();
       const botInfo = await getTelegramBotInfo();
       const appBaseUrl = getConfiguredAppBaseUrl(req);
 
@@ -1344,6 +1476,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         if (data === 'lang:en' || data === 'lang:id') {
           const lang: BotLang = data === 'lang:en' ? 'en' : 'id';
           chatLangPreferences.set(chatId, lang);
+          schedulePersistBotState();
           const linkedForLang = await findLinkedUserByChatId(chatId);
           if (linkedForLang?.userId) {
             const u = ensureUserDataShape(linkedForLang.userData);
@@ -1385,6 +1518,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         }
 
         autoCleanChats.set(chatId, Boolean((linked.userData as any)?.notificationSettings?.telegramAutoClean30m));
+        schedulePersistBotState();
         const [action, arg1, arg2] = data.split(':');
 
         if (action === 'receipt') {
@@ -1392,15 +1526,18 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const lang: BotLang = draft?.lang === 'en' ? 'en' : botLang(linked.userData);
           if (!draft || draft.expiresAt < Date.now() || draft.userId !== linked.userId) {
             pendingReceiptDrafts.delete(chatId);
+          schedulePersistBotState();
             await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `⌛ Draft struk sudah kedaluwarsa. Kirim ulang foto struknya ya.`, `⌛ The receipt draft has expired. Please resend the receipt photo.`), { inline_keyboard: [backRow(lang)] });
             return res.status(200).json({ ok: true });
           }
           draft.lang = lang;
           draft.expiresAt = Date.now() + 10 * 60 * 1000;
+          schedulePersistBotState();
           const tx = draft.tx;
 
           if (arg1 === 'cancel') {
             pendingReceiptDrafts.delete(chatId);
+          schedulePersistBotState();
             await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `❌ <b>Draft dibatalkan.</b>\nTidak ada transaksi yang disimpan.`, `❌ <b>Draft cancelled.</b>\nNo transaction was saved.`), { inline_keyboard: [backRow(lang)] });
             return res.status(200).json({ ok: true });
           }
@@ -1487,6 +1624,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           } else {
             draft.saving = false;
             pendingReceiptDrafts.delete(chatId);
+          schedulePersistBotState();
             await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
               '✅ Transaksi draft ini sudah tersimpan sebelumnya, jadi tidak disimpan dobel.',
               '✅ This draft transaction was already saved, so it was not saved twice.'),
@@ -1511,6 +1649,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             return res.status(200).json({ ok: true });
           }
           pendingReceiptDrafts.delete(chatId);
+          schedulePersistBotState();
           // Receipt photo file is never stored on our server/DB; schedule message cleanup 5 min after recorded.
           scheduleMessageDeletion(chatId, draft.photoMessageId, 5 * 60 * 1000);
           scheduleMessageDeletion(chatId, draft.draftMessageId || messageId, 5 * 60 * 1000);
@@ -1946,6 +2085,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const u = ensureUserDataShape(linked.userData);
           u.notificationSettings.telegramAutoClean30m = !Boolean(u.notificationSettings.telegramAutoClean30m);
           autoCleanChats.set(chatId, Boolean(u.notificationSettings.telegramAutoClean30m));
+          schedulePersistBotState();
           await saveUserAppState(pool, linked.userId, u);
           const v = buildPengingatView(u);
           await editOrSendReply(botInfo.token, chatId, messageId,
@@ -2114,6 +2254,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           return res.status(200).json({ ok: true });
         }
         chatLangPreferences.set(chatId, chosen);
+          schedulePersistBotState();
         const linkedForLang = await findLinkedUserByChatId(chatId);
         if (linkedForLang?.userId) {
           const u = ensureUserDataShape(linkedForLang.userData);
@@ -2200,6 +2341,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
               lang = botLang(userData);
             }
             chatLangPreferences.set(chatId, lang);
+          schedulePersistBotState();
             await saveUserAppState(pool, session.userId, userData);
 
             await sendReply(
