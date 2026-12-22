@@ -1050,14 +1050,14 @@ async function startServer() {
   });
 
   // Skema afiliasi resmi Sam: komisi 30% RECURRING selama downline memperpanjang,
-  // masa tahan 14 hari, minimal pencairan Rp50.000 ke saldo e-wallet JargonPayment
+  // masa tahan 14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment
   // (ID J00001-J10000). Artikel lama di DB/CMS yang masih menyebut skema lama
   // (15% pembayaran pertama, bonus Rp25.000 per 5 referral) dibersihkan di sini
   // agar yang tampil live selalu skema resmi, tanpa mengubah data tersimpan.
   const AFFILIATE_SCHEME_NOTE =
     'Skema resmi program afiliasi Portal Uang: komisi 30% recurring dari pembayaran ' +
     'pertama dan setiap perpanjangan downline selama ia masih berlangganan, masa tahan ' +
-    '14 hari, minimal pencairan Rp50.000 ke saldo e-wallet JargonPayment memakai ID ' +
+    '14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment memakai ID ' +
     'pencairan J00001 sampai J10000 setelah approval admin.';
   const sanitizeAffiliateSchemeText = (text: string): string => {
     if (!/afiliasi|affiliate|referral|downline/i.test(text)) return text;

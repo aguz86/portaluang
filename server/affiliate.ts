@@ -11,7 +11,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 // (tidak pernah membaca atau menulis data dompet member).
 export const AFFILIATE_COMMISSION_RATE = 0.3;
 export const AFFILIATE_HOLD_DAYS = 14;
-export const AFFILIATE_MIN_PAYOUT = 50000;
+export const AFFILIATE_MIN_PAYOUT = 20000;
 const STORE_KEY = 'affiliate_system';
 const PAID_PLANS = new Set(['monthly', 'semi_annual', 'annual']);
 

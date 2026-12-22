@@ -42,7 +42,7 @@ export default function AffiliateFlowchart() {
           'Downline membayar atau memperpanjang langganan lewat link/QR kamu.',
           'Komisi 30% recurring masuk, melewati masa tahan 14 hari.',
           'Setelah masa tahan, komisi masuk saldo tersedia.',
-          'Ajukan pencairan: isi form ID pencairan JargonPayment dan konfirmasi PIN. Minimal Rp50.000.',
+          'Ajukan pencairan: isi form ID pencairan JargonPayment dan konfirmasi PIN. Minimal Rp20.000.',
           'Admin memeriksa dan memberi approval.',
           'Komisi masuk ke JargonPayment sebagai saldo e-wallet.',
         ]}

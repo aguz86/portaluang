@@ -54,7 +54,7 @@ export default function AffiliateArticle() {
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Satu akun hanya terhubung ke satu afiliator (yang pertama), jadi tidak ada perebutan downline.</li>
               <li>Komisi melewati masa tahan 14 hari untuk antisipasi pengembalian dana, lalu tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(50000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu (J00001 sampai J10000). Komisi hanya bisa dicairkan ke JargonPayment sebagai saldo e-wallet setelah approval admin. Saat ini tidak ada tujuan pencairan lain.</li>
+              <li>Minimal pencairan {rp(20000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu (J00001 sampai J10000). Komisi hanya bisa dicairkan ke JargonPayment sebagai saldo e-wallet setelah approval admin. Saat ini tidak ada tujuan pencairan lain.</li>
               <li>Saldo komisi afiliator terpisah dari saldo dompet member kamu.</li>
             </ul>
             <div className="overflow-x-auto">

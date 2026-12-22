@@ -93,7 +93,7 @@ export default function Affiliate() {
             <li>Komisi <strong>30% recurring</strong>: kamu dapat komisi di pembayaran pertama <strong>dan setiap perpanjangan</strong> downline, selama ia masih berlangganan dan pembayarannya terverifikasi.</li>
             <li>Uji coba gratis tidak menghasilkan komisi.</li>
             <li>Komisi melewati <strong>masa tahan 14 hari</strong> untuk antisipasi pengembalian dana, lalu masuk saldo tersedia.</li>
-            <li>Minimal pencairan <strong>Rp50.000</strong>.</li>
+            <li>Minimal pencairan <strong>Rp20.000</strong>.</li>
             <li>Contoh: downline paket 1 Tahun Rp249.000, komisi kamu Rp74.700 tiap tahun ia memperpanjang. Paket Bulanan Rp29.000, komisi Rp8.700 tiap bulan ia memperpanjang.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
