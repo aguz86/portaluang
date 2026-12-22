@@ -20,7 +20,7 @@ type ReceiptDraft = {
   userId: string; tx: any; notes: string; expiresAt: number;
   accountName: string; categoryAgreed: boolean;
   photoMessageId?: number; draftMessageId?: number;
-  categories: { name: string; group: string }[]; subOptions: string[];
+  categories: { name: string; group: string }[]; subOptions: string[]; lang?: 'id' | 'en';
 };
 const pendingReceiptDrafts = new Map<string, ReceiptDraft>();
 // Bot message log + scheduled deletions (in-memory; Telegram deleteMessage limits apply)
@@ -201,10 +201,38 @@ const MAIN_MENU_KEYBOARD = {
 const BACK_TO_MENU_ROW = [{ text: '⬅️ Menu Utama', callback_data: 'menu:home' }];
 
 /* Bahasa bot per user: /en atau /id, tersimpan di notificationSettings.
-   Menu utama dwibahasa; isi detail lain masih Indonesia (bertahap). */
+   Menu utama, ringkasan, transaksi, panduan, dan struk dwibahasa. */
 type BotLang = 'id' | 'en';
 const botLang = (userData: any): BotLang =>
   userData?.notificationSettings?.telegramLanguage === 'en' ? 'en' : 'id';
+const t = (lang: BotLang, id: string, en: string) => (lang === 'en' ? en : id);
+const backRow = (lang: BotLang) => [
+  { text: t(lang, '⬅️ Menu Utama', '⬅️ Main Menu'), callback_data: 'menu:home' },
+];
+const guideText = (lang: BotLang, withMenu: boolean) =>
+  lang === 'en'
+    ? `📖 <b>BOT GUIDE</b>\n\n` +
+      `✅ 📸 Send a <b>receipt photo</b> to record a transaction\n` +
+      `✅ Approve or change the category/subcategory\n` +
+      `✅ Tap <b>Save</b> to confirm manually\n` +
+      (withMenu ? `✅ /menu — main menu\n` : '') +
+      `✅ /ringkasan — balance &amp; cash flow\n` +
+      `✅ /transaksi — latest history\n` +
+      `✅ /pengingat — reminders &amp; 30-minute chat auto-clean\n` +
+      (withMenu ? `✅ /status — connection status\n` : '') +
+      `✅ /id — switch to Indonesian\n\n` +
+      `🔒 <i>Admin features, plan renewal, and password/email changes are only on the website.</i>`
+    : `📖 <b>PANDUAN BOT</b>\n\n` +
+      `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
+      `✅ Setujui atau ganti kategori/subkategori\n` +
+      `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
+      (withMenu ? `✅ /menu — menu utama\n` : '') +
+      `✅ /ringkasan — saldo &amp; arus kas\n` +
+      `✅ /transaksi — riwayat terbaru\n` +
+      `✅ /pengingat — pengingat &amp; auto-bersih chat${withMenu ? ' 30 menit' : ''}\n` +
+      (withMenu ? `✅ /status — status keterhubungan\n` : '') +
+      `✅ /en — switch to English\n\n` +
+      `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`;
 const mainMenuKeyboard = (lang: BotLang) =>
   lang === 'en'
     ? {
@@ -230,37 +258,42 @@ const mainMenuText = (lang: BotLang, firstName: string) =>
 // Receipt category confirmation screens (photo receipt only, manual confirm)
 const receiptDraftText = (draft: ReceiptDraft, question: string) => {
   const tx = draft.tx;
+  const lang: BotLang = draft.lang === 'en' ? 'en' : 'id';
   return (
-    `🧾 <b>DRAFT TRANSAKSI DARI STRUK</b>\n` +
-    `Periksa dulu, belum tersimpan:\n\n` +
+    t(lang, `🧾 <b>DRAFT TRANSAKSI DARI STRUK</b>\nPeriksa dulu, belum tersimpan:\n\n`,
+            `🧾 <b>RECEIPT TRANSACTION DRAFT</b>\nPlease check first, not saved yet:\n\n`) +
     `✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n` +
-    `✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
-    `✅ Tanggal: <b>${escapeHtml(tx.date)}</b>\n` +
-    `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
-    `✅ Subkategori: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
-    `✅ Rekening: <b>${escapeHtml(draft.accountName)}</b>\n` +
-    `✅ Catatan: <i>${escapeHtml(draft.notes || '-')}</i>\n\n` +
+    `✅ ${t(lang, 'Nominal', 'Amount')}: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
+    `✅ ${t(lang, 'Tanggal', 'Date')}: <b>${escapeHtml(tx.date)}</b>\n` +
+    `✅ ${t(lang, 'Kategori', 'Category')}: <b>${escapeHtml(tx.category)}</b>\n` +
+    `✅ ${t(lang, 'Subkategori', 'Subcategory')}: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
+    `✅ ${t(lang, 'Rekening', 'Account')}: <b>${escapeHtml(draft.accountName)}</b>\n` +
+    `✅ ${t(lang, 'Catatan', 'Note')}: <i>${escapeHtml(draft.notes || '-')}</i>\n\n` +
     question
   );
 };
-const receiptCategoryKeyboard = {
+const receiptCategoryKeyboard = (lang: BotLang) => ({
   inline_keyboard: [
-    [{ text: '✅ Setuju kategori ini', callback_data: 'receipt:agree' }],
+    [{ text: t(lang, '✅ Setuju kategori ini', '✅ Approve this category'), callback_data: 'receipt:agree' }],
     [
-      { text: '🔄 Ganti kategori', callback_data: 'receipt:change' },
-      { text: '❌ Batal', callback_data: 'receipt:cancel' },
+      { text: t(lang, '🔄 Ganti kategori', '🔄 Change category'), callback_data: 'receipt:change' },
+      { text: t(lang, '❌ Batal', '❌ Cancel'), callback_data: 'receipt:cancel' },
     ],
   ],
-};
-const receiptSaveKeyboard = {
+});
+const receiptSaveKeyboard = (lang: BotLang) => ({
   inline_keyboard: [
-    [{ text: '💾 Simpan Transaksi', callback_data: 'receipt:confirm' }],
+    [{ text: t(lang, '💾 Simpan Transaksi', '💾 Save Transaction'), callback_data: 'receipt:confirm' }],
     [
-      { text: '🔄 Ganti kategori', callback_data: 'receipt:change' },
-      { text: '❌ Batal', callback_data: 'receipt:cancel' },
+      { text: t(lang, '🔄 Ganti kategori', '🔄 Change category'), callback_data: 'receipt:change' },
+      { text: t(lang, '❌ Batal', '❌ Cancel'), callback_data: 'receipt:cancel' },
     ],
   ],
-};
+});
+const receiptAgreeQuestion = (lang: BotLang, category: string, subcategory?: string) =>
+  lang === 'en'
+    ? `❓ <b>Record this transaction under category <b>${escapeHtml(category)}</b>${subcategory ? ` / subcategory <b>${escapeHtml(subcategory)}</b>` : ''}?</b>`
+    : `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(category)}</b>${subcategory ? ` / subkategori <b>${escapeHtml(subcategory)}</b>` : ''}?</b>`;
 const chunkButtons = (buttons: any[], perRow = 2) => {
   const rows: any[][] = [];
   for (let i = 0; i < buttons.length; i += perRow) rows.push(buttons.slice(i, i + perRow));
@@ -378,6 +411,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
   // --- Screen Builders (shared between commands and inline callbacks) ---
   const buildRingkasanView = (userId: string, rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const ym = getCurrentYmWib();
     const totalAssets = u.accounts
       .filter((a: any) => a.category === 'asset')
@@ -411,33 +445,34 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     );
 
     const text =
-      `📊 <b>RINGKASAN DASHBOARD</b>\n` +
-      `Akun: <code>${escapeHtml(userId)}</code> • Periode: <b>${ym}</b>\n\n` +
-      `💎 <b>Kekayaan Bersih:</b> ${formatRp(netWorth)}\n` +
-      `• Total Aset Kas/Bank: ${formatRp(totalAssets)}\n` +
-      `• Total kewajiban/utang: ${formatRp(totalLiabilities)}\n` +
-      `• Estimasi Portofolio Investasi: ${formatRp(totalInv)}\n` +
-      `• Total Pos Tabungan: ${formatRp(totalSf)}\n\n` +
-      `💸 <b>Arus Kas Bulan Ini:</b>\n` +
-      `• Pemasukan: <b>${formatRp(monthIncome)}</b>\n` +
-      `• Pengeluaran: <b>${formatRp(monthExpense)}</b>\n` +
-      `• Dana Belum Dialokasikan (ZBB): <b>${formatRp(unassignedCash)}</b>\n\n` +
-      `🧾 <b>Tagihan Belum Lunas:</b> ${unpaidBills.length} tagihan (${formatRp(unpaidTotal)})\n\n` +
-      `📸 <i>Ingin mencatat pengeluaran baru? Kirim foto strukmu langsung ke percakapan ini.</i>`;
+      t(lang, `📊 <b>RINGKASAN DASHBOARD</b>\n`, `📊 <b>DASHBOARD SUMMARY</b>\n`) +
+      `${t(lang, 'Akun', 'Account')}: <code>${escapeHtml(userId)}</code> • ${t(lang, 'Periode', 'Period')}: <b>${ym}</b>\n\n` +
+      `💎 <b>${t(lang, 'Kekayaan Bersih', 'Net Worth')}:</b> ${formatRp(netWorth)}\n` +
+      `• ${t(lang, 'Total Aset Kas/Bank', 'Total Cash/Bank Assets')}: ${formatRp(totalAssets)}\n` +
+      `• ${t(lang, 'Total kewajiban/utang', 'Total liabilities/debt')}: ${formatRp(totalLiabilities)}\n` +
+      `• ${t(lang, 'Estimasi Portofolio Investasi', 'Estimated Investment Portfolio')}: ${formatRp(totalInv)}\n` +
+      `• ${t(lang, 'Total Pos Tabungan', 'Total Savings Goals')}: ${formatRp(totalSf)}\n\n` +
+      `💸 <b>${t(lang, 'Arus Kas Bulan Ini', 'Cash Flow This Month')}:</b>\n` +
+      `• ${t(lang, 'Pemasukan', 'Income')}: <b>${formatRp(monthIncome)}</b>\n` +
+      `• ${t(lang, 'Pengeluaran', 'Expenses')}: <b>${formatRp(monthExpense)}</b>\n` +
+      `• ${t(lang, 'Dana Belum Dialokasikan (ZBB)', 'Unallocated Funds (ZBB)')}: <b>${formatRp(unassignedCash)}</b>\n\n` +
+      `🧾 <b>${t(lang, 'Tagihan Belum Lunas', 'Unpaid Bills')}:</b> ${unpaidBills.length} ${t(lang, 'tagihan', 'bills')} (${formatRp(unpaidTotal)})\n\n` +
+      t(lang, `📸 <i>Ingin mencatat pengeluaran baru? Kirim foto strukmu langsung ke percakapan ini.</i>`,
+              `📸 <i>Want to record a new expense? Send your receipt photo right here in this chat.</i>`);
 
     return {
       text,
       markup: {
         inline_keyboard: [
           [
-            { text: '💳 Rekening', callback_data: 'menu:akun' },
-            { text: '📅 Tagihan', callback_data: 'menu:tagihan' },
+            { text: t(lang, '💳 Rekening', '💳 Accounts'), callback_data: 'menu:akun' },
+            { text: t(lang, '📅 Tagihan', '📅 Bills'), callback_data: 'menu:tagihan' },
           ],
           [
-            { text: '🎯 Anggaran ZBB', callback_data: 'menu:anggaran' },
-            { text: '🤖 Audit AI', callback_data: 'ai:audit' },
+            { text: t(lang, '🎯 Anggaran ZBB', '🎯 ZBB Budget'), callback_data: 'menu:anggaran' },
+            { text: t(lang, '🤖 Audit AI', '🤖 AI Audit'), callback_data: 'ai:audit' },
           ],
-          BACK_TO_MENU_ROW,
+          backRow(lang),
         ],
       },
     };
@@ -537,31 +572,34 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildTransaksiView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const accMap = new Map<string, string>(u.accounts.map((a: any) => [a.id, a.name]));
     const recent = [...u.transactions]
       .sort((a: any, b: any) => String(b.date || '').localeCompare(String(a.date || '')))
       .slice(0, 10);
 
-    let text = `🧾 <b>10 TRANSAKSI TERAKHIR</b>\n\n`;
+    let text = t(lang, `🧾 <b>10 TRANSAKSI TERAKHIR</b>\n\n`, `🧾 <b>LATEST 10 TRANSACTIONS</b>\n\n`);
     if (recent.length === 0) {
-      text += `Belum ada transaksi tercatat.\n`;
+      text += t(lang, `Belum ada transaksi tercatat.\n`, `No transactions recorded yet.\n`);
     } else {
       recent.forEach((t: any, i: number) => {
         const sign = t.type === 'income' ? '+' : '-';
         const icon = t.type === 'income' ? '🟢' : t.type === 'sinking_fund' ? '🐷' : '💸';
-        const accName = accMap.get(t.accountId) || 'Rekening';
+        const accName = accMap.get(t.accountId) || (lang === 'en' ? 'Account' : 'Rekening');
         text += `${i + 1}. ${icon} <b>${escapeHtml(t.payee)}</b> • ${sign}${formatRp(t.amount)}\n`;
         text += `    <i>${escapeHtml(t.date)} • ${escapeHtml(t.category)} • ${escapeHtml(accName)}</i>\n`;
       });
     }
 
-    text += `\n📸 <b>Cara Tambah Transaksi di Bot:</b>\nKirimkan langsung <b>FOTO STRUK / BUKTI TRANSFER</b> ke chat ini (input teks manual dinonaktifkan demi akurasi data).`;
+    text += t(lang,
+      `\n📸 <b>Cara Tambah Transaksi di Bot:</b>\nKirimkan langsung <b>FOTO STRUK / BUKTI TRANSFER</b> ke chat ini (input teks manual dinonaktifkan demi akurasi data).`,
+      `\n📸 <b>How to Add a Transaction in the Bot:</b>\nSend a <b>RECEIPT PHOTO / TRANSFER PROOF</b> directly to this chat (manual text input is disabled for data accuracy).`);
 
     const buttons: any[] = [];
     if (recent[0]?.id) {
-      buttons.push([{ text: `🗑️ Hapus Transaksi Terakhir (${recent[0].payee.slice(0, 18)})`, callback_data: `txdel:${recent[0].id}` }]);
+      buttons.push([{ text: `${t(lang, '🗑️ Hapus Transaksi Terakhir', '🗑️ Delete Latest Transaction')} (${recent[0].payee.slice(0, 18)})`, callback_data: `txdel:${recent[0].id}` }]);
     }
-    buttons.push(BACK_TO_MENU_ROW);
+    buttons.push(backRow(lang));
 
     return {
       text,
@@ -905,17 +943,20 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     caption: string,
     photoMessageId?: number
   ) => {
+    const lang = botLang(rawUser);
     const gemini = getGeminiClient();
     if (!gemini) {
       await sendReply(
         token,
         chatId,
-        `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi</b>\n\n✅ Foto diterima, tetapi belum bisa dibaca AI.\n📌 Penyebab: GEMINI_API_KEY asli belum terisi di Environment Variables Altare (nilai dummy tidak dihitung).\n👉 Langkah pemilik: isi GEMINI_API_KEY asli di Altare, lalu redeploy dan kirim ulang foto struk.`
+        t(lang,
+          `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi</b>\n\n✅ Foto diterima, tetapi belum bisa dibaca AI.\n📌 Penyebab: GEMINI_API_KEY asli belum terisi di Environment Variables Altare (nilai dummy tidak dihitung).\n👉 Langkah pemilik: isi GEMINI_API_KEY asli di Altare, lalu redeploy dan kirim ulang foto struk.`,
+          `⚠️ <b>AI Receipt Scanner Not Configured Yet</b>\n\n✅ Photo received, but AI cannot read it yet.\n📌 Cause: a real GEMINI_API_KEY is not set in Altare Environment Variables (dummy values do not count).\n👉 Owner step: set a real GEMINI_API_KEY in Altare, redeploy, then resend the receipt photo.`)
       );
       return;
     }
 
-    await sendReply(token, chatId, `⏳ <i>Memindai foto strukmu... Mohon tunggu sebentar.</i>`);
+    await sendReply(token, chatId, t(lang, `⏳ <i>Memindai foto strukmu... Mohon tunggu sebentar.</i>`, `⏳ <i>Scanning your receipt photo... Please wait a moment.</i>`));
 
     try {
       const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
@@ -923,22 +964,22 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       const filePath = fileJson?.result?.file_path;
       const fileSize = Number(fileJson?.result?.file_size || 0);
       if (!fileJson?.ok || !filePath) {
-        await sendReply(token, chatId, `❌ Gagal mengunduh gambar dari Telegram. Silakan kirim ulang foto struk.`);
+        await sendReply(token, chatId, t(lang, `❌ Gagal mengunduh gambar dari Telegram. Silakan kirim ulang foto struk.`, `❌ Failed to download the image from Telegram. Please resend the receipt photo.`));
         return;
       }
       if (fileSize > 10 * 1024 * 1024) {
-        await sendReply(token, chatId, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`);
+        await sendReply(token, chatId, t(lang, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`, `❌ Photo is too large (maximum 10 MB).`));
         return;
       }
 
       const imgRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
       if (!imgRes.ok) {
-        await sendReply(token, chatId, `❌ Gagal mengambil file foto struk dari server Telegram.`);
+        await sendReply(token, chatId, t(lang, `❌ Gagal mengambil file foto struk dari server Telegram.`, `❌ Failed to fetch the receipt photo file from Telegram servers.`));
         return;
       }
       const arrayBuf = await imgRes.arrayBuffer();
       if (arrayBuf.byteLength > 10 * 1024 * 1024) {
-        await sendReply(token, chatId, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`);
+        await sendReply(token, chatId, t(lang, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`, `❌ Photo is too large (maximum 10 MB).`));
         return;
       }
       const head = Buffer.from(arrayBuf.slice(0, 12));
@@ -946,7 +987,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
       const isWebp = head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP';
       if (!isJpeg && !isPng && !isWebp) {
-        await sendReply(token, chatId, `❌ File bukan gambar JPG/PNG/WebP yang valid.`);
+        await sendReply(token, chatId, t(lang, `❌ File bukan gambar JPG/PNG/WebP yang valid.`, `❌ The file is not a valid JPG/PNG/WebP image.`));
         return;
       }
       const base64Data = Buffer.from(arrayBuf).toString('base64');
@@ -1014,10 +1055,11 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           token,
           chatId,
-          `🚫 <b>Foto Ditolak — Bukan Struk Pembayaran Valid</b>\n\n` +
-            `Alasan: ${escapeHtml(parsed.rejectReason || 'Gambar tidak terbaca sebagai struk belanja/nota/bukti transfer dengan nominal yang jelas.')}\n\n` +
-            `📸 <i>Pastikan foto struk terang, tidak terpotong, dan memperlihatkan total pembayaran. Hanya input dari foto struk yang dapat dicatat menjadi transaksi.</i>`,
-          { inline_keyboard: [BACK_TO_MENU_ROW] }
+          t(lang, `🚫 <b>Foto Ditolak — Bukan Struk Pembayaran Valid</b>\n\n`, `🚫 <b>Photo Rejected — Not a Valid Payment Receipt</b>\n\n`) +
+            `${t(lang, 'Alasan', 'Reason')}: ${escapeHtml(parsed.rejectReason || t(lang, 'Gambar tidak terbaca sebagai struk belanja/nota/bukti transfer dengan nominal yang jelas.', 'The image could not be read as a shopping receipt/note/transfer proof with a clear amount.'))}\n\n` +
+            t(lang, `📸 <i>Pastikan foto struk terang, tidak terpotong, dan memperlihatkan total pembayaran. Hanya input dari foto struk yang dapat dicatat menjadi transaksi.</i>`,
+                    `📸 <i>Make sure the receipt photo is bright, not cropped, and shows the payment total. Only receipt-photo input can be recorded as a transaction.</i>`),
+          { inline_keyboard: [backRow(lang)] }
         );
         return;
       }
@@ -1060,14 +1102,14 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         userId, tx: newTx, notes: String(parsed.notes || '-'),
         expiresAt: Date.now() + 10 * 60 * 1000,
         accountName: targetAccount?.name || 'Rekening Utama',
-        categoryAgreed: false, categories, subOptions: [], photoMessageId,
+        categoryAgreed: false, categories, subOptions: [], photoMessageId, lang,
       };
       pendingReceiptDrafts.set(chatId, draft);
       draft.draftMessageId = await sendReply(
         token,
         chatId,
-        receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(finalCategory)}</b>${subcategory ? ` / subkategori <b>${escapeHtml(subcategory)}</b>` : ''}?</b>`),
-        receiptCategoryKeyboard
+        receiptDraftText(draft, receiptAgreeQuestion(lang, finalCategory, subcategory || undefined)),
+        receiptCategoryKeyboard(lang)
       );
     } catch (err: any) {
       console.error('[Telegram Receipt OCR Error]:', err?.message || err);
@@ -1075,13 +1117,13 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       const status = Number(err?.status || err?.code || 0);
       let text: string;
       if (status === 400 || status === 401 || status === 403 || /api.?key|unauthenticated|permission|invalid.*key/.test(msg)) {
-        text = `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi dengan Benar</b>\n\n✅ Foto diterima, tetapi kunci Gemini AI ditolak server AI.\n📌 Penyebab: GEMINI_API_KEY di Altare belum asli, sudah di-rotate, atau tidak valid.\n👉 Langkah pemilik: perbarui GEMINI_API_KEY asli di Environment Variables Altare, redeploy, lalu kirim ulang foto struk.`;
+        text = t(lang, `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi dengan Benar</b>\n\n✅ Foto diterima, tetapi kunci Gemini AI ditolak server AI.\n📌 Penyebab: GEMINI_API_KEY di Altare belum asli, sudah di-rotate, atau tidak valid.\n👉 Langkah pemilik: perbarui GEMINI_API_KEY asli di Environment Variables Altare, redeploy, lalu kirim ulang foto struk.`, `⚠️ <b>AI Receipt Scanner Not Configured Correctly</b>\n\n✅ Photo received, but the Gemini AI key was rejected by the AI server.\n📌 Cause: GEMINI_API_KEY in Altare is not real, was rotated, or is invalid.\n👉 Owner step: update a real GEMINI_API_KEY in Altare Environment Variables, redeploy, then resend the receipt photo.`);
       } else if (status === 429 || /quota|rate.?limit|resource_exhausted/.test(msg)) {
-        text = `⚠️ <b>Kuota AI Struk Sedang Penuh</b>\n\n✅ Foto diterima, tetapi kuota Gemini AI sedang habis/terbatas.\n👉 Coba kirim ulang beberapa saat lagi.`;
+        text = t(lang, `⚠️ <b>Kuota AI Struk Sedang Penuh</b>\n\n✅ Foto diterima, tetapi kuota Gemini AI sedang habis/terbatas.\n👉 Coba kirim ulang beberapa saat lagi.`, `⚠️ <b>Receipt AI Quota Is Full</b>\n\n✅ Photo received, but Gemini AI quota is exhausted/limited.\n👉 Please try resending in a little while.`);
       } else if (/not found|model/.test(msg)) {
-        text = `⚠️ <b>Model AI Struk Tidak Tersedia</b>\n\n✅ Foto diterima, tetapi model Gemini yang dikonfigurasi tidak ditemukan.\n👉 Langkah pemilik: periksa GEMINI_MODEL di Altare, redeploy, lalu kirim ulang.`;
+        text = t(lang, `⚠️ <b>Model AI Struk Tidak Tersedia</b>\n\n✅ Foto diterima, tetapi model Gemini yang dikonfigurasi tidak ditemukan.\n👉 Langkah pemilik: periksa GEMINI_MODEL di Altare, redeploy, lalu kirim ulang.`, `⚠️ <b>Receipt AI Model Unavailable</b>\n\n✅ Photo received, but the configured Gemini model was not found.\n👉 Owner step: check GEMINI_MODEL in Altare, redeploy, then resend.`);
       } else {
-        text = `⚠️ Maaf, terjadi kendala saat memproses foto strukmu. Pastikan foto struk terlihat jelas, lalu coba kirim ulang beberapa saat lagi.`;
+        text = t(lang, `⚠️ Maaf, terjadi kendala saat memproses foto strukmu. Pastikan foto struk terlihat jelas, lalu coba kirim ulang beberapa saat lagi.`, `⚠️ Sorry, something went wrong while processing your receipt photo. Make sure the receipt is clearly visible, then try resending in a little while.`);
       }
       await sendReply(token, chatId, text);
     }
@@ -1133,17 +1175,19 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
         if (action === 'receipt') {
           const draft = pendingReceiptDrafts.get(chatId);
+          const lang: BotLang = draft?.lang === 'en' ? 'en' : botLang(linked.userData);
           if (!draft || draft.expiresAt < Date.now() || draft.userId !== linked.userId) {
             pendingReceiptDrafts.delete(chatId);
-            await editOrSendReply(botInfo.token, chatId, messageId, `⌛ Draft struk sudah kedaluwarsa. Kirim ulang foto struknya ya.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `⌛ Draft struk sudah kedaluwarsa. Kirim ulang foto struknya ya.`, `⌛ The receipt draft has expired. Please resend the receipt photo.`), { inline_keyboard: [backRow(lang)] });
             return res.status(200).json({ ok: true });
           }
+          draft.lang = lang;
           draft.expiresAt = Date.now() + 10 * 60 * 1000;
           const tx = draft.tx;
 
           if (arg1 === 'cancel') {
             pendingReceiptDrafts.delete(chatId);
-            await editOrSendReply(botInfo.token, chatId, messageId, `❌ <b>Draft dibatalkan.</b>\nTidak ada transaksi yang disimpan.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `❌ <b>Draft dibatalkan.</b>\nTidak ada transaksi yang disimpan.`, `❌ <b>Draft cancelled.</b>\nNo transaction was saved.`), { inline_keyboard: [backRow(lang)] });
             return res.status(200).json({ ok: true });
           }
 
@@ -1154,8 +1198,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             }));
             await editOrSendReply(
               botInfo.token, chatId, messageId,
-              `🔄 <b>PILIH KATEGORI</b>\n\n✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n✅ Kategori sekarang: <b>${escapeHtml(tx.category)}</b>\n\nTap kategori yang benar:`,
-              { inline_keyboard: [...chunkButtons(buttons), [{ text: '❌ Batal', callback_data: 'receipt:cancel' }]] }
+              t(lang, `🔄 <b>PILIH KATEGORI</b>\n\n`, `🔄 <b>CHOOSE CATEGORY</b>\n\n`) +
+                `✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n✅ ${t(lang, 'Nominal', 'Amount')}: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n✅ ${t(lang, 'Kategori sekarang', 'Current category')}: <b>${escapeHtml(tx.category)}</b>\n\n${t(lang, 'Tap kategori yang benar:', 'Tap the correct category:')}`,
+              { inline_keyboard: [...chunkButtons(buttons), [{ text: t(lang, '❌ Batal', '❌ Cancel'), callback_data: 'receipt:cancel' }]] }
             );
             return res.status(200).json({ ok: true });
           }
@@ -1174,11 +1219,12 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             const buttons = draft.subOptions.map((name, i) => ({
               text: name.slice(0, 32), callback_data: `receipt:sub:${i}`,
             }));
-            buttons.push({ text: '— Tanpa subkategori', callback_data: 'receipt:sub:none' });
+            buttons.push({ text: t(lang, '— Tanpa subkategori', '— No subcategory'), callback_data: 'receipt:sub:none' });
             await editOrSendReply(
               botInfo.token, chatId, messageId,
-              `🔄 <b>PILIH SUBKATEGORI</b>\n\n✅ Kategori: <b>${escapeHtml(chosen.name)}</b>\n\nTap subkategori yang benar:`,
-              { inline_keyboard: [...chunkButtons(buttons), [{ text: '⬅️ Ganti kategori', callback_data: 'receipt:change' }, { text: '❌ Batal', callback_data: 'receipt:cancel' }]] }
+              t(lang, `🔄 <b>PILIH SUBKATEGORI</b>\n\n`, `🔄 <b>CHOOSE SUBCATEGORY</b>\n\n`) +
+                `✅ ${t(lang, 'Kategori', 'Category')}: <b>${escapeHtml(chosen.name)}</b>\n\n${t(lang, 'Tap subkategori yang benar:', 'Tap the correct subcategory:')}`,
+              { inline_keyboard: [...chunkButtons(buttons), [{ text: t(lang, '⬅️ Ganti kategori', '⬅️ Change category'), callback_data: 'receipt:change' }, { text: t(lang, '❌ Batal', '❌ Cancel'), callback_data: 'receipt:cancel' }]] }
             );
             return res.status(200).json({ ok: true });
           }
@@ -1188,8 +1234,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             draft.categoryAgreed = false;
             await editOrSendReply(
               botInfo.token, chatId, messageId,
-              receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(tx.category)}</b>${tx.subcategory ? ` / subkategori <b>${escapeHtml(tx.subcategory)}</b>` : ''}?</b>`),
-              receiptCategoryKeyboard
+              receiptDraftText(draft, receiptAgreeQuestion(lang, tx.category, tx.subcategory)),
+              receiptCategoryKeyboard(lang)
             );
             return res.status(200).json({ ok: true });
           }
@@ -1198,8 +1244,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             draft.categoryAgreed = true;
             await editOrSendReply(
               botInfo.token, chatId, messageId,
-              receiptDraftText(draft, `👍 Kategori disetujui. Tap <b>Simpan Transaksi</b> untuk konfirmasi manual, atau <b>Batal</b>.`),
-              receiptSaveKeyboard
+              receiptDraftText(draft, t(lang, `👍 Kategori disetujui. Tap <b>Simpan Transaksi</b> untuk konfirmasi manual, atau <b>Batal</b>.`, `👍 Category approved. Tap <b>Save Transaction</b> to confirm manually, or <b>Cancel</b>.`)),
+              receiptSaveKeyboard(lang)
             );
             return res.status(200).json({ ok: true });
           }
@@ -1208,8 +1254,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             // Manual save only after category agreement; never auto-save.
             await editOrSendReply(
               botInfo.token, chatId, messageId,
-              receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(tx.category)}</b>${tx.subcategory ? ` / subkategori <b>${escapeHtml(tx.subcategory)}</b>` : ''}?</b>`),
-              receiptCategoryKeyboard
+              receiptDraftText(draft, receiptAgreeQuestion(lang, tx.category, tx.subcategory)),
+              receiptCategoryKeyboard(lang)
             );
             return res.status(200).json({ ok: true });
           }
@@ -1230,16 +1276,17 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           const acc = u.accounts.find((a: any) => a.id === tx.accountId);
           await editOrSendReply(
             botInfo.token, chatId, messageId,
-            `✅ <b>TRANSAKSI STRUK TERSIMPAN</b>\n\n` +
+            t(lang, `✅ <b>TRANSAKSI STRUK TERSIMPAN</b>\n\n`, `✅ <b>RECEIPT TRANSACTION SAVED</b>\n\n`) +
               `✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n` +
-              `✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
-              `✅ Tanggal: <b>${escapeHtml(tx.date)}</b>\n` +
-              `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
-              `✅ Subkategori: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
-              `✅ Rekening: <b>${escapeHtml(acc?.name || 'Rekening Utama')}</b>` + (acc ? ` (Sisa: ${formatRp(acc.balance)})` : '') +
-              `\n\n🧹 <i>Pesan foto struk dan pesan draft ini dijadwalkan dihapus 5 menit lagi. File foto tidak disimpan di server kami; penghapusan pesan mengikuti izin Telegram, dan salinan di server Telegram di luar kendali bot.</i>` +
-              `\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`,
-            { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
+              `✅ ${t(lang, 'Nominal', 'Amount')}: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
+              `✅ ${t(lang, 'Tanggal', 'Date')}: <b>${escapeHtml(tx.date)}</b>\n` +
+              `✅ ${t(lang, 'Kategori', 'Category')}: <b>${escapeHtml(tx.category)}</b>\n` +
+              `✅ ${t(lang, 'Subkategori', 'Subcategory')}: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
+              `✅ ${t(lang, 'Rekening', 'Account')}: <b>${escapeHtml(acc?.name || t(lang, 'Rekening Utama', 'Main Account'))}</b>` + (acc ? ` (${t(lang, 'Sisa', 'Remaining')}: ${formatRp(acc.balance)})` : '') +
+              t(lang, `\n\n🧹 <i>Pesan foto struk dan pesan draft ini dijadwalkan dihapus 5 menit lagi. File foto tidak disimpan di server kami; penghapusan pesan mengikuti izin Telegram, dan salinan di server Telegram di luar kendali bot.</i>`,
+                      `\n\n🧹 <i>The receipt photo message and this draft message are scheduled for deletion in 5 minutes. The photo file is not stored on our server; message deletion follows Telegram permissions, and copies on Telegram servers are beyond the bot's control.</i>`) +
+              t(lang, `\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`, `\n🔄 <i>Synced to your Portal Uang web dashboard.</i>`),
+            { inline_keyboard: [[{ text: t(lang, '🧾 Lihat Transaksi', '🧾 View Transactions'), callback_data: 'menu:transaksi' }], backRow(lang)] }
           );
           return res.status(200).json({ ok: true });
         }
@@ -1341,15 +1388,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               botInfo.token,
               chatId,
               messageId,
-              `📖 <b>PANDUAN BOT</b>\n\n` +
-                `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
-                `✅ Setujui atau ganti kategori/subkategori\n` +
-                `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
-                `✅ /ringkasan — saldo &amp; arus kas\n` +
-                `✅ /transaksi — riwayat terbaru\n` +
-                `✅ /pengingat — pengingat &amp; auto-bersih chat\n\n` +
-                `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`,
-              { inline_keyboard: [BACK_TO_MENU_ROW] }
+              guideText(botLang(linked.userData), false),
+              { inline_keyboard: [backRow(botLang(linked.userData))] }
             );
             return res.status(200).json({ ok: true });
           }
@@ -2105,17 +2145,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `📖 <b>PANDUAN BOT</b>\n\n` +
-            `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
-            `✅ Setujui atau ganti kategori/subkategori\n` +
-            `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
-            `✅ /menu — menu utama\n` +
-            `✅ /ringkasan — saldo &amp; arus kas\n` +
-            `✅ /transaksi — riwayat terbaru\n` +
-            `✅ /pengingat — pengingat &amp; auto-bersih chat 30 menit\n` +
-            `✅ /status — status keterhubungan\n\n` +
-            `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`,
-          MAIN_MENU_KEYBOARD
+          guideText(botLang(linked.userData), true),
+          mainMenuKeyboard(botLang(linked.userData))
         );
         return res.status(200).json({ ok: true });
       }
