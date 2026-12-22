@@ -5,6 +5,7 @@ import { ActiveTab } from '../types';
 import { SafeMarkdown } from './SafeMarkdown';
 import { useLanguage } from '../i18n';
 import { safeParseJson } from '../utils/safeFetch';
+import { isValidInternalRoute } from '../utils/internalRoutes';
 import {
   BookOpen,
   Search,
@@ -76,7 +77,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
   };
 
   const getTargetRoute = (ch: CmsGuideTopic): string => {
-    if (ch.actionRoute && ch.actionRoute.startsWith('/')) return ch.actionRoute;
+    if (ch.actionRoute && isValidInternalRoute(ch.actionRoute)) return ch.actionRoute;
     if (ch.chapterNumber === 2) return '/app/budget';
     if (ch.chapterNumber === 3) return '/app/goals';
     if (ch.chapterNumber === 4) return '/app/accounts';

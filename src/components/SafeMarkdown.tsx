@@ -3,6 +3,8 @@ import Markdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import remarkGfm from 'remark-gfm';
 import { sanitizeHtml, isSafeUrl } from '../utils/security';
+import { Link } from 'react-router-dom';
+import { isValidInternalRoute } from '../utils/internalRoutes';
 
 interface SafeMarkdownProps {
   children: string;
@@ -67,6 +69,18 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
             }
 
             const isExternal = href.startsWith('http://') || href.startsWith('https://');
+            // Tautan internal dari konten CMS: route harus benar-benar
+            // ada; yang rusak tampil sebagai teks, bukan link 404.
+            if (!isExternal && href.startsWith('/') && !isValidInternalRoute(href)) {
+              return <span className={`underline decoration-dotted ${isLight ? 'text-slate-400' : 'text-stone-400'}`}>{aChildren}</span>;
+            }
+            if (!isExternal && href.startsWith('/')) {
+              return (
+                <Link to={href} className={`${isLight ? 'text-[#2563EB] hover:text-[#1D4ED8]' : 'text-amber-500 hover:text-amber-400'} hover:underline transition-colors`}>
+                  {aChildren}
+                </Link>
+              );
+            }
             return (
               <a
                 href={href}

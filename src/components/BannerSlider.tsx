@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight, Megaphone } from 'lucide-react';
 import { translateTextToEnglish, useLanguage } from '../i18n';
+import { isValidInternalRoute } from '../utils/internalRoutes';
 
 export type BannerColor = 'biru' | 'zamrud' | 'ungu' | 'kuning' | 'merah-muda' | 'toska' | 'slate';
 export type BannerPlacement = 'both' | 'landing' | 'dashboard';
@@ -155,12 +156,15 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
         >
           {visible.map((banner, i) => {
             const isExternal = /^https:\/\//i.test(banner.link);
-            const cta = banner.link && banner.ctaLabel ? (
+            // Link internal banner dari admin yang route-nya tidak ada
+            // tidak ditampilkan, agar user tidak kena link rusak.
+            const linkOk = isExternal || isValidInternalRoute(banner.link);
+            const cta = banner.link && linkOk && banner.ctaLabel ? (
               <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm">
                 {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
               </span>
             ) : null;
-            const cardLink = banner.link && !previewBanners && i === safeIndex ? (
+            const cardLink = banner.link && linkOk && !previewBanners && i === safeIndex ? (
               isExternal ? (
                 <a
                   href={banner.link} target="_blank" rel="noopener noreferrer"

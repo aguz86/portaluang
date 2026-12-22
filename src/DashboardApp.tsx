@@ -399,16 +399,16 @@ export default function DashboardApp() {
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
 
   useEffect(() => {
-    if (location.pathname === "/app/transactions/new") {
-      setIsQuickAddOpen(true);
-    } else {
-      setIsQuickAddOpen(false);
-    }
-  }, [location.pathname]);
+    // /app/transactions/new dan shortcut PWA ?action=new membuka Catat Cepat.
+    const wantsNew = location.pathname === "/app/transactions/new"
+      || new URLSearchParams(location.search).get("action") === "new";
+    setIsQuickAddOpen(wantsNew);
+  }, [location.pathname, location.search]);
 
   const handleQuickAddClose = () => {
     setIsQuickAddOpen(false);
-    if (location.pathname === "/app/transactions/new") {
+    if (location.pathname === "/app/transactions/new"
+      || new URLSearchParams(location.search).get("action") === "new") {
       navigate("/app/transactions");
     }
   };
@@ -1147,6 +1147,19 @@ export default function DashboardApp() {
         } />
 
         <Route path="transactions" element={
+          <TransactionsView
+            transactions={transactions}
+            accounts={accounts}
+            onAddTransaction={handleAddTransaction}
+            onDeleteTransaction={handleDeleteTransaction}
+            onToggleStatus={handleToggleTransactionStatus}
+            onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+          />
+        } />
+
+        {/* Alias link Catat Cepat: route ini membuka QuickAdd (useEffect
+            di atas), sebelumnya jatuh ke redirect dashboard. */}
+        <Route path="transactions/new" element={
           <TransactionsView
             transactions={transactions}
             accounts={accounts}

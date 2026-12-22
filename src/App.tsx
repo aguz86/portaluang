@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
@@ -73,6 +73,26 @@ const RouteFallback = () => {
       <div className="flex flex-col items-center gap-3">
         <div className="w-9 h-9 rounded-full border-2 border-slate-200 border-t-[#2563EB] animate-spin" />
         <span className="text-xs font-medium text-slate-500">{t('common.loading')}</span>
+      </div>
+    </div>
+  );
+};
+
+// Link rusak / alamat salah ketik: tampilkan halaman 404 jujur dengan
+// jalan pulang, bukan diam-diam melempar user ke halaman depan.
+const NotFound = () => {
+  const { lang } = useLanguage();
+  const en = lang === 'en';
+  return (
+    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center shadow-sm">
+        <div className="text-5xl font-bold text-[#2563EB]">404</div>
+        <h1 className="mt-3 text-xl font-bold text-slate-900">{en ? 'Page not found' : 'Halaman tidak ditemukan'}</h1>
+        <p className="mt-2 text-sm text-slate-600">{en ? 'The link may be broken or the page has moved.' : 'Tautan ini mungkin rusak atau halamannya sudah pindah.'}</p>
+        <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
+          <Link to="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#2563EB] px-5 text-sm font-bold text-white hover:bg-[#1D4ED8]">{en ? 'Back to home' : 'Kembali ke Beranda'}</Link>
+          <Link to="/contact" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-700 hover:bg-slate-50">{en ? 'Contact us' : 'Hubungi Kami'}</Link>
+        </div>
       </div>
     </div>
   );
@@ -163,10 +183,11 @@ function AppRoutes() {
               <Route path="faqs" element={<AdminFAQs />} />
               <Route path="coupons" element={<AdminCoupons />} />
               <Route path="cms" element={<AdminPayloadCMS />} />
+              <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             </Route>
 
-            {/* Fallback */}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            {/* Fallback: link rusak tampil 404 jujur, bukan halaman depan */}
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
       </MaintenanceGate>

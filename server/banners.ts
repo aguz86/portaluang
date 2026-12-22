@@ -80,8 +80,17 @@ const cleanText = (value: unknown, max: number) =>
 function cleanLink(value: unknown): string | null {
   const link = String(value ?? '').trim().slice(0, 500);
   if (!link) return '';
-  // Tautan internal aplikasi.
-  if (link.startsWith('/') && !link.startsWith('//')) return link;
+  // Tautan internal aplikasi: hanya route yang benar-benar ada,
+  // agar admin tidak menyimpan link rusak ke banner publik.
+  if (link.startsWith('/') && !link.startsWith('//')) {
+    const path = link.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+    const publicRoutes = ['/', '/affiliate', '/program-afiliasi', '/pricing', '/landing/pro', '/features', '/about', '/visi-misi', '/faq', '/blog', '/contact', '/login', '/register', '/checkout', '/forgot-password', '/legal/privacy', '/legal/terms'];
+    const appRoutes = ['dashboard', 'budget', 'transactions', 'transactions/new', 'bills', 'goals', 'investments', 'accounts', 'net-worth', 'payday', 'profile', 'reports', 'settings', 'guide', 'settings/telegram', 'billing/checkout', 'billing/success'];
+    if (publicRoutes.includes(path)) return link;
+    if (path === '/app') return link;
+    if (path.startsWith('/app/') && appRoutes.includes(path.slice(5))) return link;
+    return null;
+  }
   // Tautan luar hanya https, tanpa kredensial tertanam.
   try {
     const url = new URL(link);

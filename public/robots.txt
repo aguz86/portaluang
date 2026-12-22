@@ -1,4 +1,7 @@
--e User-agent: *
+User-agent: *
+Allow: /
 Disallow: /admin
-Disallow: /webhook/
-Disallow: /telegram/
+Disallow: /app
+Disallow: /api/
+
+Sitemap: https://portaluang.id/sitemap.xml
