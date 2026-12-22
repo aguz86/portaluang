@@ -4465,7 +4465,16 @@ async function startServer() {
         originalAmount: Number(tx.amount || 0),
         discount: 0,
         method: cleanPaymentName(tx.paymentMethodName || tx.paymentMethod),
-        status: tx.isCompensation ? 'compensation' : tx.status === 'SUCCESS' ? 'paid' : 'pending',
+        status: tx.isCompensation
+          ? 'compensation'
+          : ['SUCCESS', 'PAID', 'LUNAS'].includes(String(tx.status || '').toUpperCase())
+            ? 'paid'
+            : ['EXPIRED', 'KEDALUWARSA'].includes(String(tx.status || '').toUpperCase()) ||
+                (String(tx.status || '').toUpperCase() === 'PENDING' && tx.expiresAt && new Date(tx.expiresAt).getTime() < Date.now())
+              ? 'expired'
+              : ['FAILED', 'GAGAL', 'CANCELLED', 'CANCELED'].includes(String(tx.status || '').toUpperCase())
+                ? 'failed'
+                : 'pending',
         isCompensation: Boolean(tx.isCompensation),
         bonusDays: tx.bonusDays,
         reason: tx.reason,
@@ -4518,8 +4527,19 @@ async function startServer() {
       const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const existing = await getInvoicePinHash(email);
-      if (existing && !verifyPassword(currentPin, existing)) {
-        return res.status(401).json({ success: false, code: 'INVOICE_PIN_CURRENT_WRONG', error: 'PIN saat ini salah.' });
+      if (existing) {
+        const setAttemptKey = `set:${email}:${req.ip || ''}`;
+        const setAttempt = invoicePinAttempts.get(setAttemptKey);
+        if (setAttempt && setAttempt.until > Date.now()) {
+          return res.status(429).json({ success: false, error: 'Terlalu banyak PIN salah. Coba lagi beberapa menit lagi.' });
+        }
+        if (!verifyPassword(currentPin, existing)) {
+          const baseCount = setAttempt && setAttempt.until && setAttempt.until <= Date.now() ? 0 : (setAttempt?.count || 0);
+          const count = baseCount + 1;
+          invoicePinAttempts.set(setAttemptKey, { count, until: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0 });
+          return res.status(401).json({ success: false, code: 'INVOICE_PIN_CURRENT_WRONG', error: 'PIN saat ini salah.' });
+        }
+        invoicePinAttempts.delete(setAttemptKey);
       }
       await pool.query(
         'INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()',
@@ -4568,7 +4588,8 @@ async function startServer() {
           return res.status(429).json({ success: false, error: 'Terlalu banyak PIN salah. Coba lagi beberapa menit lagi.' });
         }
         if (!/^\d{6}$/.test(pin) || !verifyPassword(pin, pinHash)) {
-          const count = (attempt?.count || 0) + 1;
+          const baseCount = attempt && attempt.until && attempt.until <= Date.now() ? 0 : (attempt?.count || 0);
+          const count = baseCount + 1;
           invoicePinAttempts.set(attemptKey, { count, until: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0 });
           return res.status(401).json({ success: false, code: 'INVOICE_PIN_WRONG', error: 'PIN invoice salah.' });
         }

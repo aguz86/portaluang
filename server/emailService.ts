@@ -53,7 +53,10 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       const isComp = Boolean(invoiceData.isCompensation);
       const rawStatus = String(invoiceData.status || invoiceData.resultCode || '').toUpperCase();
       const isPaid = isComp || ['SUCCESS', 'PAID', '00', 'LUNAS'].includes(rawStatus);
-      const isExpired = ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus);
+      const expiryMs = invoiceData.expiresAt ? new Date(invoiceData.expiresAt).getTime() : NaN;
+      const isExpired =
+        ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus) ||
+        (!isPaid && rawStatus === 'PENDING' && Number.isFinite(expiryMs) && expiryMs < Date.now());
       const isFailed = ['FAILED', 'GAGAL', '02'].includes(rawStatus);
       const watermark = isPaid ? 'LUNAS' : isExpired ? 'KEDALUWARSA' : isFailed ? 'GAGAL' : 'BELUM LUNAS';
       const statusLabel = isPaid ? 'LUNAS / PAID' : isExpired ? 'KEDALUWARSA / EXPIRED' : isFailed ? 'GAGAL / FAILED' : 'MENUNGGU PEMBAYARAN / PENDING';
@@ -95,9 +98,15 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       const rows: Array<[string, string]> = [
         ['Nomor tagihan / Invoice no.', String(invoiceData.merchantOrderId || '-')],
         ...(invoiceData.reference ? [['Referensi pembayaran / Payment ref.', String(invoiceData.reference)] as [string, string]] : []),
-        ['Tanggal terbit / Issued', new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')],
+        ['Tanggal terbit / Issued', new Date(invoiceData.createdAt || invoiceData.paidAt || Date.now()).toLocaleString('id-ID')],
+        ...(isPaid && invoiceData.paidAt
+          ? [['Tanggal lunas / Paid at', new Date(invoiceData.paidAt).toLocaleString('id-ID')] as [string, string]]
+          : []),
+        ...(!isPaid && invoiceData.expiresAt
+          ? [['Batas pembayaran / Pay before', new Date(invoiceData.expiresAt).toLocaleString('id-ID')] as [string, string]]
+          : []),
         ['Pelanggan / Customer', `${invoiceData.customerName || invoiceData.email || '-'} (${invoiceData.email || '-'})`],
-        ['Paket langganan / Plan', String(invoiceData.planName || '-')],
+        ['Paket langganan / Plan', cleanInvoiceLabel(invoiceData.planName || '-')],
         ['Metode pembayaran / Payment method', cleanInvoiceLabel(invoiceData.paymentMethodName)],
       ];
       const paymentType = String(invoiceData.paymentType || '').toLowerCase();
@@ -127,7 +136,8 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
 
       y += 14;
       doc.roundedRect(left, y, width, 40, 8).fill(isPaid ? '#ECFDF5' : '#FFFBEB');
-      doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Total pembayaran / Total paid', left + 12, y + 7);
+      doc.font('Helvetica').fontSize(9).fillColor('#475569')
+        .text(isPaid ? 'Total pembayaran / Total paid' : 'Total tagihan / Total due', left + 12, y + 7);
       doc.font('Helvetica-Bold').fontSize(15).fillColor('#0F172A')
         .text(isComp ? 'Rp 0 (kompensasi / compensation)' : `Rp ${Number(invoiceData.amount || 0).toLocaleString('id-ID')}`, left + 12, y + 19);
       doc.font('Helvetica-Bold').fontSize(11).fillColor(statusColor)
@@ -135,6 +145,11 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       y += 54;
 
       const socials = (options.socials || []).filter((s) => s && s.username);
+      const socialLineCount = socials.length + (options.contactEmail ? 1 : 0) + (options.address ? 1 : 0);
+      if (socialLineCount > 0 && y + 16 + socialLineCount * 11 > doc.page.height - 64) {
+        doc.addPage();
+        y = 42;
+      }
       if (socials.length > 0 || options.contactEmail || options.address) {
         doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155').text('Portal Uang', left, y);
         y += 12;

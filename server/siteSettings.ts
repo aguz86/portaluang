@@ -188,14 +188,26 @@ const SOCIAL_LABELS: Record<string, string> = {
 
 /** Username sosmed admin dari link Pengaturan Situs terbaru (realtime saat dipanggil). */
 export function socialUsernames(settings: SiteSettings): Array<{ platform: string; label: string; username: string; url: string }> {
+  const reserved = new Set(['channel', 'c', 'user', 'profile.php', 'p', 'reel', 'reels', 'stories', 'share', 'sharer', 'watch', 'shorts', 'live', 'groups', 'pages', 'people']);
   return settings.socials
     .filter((s) => s.active && s.url)
     .map((s) => {
       let username = '';
       try {
-        const parts = new URL(s.url).pathname.split('/').filter(Boolean);
-        username = decodeURIComponent(parts[parts.length - 1] || '').replace(/^@/, '');
-      } catch { username = ''; }
-      return { platform: s.platform, label: SOCIAL_LABELS[s.platform] || s.platform, username: username ? `@${username}` : s.url, url: s.url };
+        const parsed = new URL(s.url);
+        const parts = parsed.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
+        const last = (parts[parts.length - 1] || '').replace(/^@/, '');
+        if (s.platform === 'whatsapp') {
+          const digits = last.replace(/\D/g, '');
+          username = digits ? `+${digits}` : s.url.replace(/^https?:\/\//, '');
+        } else if (s.platform === 'youtube' && parts[0] === 'channel') {
+          username = s.url.replace(/^https?:\/\//, '');
+        } else if (!last || reserved.has(last.toLowerCase()) || (parts.length > 1 && reserved.has(parts[0].toLowerCase()) && s.platform !== 'youtube')) {
+          username = s.url.replace(/^https?:\/\//, '');
+        } else {
+          username = `@${last}`;
+        }
+      } catch { username = s.url; }
+      return { platform: s.platform, label: SOCIAL_LABELS[s.platform] || s.platform, username, url: s.url };
     });
 }
