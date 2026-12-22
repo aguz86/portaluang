@@ -1,14 +1,26 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { Check, Clock, Shield, ArrowRight } from "lucide-react";
-import { SUBSCRIPTION_PLANS } from "../utils/subscription";
+import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan } from "../utils/subscription";
+import { checkIsAuthenticated } from "../utils/auth";
 
 export default function Pricing() {
+  const isAuth = checkIsAuthenticated();
+  // Preload the next step so choosing a plan does not stall on this page
+  // while the checkout/register chunk downloads.
+  useEffect(() => {
+    const preload = () => { void import("./Checkout"); void import("./Register"); };
+    const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void) => number);
+    if (ric) { const id = ric(preload); return () => (window as any).cancelIdleCallback?.(id); }
+    const id = window.setTimeout(preload, 300);
+    return () => window.clearTimeout(id);
+  }, []);
+  const planHref = (planId: string) => isAuth ? `/checkout?plan=${planId}` : `/register?plan=${planId}`;
   return (
     <LandingLayout>
-      <div className="py-12 sm:py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-        <div className="text-center mb-12 sm:mb-14">
+      <div className="py-8 sm:py-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+        <div className="text-center mb-7 sm:mb-8">
           <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
             Pilihan Paket Berlangganan
           </div>
@@ -20,7 +32,7 @@ export default function Pricing() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
+        <div className="flex gap-4 items-stretch overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
           {SUBSCRIPTION_PLANS.map((plan) => {
             const isPopular = plan.popular;
             const isTrial = plan.id === "free_trial";
@@ -28,7 +40,7 @@ export default function Pricing() {
             return (
               <div
                 key={plan.id}
-                className={`p-6 sm:p-7 rounded-3xl flex flex-col justify-between transition-all ${
+                className={`snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all ${
                   isPopular
                     ? "bg-white border-2 border-[#2563EB] shadow-[0_12px_32px_rgba(37,99,235,0.12)]"
                     : "bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-slate-300"
@@ -67,7 +79,7 @@ export default function Pricing() {
                     {plan.tagline}
                   </p>
 
-                  <div className="space-y-2.5 mb-8">
+                  <div className="space-y-2 mb-6">
                     <div className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">Fitur Utama:</div>
                     {plan.features.map((feature, i) => (
                       <div key={i} className="flex items-start gap-2 text-xs sm:text-sm text-slate-700">
@@ -80,7 +92,8 @@ export default function Pricing() {
 
                 <div>
                   <Link
-                    to={`/register?plan=${plan.id}`}
+                    to={planHref(plan.id)}
+                    onClick={() => saveSelectedPlan(plan.id)}
                     className={`w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                       isPopular
                         ? "bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm shadow-blue-600/20"
@@ -102,20 +115,21 @@ export default function Pricing() {
         </div>
 
         {/* Info Box */}
-        <div className="mt-14 max-w-3xl mx-auto bg-white border border-slate-200/80 rounded-3xl p-7 sm:p-8 text-center shadow-[0_2px_12px_rgba(15,23,42,0.03)]">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center mx-auto mb-3">
+        <div className="mt-6 bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-7 shadow-[0_2px_12px_rgba(15,23,42,0.03)] flex flex-col md:flex-row md:items-center gap-5 text-center md:text-left">
+          <div className="w-12 h-12 shrink-0 rounded-2xl bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center mx-auto md:mx-0">
             <Shield className="w-6 h-6" />
           </div>
           <h3 className="text-xl font-bold text-slate-900 mb-2">Bagaimana Cara Kerja Masa Aktif Langganan?</h3>
-          <p className="text-sm text-slate-600 leading-relaxed mb-6">
+          <p className="text-sm text-slate-600 leading-relaxed md:flex-1">
             Setiap paket memiliki durasi aktif yang dihitung presisi sejak pendaftaran atau perpanjangan. Untuk paket{" "}
             <strong className="text-slate-900">Uji Coba Gratis 24 Jam</strong>, Anda memiliki waktu 24 jam penuh mencoba seluruh fitur sebelum memutuskan naik paket ke paket Bulanan, 6 Bulan, atau 1 Tahun.
           </p>
           <Link
-            to="/register"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors"
+            to={planHref(getSavedSelectedPlan() || "monthly")}
+            onClick={() => saveSelectedPlan(getSavedSelectedPlan() || "monthly")}
+            className="inline-flex shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors"
           >
-            Daftar Sekarang &amp; Mulai <ArrowRight className="w-4 h-4" />
+            {isAuth ? "Lanjut ke Pembayaran" : "Daftar Sekarang & Mulai"} <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       </div>

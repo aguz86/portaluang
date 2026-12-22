@@ -24,7 +24,10 @@ import {
   SubscriptionPlanId,
   saveUserRegistration,
   hasUserUsedTrial,
+  getSavedSelectedPlan,
+  saveSelectedPlan,
 } from "../utils/subscription";
+import { checkIsAuthenticated } from "../utils/auth";
 import { safeParseJson } from "../utils/safeFetch";
 
 export default function Register() {
@@ -37,7 +40,7 @@ export default function Register() {
 
   const initialPlanParam = searchParams.get("plan") as SubscriptionPlanId;
   const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
-  const defaultPlan: SubscriptionPlanId = validPlanIds.includes(initialPlanParam) ? initialPlanParam : "free_trial";
+  const defaultPlan: SubscriptionPlanId = validPlanIds.includes(initialPlanParam) ? initialPlanParam : (getSavedSelectedPlan() || "free_trial");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -57,6 +60,16 @@ export default function Register() {
   const [otpError, setOtpError] = useState("");
   const [otpInfo, setOtpInfo] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (checkIsAuthenticated()) {
+      saveSelectedPlan(defaultPlan);
+      navigate(`/checkout?plan=${defaultPlan}`, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -147,6 +160,7 @@ export default function Register() {
       }),
     }).catch(() => {});
 
+    saveSelectedPlan(selectedPlanId);
     navigate(`/checkout?plan=${selectedPlanId}`);
   };
 

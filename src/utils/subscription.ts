@@ -164,6 +164,19 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   }
 ];
 
+export const SELECTED_PLAN_KEY = 'pu_selected_plan';
+
+export const saveSelectedPlan = (planId: SubscriptionPlanId): void => {
+  try { localStorage.setItem(SELECTED_PLAN_KEY, planId); } catch {}
+};
+
+export const getSavedSelectedPlan = (): SubscriptionPlanId | null => {
+  try {
+    const saved = localStorage.getItem(SELECTED_PLAN_KEY) as SubscriptionPlanId | null;
+    return saved && SUBSCRIPTION_PLANS.some((plan) => plan.id === saved) ? saved : null;
+  } catch { return null; }
+};
+
 export const calculateSubscriptionExpiration = (
   planId: SubscriptionPlanId, 
   fromDate: Date = new Date(),

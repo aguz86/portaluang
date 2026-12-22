@@ -36,6 +36,8 @@ import {
   activateUserPlan,
   calculateSubscriptionExpiration,
   hasUserUsedTrial,
+  getSavedSelectedPlan,
+  saveSelectedPlan,
 } from "../utils/subscription";
 import { safeParseJson } from "../utils/safeFetch";
 
@@ -160,12 +162,6 @@ export default function Checkout() {
   const { t } = useLanguage();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!checkIsAuthenticated()) {
-      navigate("/login");
-    }
-  }, [navigate]);
-
   const [searchParams] = useSearchParams();
 
   const planParam = searchParams.get("plan") as SubscriptionPlanId;
@@ -177,16 +173,29 @@ export default function Checkout() {
   const userHasUsedTrial = hasUserUsedTrial(userProfile.email);
   const isTrialAllowed = !userHasUsedTrial && !isRenewMode;
 
+  const savedPlanId = getSavedSelectedPlan();
   const initialPlanId: SubscriptionPlanId = validPlanIds.includes(planParam)
     ? planParam === "free_trial" && !isTrialAllowed
       ? "annual"
       : planParam
+    : savedPlanId && (savedPlanId !== "free_trial" || isTrialAllowed)
+    ? savedPlanId
     : validPlanIds.includes(userProfile.subscription.planId) &&
       (userProfile.subscription.planId !== "free_trial" || isTrialAllowed)
     ? userProfile.subscription.planId
     : "annual";
 
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(initialPlanId);
+
+  useEffect(() => {
+    if (!checkIsAuthenticated()) {
+      const next = `/checkout?plan=${initialPlanId}${isRenewMode ? "&mode=renew" : ""}`;
+      navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate]);
+
+  useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
   const [paymentMethod, setPaymentMethod] = useState<string>("");
   const [ewalletPhone, setEwalletPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");

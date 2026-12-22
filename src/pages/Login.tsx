@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { setUserAuthSession, getRememberedEmail } from "../utils/auth";
@@ -7,7 +7,11 @@ import { Check, Eye, EyeOff, Lock, Mail, ArrowRight } from "lucide-react";
 
 export default function Login() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { settings } = useGlobalSettings();
+  const nextParam = searchParams.get("next") || "";
+  const safeNext = /^\/(checkout|app)(\/|\?|$)/.test(nextParam) ? nextParam : "";
+  const nextPlan = safeNext ? new URLSearchParams(safeNext.split("?")[1] || "").get("plan") : null;
 
   const [email, setEmail] = useState(() => getRememberedEmail() || "caksuga86@gmail.com");
   const [password, setPassword] = useState("1234");
@@ -31,7 +35,7 @@ export default function Login() {
     }
 
     setUserAuthSession(email, rememberMe);
-    navigate("/app/dashboard");
+    navigate(safeNext || "/app/dashboard");
   };
 
   return (
@@ -154,7 +158,7 @@ export default function Login() {
 
           <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
             Belum punya akun?{" "}
-            <Link to="/register" className="text-[#2563EB] hover:text-[#1D4ED8] font-bold">
+            <Link to={nextPlan ? `/register?plan=${nextPlan}` : "/register"} className="text-[#2563EB] hover:text-[#1D4ED8] font-bold">
               Daftar sekarang
             </Link>
           </div>

@@ -3,6 +3,8 @@ import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { safeParseJson } from "../utils/safeFetch";
+import { checkIsAuthenticated } from "../utils/auth";
+import { saveSelectedPlan } from "../utils/subscription";
 import { CheckCircle2, Shield, Zap, Lock, Timer, ArrowRight } from "lucide-react";
 
 export default function ProLanding() {
@@ -183,7 +185,8 @@ export default function ProLanding() {
             </div>
 
             <Link
-              to="/register?plan=monthly"
+              to={checkIsAuthenticated() ? "/checkout?plan=monthly" : "/register?plan=monthly"}
+              onClick={() => saveSelectedPlan("monthly")}
               className="w-full py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-base flex items-center justify-center gap-2 mb-3 transition-colors shadow-sm shadow-blue-600/20"
             >
               <Lock className="w-4 h-4" />

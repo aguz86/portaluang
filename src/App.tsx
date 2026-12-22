@@ -5,11 +5,13 @@ import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
 import { getStoredThemeMode, getThemeMeta } from './utils/theme';
 import { LanguageProvider, useLanguage } from './i18n';
+// Pricing is eager (small page) so clicking Harga never keeps the homepage
+// on screen while a lazy chunk downloads.
+import Pricing from './pages/Pricing';
 
 // Lazy-loaded user & member routes for lightweight initial bundle & fast mobile load
 const DashboardApp = lazy(() => import('./DashboardApp'));
 const Home = lazy(() => import('./pages/Home'));
-const Pricing = lazy(() => import('./pages/Pricing'));
 const ProLanding = lazy(() => import('./pages/ProLanding'));
 const Features = lazy(() => import('./pages/Features'));
 const About = lazy(() => import('./pages/About'));
@@ -52,7 +54,6 @@ const AdminConnectionMonitor = lazy(() => import('./pages/admin/AdminConnectionM
 const AdminReviews = lazy(() => import('./pages/admin/AdminReviews').then((m) => ({ default: m.AdminReviews })));
 const AdminAffiliate = lazy(() => import('./pages/admin/AdminAffiliate').then((m) => ({ default: m.AdminAffiliate })));
 const AdminBanners = lazy(() => import('./pages/admin/AdminBanners').then((m) => ({ default: m.AdminBanners })));
-const AdminSiteSettings = lazy(() => import('./pages/admin/AdminSiteSettings').then((m) => ({ default: m.AdminSiteSettings })));
 
 const RouteFallback = () => {
   const { t } = useLanguage();
@@ -135,7 +136,6 @@ export default function App() {
               <Route path="reviews" element={<AdminReviews />} />
               <Route path="affiliate" element={<AdminAffiliate />} />
               <Route path="banners" element={<AdminBanners />} />
-              <Route path="site-settings" element={<AdminSiteSettings />} />
               <Route path="transactions" element={<AdminTransactions />} />
               <Route path="subscriptions" element={<AdminSubscriptions />} />
               <Route path="payments" element={<AdminPayments />} />
