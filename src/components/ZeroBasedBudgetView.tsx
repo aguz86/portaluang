@@ -1,4 +1,5 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
+import { CategoryIcon } from './FinanceIcon';
 import { DataManagementModal } from "./DataManagementModal";
 import { PinModal } from "./PinModal";
 import { encryptData, decryptData } from "../utils/crypto";
@@ -631,7 +632,10 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between mb-1.5 gap-2">
-                            <span className="font-semibold text-slate-900 text-sm truncate">{cat.name}</span>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <CategoryIcon category={cat.name} group={cat.group} size="sm" />
+                              <span className="font-semibold text-slate-900 text-sm truncate">{cat.name}</span>
+                            </span>
                             <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
                               {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percent}%)
                             </span>

@@ -3,6 +3,7 @@ import { jakartaTodayStr } from '../utils/format';
 import { Account, BudgetCategory, Transaction, TransactionType } from '../types';
 import { X } from 'lucide-react';
 import { formatRpInput, parseRpInput } from '../utils/format';
+import { AccountIcon, CategoryIcon } from './FinanceIcon';
 
 interface QuickAddModalProps {
   isOpen: boolean;
@@ -166,6 +167,15 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
             </div>
+          </div>
+
+          <div className="flex items-center gap-3 rounded-2xl bg-slate-50 border border-slate-200 px-3 py-2.5">
+            <CategoryIcon category={category} size="sm" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-slate-900 truncate">{category}</div>
+              <div className="text-[11px] text-slate-500 truncate">{accounts.find((a) => a.id === accountId)?.name || 'Dompet'}</div>
+            </div>
+            <AccountIcon name={accounts.find((a) => a.id === accountId)?.name} />
           </div>
 
           <div className="sheet-actions flex justify-end gap-2.5 pt-2">

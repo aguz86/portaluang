@@ -234,12 +234,23 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-  // Security Headers Middleware
+  // Security Headers + asset/source exposure guard.
+  // Gambar yang memang tampil di web tetap disajikan sebagai gambar (browser
+  // harus memuatnya), tetapi source code, file repo, konfigurasi, backup,
+  // source map, dan daftar direktori tidak pernah disajikan publik.
+  app.disable('x-powered-by');
+  const BLOCKED_PATH = /(^|\/)(\.git|\.env[^/]*|node_modules|src|scripts|docs|server)(\/|$)|\.(map|sql|bak|backup|tar|tgz|zip|gz|log|pem|key)$|(^|\/)(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.[tj]s|tailwind\.config\.[tj]s|postcss\.config\.[tj]s|server\.ts|\.DS_Store)$/i;
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-    res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    let decoded = req.path;
+    try { decoded = decodeURIComponent(req.path); } catch { /* keep raw */ }
+    if (BLOCKED_PATH.test(decoded)) {
+      return res.status(404).json({ success: false, error: 'Tidak ditemukan.' });
+    }
     next();
   });
 
@@ -5138,8 +5149,29 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, {
+      index: false,
+      dotfiles: 'deny',
+      fallthrough: true,
+      setHeaders: (res, filePath) => {
+        if (/\/assets\//.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=604800');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }));
     app.get('*', (req, res) => {
+      // SPA fallback hanya untuk navigasi halaman, bukan file/aset:
+      // permintaan file yang tidak ada = 404, bukan daftar/download aset.
+      const wantsHtml = String(req.headers.accept || '').includes('text/html');
+      const looksLikeFile = /\.[a-z0-9]{2,8}$/i.test(req.path);
+      if (!wantsHtml || looksLikeFile) {
+        return res.status(404).json({ success: false, error: 'Tidak ditemukan.' });
+      }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Account, AccountCategory, AccountType, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
+import { AccountIcon, BankBadge, DebtIcon } from './FinanceIcon';
 import {
   CreditCard,
   Plus,
@@ -220,7 +221,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 <span className="text-xs font-semibold text-white/80 uppercase tracking-wider">
                   {acc.type.replace('_', ' ')}
                 </span>
-                <Wallet className="w-5 h-5 text-white/80" />
+                <BankBadge name={acc.name} className="h-7 w-auto" />
               </div>
               <div className="relative z-10">
                 <p className="text-xs text-white/75 font-medium truncate">{acc.name}</p>
@@ -258,6 +259,10 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                   {category === 'asset' ? 'Nama Rekening' : 'Nama Pinjaman/Hutang'}
                 </label>
+                <div className="flex items-center gap-3">
+                  <AccountIcon name={name} type={type} category={category} />
+                  <span className="text-xs text-slate-500">{name.trim() ? 'Icon mengikuti nama bank/hutang ini' : 'Icon muncul mengikuti nama yang diketik'}</span>
+                </div>
                 <input
                   type="text"
                   value={name}
@@ -530,11 +535,14 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   key={acc.id}
                   className="p-3.5 bg-slate-50/80 border border-slate-200/70 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-blue-300 transition-all"
                 >
-                  <div className="flex-1 min-w-0">
-                    <h4 className="font-bold text-slate-900 text-sm truncate">{acc.name}</h4>
-                    <p className="text-xs text-slate-500 capitalize mt-0.5 truncate">
-                      {acc.type.replace('_', ' ')} {acc.institution ? `· ${acc.institution}` : ''}
-                    </p>
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <AccountIcon name={acc.name} type={acc.type} category={acc.category} />
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900 text-sm truncate">{acc.name}</h4>
+                      <p className="text-xs text-slate-500 capitalize mt-0.5 truncate">
+                        {acc.type.replace('_', ' ')} {acc.institution ? `· ${acc.institution}` : ''}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
@@ -584,7 +592,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   key={acc.id}
                   className="p-4 bg-slate-50/80 border border-slate-200/70 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-blue-300 transition-all"
                 >
-                  <div className="flex-1 min-w-0">
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
+                    <DebtIcon name={acc.name} type={acc.type} />
+                    <div className="min-w-0">
                     <div className="flex items-center gap-2 mb-0.5">
                       <span className="text-[10px] font-bold text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-md">
                         Prioritas #{index + 1}
@@ -595,6 +605,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                       {acc.apr ? `${acc.apr}% Bunga` : '0% Bunga'}
                       {acc.minPayment ? ` · Min ${formatRupiah(acc.minPayment)}/bln` : ''}
                     </p>
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">

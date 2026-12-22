@@ -1,4 +1,5 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
+import { AccountIcon, CategoryIcon } from './FinanceIcon';
 import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
 import React, { useState } from 'react';
 import { Account, Transaction, formatRupiah } from '../types';
@@ -295,23 +296,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <div
-                            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                              isIncome
-                                ? 'bg-emerald-50 text-emerald-600'
-                                : isTransfer
-                                ? 'bg-blue-50 text-[#2563EB]'
-                                : 'bg-rose-50 text-rose-600'
-                            }`}
-                          >
-                            {isIncome ? (
-                              <ArrowDownLeft className="w-4 h-4" />
-                            ) : isTransfer ? (
-                              <ArrowRightLeft className="w-4 h-4" />
-                            ) : (
-                              <ArrowUpRight className="w-4 h-4" />
-                            )}
-                          </div>
+                          <CategoryIcon category={tx.category} />
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 text-sm">
                               <HighlightText text={tx.payee} highlight={searchTerm} />
@@ -330,7 +315,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-slate-600 font-medium hidden md:table-cell">
-                        {accName}
+                        <span className="flex items-center gap-2 min-w-0">
+                          <AccountIcon name={accName} />
+                          <span className="truncate">{accName}</span>
+                        </span>
                       </td>
                       <td
                         className={`py-3.5 px-4 text-right font-mono font-bold text-sm tabular-nums whitespace-nowrap ${
