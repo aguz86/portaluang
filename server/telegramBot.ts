@@ -194,7 +194,10 @@ const MAIN_MENU_KEYBOARD = {
       { text: '🧹 Pengaturan Chat', callback_data: 'menu:pengingat' },
       { text: '👤 Profil & Paket', callback_data: 'menu:profil' },
     ],
-    [{ text: '📖 Panduan', callback_data: 'menu:bantuan' }],
+    [
+      { text: '🤖 Tanya AI', callback_data: 'menu:ai' },
+      { text: '📖 Panduan', callback_data: 'menu:bantuan' },
+    ],
   ],
 };
 
@@ -219,6 +222,7 @@ const guideText = (lang: BotLang, withMenu: boolean) =>
       `✅ /ringkasan — balance &amp; cash flow\n` +
       `✅ /transaksi — latest history\n` +
       `✅ /pengingat — reminders &amp; 30-minute chat auto-clean\n` +
+      `✅ /ai — AI financial advisor\n` +
       (withMenu ? `✅ /status — connection status\n` : '') +
       `✅ /id — switch to Indonesian\n\n` +
       `🔒 <i>Admin features, plan renewal, and password/email changes are only on the website.</i>`
@@ -230,6 +234,7 @@ const guideText = (lang: BotLang, withMenu: boolean) =>
       `✅ /ringkasan — saldo &amp; arus kas\n` +
       `✅ /transaksi — riwayat terbaru\n` +
       `✅ /pengingat — pengingat &amp; auto-bersih chat${withMenu ? ' 30 menit' : ''}\n` +
+      `✅ /ai — penasihat keuangan AI\n` +
       (withMenu ? `✅ /status — status keterhubungan\n` : '') +
       `✅ /en — switch to English\n\n` +
       `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`;
@@ -246,7 +251,10 @@ const mainMenuKeyboard = (lang: BotLang) =>
             { text: '🧹 Chat Settings', callback_data: 'menu:pengingat' },
             { text: '👤 Profile & Plan', callback_data: 'menu:profil' },
           ],
-          [{ text: '📖 Guide', callback_data: 'menu:bantuan' }],
+          [
+            { text: '🤖 Ask AI', callback_data: 'menu:ai' },
+            { text: '📖 Guide', callback_data: 'menu:bantuan' },
+          ],
         ],
       }
     : MAIN_MENU_KEYBOARD;
@@ -888,6 +896,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     question: string
   ): Promise<string> => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const ym = getCurrentYmWib();
     const monthExpenses = u.transactions.filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym));
     const spentByCat = new Map<string, number>();
@@ -913,14 +922,35 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       investmentsCount: u.investments.length,
     };
 
+    const fallback = () => {
+      if (lang !== 'en') return generateSmartFallback(mode, payload, question);
+      const allocated = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.allocated || 0), 0);
+      const spent = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.spent || 0), 0);
+      const debts = payload.accounts.filter((a: any) => a.type === 'debt' || a.type === 'credit');
+      const totalDebt = debts.reduce((sum: number, a: any) => sum + Math.abs(Number(a.balance || 0)), 0);
+      if (mode === 'debt_strategy') {
+        return debts.length === 0
+          ? '✅ Good news: no debt is recorded in your data.\n💡 Next step: keep building your emergency fund and savings goals.'
+          : `⚠️ Total recorded debt: ${formatRp(totalDebt)}.\n📌 Smallest-balance method: clear the smallest debt first for momentum.\n📌 Highest-interest method: clear the highest-rate debt first to reduce interest.\n💡 Next step: pay every minimum on time, then send extra money to your chosen target.`;
+      }
+      if (mode === 'custom') {
+        return `📌 AI is temporarily unavailable, so here is a data-based summary.\n✅ Budget allocated: ${formatRp(allocated)}.\n✅ Spent this month: ${formatRp(spent)}.\n${payload.unassignedCash >= 0 ? `✅ Unassigned cash: ${formatRp(payload.unassignedCash)}.` : `⚠️ Budget deficit: ${formatRp(Math.abs(payload.unassignedCash))}.`}\n💡 Next step: review your largest spending category before adding a new expense.`;
+      }
+      const largest = [...payload.budgetCategories].sort((a: any, b: any) => Number(b.spent || 0) - Number(a.spent || 0))[0];
+      return `✅ Budget allocated: ${formatRp(allocated)}.\n✅ Spent this month: ${formatRp(spent)}.\n${payload.unassignedCash > 0 ? `📌 Unassigned cash: ${formatRp(payload.unassignedCash)} — give it a job in savings or a goal.` : payload.unassignedCash < 0 ? `⚠️ Budget deficit: ${formatRp(Math.abs(payload.unassignedCash))} — reduce wants first.` : '✅ Every rupiah already has a job.'}\n${largest?.spent ? `⚠️ Largest spending: ${largest.name} (${formatRp(largest.spent)}).` : '📌 No category spending is recorded this month yet.'}\n💡 Next step: check one category today and set a clear limit for the rest of the month.`;
+    };
+
     const gemini = getGeminiClient();
-    if (!gemini) {
-      return generateSmartFallback(mode, payload, question);
-    }
+    if (!gemini) return fallback();
 
     try {
-      const prompt =
-        mode === 'budget_audit'
+      const prompt = lang === 'en'
+        ? mode === 'budget_audit'
+          ? `Do a concise, sharp financial audit (max 220 words) in English based on this data:\n${JSON.stringify(payload)}`
+          : mode === 'debt_strategy'
+          ? `Analyse the user's debts by comparing the smallest-balance and highest-interest methods in English, max 220 words, based on this data:\n${JSON.stringify(payload)}`
+          : `User question: "${question}"\nAnswer briefly and practically in English (max 220 words) based on their financial situation:\n${JSON.stringify(payload)}`
+        : mode === 'budget_audit'
           ? `Lakukan audit finansial ringkas dan tajam (maks 220 kata) dalam Bahasa Indonesia berdasarkan data:\n${JSON.stringify(payload)}`
           : mode === 'debt_strategy'
           ? `Analisis kewajiban utang pengguna dengan membandingkan metode saldo terkecil dan bunga terbesar dalam bahasa Indonesia, maksimal 220 kata, berdasarkan data berikut:\n${JSON.stringify(payload)}`
@@ -931,8 +961,9 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction:
-            'Anda adalah Portal Uang Advisor di Telegram. Format WAJIB rapi di HP: checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris, paragraf pendek maksimal 2 kalimat, baris kosong antar bagian, maksimal 8 poin. Tanpa markdown mentah: jangan pakai **, ###, tabel, atau code block; penekanan cukup huruf kapital seperlunya. Nominal konsisten format Rupiah, contoh Rp 1.250.000. Tutup dengan 1 langkah konkret. Ingat: perpanjang paket, ganti password, dan ganti email hanya bisa di website.',
+          systemInstruction: lang === 'en'
+            ? 'You are the Portal Uang Advisor on Telegram. Answer only in English. Format for mobile: checklist/icon at the start of every point (✅ 📌 ⚠️ 💡), one point per line, short paragraphs of at most 2 sentences, blank lines between sections, maximum 8 points. No raw markdown: no **, ###, tables, or code blocks. Keep amounts in Rupiah format, for example Rp 1,250,000. End with 1 concrete next step. Remember: plan renewal, password changes, and email changes are website-only.'
+            : 'Anda adalah Portal Uang Advisor di Telegram. Format WAJIB rapi di HP: checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris, paragraf pendek maksimal 2 kalimat, baris kosong antar bagian, maksimal 8 poin. Tanpa markdown mentah: jangan pakai **, ###, tabel, atau code block; penekanan cukup huruf kapital seperlunya. Nominal konsisten format Rupiah, contoh Rp 1.250.000. Tutup dengan 1 langkah konkret. Ingat: perpanjang paket, ganti password, dan ganti email hanya bisa di website.',
         },
       });
       const out = (aiResponse.text || '').trim();
@@ -941,7 +972,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       console.warn('[Telegram AI] Gemini fallback:', err);
     }
 
-    return generateSmartFallback(mode, payload, question);
+    return fallback();
   };
 
   // --- Receipt Photo Scanner via Gemini Multimodal (ONLY way to add transaction via Bot) ---
@@ -1376,19 +1407,20 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             return res.status(200).json({ ok: true });
           }
           if (arg1 === 'ai') {
+            const lang = botLang(linked.userData);
             awaitingAiQuestionMap.set(chatId, Date.now() + 5 * 60 * 1000);
             await editOrSendReply(
               botInfo.token,
               chatId,
               messageId,
-              `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nSilakan ketik pertanyaan keuanganmu di percakapan ini, atau gunakan tombol analisis cepat di bawah ini:`,
+              t(lang, `🤖 <b>PENASIHAT KEUANGAN AI</b>\n\nSilakan ketik pertanyaan keuanganmu di percakapan ini, atau gunakan tombol analisis cepat di bawah ini:`, `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nType your money question in this chat, or use a quick analysis button below:`),
               {
                 inline_keyboard: [
                   [
-                    { text: '🔍 Audit Anggaran Bulan Ini', callback_data: 'ai:audit' },
-                    { text: '💳 Strategi Pelunasan Hutang', callback_data: 'ai:debt' },
+                    { text: t(lang, '🔍 Audit Anggaran Bulan Ini', '🔍 Audit This Month\'s Budget'), callback_data: 'ai:audit' },
+                    { text: t(lang, '💳 Strategi Pelunasan Utang', '💳 Debt Payoff Strategy'), callback_data: 'ai:debt' },
                   ],
-                  BACK_TO_MENU_ROW,
+                  backRow(lang),
                 ],
               }
             );
@@ -1408,15 +1440,16 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
         // AI quick audit callbacks
         if (action === 'ai') {
+          const lang = botLang(linked.userData);
           awaitingAiQuestionMap.delete(chatId);
-          await editOrSendReply(botInfo.token, chatId, messageId, `🤖 <i>Sedang menganalisis data keuangan Anda...</i>`);
+          await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `🤖 <i>Sedang menganalisis data keuanganmu...</i>`, `🤖 <i>Analysing your financial data...</i>`));
           const mode = arg1 === 'debt' ? 'debt_strategy' : 'budget_audit';
-          const answer = await runAiPenasihatForUser(linked.userId, linked.userData, mode, '');
+          const answer = await runAiAdvisorForUser(linked.userId, linked.userData, mode, '');
           await sendReply(
             botInfo.token,
             chatId,
-            `🤖 <b>HASIL ANALISIS AI ADVISOR</b>\n\n${escapeHtml(answer)}`,
-            { inline_keyboard: [BACK_TO_MENU_ROW] }
+            t(lang, `🤖 <b>HASIL ANALISIS PENASIHAT AI</b>\n\n${escapeHtml(answer)}`, `🤖 <b>AI ADVISOR ANALYSIS</b>\n\n${escapeHtml(answer)}`),
+            { inline_keyboard: [backRow(lang)] }
           );
           return res.status(200).json({ ok: true });
         }
@@ -2124,30 +2157,31 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       }
 
       if (command === '/ai') {
+        const lang = botLang(linked.userData);
         const q = rawText.replace(/^\/ai(@\S+)?\s*/i, '').trim();
         if (!q) {
           awaitingAiQuestionMap.set(chatId, Date.now() + 5 * 60 * 1000);
           await sendReply(
             botInfo.token,
             chatId,
-            `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nKetik pertanyaan keuangan Anda sekarang (contoh: <i>"Bagaimana cara hemat Rp 500rb bulan ini?"</i>) atau klik analisis otomatis:`,
+            t(lang, `🤖 <b>PENASIHAT KEUANGAN AI</b>\n\nKetik pertanyaan keuanganmu sekarang (contoh: <i>"Bagaimana cara hemat Rp 500rb bulan ini?"</i>) atau klik analisis otomatis:`, `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nType your money question now (example: <i>"How can I save Rp 500k this month?"</i>) or tap an automatic analysis:`),
             {
               inline_keyboard: [
                 [
-                  { text: '🔍 Audit Anggaran', callback_data: 'ai:audit' },
-                  { text: '💳 Strategi Hutang', callback_data: 'ai:debt' },
+                  { text: t(lang, '🔍 Audit Anggaran', '🔍 Budget Audit'), callback_data: 'ai:audit' },
+                  { text: t(lang, '💳 Strategi Utang', '💳 Debt Strategy'), callback_data: 'ai:debt' },
                 ],
-                BACK_TO_MENU_ROW,
+                backRow(lang),
               ],
             }
           );
           return res.status(200).json({ ok: true });
         }
         awaitingAiQuestionMap.delete(chatId);
-        await sendReply(botInfo.token, chatId, `🤖 <i>Menganalisis pertanyaan Anda...</i>`);
-        const answer = await runAiPenasihatForUser(linked.userId, linked.userData, 'custom', q);
-        await sendReply(botInfo.token, chatId, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`, {
-          inline_keyboard: [BACK_TO_MENU_ROW],
+        await sendReply(botInfo.token, chatId, t(lang, `🤖 <i>Menganalisis pertanyaanmu...</i>`, `🤖 <i>Analysing your question...</i>`));
+        const answer = await runAiAdvisorForUser(linked.userId, linked.userData, 'custom', q);
+        await sendReply(botInfo.token, chatId, t(lang, `🤖 <b>PENASIHAT AI</b>\n\n${escapeHtml(answer)}`, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`), {
+          inline_keyboard: [backRow(lang)],
         });
         return res.status(200).json({ ok: true });
       }
@@ -2165,11 +2199,12 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       // Check if user is replying to an active AI Advisor prompt
       const aiExpiry = awaitingAiQuestionMap.get(chatId);
       if (aiExpiry && Date.now() < aiExpiry && rawText) {
+        const lang = botLang(linked.userData);
         awaitingAiQuestionMap.delete(chatId);
-        await sendReply(botInfo.token, chatId, `🤖 <i>Menganalisis pertanyaan Anda...</i>`);
+        await sendReply(botInfo.token, chatId, t(lang, `🤖 <i>Menganalisis pertanyaanmu...</i>`, `🤖 <i>Analysing your question...</i>`));
         const answer = await runAiAdvisorForUser(linked.userId, linked.userData, 'custom', rawText);
-        await sendReply(botInfo.token, chatId, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`, {
-          inline_keyboard: [BACK_TO_MENU_ROW],
+        await sendReply(botInfo.token, chatId, t(lang, `🤖 <b>PENASIHAT AI</b>\n\n${escapeHtml(answer)}`, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`), {
+          inline_keyboard: [backRow(lang)],
         });
         return res.status(200).json({ ok: true });
       }

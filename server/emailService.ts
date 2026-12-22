@@ -5,7 +5,9 @@ import {
   getEmailTemplates,
   renderTemplateText,
   textToHtmlParagraphs,
-  wrapEmailLayout
+  wrapEmailLayout,
+  localizedEmailTemplate,
+  resolveEmailLanguage
 } from './email';
 
 const PDFDocument = (pdfkit as any).default || pdfkit;
@@ -111,6 +113,7 @@ export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool
   try {
     const cfg = await getEmailConfig(pool);
     const templates = await getEmailTemplates(pool);
+    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
     const tpl = templates.invoice;
     if (tpl && !tpl.enabled) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
@@ -121,22 +124,22 @@ export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool
       name: String(invoiceData.customerName || userEmail),
       email: String(userEmail),
       planName: String(invoiceData.planName || 'Pro'),
-      amount: Number(invoiceData.amount || 0).toLocaleString('id-ID'),
+      amount: Number(invoiceData.amount || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: String(invoiceData.merchantOrderId || '-'),
       appName: cfg.appName,
       appVersion: cfg.appVersion,
       appUrl: cfg.appUrl,
     };
-
-    const subject = renderTemplateText(tpl.subject, vars, false);
-    const title = renderTemplateText(tpl.title, vars, false);
-    const plainBody = renderTemplateText(tpl.body, vars, false);
+    const localized = localizedEmailTemplate(tpl, lang);
+    const subject = renderTemplateText(localized.subject, vars, false);
+    const title = renderTemplateText(localized.title, vars, false);
+    const plainBody = renderTemplateText(localized.body, vars, false);
 
     const result = await sendEmail(pool, {
       to: userEmail,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, textToHtmlParagraphs(plainBody), cfg.appUrl),
+      html: wrapEmailLayout(cfg.appName, title, textToHtmlParagraphs(plainBody), cfg.appUrl, lang),
       attachments: [
         {
           filename: `Invoice_Lunas_${invoiceData.merchantOrderId}.pdf`,
@@ -162,6 +165,7 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
   try {
     const cfg = await getEmailConfig(pool);
     const templates = await getEmailTemplates(pool);
+    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
     const tpl = templates.checkout_invoice;
     if (tpl && !tpl.enabled) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
@@ -170,23 +174,23 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
     let instructionParts: string[] = [];
     const retailCode = invoiceData.paymentCode || (invoiceData.paymentType === 'retail' ? invoiceData.vaNumber : undefined);
     if (retailCode) {
-      instructionParts.push(`Kode Pembayaran Gerai Retail: ${retailCode}`);
-      instructionParts.push(`Tunjukkan kode pembayaran di atas kepada kasir gerai ${invoiceData.paymentMethodName || 'Retail'} terdekat sebelum masa berlaku berakhir.`);
+      instructionParts.push(lang === 'en' ? `Retail outlet payment code: ${retailCode}` : `Kode Pembayaran Gerai Retail: ${retailCode}`);
+      instructionParts.push(lang === 'en' ? `Show this payment code to the cashier at the nearest ${invoiceData.paymentMethodName || 'retail outlet'} before it expires.` : `Tunjukkan kode pembayaran di atas kepada kasir gerai ${invoiceData.paymentMethodName || 'Retail'} terdekat sebelum masa berlaku berakhir.`);
     } else if (invoiceData.vaNumber) {
-      instructionParts.push(`Nomor akun virtual: ${invoiceData.vaNumber}`);
+      instructionParts.push(lang === 'en' ? `Virtual account number: ${invoiceData.vaNumber}` : `Nomor akun virtual: ${invoiceData.vaNumber}`);
     } else if (invoiceData.qrString) {
-      instructionParts.push(`Metode QRIS: pindai kode QRIS langsung di halaman pembayaranmu.`);
+      instructionParts.push(lang === 'en' ? 'QRIS method: scan the QRIS code directly on your payment page.' : `Metode QRIS: pindai kode QRIS langsung di halaman pembayaranmu.`);
     } else {
-      instructionParts.push(`Silakan selesaikan pembayaran melalui tautan halaman pembayaran di bawah ini.`);
+      instructionParts.push(lang === 'en' ? 'Please finish payment through the payment page link below.' : `Silakan selesaikan pembayaran melalui tautan halaman pembayaran di bawah ini.`);
     }
     const checkoutUrl = `${cfg.appUrl}/checkout?orderId=${encodeURIComponent(invoiceData.merchantOrderId || '')}`;
-    instructionParts.push(`Halaman Pembayaran Invoice: ${checkoutUrl}`);
+    instructionParts.push(lang === 'en' ? `Invoice payment page: ${checkoutUrl}` : `Halaman Pembayaran Invoice: ${checkoutUrl}`);
 
     const vars: Record<string, string> = {
       name: String(invoiceData.customerName || userEmail),
       email: String(userEmail),
       planName: String(invoiceData.planName || 'Pro'),
-      amount: Number(invoiceData.amount || 0).toLocaleString('id-ID'),
+      amount: Number(invoiceData.amount || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: String(invoiceData.merchantOrderId || '-'),
       paymentMethodName: String(invoiceData.paymentMethodName || invoiceData.paymentMethod || 'Payment Gateway'),
       paymentInstruction: instructionParts.join('\n'),
@@ -195,13 +199,14 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
       appUrl: cfg.appUrl,
     };
 
-    const subject = renderTemplateText(tpl.subject, vars, false);
-    const title = renderTemplateText(tpl.title, vars, false);
-    const plainBody = renderTemplateText(tpl.body, vars, false);
+    const localized = localizedEmailTemplate(tpl, lang);
+    const subject = renderTemplateText(localized.subject, vars, false);
+    const title = renderTemplateText(localized.title, vars, false);
+    const plainBody = renderTemplateText(localized.body, vars, false);
 
     const ctaHtml = `
       <div style="margin-top: 22px;">
-        <a href="${checkoutUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Buka halaman pembayaran</a>
+        <a href="${checkoutUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Open payment page' : 'Buka halaman pembayaran'}</a>
       </div>
     `;
 
@@ -209,7 +214,7 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
       to: userEmail,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, cfg.appUrl),
+      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, cfg.appUrl, lang),
     });
 
     if (result.success) {
@@ -233,14 +238,18 @@ export const sendPaymentStatusEmail = async (
   try {
     const cfg = await getEmailConfig(pool);
     const templates = await getEmailTemplates(pool);
+    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
     const tpl = templates.payment_status;
     if (tpl && !tpl.enabled) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
     }
 
-    const statusLabel = status === 'EXPIRED' ? 'KEDALUWARSA (EXPIRED)' : 'GAGAL / DIBATALKAN';
-    const statusDetail =
-      status === 'EXPIRED'
+    const statusLabel = lang === 'en' ? (status === 'EXPIRED' ? 'EXPIRED' : 'FAILED / CANCELLED') : status === 'EXPIRED' ? 'KEDALUWARSA (EXPIRED)' : 'GAGAL / DIBATALKAN';
+    const statusDetail = lang === 'en'
+      ? status === 'EXPIRED'
+        ? 'The 24-hour payment window for this invoice has ended.'
+        : 'The transaction could not be completed or was cancelled before payment.'
+      : status === 'EXPIRED'
         ? 'Batas waktu pembayaran 24 jam untuk tagihan ini telah berakhir.'
         : 'Transaksi tidak dapat diselesaikan atau dibatalkan sebelum pelunasan.';
 
@@ -248,7 +257,7 @@ export const sendPaymentStatusEmail = async (
       name: String(invoiceData.customerName || userEmail),
       email: String(userEmail),
       planName: String(invoiceData.planName || 'Pro'),
-      amount: Number(invoiceData.amount || 0).toLocaleString('id-ID'),
+      amount: Number(invoiceData.amount || 0).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: String(invoiceData.merchantOrderId || '-'),
       paymentMethodName: String(invoiceData.paymentMethodName || invoiceData.paymentMethod || 'Payment Gateway'),
       statusLabel,
@@ -258,14 +267,15 @@ export const sendPaymentStatusEmail = async (
       appUrl: cfg.appUrl,
     };
 
-    const subject = renderTemplateText(tpl.subject, vars, false);
-    const title = renderTemplateText(tpl.title, vars, false);
-    const plainBody = renderTemplateText(tpl.body, vars, false);
+    const localized = localizedEmailTemplate(tpl, lang);
+    const subject = renderTemplateText(localized.subject, vars, false);
+    const title = renderTemplateText(localized.title, vars, false);
+    const plainBody = renderTemplateText(localized.body, vars, false);
     const retryUrl = `${cfg.appUrl}/checkout?plan=${encodeURIComponent(invoiceData.planId || 'annual')}`;
 
     const ctaHtml = `
       <div style="margin-top: 22px;">
-        <a href="${retryUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Buat Tagihan Baru</a>
+        <a href="${retryUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Create a New Invoice' : 'Buat Tagihan Baru'}</a>
       </div>
     `;
 
@@ -273,7 +283,7 @@ export const sendPaymentStatusEmail = async (
       to: userEmail,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, cfg.appUrl),
+      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, cfg.appUrl, lang),
     });
 
     if (result.success) {
@@ -294,17 +304,32 @@ export const sendCompensationEmail = async (
     reason: string;
     newExpiresAt: string;
     invoiceData?: any;
+    language?: string;
   },
   pool?: any
 ) => {
   try {
     const cfg = await getEmailConfig(pool);
-    const expiryFormatted = new Date(data.newExpiresAt).toLocaleString('id-ID', {
+    const lang = await resolveEmailLanguage(pool, userEmail, data);
+    const expiryFormatted = new Date(data.newExpiresAt).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID', {
       dateStyle: 'long',
       timeStyle: 'short',
     });
 
-    const plainBody = [
+    const plainBody = (lang === 'en' ? [
+      `Hello ${data.customerName || userEmail},`,
+      ``,
+      `As appreciation and compensation for ${cfg.appName} system maintenance/updates, we have added +${data.bonusDays} days to your subscription.`,
+      ``,
+      `Compensation details:`,
+      `- Extra duration: +${data.bonusDays} days`,
+      `- Note: ${data.reason}`,
+      `- New expiry: ${expiryFormatted}`,
+      data.invoiceData?.merchantOrderId ? `- Compensation invoice number: ${data.invoiceData.merchantOrderId} (Rp 0 / PAID)` : '',
+      ``,
+      `The compensation invoice is available in your Profile and Subscription menu.`,
+      `Thank you for your trust and patience while using ${cfg.appName}.`,
+    ] : [
       `Halo ${data.customerName || userEmail},`,
       ``,
       `Sebagai bentuk apresiasi dan kompensasi atas pemeliharaan/pembaruan sistem ${cfg.appName}, kami telah menambahkan masa aktif langgananmu sebanyak +${data.bonusDays} Hari.`,
@@ -317,7 +342,7 @@ export const sendCompensationEmail = async (
       ``,
       `Tagihan kompensasi sudah tersedia di menu Profil dan Langganan pada akunmu.`,
       `Terima kasih atas kepercayaan dan kesabaranmu menggunakan ${cfg.appName}.`,
-    ]
+    ])
       .filter(Boolean)
       .join('\n');
 
@@ -337,13 +362,14 @@ export const sendCompensationEmail = async (
 
     const result = await sendEmail(pool, {
       to: userEmail,
-      subject: `[${cfg.appName}] Kompensasi Perpanjangan Langganan +${data.bonusDays} Hari`,
+      subject: lang === 'en' ? `[${cfg.appName}] Subscription Compensation +${data.bonusDays} Days` : `[${cfg.appName}] Kompensasi Perpanjangan Langganan +${data.bonusDays} Hari`,
       text: plainBody,
       html: wrapEmailLayout(
         cfg.appName,
-        `Kompensasi Langganan +${data.bonusDays} Hari Aktif`,
+        lang === 'en' ? `Subscription Compensation +${data.bonusDays} Days Active` : `Kompensasi Langganan +${data.bonusDays} Hari Aktif`,
         textToHtmlParagraphs(plainBody),
-        cfg.appUrl
+        cfg.appUrl,
+        lang
       ),
       attachments: attachments.length > 0 ? attachments : undefined,
     });

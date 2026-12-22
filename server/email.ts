@@ -16,6 +16,29 @@ export interface EmailTemplateItem {
   subject: string;
   title: string;
   body: string;
+  subjectEn?: string;
+  titleEn?: string;
+  bodyEn?: string;
+}
+
+export type EmailLanguage = 'id' | 'en';
+export const normalizeEmailLanguage = (value: any): EmailLanguage =>
+  String(value || '').toLowerCase().startsWith('en') ? 'en' : 'id';
+export const localizedEmailTemplate = (tpl: EmailTemplateItem, lang: EmailLanguage) => ({
+  subject: lang === 'en' && tpl.subjectEn?.trim() ? tpl.subjectEn : tpl.subject,
+  title: lang === 'en' && tpl.titleEn?.trim() ? tpl.titleEn : tpl.title,
+  body: lang === 'en' && tpl.bodyEn?.trim() ? tpl.bodyEn : tpl.body,
+});
+export async function resolveEmailLanguage(pool: any, email: string, data: any = {}): Promise<EmailLanguage> {
+  const explicit = data?.language ?? data?.lang ?? data?.locale;
+  if (explicit) return normalizeEmailLanguage(explicit);
+  if (!pool || !email) return 'id';
+  try {
+    const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [String(email).trim().toLowerCase()]);
+    let saved = res.rows[0]?.data;
+    if (typeof saved === 'string') saved = JSON.parse(saved);
+    return normalizeEmailLanguage(saved?.language || saved?.notificationSettings?.telegramLanguage);
+  } catch { return 'id'; }
 }
 
 export type EmailTemplatesMap = Record<AutoEmailTemplateKey, EmailTemplateItem>;
@@ -25,49 +48,73 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
     enabled: true,
     subject: '[{{otp}}] Kode Verifikasi OTP - {{appName}}',
     title: 'Kode verifikasi OTP kamu',
-    body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akunmu:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.'
+    body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akunmu:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.',
+    subjectEn: '[{{otp}}] OTP Verification Code - {{appName}}',
+    titleEn: 'Your OTP verification code',
+    bodyEn: 'Hello {{name}},\n\nUse this 6-digit OTP code to finish verifying your account:\n\nOTP CODE: {{otp}}\n\nThis code is valid for 10 minutes. Do not share it with anyone.'
   },
   signup: {
     enabled: true,
     subject: 'Selamat Datang di {{appName}}!',
     title: 'Akunmu sudah terdaftar',
-    body: 'Halo {{name}},\n\nTerima kasih telah bergabung dengan {{appName}}! Akunmu dengan paket {{planName}} sudah aktif dan siap digunakan untuk mengelola arus uang, anggaran, dan target keuanganmu.\n\nSelamat mengatur keuangan dengan lebih tenang!'
+    body: 'Halo {{name}},\n\nTerima kasih telah bergabung dengan {{appName}}! Akunmu dengan paket {{planName}} sudah aktif dan siap digunakan untuk mengelola arus uang, anggaran, dan target keuanganmu.\n\nSelamat mengatur keuangan dengan lebih tenang!',
+    subjectEn: 'Welcome to {{appName}}!',
+    titleEn: 'Your account is registered',
+    bodyEn: 'Hello {{name}},\n\nThank you for joining {{appName}}! Your {{planName}} plan is active and ready to help you manage cash flow, budgets, and money goals.\n\nEnjoy calmer money management!'
   },
   checkout_invoice: {
     enabled: true,
     subject: 'Tagihan Pembayaran {{invoiceId}} ({{planName}}) - {{appName}}',
     title: 'Menunggu Pembayaran Invoice',
-    body: 'Halo {{name}},\n\nTagihan pembayaranmu sudah dibuat.\n\nNomor tagihan: {{invoiceId}}\nPaket: {{planName}}\nMetode Pembayaran: {{paymentMethodName}}\nTotal Tagihan: Rp {{amount}}\nStatus: MENUNGGU PEMBAYARAN (Berlaku 24 Jam)\n\n{{paymentInstruction}}\n\nPembayaran akan diverifikasi otomatis oleh sistem, tanpa perlu konfirmasi manual.'
+    body: 'Halo {{name}},\n\nTagihan pembayaranmu sudah dibuat.\n\nNomor tagihan: {{invoiceId}}\nPaket: {{planName}}\nMetode Pembayaran: {{paymentMethodName}}\nTotal Tagihan: Rp {{amount}}\nStatus: MENUNGGU PEMBAYARAN (Berlaku 24 Jam)\n\n{{paymentInstruction}}\n\nPembayaran akan diverifikasi otomatis oleh sistem, tanpa perlu konfirmasi manual.',
+    subjectEn: 'Payment Invoice {{invoiceId}} ({{planName}}) - {{appName}}',
+    titleEn: 'Invoice Awaiting Payment',
+    bodyEn: 'Hello {{name}},\n\nYour payment invoice has been created.\n\nInvoice number: {{invoiceId}}\nPlan: {{planName}}\nPayment method: {{paymentMethodName}}\nTotal: Rp {{amount}}\nStatus: AWAITING PAYMENT (valid for 24 hours)\n\n{{paymentInstruction}}\n\nPayment is verified automatically; no manual confirmation is needed.'
   },
   renewal: {
     enabled: true,
     subject: 'Perpanjangan Paket {{planName}} Berhasil - {{appName}}',
     title: 'Langganan Berhasil Diperpanjang',
-    body: 'Halo {{name}},\n\nPembayaran perpanjangan paket langgananmu sudah kami terima.\n\nPaket: {{planName}}\nNominal: Rp {{amount}}\nBerlaku Hingga: {{expiresAt}}\nID Tagihan: {{invoiceId}}\n\nTerima kasih sudah mempercayakan pengelolaan keuanganmu kepada {{appName}}.'
+    body: 'Halo {{name}},\n\nPembayaran perpanjangan paket langgananmu sudah kami terima.\n\nPaket: {{planName}}\nNominal: Rp {{amount}}\nBerlaku Hingga: {{expiresAt}}\nID Tagihan: {{invoiceId}}\n\nTerima kasih sudah mempercayakan pengelolaan keuanganmu kepada {{appName}}.',
+    subjectEn: '{{planName}} Plan Renewal Successful - {{appName}}',
+    titleEn: 'Subscription Renewed Successfully',
+    bodyEn: 'Hello {{name}},\n\nWe have received your subscription renewal payment.\n\nPlan: {{planName}}\nAmount: Rp {{amount}}\nValid until: {{expiresAt}}\nInvoice ID: {{invoiceId}}\n\nThank you for trusting {{appName}} with your money management.'
   },
   expiry_reminder: {
     enabled: true,
     subject: 'Pengingat: Paket {{appName}} kamu berakhir dalam {{daysLeft}} hari',
     title: 'Masa Aktif Paket Akan Berakhir',
-    body: 'Halo {{name}},\n\nPaket langganan {{planName}} kamu di {{appName}} akan berakhir dalam {{daysLeft}} hari ({{expiresAt}}).\n\nSegera perpanjang paketmu agar akses penasihat AI, sinkronisasi data, dan bot Telegram tetap berjalan tanpa jeda.'
+    body: 'Halo {{name}},\n\nPaket langganan {{planName}} kamu di {{appName}} akan berakhir dalam {{daysLeft}} hari ({{expiresAt}}).\n\nSegera perpanjang paketmu agar akses penasihat AI, sinkronisasi data, dan bot Telegram tetap berjalan tanpa jeda.',
+    subjectEn: 'Reminder: Your {{appName}} plan ends in {{daysLeft}} days',
+    titleEn: 'Your Plan Is About to Expire',
+    bodyEn: 'Hello {{name}},\n\nYour {{planName}} plan on {{appName}} will end in {{daysLeft}} days ({{expiresAt}}).\n\nRenew soon so the AI advisor, data sync, and Telegram bot keep working without a break.'
   },
   invoice: {
     enabled: true,
     subject: 'Tagihan pembayaran lunas ({{invoiceId}}) - {{appName}}',
     title: 'Pembayaran Berhasil (LUNAS)',
-    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaranmu untuk {{planName}} ({{invoiceId}}) sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF tagihan resmi sebagai bukti pembayaranmu.'
+    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaranmu untuk {{planName}} ({{invoiceId}}) sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF tagihan resmi sebagai bukti pembayaranmu.',
+    subjectEn: 'Paid payment invoice ({{invoiceId}}) - {{appName}}',
+    titleEn: 'Payment Successful (PAID)',
+    bodyEn: 'Hello {{name}},\n\nThank you for subscribing to or renewing {{appName}}. We have received your {{planName}} payment ({{invoiceId}}) of Rp {{amount}}.\n\nYour official invoice PDF is attached as proof of payment.'
   },
   payment_status: {
     enabled: true,
     subject: 'Status Pembayaran {{statusLabel}} ({{invoiceId}}) - {{appName}}',
     title: 'Pembaruan Status Pembayaran Invoice',
-    body: 'Halo {{name}},\n\nStatus tagihan {{invoiceId}} untuk paket {{planName}} (Rp {{amount}}) sudah berubah menjadi: {{statusLabel}}.\n\nMetode Pembayaran: {{paymentMethodName}}\nKeterangan: {{statusDetail}}\n\nKamu dapat membuat tagihan baru kapan saja melalui halaman pembayaran.'
+    body: 'Halo {{name}},\n\nStatus tagihan {{invoiceId}} untuk paket {{planName}} (Rp {{amount}}) sudah berubah menjadi: {{statusLabel}}.\n\nMetode Pembayaran: {{paymentMethodName}}\nKeterangan: {{statusDetail}}\n\nKamu dapat membuat tagihan baru kapan saja melalui halaman pembayaran.',
+    subjectEn: 'Payment Status {{statusLabel}} ({{invoiceId}}) - {{appName}}',
+    titleEn: 'Invoice Payment Status Update',
+    bodyEn: 'Hello {{name}},\n\nInvoice {{invoiceId}} for the {{planName}} plan (Rp {{amount}}) is now: {{statusLabel}}.\n\nPayment method: {{paymentMethodName}}\nDetails: {{statusDetail}}\n\nYou can create a new invoice any time from the payment page.'
   },
   change_pin: {
     enabled: true,
     subject: 'Pemberitahuan Keamanan: Kata Sandi / PIN Diperbarui - {{appName}}',
     title: 'Keamanan Akun Diperbarui',
-    body: 'Halo {{name}},\n\nKata sandi atau PIN keamanan akun {{appName}} kamu baru saja diperbarui.\n\nJika kamu tidak merasa melakukan perubahan ini, segera hubungi tim bantuan kami.'
+    body: 'Halo {{name}},\n\nKata sandi atau PIN keamanan akun {{appName}} kamu baru saja diperbarui.\n\nJika kamu tidak merasa melakukan perubahan ini, segera hubungi tim bantuan kami.',
+    subjectEn: 'Security Notice: Password / PIN Updated - {{appName}}',
+    titleEn: 'Account Security Updated',
+    bodyEn: 'Hello {{name}},\n\nYour {{appName}} account password or security PIN has just been updated.\n\nIf you did not make this change, contact our support team immediately.'
   }
 };
 
@@ -234,6 +281,9 @@ export async function getEmailTemplates(pool?: any): Promise<EmailTemplatesMap> 
             subject: typeof saved[key].subject === 'string' && saved[key].subject.trim() ? saved[key].subject : merged[key].subject,
             title: typeof saved[key].title === 'string' && saved[key].title.trim() ? saved[key].title : merged[key].title,
             body: typeof saved[key].body === 'string' && saved[key].body.trim() ? saved[key].body : merged[key].body,
+            subjectEn: typeof saved[key].subjectEn === 'string' && saved[key].subjectEn.trim() ? saved[key].subjectEn : merged[key].subjectEn,
+            titleEn: typeof saved[key].titleEn === 'string' && saved[key].titleEn.trim() ? saved[key].titleEn : merged[key].titleEn,
+            bodyEn: typeof saved[key].bodyEn === 'string' && saved[key].bodyEn.trim() ? saved[key].bodyEn : merged[key].bodyEn,
           };
         }
       });
@@ -503,7 +553,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
   }
 }
 
-export function wrapEmailLayout(appName: string, title: string, contentHtml: string, appUrl: string): string {
+export function wrapEmailLayout(appName: string, title: string, contentHtml: string, appUrl: string, lang: EmailLanguage = 'id'): string {
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #0c0a09; color: #e7e5e4; padding: 32px 16px;">
       <div style="max-width: 560px; margin: 0 auto; background-color: #1c1917; border: 1px solid #292524; border-radius: 16px; overflow: hidden;">
@@ -515,7 +565,7 @@ export function wrapEmailLayout(appName: string, title: string, contentHtml: str
           ${contentHtml}
         </div>
         <div style="padding: 18px 28px; border-top: 1px solid #292524; background-color: #141210; font-size: 12px; color: #78716c; text-align: center;">
-          Email otomatis dari <a href="${escapeHtml(appUrl)}" style="color: #f59e0b; text-decoration: none; font-weight: 600;">${escapeHtml(appName)}</a>.
+          ${lang === 'en' ? 'Automatic email from' : 'Email otomatis dari'} <a href="${escapeHtml(appUrl)}" style="color: #f59e0b; text-decoration: none; font-weight: 600;">${escapeHtml(appName)}</a>.
         </div>
       </div>
     </div>
@@ -530,15 +580,17 @@ export const sendNotificationEmail = async (
 ): Promise<SendEmailResult> => {
   const cfg = await getEmailConfig(pool);
   const templates = await getEmailTemplates(pool);
+  const lang = await resolveEmailLanguage(pool, email, data);
+  const locale = lang === 'en' ? 'en-GB' : 'id-ID';
 
   const vars: Record<string, string> = {
     name: String(data.name || email),
     email: String(email),
     otp: String(data.otp || ''),
     planName: String(data.planName || 'Pro'),
-    amount: Number(data.amount || 0).toLocaleString('id-ID'),
+    amount: Number(data.amount || 0).toLocaleString(locale),
     expiresAt: data.expiresAt
-      ? new Date(data.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+      ? new Date(data.expiresAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
       : '-',
     daysLeft: String(data.daysLeft ?? 3),
     invoiceId: String(data.invoiceId || '-'),
@@ -549,25 +601,25 @@ export const sendNotificationEmail = async (
   };
 
   if (type === 'test') {
-    const subject = `[Test Email] Integrasi FreeResend / SMTP ${cfg.appName} Berhasil!`;
-    const title = `Uji Coba Pengiriman Email Berhasil`;
+    const subject = lang === 'en' ? `[Test Email] ${cfg.appName} FreeResend / SMTP Integration Works!` : `[Test Email] Integrasi FreeResend / SMTP ${cfg.appName} Berhasil!`;
+    const title = lang === 'en' ? 'Email Delivery Test Successful' : 'Uji Coba Pengiriman Email Berhasil';
     const bodyHtml = `
-      <p>Selamat! Layanan email terintegrasi di <strong>${escapeHtml(cfg.appName)}</strong> berfungsi dengan baik.</p>
-      <p>Email OTP, Pendaftaran, Update Versi (v${escapeHtml(cfg.appVersion)}), Perpanjangan, dan Invoice PDF kini siap dikirim otomatis dari 1 app slot.</p>
+      <p>${lang === 'en' ? `Congratulations! The integrated email service in <strong>${escapeHtml(cfg.appName)}</strong> is working.` : `Selamat! Layanan email terintegrasi di <strong>${escapeHtml(cfg.appName)}</strong> berfungsi dengan baik.`}</p>
+      <p>${lang === 'en' ? `OTP, registration, version update (v${escapeHtml(cfg.appVersion)}), renewal, and invoice PDF emails are ready to send automatically.` : `Email OTP, Pendaftaran, Update Versi (v${escapeHtml(cfg.appVersion)}), Perpanjangan, dan Invoice PDF kini siap dikirim otomatis dari 1 app slot.`}</p>
     `;
     return sendEmail(pool, {
       to: email,
       subject,
-      text: `Selamat! Konfigurasi email di ${cfg.appName} berhasil mengirim email.`,
-      html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl),
+      text: lang === 'en' ? `Congratulations! ${cfg.appName} email configuration sent successfully.` : `Selamat! Konfigurasi email di ${cfg.appName} berhasil mengirim email.`,
+      html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl, lang),
     });
   }
 
   if (type === 'reset_pin') {
-    const subject = `Reset PIN / Keamanan Akun - ${cfg.appName}`;
-    const title = `Permintaan Reset PIN`;
+    const subject = lang === 'en' ? `Reset PIN / Account Security - ${cfg.appName}` : `Reset PIN / Keamanan Akun - ${cfg.appName}`;
+    const title = lang === 'en' ? 'PIN Reset Request' : 'Permintaan Reset PIN';
     const bodyHtml = `
-      <p>Permintaan reset PIN telah kami terima. Gunakan kode berikut:</p>
+      <p>${lang === 'en' ? 'We received your PIN reset request. Use this code:' : 'Permintaan reset PIN telah kami terima. Gunakan kode berikut:'}</p>
       <div style="margin: 20px 0; padding: 16px; background-color: #0c0a09; border: 1px solid #f59e0b; border-radius: 12px; text-align: center; font-size: 24px; font-weight: 800; color: #fbbf24;">
         ${escapeHtml(vars.resetCode)}
       </div>
@@ -575,8 +627,8 @@ export const sendNotificationEmail = async (
     return sendEmail(pool, {
       to: email,
       subject,
-      text: `Kode reset PIN kamu: ${vars.resetCode}`,
-      html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl),
+      text: lang === 'en' ? `Your PIN reset code: ${vars.resetCode}` : `Kode reset PIN kamu: ${vars.resetCode}`,
+      html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl, lang),
     });
   }
 
@@ -585,34 +637,35 @@ export const sendNotificationEmail = async (
     return { success: true, messageId: 'skipped_disabled_by_admin' };
   }
 
-  const subject = renderTemplateText(tpl.subject, vars, false);
-  const title = renderTemplateText(tpl.title, vars, false);
-  const plainBody = renderTemplateText(tpl.body, vars, false);
+  const localized = localizedEmailTemplate(tpl, lang);
+  const subject = renderTemplateText(localized.subject, vars, false);
+  const title = renderTemplateText(localized.title, vars, false);
+  const plainBody = renderTemplateText(localized.body, vars, false);
 
   let extraHtml = '';
   if (type === 'otp') {
     extraHtml = `
       <div style="margin: 20px 0; padding: 18px; background-color: #0c0a09; border: 2px dashed #f59e0b; border-radius: 12px; text-align: center;">
         <div style="font-size: 32px; font-weight: 900; letter-spacing: 0.3em; color: #fbbf24; font-family: monospace;">${escapeHtml(vars.otp)}</div>
-        <div style="font-size: 12px; color: #a8a29e; margin-top: 6px;">Berlaku 10 menit</div>
+        <div style="font-size: 12px; color: #a8a29e; margin-top: 6px;">${lang === 'en' ? 'Valid for 10 minutes' : 'Berlaku 10 menit'}</div>
       </div>
     `;
   } else if (type === 'signup') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/login" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Masuk ke Dashboard</a>
+        <a href="${escapeHtml(cfg.appUrl)}/login" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Go to Dashboard' : 'Masuk ke Dashboard'}</a>
       </div>
     `;
   } else if (type === 'renewal') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/app/dashboard" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Buka Aplikasi</a>
+        <a href="${escapeHtml(cfg.appUrl)}/app/dashboard" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Open the App' : 'Buka Aplikasi'}</a>
       </div>
     `;
   } else if (type === 'expiry_reminder') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/checkout?mode=renew" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Perpanjang Paket Sekarang</a>
+        <a href="${escapeHtml(cfg.appUrl)}/checkout?mode=renew" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Renew Your Plan Now' : 'Perpanjang Paket Sekarang'}</a>
       </div>
     `;
   }
@@ -623,7 +676,7 @@ export const sendNotificationEmail = async (
     to: email,
     subject,
     text: plainBody,
-    html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl),
+    html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl, lang),
   });
 };
 
@@ -632,30 +685,33 @@ export interface BroadcastRecipient {
   name?: string;
   planName?: string;
   expiresAt?: string;
+  language?: string;
 }
 
 export async function sendCustomBroadcastEmail(
   pool: any,
   recipient: BroadcastRecipient,
-  template: { subject: string; title: string; body: string; ctaText?: string; ctaUrl?: string }
+  template: { subject: string; title: string; body: string; subjectEn?: string; titleEn?: string; bodyEn?: string; ctaText?: string; ctaTextEn?: string; ctaUrl?: string }
 ): Promise<SendEmailResult> {
   const cfg = await getEmailConfig(pool);
+  const lang = await resolveEmailLanguage(pool, recipient.email, recipient);
+  const locale = lang === 'en' ? 'en-GB' : 'id-ID';
 
   const vars: Record<string, string> = {
     name: String(recipient.name || recipient.email),
     email: String(recipient.email),
     planName: String(recipient.planName || 'Member'),
     expiresAt: recipient.expiresAt
-      ? new Date(recipient.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+      ? new Date(recipient.expiresAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
       : '-',
     appName: cfg.appName,
     appVersion: cfg.appVersion,
     appUrl: cfg.appUrl,
   };
 
-  const subject = renderTemplateText(template.subject, vars, false);
-  const title = renderTemplateText(template.title || template.subject, vars, false);
-  const plainBody = renderTemplateText(template.body, vars, false);
+  const subject = renderTemplateText(lang === 'en' && template.subjectEn?.trim() ? template.subjectEn : template.subject, vars, false);
+  const title = renderTemplateText(lang === 'en' && template.titleEn?.trim() ? template.titleEn : template.title || template.subject, vars, false);
+  const plainBody = renderTemplateText(lang === 'en' && template.bodyEn?.trim() ? template.bodyEn : template.body, vars, false);
 
   let ctaHtml = '';
   if (template.ctaText && template.ctaText.trim()) {
@@ -665,7 +721,7 @@ export async function sendCustomBroadcastEmail(
       : `${cfg.appUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
     ctaHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(resolvedUrl)}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${escapeHtml(template.ctaText.trim())}</a>
+        <a href="${escapeHtml(resolvedUrl)}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${escapeHtml(lang === 'en' && template.ctaTextEn?.trim() ? template.ctaTextEn.trim() : template.ctaText.trim())}</a>
       </div>
     `;
   }
@@ -676,6 +732,6 @@ export async function sendCustomBroadcastEmail(
     to: recipient.email,
     subject,
     text: plainBody,
-    html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl),
+    html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl, lang),
   });
 }

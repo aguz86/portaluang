@@ -39,6 +39,9 @@ interface EmailTemplateItem {
   subject: string;
   title: string;
   body: string;
+  subjectEn?: string;
+  titleEn?: string;
+  bodyEn?: string;
 }
 
 type TemplateKey = 'otp' | 'signup' | 'checkout_invoice' | 'renewal' | 'expiry_reminder' | 'invoice' | 'payment_status' | 'change_pin';
@@ -344,7 +347,7 @@ export const AdminEmailCenter: React.FC = () => {
 
     for (const key of Object.keys(templates) as TemplateKey[]) {
       const item = templates[key];
-      const check = checkMaliciousContent(`${item.subject} ${item.title} ${item.body}`);
+      const check = checkMaliciousContent(`${item.subject} ${item.title} ${item.body} ${item.subjectEn || ''} ${item.titleEn || ''} ${item.bodyEn || ''}`);
       if (check.isMalicious) {
         setTemplateFeedback({ type: 'error', text: `Template ${TEMPLATE_META[key].label} ditolak: ${check.reason}` });
         return;
@@ -864,6 +867,17 @@ export const AdminEmailCenter: React.FC = () => {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-stone-300 mb-1.5">Subject (English, opsional)</label>
+                      <input type="text" value={item.subjectEn || ''} placeholder="Kosong = pakai template English bawaan" onChange={(e) => setTemplates({ ...templates, [key]: { ...item, subjectEn: e.target.value } })} className="w-full px-3.5 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-xs text-stone-100" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-stone-300 mb-1.5">Header Title (English, opsional)</label>
+                      <input type="text" value={item.titleEn || ''} placeholder="Empty = built-in English template" onChange={(e) => setTemplates({ ...templates, [key]: { ...item, titleEn: e.target.value } })} className="w-full px-3.5 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-xs text-stone-100" />
+                    </div>
+                  </div>
+
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <label className="text-xs font-medium text-stone-300">Isi Pesan</label>
@@ -882,6 +896,12 @@ export const AdminEmailCenter: React.FC = () => {
                       }
                       className="w-full px-3.5 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-xs text-stone-100 leading-relaxed"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-stone-300 mb-1.5">Message Body (English, opsional)</label>
+                    <textarea rows={4} value={item.bodyEn || ''} placeholder="Empty = built-in English template. Variables work the same." onChange={(e) => setTemplates({ ...templates, [key]: { ...item, bodyEn: e.target.value } })} className="w-full px-3.5 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-xs text-stone-100 leading-relaxed" />
+                    <p className="text-[11px] text-stone-500 mt-1.5">Bahasa email mengikuti pilihan bahasa akun user (EN/ID); kosong memakai template English bawaan.</p>
                   </div>
                 </div>
               );
