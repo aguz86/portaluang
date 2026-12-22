@@ -29,6 +29,23 @@ export const RunningText: React.FC = () => {
   const { lang } = useLanguage();
   const items = lang === 'en' ? ITEMS_EN : ITEMS_ID;
 
+  const highlight = (item: string) => {
+    const parts = item.split(/(spreadsheet rumit|aplikasi berat|Portal Uang|complicated spreadsheets|heavy, ad-filled apps)/gi);
+    return parts.map((part, i) => {
+      const lower = part.toLowerCase();
+      if (lower === 'spreadsheet rumit' || lower === 'complicated spreadsheets') {
+        return <mark key={i} className="rounded px-1 py-0.5 font-semibold text-green-900 bg-green-200">{part}</mark>;
+      }
+      if (lower === 'aplikasi berat' || lower === 'heavy, ad-filled apps') {
+        return <mark key={i} className="rounded px-1 py-0.5 font-semibold text-red-900 bg-red-200">{part}</mark>;
+      }
+      if (part === 'Portal Uang') {
+        return <mark key={i} className="rounded px-1.5 py-0.5 font-semibold text-white bg-[#2563EB]">{part}</mark>;
+      }
+      return <React.Fragment key={i}>{part}</React.Fragment>;
+    });
+  };
+
   const renderItems = (hidden: boolean) => (
     <ul
       aria-hidden={hidden || undefined}
@@ -39,7 +56,7 @@ export const RunningText: React.FC = () => {
           key={item}
           className="flex items-center whitespace-nowrap text-[13px] font-medium text-slate-700"
         >
-          <span className="px-4">{item}</span>
+          <span className="px-4">{highlight(item)}</span>
           <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" />
         </li>
       ))}
