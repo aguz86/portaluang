@@ -7,6 +7,13 @@ module.exports = {
   ],
   theme: {
     extend: {
+      /* Breakpoint selaras kelas device (src/utils/device.ts):
+         phone-lg 430, tablet 600, 3xl 1920; sm/md/lg/xl/2xl bawaan. */
+      screens: {
+        'phone-lg': '430px',
+        tablet: '600px',
+        '3xl': '1920px',
+      },
       /* Readable type scale (Sam: dashboard text too small).
          xs 13px, sm 15px, base 17px, lg 19px, xl 22px. */
       fontSize: {

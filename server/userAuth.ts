@@ -656,8 +656,8 @@ const safePublicName = (v: any): string => {
     if (/\b(?:PIC|PJ)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:PIC|PJ)\b/.test(name)) return '';
     const spelledAbbr = new Set(['mgr','spv','koord','kadiv','kabag','kasi','dirut','presdir','komut','sekda','sekwan','sesjen','dirjen','irjen','kabiro','korlap','kepsek','ceo','cfo','cto','coo','cmo','cio','chro','cro','cpo','cdo','cao','clo','cso','cco','ciso','dpo','sdm','hrd','svp','evp','avp','plt','plh','pjs','sekjen','jubir','kanit','kpa','ppk','noc','soc','pic']);
     for (let k = 2; k <= 7 && k < tokens.length; k++) {
-      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 3) return '';
-      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 3) return '';
+      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 1) return '';
+      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 1) return '';
     }
     // v32: singkatan dieja fonetik nama huruf ID/EN (Em Ge Er
     // Budi=MGR, Ce Es Budi=CS, Ce E O Budi=CEO, Ka A De I Ve
@@ -669,10 +669,10 @@ const safePublicName = (v: any): string => {
     // A B Budi dan nama Ami/Kanita tetap sah.
     const spelledAbbr32 = new Set([...spelledAbbr, 'cs', 'gm', 'vp', 'pj', 'qa', 'qc', 'aml', 'kyc', 'waka', 'kasubag', 'kasubsi', 'kadis', 'kasat', 'katim', 'wakasek', 'wakomut', 'dirtek', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'asmen', 'satpam', 'staf', 'legal', 'admin', 'support', 'resmi', 'official']);
     for (let k = 2; k <= 8 && k < tokens.length; k++) {
-      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 3) return '';
-      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 3) return '';
+      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 1) return '';
+      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 1) return '';
     }
-    const letterName: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y' };
+    const letterName: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y', charli: 'c', brafo: 'b', dhelta: 'd', golp: 'g', hotil: 'h', indiya: 'i', juliyet: 'j', nopember: 'n', romio: 'r', kwebek: 'q', yuniporm: 'u', uniporm: 'u', eksrei: 'x', yengki: 'y', siyera: 's', tanggo: 't', sulu: 'z' };
     const phonetic = (fr: string[]): string | null => fr.every((t) => letterName[t] || t.length === 1) ? fr.map((t) => letterName[t] || t).join('') : null;
     // v34: NATO/fonetik mengeja kata jabatan PANJANG di tengah/
     // awal/akhir (Budi Mike Alfa November Alfa Golf Echo Romeo
@@ -680,30 +680,242 @@ const safePublicName = (v: any): string => {
     // India Sierra=KOMISARIS) dan campuran fragmen+NATO (Budi MG
     // Romeo Santoso, Budi Em GR Santoso) dulu lolos: set v33
     // hanya singkatan pendek dan decoder menolak token fragmen.
-    const spelledAbbr34 = new Set([...spelledAbbr32, 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
+    const spelledAbbr34 = new Set([...spelledAbbr32, 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','divisi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
+    // v53: typo rapat satu kata jabatan substitusi 1-2 huruf
+    // kerangka konsonan sama (Monager/Managor/Moneger=MANAGER,
+    // Sopervisor=SUPERVISOR, Ownor=OWNER, Moderotor/Bendohara/
+    // Pengowas/Operotor/Komisoris/Direktar) dulu lolos; nama sah
+    // Ketut (kerangka ktt!=kt ketua)/Manageria/Superman/Megara/
+    // Sahara/Melati/Csilla/Emilia/Santoso/Monica tetap sah.
+    { const skel53 = (x: string) => x.replace(/[aeiou]/g, '');
+      if (tokens.some((t0) => { const t = t0.replace(/\d+$/, ''); return /^[a-z]+$/.test(t) && t.length >= 5 && [...spelledAbbr34].some((w) => w.length >= 5 && (t.length === w.length || t.length >= w.length + 2) && [t.slice(0, w.length), t.slice(-w.length)].some((seg54) => skel53(w) === skel53(seg54) && (() => { const d = [...w].filter((c, ci) => c !== seg54[ci]).length; return d >= 1 && d <= (w.length >= 7 ? 2 : 1); })())) /* v54 typo rapat+sisa MonagerBo/SopervisorBo/ManagoRoBo */; })) return ''; }
     // v35: fragmen 4-6 huruf + >=2 token NATO (Budi Mana Golf
     // Echo Romeo Santoso=MANAGER, Budi Super Victor India
     // Sierra Oscar Romeo Santoso) dulu lolos decoder <=3.
+    // v36: NATO rapat tanpa pemisah (MikeGolfRomeo Budi=MGR,
+    // CharliSiera Budi=CS, EmGeEr Budi, MaikAlfaNopemberAlfa
+    // GolpEkoRomio Budi=MANAGER) dan varian ejaan Indonesia
+    // lapis kedua (Charli/Siyera/Tanggo/Nopember/Romio/Golp/
+    // Kwebek/Yuniporm/Eksrei/Yengki/Brafo/Dhelta/Hotil/Indiya/
+    // Juliyet/Sulu) dulu lolos: token rapat >6 huruf ditolak
+    // decoder fragmen. Segmentasi DP token jadi >=2 kata NATO/
+    // nama huruf; hanya ditolak bila hasil eja kata jabatan/
+    // resmi, nama sah OscarPapa/AlfaRomeo/Romio/Nopember tetap
+    // lolos.
+    const natoConcatCache = new Map<string, string | null>();
+    const natoConcat = (t: string): string | null => {
+      if (t.length < 4 || t.length > 120 || !/^[a-z]+$/.test(t)) return null;
+      const hit = natoConcatCache.get(t); if (hit !== undefined) return hit;
+      const keys = Object.keys(letterName).filter((k) => k.length >= 2);
+      const memo = new Map<number, Set<string>>();
+      const dec = (i: number): Set<string> => {
+        if (i === t.length) return new Set(['']);
+        const m = memo.get(i); if (m) return m;
+        const out = new Set<string>();
+        for (const k of keys) if (t.startsWith(k, i)) for (const rest of dec(i + k.length)) out.add(letterName[k] + rest);
+        memo.set(i, out); return out;
+      };
+      let found: string | null = null;
+      for (const d of dec(0)) { if (d.length < 2) continue; if (spelledAbbr34.has(d)) { found = d; break; } if (!found) found = d; }
+      natoConcatCache.set(t, found); return found;
+    };
+    if (tokens.some((t) => !letterName[t] && spelledAbbr34.has(natoConcat(t) || ''))) return '';
+    // v37: NATO rapat ditempel nama/fragmen satu token
+    // (MikeGolfRomeoBudi, BudiCharliSiera, ManaGolfEchoRomeo,
+    // BudiManaGolfEchoRomeoSantoso, leet M1keGolfRomeo/Charli5iera,
+    // ekor digit MikeGolfRomeo123) dulu lolos: natoConcat hanya
+    // token utuh. Pindai substring token: >=2 kata NATO/nama
+    // huruf + maks 1 fragmen 2-6 huruf mengeja kata jabatan,
+    // sisa nama >=3 huruf di sisi mana pun. OscarPapaBudi/
+    // AlfaRomeoBudi/DeltaEchoBudi tetap sah (hasil eja bukan
+    // kata jabatan).
+    // v38: sisa nama 1-2 huruf ditempel (BoMikeGolfRomeo,
+    // MikeGolfRomeoBo, ACharliSiera), fragmen >6/multi
+    // (SekretarIndiaSierraBudi, CustoMerSerVictorIndia
+    // CharlieEchoBudi), huruf dobel/hilang di kata NATO
+    // (Miike/Mikke/Gollf/MikGolfRomeoBudi), dan digit di
+    // tengah (MikeGolfRomeo123Budi) dulu lolos v37. Sekarang
+    // sisa nama berapa pun, maks 3 fragmen 2-8 huruf, kata
+    // NATO boleh 1 huruf dobel/hilang, varian digit dibuang;
+    // decoded wajib awalan kata jabatan agar nama sah
+    // OscarPapaBudi/AlfaRomeoBudi/Manageria tetap lolos.
+    const natoRapat38 = (rawT: string): boolean => {
+      const leet = rawT.replace(/\d+$/, '').replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
+      const variants = [...new Set([leet, rawT.replace(/\d+/g, '')])];
+      const keysByFirst: Record<string, string[]> = {};
+      for (const k of Object.keys(letterName)) if (k.length >= 2) for (const c of new Set(k) /* v47: anagram segmen pendek mulai huruf mana pun (Eg/Ec/Ske) */) (keysByFirst[c] ||= []).push(k);
+        const keysBySuffix: Record<string, string[]> = {}; for (const k of Object.keys(letterName)) if (k.length >= 2) (keysBySuffix[k.slice(1)] ||= []).push(k); // v44: substitusi huruf awal rapat (NikeGolf...) via indeks sufiks persis // v43: anagram huruf awal beda (Ikem/Olfg rapat) perlu indeks semua huruf
+      const prefixes = new Set<string>();
+      for (const w of spelledAbbr34) for (let i = 1; i <= w.length; i++) prefixes.add(w.slice(0, i));
+      const keyEnds = (t: string, i: number, k: string): [number, boolean][] => {
+        const ends: [number, boolean][] = []; // v46 flag diff fonetik pendek
+        if (t.startsWith(k, i)) ends.push([i + k.length, false]);
+        if (k.length >= 4) for (let p = 0; p < k.length; p++) {
+          const dup = k.slice(0, p + 1) + k[p] + k.slice(p + 1);
+          if (t.startsWith(dup, i)) ends.push([i + dup.length, false]);
+          const del = k.slice(0, p) + k.slice(p + 1);
+          if (t.startsWith(del, i)) ends.push([i + del.length, false]);
+          // v41: transposisi huruf bersebelahan (Mkie/Charlei/
+          // Seira rapat) + substitusi 1 huruf bukan huruf awal
+          // (Mika/Roneo rapat) dulu lolos.
+          if (p + 1 < k.length) { const sw = k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2); if (t.startsWith(sw, i)) ends.push([i + sw.length, false]); }
+        }
+        if (k.length >= 2) { const seg = t.slice(i, i + k.length); if (seg.length === k.length) { let diff = 0; for (let p = 0; p < k.length; p++) if (seg[p] !== k[p]) diff++; if ((k.length >= 4 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) || (k.length < 4 && diff > 0 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) /* v47: transposisi/anagram fonetik pendek rapat (EmEgEr/EcEs/CeSe), jangkar persis tetap wajib */) ends.push([i + k.length, k.length < 4]); } } // v45: fonetik 2-3 huruf rapat substitusi 1 huruf posisi/segmen mana pun v46 (AmXeEr/EmGaEr), Manageria tetap sah // v42 anagram huruf awal sama + v43 anagram huruf awal beda (Ikem/Olfg/Omero rapat)
+        return ends;
+      };
+      for (const t of variants) {
+        if (t.length < 6 || t.length > 80 || !/^[a-z]+$/.test(t) || letterName[t]) continue;
+        for (let start = 0; start < t.length; start++) {
+          const seen = new Set<string>();
+          const walk = (i: number, decoded: string, nato: number, frags: number, diffShort = false, exactNato = 0, single = false, fragSubs = 0, fragSubsFirst = 0): boolean => { // v48: segmen 1 huruf rapat (KaADeIVe=KADIV); v51 fragSubs rapat (DoVoSi=DIVISI)
+            if (decoded.length > 20 || (decoded && !prefixes.has(decoded))) return false;
+            if (spelledAbbr34.has(decoded) && (!diffShort || exactNato >= 1) && (!fragSubs || (fragSubs <= 2 && nato >= 2) || (decoded.length === 5 && frags === 2 && nato >= 1 && fragSubs <= 2 && fragSubsFirst === 0) /* v54 KodoVeBo, Manageria kabag huruf-pertama sah */ || (decoded.length === 6 && frags === 3 && nato === 0) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */) && (((nato >= 2 && fragSubs <= 2) && (!single || decoded.length <= 5)) || (decoded.length <= 5 && frags >= 1 && nato + frags >= 2) || (decoded.length === 6 && frags >= 2 && nato + frags >= 3 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0)) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */)) return true; // v51 rapat 2+ fragmen substitusi hasil 6 huruf (DoVoSiBo/DiVoSiBo=DIVISI) dulu lolos, Manageria (7) sah // v48: rapat fragmen/1 huruf hanya singkatan <=5, Manageria sah // v46 rapat diff pendek wajib jangkar fonetik persis (Manageria/Superman/Emilia sah)
+            const key = i + '|' + decoded + '|' + Math.min(nato, 2) + '|' + frags + '|' + (diffShort ? 1 : 0) + '|' + Math.min(exactNato, 1) + '|' + (single ? 1 : 0) + '|' + fragSubs + '|' + fragSubsFirst;
+            if (seen.has(key)) return false; seen.add(key);
+            const candKeys = new Set(keysByFirst[t[i]] || []); for (let L = 2; L <= 12 && i + L <= t.length; L++) for (const k of keysBySuffix[t.slice(i + 1, i + L)] || []) candKeys.add(k); // v44 kandidat substitusi huruf awal
+            for (const k of candKeys) {
+              const nd = decoded + letterName[k];
+              if (!prefixes.has(nd)) continue;
+              for (const [end, isDiffShort] of keyEnds(t, i, k)) if (!(isDiffShort && frags > 0) && walk(end, nd, nato + 1, frags, diffShort || isDiffShort, exactNato + (isDiffShort ? 0 : 1), single, fragSubs, fragSubsFirst)) return true; // v51 fragSubs diteruskan cabang NATO (Manageria/Megara/Superman sah) // v46 diff pendek rapat hanya tanpa fragmen (Manageria/Superman/Emilia sah)
+            }
+            if (nato >= 1 && decoded.length < 5 && i < t.length && 'aeiou'.includes(t[i]) /* v48: hanya vokal a/e/i/o/u segmen 1 huruf, Megara (g tunggal) tetap sah */ && prefixes.has(decoded + t[i]) && walk(i + 1, decoded + t[i], nato + 1, frags, diffShort, exactNato, true, fragSubs, fragSubsFirst)) return true; // v48: huruf tunggal tengah fonetik rapat
+            if (!diffShort && frags < 4) for (let fl = 2; /* v54 rapat 4 fragmen MoDoRoToRomeo */ fl <= 8 && i + fl <= t.length; fl++) {
+              const frag = t.slice(i, i + fl);
+              // v42: fragmen transposisi (Mnaa/Supre rapat) dulu lolos.
+              const fragVars = new Map<string, number>(); const addVar51 = (fv: string, sub: number) => { if (!fragVars.has(fv) || sub < (fragVars.get(fv) as number)) fragVars.set(fv, sub); }; addVar51(frag, 0); if (fl === 2) addVar51(frag[1] + frag[0], 0); // v48 fragmen 2 huruf transposisi rapat (AkDiv=KADIV); v51 substitusi rapat
+              if (fl >= 3) for (let p = 0; p + 1 < fl; p++) addVar51(frag.slice(0, p) + frag[p + 1] + frag[p] + frag.slice(p + 2), 0);
+              // v43: fragmen anagram penuh (Aamn/Persu rapat) dulu lolos.
+              if (fl >= 3) { const fs2 = [...frag].sort().join(''); for (const pre of prefixes) if (pre.length === decoded.length + fl && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); const fd51 = [...fv].filter((c,ci) => c !== frag[ci]).length; if ((fl >= 4 && [...fv].sort().join('') === fs2) || fd51 === 1) addVar51(fv, 0); } } // v51: fragmen rapat tetap beda 1 (beda 2 menabrak Manageria/Megara/Sahara, teruji) // v46 fragmen pendek substitusi posisi mana pun (Non/Min/Mun/MenAlfa...) // v44: + fragmen substitusi huruf awal (NanaGolf...)
+              if (fl === 2) for (const pre of prefixes) if (pre.length === decoded.length + 2 && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); if ((fv[0] !== frag[0]) !== (fv[1] !== frag[1])) addVar51(fv, 1); } // v51 fragmen 2 huruf substitusi rapat (DoVoSi/DiVoSi=DIVISI, maks 2)
+              for (const [fv, sub51] of fragVars) { const nd = decoded + fv; if (fragSubs + sub51 <= 3 && prefixes.has(nd) && walk(i + fl, nd, nato, frags + 1, diffShort, exactNato, single, fragSubs + sub51, fragSubsFirst + (sub51 && fv[0] !== frag[0] ? 1 : 0))) return true; }
+            }
+            return false;
+          };
+          if (walk(start, '', 0, 0)) return true;
+        }
+      }
+      return false;
+    };
+    if (tokens.some((t) => natoRapat38(t))) return '';
+    // v40: NATO/fonetik terpisah typo/leet (Miike/Mikke/Mik
+    // Golf Romeo Bo, M1ke Golf R0meo Bo, Char1ie 5iera Bo,
+    // Em Ge Err Bo) dan fragmen panjang terpisah (Sekretar
+    // India Sierra Bo) dulu lolos v39 walau bentuk rapatnya
+    // ditolak v38. Varian 1 huruf dobel/hilang kata NATO/
+    // nama huruf >=3 huruf yang tak ambigu + leet digit
+    // dipetakan; hasil eja tetap wajib kata jabatan/resmi
+    // di pemanggil, nama sah Miike Budi/Oscar Papa Bo lolos.
+    const fuzzyLetterName: Record<string, string> = {};
+    for (const [k, v] of Object.entries(letterName)) {
+      if (k.length < 2) continue;
+      for (let p = 0; p < k.length; p++) {
+        // v41: + transposisi bersebelahan (Mkie/Charlei/Seira/
+        // Em Ge Re) dan substitusi 1 huruf bukan awal kata
+        // >=4 huruf (Mika/Roneo); varian ambigu dibuang di
+        // bawah, hasil eja tetap wajib kata jabatan/resmi.
+        for (const variant of [k.slice(0, p + 1) + k[p] + k.slice(p + 1), ...(k.length >= 3 ? [k.slice(0, p) + k.slice(p + 1)] : []), ...(p + 1 < k.length ? [k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2)] : [])]) {
+          if (variant.length < 2 || letterName[variant]) continue; // v41: transposisi fonetik 2 huruf (er->re, em->me)
+          if (fuzzyLetterName[variant] && fuzzyLetterName[variant] !== v) fuzzyLetterName[variant] = '';
+          else fuzzyLetterName[variant] = v;
+        }
+      }
+    }
+    // v41: substitusi 1 huruf bukan awal kata NATO >=4 huruf
+    // (Mika->Mike, Roneo->Romeo) dicek on-demand per token
+    // agar peta fuzzy tidak membengkak; ambigu = null.
+    const fuzzySub = (t: string): string | null => {
+      if (t.length < 2 || letterName[t]) return null;
+      let found: string | null = null;
+      for (const [k, v] of Object.entries(letterName)) {
+        if (k.length !== t.length) continue; // v44: substitusi huruf awal (Nike->Mike) ikut, sisa huruf wajib persis
+        let diff = 0; for (let p = 0; p < k.length; p++) if (t[p] !== k[p]) diff++;
+        if (diff === 1) { if (found && found !== v) return null; found = v; }
+      }
+      return found;
+    };
+    // v42: anagram kata NATO >=4 huruf huruf awal sama
+    // (Meki=Mike, Novmebre=November) dulu lolos; ambigu=null,
+    // hasil eja tetap wajib kata jabatan/resmi di pemanggil.
+    const fuzzyAnagram = (t: string): string | null => {
+      if (t.length < 4 || letterName[t]) return null;
+      const sorted = [...t].sort().join(''); let found: string | null = null;
+      for (const [k, v] of Object.entries(letterName)) {
+        if (k.length !== t.length) continue; // v43: anagram huruf awal beda (Ikem/Olfg/Omero)
+        if ([...k].sort().join('') === sorted) { if (found && found !== v) return null; found = v; }
+      }
+      return found;
+    };
     const phoneticMixed = (fr: string[]): string | null => {
-      let out = ''; let phoneticCount = 0; let longFrag = false;
+      const frag2Sub49 = (t: string): string[] => t.length !== 2 ? [] : [...new Set([...spelledAbbr34].flatMap((w) => { const o: string[] = []; for (let i = 0; i + 2 <= w.length; i++) { const sg = w.slice(i, i + 2); if ((sg[0] !== t[0]) !== (sg[1] !== t[1])) o.push(sg); } return o; }))]; // v49: fragmen 2 huruf substitusi 1 huruf (Mo En Alfa...=MANAGER, Xa/Kx Div=KADIV) dulu lolos terpisah
+      const segs: { text: string; frag: boolean; cand?: string[]; src?: string }[] = []; let phoneticCount = 0; let longFrag = false;
       for (const t of fr) {
-        if (letterName[t]) { out += letterName[t]; phoneticCount++; }
-        else if (t.length === 1) { out += t; phoneticCount++; }
-        else if (t.length <= 6 && /^[a-z]+$/.test(t)) { out += t; if (t.length > 3) longFrag = true; }
+        const leet = t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
+        if (letterName[t]) { segs.push({ text: letterName[t], frag: false, ...(t.length === 2 ? { cand: [...new Set([letterName[t], t, ...frag2Sub49(t)])], src: t } : {}) }); phoneticCount++; } // v49: token 2 huruf nama huruf persis ikut opsi fragmennya (Ka De I Ve=KADIV, Di Vi Si=DIVISI, Ke Div substitusi) dulu lolos
+        else if (t.length === 1) { segs.push({ text: t, frag: false }); phoneticCount++; }
+        else if (t.length >= 2 && t.length <= 3 && /^[a-z]+$/.test(t) && Object.entries(letterName).some(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */)) { const cand45 = [...new Set([...(t.length === 2 ? [t, t[1] + t[0], ...frag2Sub49(t)] : []) /* v50: fragmen persis ikut cabang fonetik pendek (Ow No Er=OWNER, ow dulu hanya terbaca oh) */ /* v48: fragmen 2 huruf transposisi terpisah (Am En Alfa.../Wo En Ee Er/Da Em Ai En/Ak Div) */, ...(letterName[t] ? [letterName[t]] : []), ...(fuzzyLetterName[t] ? [fuzzyLetterName[t]] : []), ...Object.entries(letterName).filter(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */).map(([, v]) => v)])]; segs.push({ text: t, frag: false, cand: cand45, src: t }); phoneticCount++; } // v45: fonetik pendek substitusi 1 huruf posisi mana pun ambigu (Am/Ga/Xe) dicabang v46, hasil eja wajib jabatan
+        else if (letterName[leet] || fuzzyLetterName[leet] || (fuzzySub(leet) || fuzzyAnagram(leet)) || letterName[t.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')]) { segs.push({ text: letterName[leet] || fuzzyLetterName[leet] || (fuzzySub(leet) || fuzzyAnagram(leet)) || letterName[t.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')], frag: false }); phoneticCount++; }
+        else if (!letterName[t] && natoConcat(t)) { segs.push({ text: natoConcat(t) as string, frag: false, cand: [natoConcat(t) as string, t], src: t }); phoneticCount += 2; }
+        else if (t.length <= 10 && /^[a-z]+$/.test(t)) { segs.push({ text: t, frag: t.length >= 3, ...(t.length === 2 ? { cand: [...new Set([t, t[1] + t[0], ...frag2Sub49(t)])], src: t } : {}) }); if (t.length > 3) longFrag = true; } // v49: fragmen 2 huruf bukan nama huruf (Mo En Alfa...) ikut cabang substitusi/transposisi
         else return null;
       }
-      return phoneticCount > 0 && (!longFrag || phoneticCount >= 2) ? out : null;
+      if (!((phoneticCount > 0 || (longFrag && segs[segs.length - 1]?.src?.length === 2)) && (!longFrag || phoneticCount >= 2 || (phoneticCount === 1 && segs.some((x) => x.frag && x.text.length >= 4)) || (phoneticCount === 0 && segs.some((x) => x.frag && x.text.length >= 4))))) return null; // v53 token ekor ro bukan fonetik (Owno Ro/Manago Ro) // v51 fragmen panjang >=6 + 1 fonetik (Suporvuso Romeo/Koordinato Romeo) dulu lolos wajib >=2 fonetik
+      const out = segs.map((x) => x.text).join('');
+      if (spelledAbbr34.has(out)) return out;
+      // v42: fragmen transposisi (Mnaa Golf Echo Romeo,
+      // Supre Victor...) dulu lolos; coba tukar huruf
+      // bersebelahan fragmen panjang, hasil wajib kata jabatan.
+      for (let si = 0; si < segs.length; si++) {
+        if (!segs[si].frag) continue;
+        const frag = segs[si].text;
+        for (let p = 0; p + 1 < frag.length; p++) {
+          const cand = segs.map((x, xi) => xi === si ? frag.slice(0, p) + frag[p + 1] + frag[p] + frag.slice(p + 2) : x.text).join('');
+          if (spelledAbbr34.has(cand)) return cand;
+        }
+        // v43: fragmen anagram penuh (Aamn/Persu) dulu lolos.
+        if (frag.length >= 3) { const off = segs.slice(0, si).reduce((a, x) => a + x.text.length, 0); const fs2 = [...frag].sort().join('');
+          for (const w of spelledAbbr34) if (w.length === out.length && w.startsWith(out.slice(0, off)) && w.endsWith(out.slice(off + frag.length)) && ([...w.slice(off, off + frag.length)].sort().join('') === fs2 || [...w.slice(off, off + frag.length)].filter((c,ci) => c !== frag[ci]).length <= (phoneticCount === 1 && frag.length < 6 ? 1 : 2))) return w; } // v50: fragmen >=4 substitusi 2 huruf terpisah (Meno Golf Echo Romeo=MANAGER, Supro/Sipro/Supra Victor...=SUPERVISOR) dulu lolos; v44 substitusi huruf awal
+      }
+      // v45: cabang kandidat fonetik pendek (Am Ge Er=mgr,
+      // Xe Es=cs, Xa Div=kadiv); cap kombinasi anti-DoS.
+      if (segs.some((x) => x.cand)) { const pref50 = new Set<string>(); for (const w of spelledAbbr34) for (let pi = 1; pi <= w.length; pi++) pref50.add(w.slice(0, pi)); let budget45 = 20000; const walk45 = (i: number, acc: string, subs = 0, subsFirst = 0): string | null => { if (--budget45 < 0 || subs > 3 || (acc && !pref50.has(acc))) return null; /* v50 pruning prefix: dua substitusi tidak habis budget (Ow No Er) */ if (i === segs.length) return spelledAbbr34.has(acc) && (subs <= 2 ? (!subs || acc.length >= 5) : acc.length >= 6 && subsFirst === 0) ? acc : null; for (const opt of segs[i].cand || [segs[i].text]) { const src49 = segs[i].src || ''; const r = walk45(i + 1, acc + opt, subs + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] ? 1 : 0), subsFirst + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] && opt[0] !== src49[0] ? 1 : 0)); if (r) return r; } return null; }; /* v50: maks 2 fragmen 2 huruf substitusi (Mo No Golf Echo Romeo=MANAGER, Do Vo Si=DIVISI, Ow No Er=OWNER) + hasil >=5 huruf (De Vi Bo/Oscar Papa tidak kena ciso/cdo) */ const hit45 = walk45(0, ''); if (hit45) return hit45; }
+      // v51: kombinasi fragmen >=3 substitusi <=2 huruf +
+      // fragmen 2 huruf substitusi (Meno Go Er=MANAGER:
+      // meno->mana beda 2, go->ge, er=r) dulu lolos karena
+      // cek fragmen dan cabang kandidat jalan sendiri-sendiri;
+      // hasil wajib kata jabatan, maks 2 substitusi fragmen 2.
+      if (segs.some((x) => x.frag && x.text.length >= 3) || segs.filter((x) => x.cand).length >= 3) { // v52 DP kandidat 3 substitusi + NATO (Mo No Go Golf Echo Romeo) budget walk45 habis
+        for (const w51 of spelledAbbr34) {
+          if (w51.length < 5) continue;
+          const dp51 = (i: number, pos: number, subs: number, fragDiff: number, used: boolean, subsFirst = 0): boolean => {
+            if (subs > 3 || fragDiff > (phoneticCount === 1 && segs.filter((x) => x.frag).length === 1 && !segs.some((x) => x.frag && x.text.length >= 6) ? 2 : 4)) return false; // v53 userAuth cap 2 fragmen pendek 1 fonetik, kerangka konsonan wajib sama (Dovo Si/Kodo Ve ditolak, Dewi Si sah)
+            if (i === segs.length) return pos === w51.length && (used || subs > 0) && (subs < 3 || (w51.length >= 6 && subsFirst === 0)); // v52 3 substitusi hasil >=6
+            const sg = segs[i];
+            if (sg.frag && sg.text.length >= 3) { const fv = w51.slice(pos, pos + sg.text.length); if (fv.length !== sg.text.length) return false; const fd = [...fv].filter((c, ci) => c !== sg.text[ci]).length; const skel53 = (x: string) => x.replace(/[aeiou]/g, ''); const fdOk53 = fd <= 2 && !(fd === 2 && phoneticCount === 1 && segs.filter((x) => x.frag).length === 1 && sg.text.length < 6 && skel53(sg.text) !== skel53(fv)); return fdOk53 && dp51(i + 1, pos + sg.text.length, subs, fragDiff + fd, used || fd > 0, subsFirst); } // v53 userAuth fragmen 4 huruf diff 2 + 1 fonetik (Dovo Si=DIVISI/Kodo Ve=KADIV) dulu lolos, Dewi Si kerangka dw!=dv tetap sah
+            for (const opt of [...(sg.cand || [sg.text]), ...(used && i === segs.length - 1 && (sg.src || '').length === 2 ? [(sg.src as string)[0], (sg.src as string)[1]] : [] /* v54 ekor Or->r */)]) { if (w51.slice(pos, pos + opt.length) !== opt) continue; const src51 = sg.src || ''; if (dp51(i + 1, pos + opt.length, subs + ((opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0]) || (opt.length === 1 && src51.length === 2) ? 1 : 0), fragDiff, used, subsFirst + (opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0] && opt[0] !== src51[0] ? 1 : 0))) return true; } // v53 userAuth token ekor 2 huruf terbaca huruf pertamanya sesudah fragmen diff (Owno Ro=OWNER/Manago Ro=MANAGER/Suporvuso Ro=SUPERVISOR) dulu lolos
+            return false;
+          };
+          if (dp51(0, 0, 0, 0, false)) return w51;
+        }
+      }
+      return out;
     };
+    // v39: sisa nama pendek 1-2 huruf bentuk terpisah dulu
+    // lolos (Mike Golf Romeo Bo, Bo Charlie Sierra, Em Ge Er
+    // A, M G R Bo, Ka Div Bo, tengah Bo Mike Golf Romeo Li):
+    // semua loop dieja/fonetik/NATO/fragmen wajib sisa >=3.
+    // Sekarang sisa >=1, konsisten bentuk rapat v38; nama sah
+    // Oscar Papa Bo/Alfa Romeo Bo/Charlie Sierra tetap lolos
+    // (hasil eja bukan kata jabatan).
     for (let k = 2; k <= 20 && k < tokens.length; k++) {
       const pre = phoneticMixed(tokens.slice(0, k));
-      if (pre && spelledAbbr34.has(pre) && tokens.slice(k).join('').length >= 3) return '';
+      if (pre && spelledAbbr34.has(pre) && tokens.slice(k).join('').length >= 1) return '';
       const suf = phoneticMixed(tokens.slice(-k));
-      if (suf && spelledAbbr34.has(suf) && tokens.slice(0, -k).join('').length >= 3) return '';
+      if (suf && spelledAbbr34.has(suf) && tokens.slice(0, -k).join('').length >= 1) return '';
     }
     for (let k = 2; k <= 4 && k < tokens.length; k++) {
       const fragOk = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
-      if (fragOk(tokens.slice(0, k)) && tokens.slice(k).join('').length >= 3) return '';
-      if (fragOk(tokens.slice(-k)) && tokens.slice(0, -k).join('').length >= 3) return '';
+      if (fragOk(tokens.slice(0, k)) && tokens.slice(k).join('').length >= 1) return '';
+      if (fragOk(tokens.slice(-k)) && tokens.slice(0, -k).join('').length >= 1) return '';
     }
     // v33: dieja fonetik/NATO di TENGAH nama (Budi Em Ge Er
     // Santoso, Budi Charlie Sierra Santoso, Budi Ka Div
@@ -717,7 +929,7 @@ const safePublicName = (v: any): string => {
     const fragOkMid = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
     for (let i = 1; i < tokens.length; i++) {
       for (let k = 2; k <= 20 && i + k < tokens.length; k++) {
-        if (tokens.slice(0, i).join('').length < 3 || tokens.slice(i + k).join('').length < 3) continue;
+        if (tokens.slice(0, i).join('').length < 1 || tokens.slice(i + k).join('').length < 1) continue;
         const mid = phoneticMixed(tokens.slice(i, i + k));
         if (mid && spelledAbbr34.has(mid)) return '';
         if (k <= 4 && fragOkMid(tokens.slice(i, i + k))) return '';
@@ -753,10 +965,10 @@ const safePublicName = (v: any): string => {
     // CS di tengah camelCase (BudiCSSantoso/MyCSBudi), dan CS
     // confusable (🅒🅢Budi/ⒸⓈBudi/C🅢Budi) dulu lolos. Nama polos
     // csbudi/Csbudi tetap ambigu dan tidak ditolak; Csilla sah.
-    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === 's' && tokens.slice(2).join('').length >= 3) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === 's' && tokens.slice(0, -2).join('').length >= 3))) return '';
+    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === 's' && tokens.slice(2).join('').length >= 1) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === 's' && tokens.slice(0, -2).join('').length >= 1))) return '';
     // v22: CS leet berpemisah (C.5 Budi/C-5-Budi/C 5 Budi/Budi C.5)
     // dulu lolos; C5Budi/C5 Budi sudah tertolak token visual cs.
-    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === '5' && tokens.slice(2).join('').length >= 3) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === '5' && tokens.slice(0, -2).join('').length >= 3))) return '';
+    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === '5' && tokens.slice(2).join('').length >= 1) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === '5' && tokens.slice(0, -2).join('').length >= 1))) return '';
     if (tokens.length >= 5 && tokens.filter((t) => t.length === 1).length >= 4 && (/^cs[a-z]{3,}$/.test(compact) || /^[a-z]{3,}cs$/.test(compact))) return '';
     if (/\b(?:CS|Cs|cS|cs)\s*[+&@#~^*=]\s*[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]\s*(?:CS|Cs|cS|cs)\b|\bC\s*[+&@#~^*=]\s*S\s+[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]?\s*C\s*[+&@#~^*=]\s*S\b|\bC[$§][A-Za-z]{3,}\b|\b[A-Za-z]{3,}C[$§](?![A-Za-z])/i.test(name)) return '';
     if (/\b[A-Z][a-z]+(?:CS|Cs|cS|cs)[A-Z][a-z]{2,}\b|\b[a-z]{2,}(?:CS|Cs|cS)[A-Z][a-z]{2,}\b/.test(name)) return '';

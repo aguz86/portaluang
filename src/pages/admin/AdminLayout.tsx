@@ -35,32 +35,32 @@ import {
 } from 'lucide-react';
 
 const ADMIN_NAV = [
-  { path: '/admin/dashboard', label: 'Halaman Utama', icon: <LayoutDashboard className="w-5 h-5" /> },
-  { path: '/admin/connection-monitor', label: 'Monitoring Koneksi', icon: <Activity className="w-5 h-5" /> },
-  { path: '/admin/ai-settings', label: 'Nama & Karakter AI', icon: <Bot className="w-5 h-5" /> },
-  { path: '/admin/users', label: 'Pengguna', icon: <Users className="w-5 h-5" /> },
-  { path: '/admin/reviews', label: 'Review Pengguna', icon: <Star className="w-5 h-5" /> },
-  { path: '/admin/affiliate', label: 'Manajemen Afiliasi', icon: <Megaphone className="w-5 h-5" /> },
-  { path: '/admin/banners', label: 'Banner Beranda', icon: <GalleryHorizontal className="w-5 h-5" /> },
-  { path: '/admin/site-settings', label: 'Pengaturan Situs', icon: <Globe className="w-5 h-5" /> },
-  { path: '/admin/contact-tickets', label: 'Tiket Kontak', icon: <LifeBuoy className="w-5 h-5" /> },
-  { path: '/admin/db-backup', label: 'Backup Database', icon: <DatabaseBackup className="w-5 h-5" /> },
-  { path: '/admin/security', label: 'Keamanan & Whitelist IP', icon: <ShieldCheck className="w-5 h-5" /> },
-  { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
-  { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
-  { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },
-  { path: '/admin/payments', label: 'Pembayaran (Duitku)', icon: <CreditCard className="w-5 h-5" /> },
-  { path: '/admin/telegram', label: 'Telegram Bot', icon: <Send className="w-5 h-5" /> },
-  { path: '/admin/email', label: 'Email & Broadcast', icon: <Mail className="w-5 h-5" /> },
-  { path: '/admin/error-monitor', label: 'Monitor Error', icon: <ShieldAlert className="w-5 h-5" /> },
-  { path: '/admin/maintenance', label: 'Maintenance & Kompensasi', icon: <Wrench className="w-5 h-5" /> },
-  { path: '/admin/marketing', label: 'Marketing & Promo', icon: <Megaphone className="w-5 h-5" /> },
-  { path: '/admin/posts', label: 'Artikel Blog', icon: <FileText className="w-5 h-5" /> },
-  { path: '/admin/faqs', label: 'Manajemen FAQ', icon: <HelpCircle className="w-5 h-5" /> },
-  { path: '/admin/content', label: 'Halaman & Panduan', icon: <FileEdit className="w-5 h-5" /> },
-  { path: '/admin/cms', label: 'CMS Terintegrasi', icon: <Layers className="w-5 h-5" /> },
-  { path: '/admin/settings', label: 'Pengaturan Sistem', icon: <Settings className="w-5 h-5" /> },
-  { path: '/admin/install', label: 'Installer', icon: <Download className="w-5 h-5" /> },
+  { path: '/admin/dashboard', label: 'Halaman Utama', rail: 'Utama', icon: <LayoutDashboard className="w-5 h-5" /> },
+  { path: '/admin/connection-monitor', label: 'Monitoring Koneksi', rail: 'Monitoring', icon: <Activity className="w-5 h-5" /> },
+  { path: '/admin/ai-settings', label: 'Nama & Karakter AI', rail: 'AI', icon: <Bot className="w-5 h-5" /> },
+  { path: '/admin/users', label: 'Pengguna', rail: 'Pengguna', icon: <Users className="w-5 h-5" /> },
+  { path: '/admin/reviews', label: 'Review Pengguna', rail: 'Review', icon: <Star className="w-5 h-5" /> },
+  { path: '/admin/affiliate', label: 'Manajemen Afiliasi', rail: 'Afiliasi', icon: <Megaphone className="w-5 h-5" /> },
+  { path: '/admin/banners', label: 'Banner Beranda', rail: 'Banner', icon: <GalleryHorizontal className="w-5 h-5" /> },
+  { path: '/admin/site-settings', label: 'Pengaturan Situs', rail: 'Situs', icon: <Globe className="w-5 h-5" /> },
+  { path: '/admin/contact-tickets', label: 'Tiket Kontak', rail: 'Tiket', icon: <LifeBuoy className="w-5 h-5" /> },
+  { path: '/admin/db-backup', label: 'Backup Database', rail: 'Backup', icon: <DatabaseBackup className="w-5 h-5" /> },
+  { path: '/admin/security', label: 'Keamanan & Whitelist IP', rail: 'Keamanan', icon: <ShieldCheck className="w-5 h-5" /> },
+  { path: '/admin/transactions', label: 'Transaksi', rail: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
+  { path: '/admin/subscriptions', label: 'Paket Langganan', rail: 'Paket', icon: <PackageSearch className="w-5 h-5" /> },
+  { path: '/admin/coupons', label: 'Kupon Diskon', rail: 'Kupon', icon: <Ticket className="w-5 h-5" /> },
+  { path: '/admin/payments', label: 'Pembayaran (Duitku)', rail: 'Pembayaran', icon: <CreditCard className="w-5 h-5" /> },
+  { path: '/admin/telegram', label: 'Telegram Bot', rail: 'Telegram', icon: <Send className="w-5 h-5" /> },
+  { path: '/admin/email', label: 'Email & Broadcast', rail: 'Email', icon: <Mail className="w-5 h-5" /> },
+  { path: '/admin/error-monitor', label: 'Monitor Error', rail: 'Error', icon: <ShieldAlert className="w-5 h-5" /> },
+  { path: '/admin/maintenance', label: 'Maintenance & Kompensasi', rail: 'Kompensasi', icon: <Wrench className="w-5 h-5" /> },
+  { path: '/admin/marketing', label: 'Marketing & Promo', rail: 'Marketing', icon: <Megaphone className="w-5 h-5" /> },
+  { path: '/admin/posts', label: 'Artikel Blog', rail: 'Blog', icon: <FileText className="w-5 h-5" /> },
+  { path: '/admin/faqs', label: 'Manajemen FAQ', rail: 'FAQ', icon: <HelpCircle className="w-5 h-5" /> },
+  { path: '/admin/content', label: 'Halaman & Panduan', rail: 'Panduan', icon: <FileEdit className="w-5 h-5" /> },
+  { path: '/admin/cms', label: 'CMS Terintegrasi', rail: 'CMS', icon: <Layers className="w-5 h-5" /> },
+  { path: '/admin/settings', label: 'Pengaturan Sistem', rail: 'Sistem', icon: <Settings className="w-5 h-5" /> },
+  { path: '/admin/install', label: 'Installer', rail: 'Installer', icon: <Download className="w-5 h-5" /> },
 ];
 
 export const AdminLayout: React.FC = () => {
@@ -224,42 +224,46 @@ export const AdminLayout: React.FC = () => {
         </div>
       </div>
     )}
-    <div className="admin-shell min-h-screen bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
+    <div className="admin-shell min-h-[100dvh] bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
       {/* Sidebar */}
-      <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
-        <div className="h-16 flex items-center px-6 border-b border-stone-800">
+      <div className="pu-sidebar pu-admin-sidebar w-[84px] lg:w-64 bg-stone-900 border-r border-stone-800 flex-col shrink-0 hidden md:flex">
+        <div className="h-16 flex items-center justify-center lg:justify-start px-2 lg:px-6 border-b border-stone-800 shrink-0">
           <div className="flex items-center gap-2 group">
             <img src="/icon.svg" alt="Logo Portal Uang" className="w-8 h-8 rounded-lg" />
-            <span className="font-extrabold text-lg tracking-tight text-stone-100">
+            <span className="pu-admin-brand-text hidden lg:inline font-extrabold text-lg tracking-tight text-stone-100">
               Admin<span className="text-rose-500">Panel</span>
             </span>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto py-6 px-4 space-y-1 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scroll-py-2 py-4 lg:py-6 px-1 lg:px-4 space-y-1 custom-scrollbar [scrollbar-gutter:stable_both-edges] lg:[scrollbar-gutter:stable]">
           {ADMIN_NAV.map((item) => (
             <Link
               key={item.path}
               to={item.path}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 ${
+              title={item.label}
+              aria-label={item.label}
+              aria-current={location.pathname === item.path ? 'page' : undefined}
+              className={`flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-auto lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-3 px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl transition-colors duration-200 [&>svg]:shrink-0 ${
                 location.pathname === item.path
                   ? 'bg-rose-500 text-stone-950 font-bold shadow-md shadow-rose-500/20'
                   : 'text-stone-400 hover:bg-stone-800 hover:text-stone-200 font-medium'
               }`}
             >
               {item.icon}
-              <span className="text-sm">{item.label}</span>
+              <span className="block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:hidden">{item.rail}</span>
+              <span className="hidden lg:block lg:min-w-0 lg:flex-1 lg:whitespace-nowrap lg:text-left lg:text-sm lg:truncate">{item.label}</span>
             </Link>
           ))}
         </div>
 
-        <div className="p-4 border-t border-stone-800">
+        <div className="px-[10px] py-2 lg:p-4 border-t border-stone-800 shrink-0">
           <button
             onClick={() => handleLogout()}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-stone-400 hover:bg-rose-500/10 hover:text-rose-400 transition-colors font-medium text-sm"
+            title="Sign Out" aria-label="Sign Out" className="flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-full lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-3 w-full px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl text-stone-400 hover:bg-rose-500/10 hover:text-rose-400 transition-colors font-medium text-sm"
           >
-            <LogOut className="w-5 h-5" />
-            Sign Out
+            <LogOut className="w-5 h-5 shrink-0" />
+            <span className="pu-admin-logout-text block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:w-auto lg:min-w-0 lg:max-w-full lg:whitespace-nowrap lg:text-left lg:text-sm lg:tracking-normal">Sign Out</span>
           </button>
         </div>
       </div>
@@ -267,7 +271,7 @@ export const AdminLayout: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Mobile Header */}
-        <header className="border-b border-stone-800 bg-stone-900 md:hidden">
+        <header className="pu-admin-topbar border-b border-stone-800 bg-stone-900 md:hidden">
           <div className="h-14 flex items-center justify-between px-4">
             <span className="flex items-center gap-2">
               <img src="/icon.svg" alt="Logo Portal Uang" className="w-7 h-7 rounded-md" />
@@ -275,16 +279,16 @@ export const AdminLayout: React.FC = () => {
                 Admin<span className="text-rose-500">Panel</span>
               </span>
             </span>
-            <button onClick={() => handleLogout()} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
+            <button onClick={() => handleLogout()} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
               <LogOut className="w-4 h-4" /> Keluar
             </button>
           </div>
-          <nav aria-label="Menu admin" className="flex gap-1.5 overflow-x-auto px-3 pb-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <nav aria-label="Menu admin" className="pu-scrollnav flex gap-1.5 overflow-x-auto overscroll-x-contain px-3 pb-3 scroll-px-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {ADMIN_NAV.map((item) => (
               <Link
                 key={item.path}
                 to={item.path}
-                className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold ${
                   location.pathname === item.path ? 'bg-rose-500 text-stone-950' : 'bg-stone-800 text-stone-300'
                 }`}
               >
@@ -295,7 +299,7 @@ export const AdminLayout: React.FC = () => {
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 overflow-y-auto bg-stone-950 p-3 sm:p-4 md:p-6 custom-scrollbar">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden bg-stone-950 p-3 sm:p-4 md:p-6 custom-scrollbar">
           <div className="max-w-6xl mx-auto min-h-[calc(100vh-8rem)]">
             {totpEnabled === false && location.pathname !== '/admin/security' && (
               <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">

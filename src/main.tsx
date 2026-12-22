@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
+import { initDeviceDetection } from './utils/device';
 import { syncSubscriptionPlans } from './utils/subscription';
 
 // After a deploy, an old tab may request a chunk that no longer exists.
@@ -16,6 +17,10 @@ window.addEventListener('vite:preloadError', (event) => {
     window.location.reload();
   }
 });
+
+// Auto-detect device sebelum render pertama: layout langsung benar
+// di HP/tablet/PC tanpa lompat (data-device-* di <html>).
+initDeviceDetection();
 
 // Sync plans globally on app start
 syncSubscriptionPlans();

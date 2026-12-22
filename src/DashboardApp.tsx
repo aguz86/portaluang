@@ -1521,7 +1521,7 @@ legacyOwnerProven(legacy, identityKey)) {
         isStandalone={pwa.isStandalone}
       />
 
-      <div className="lg:pl-64 flex-1 flex flex-col min-w-0">
+      <div className="pu-dash-mainwrap md:pl-[84px] lg:pl-64 flex-1 flex flex-col min-w-0">
         <CompensationNoticeBanner
           maintenanceConfig={maintenanceConfig}
           userCompensationNotice={userCompensationNotice}
@@ -1551,7 +1551,7 @@ legacyOwnerProven(legacy, identityKey)) {
         )}
 
         {/* Main Container */}
-        <main ref={mainRef} id="main-app-container" tabIndex={-1} aria-label="Konten utama" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-6 relative scroll-mt-24 focus:outline-none">
+        <main ref={mainRef} id="main-app-container" tabIndex={-1} aria-label="Konten utama" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 md:pb-10 space-y-6 relative scroll-mt-24 focus:outline-none">
           {isBlocked ? (
             <div className="absolute inset-0 z-40 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white border border-slate-200 p-8 rounded-3xl max-w-md w-full shadow-2xl text-center space-y-6 animate-fadeIn">

@@ -1033,6 +1033,13 @@ const EN_COUNT_UNITS: Record<string, number> = {
   // ("a couple selusin" = 24, "a couple sekodi" = 40,
   // "half a sepasang" = 1) dulu NaN semua.
   selusin: 12, segros: 144, sekodi: 20, sepasang: 2, serim: 500,
+  // Lapis 40: "ten" satuan rantai menurun Inggris meniru
+  // puluh ("half a rim dozen ten five" = 277, "one point
+  // five rim dozen ten five" = 777) dulu NaN padahal bentuk
+  // Indonesianya ("setengah rim lusin puluh lima") terbaca.
+  // Hanya di peta rantai ini, bukan grup Inggris, agar "ten"
+  // polos tetap bilangan 10.
+  ten: 10,
 };
 const parseEnglishUnder100 = (tokens: string[]): number => {
   const t = tokens.filter((w) => w !== '&');
@@ -1962,9 +1969,160 @@ const parseShorthandNumber = (s: string): number => {
     const den = Number(frac[2]);
     return den > 0 ? Number(frac[1]) / den : NaN;
   }
-  const dec = s.match(/^[.,](\d+)$/) || s.match(/^\d+[.,](\d+)$/);
-  if (dec && dec[1].length === 3) return NaN;
+  // Lapis 42: desimal tepat 3 digit berbulat nol tak ambigu
+  // ("0.125 juta"/"0,125jt"/".125 ribu" dulu NaN padahal bentuk
+  // 4 digitnya "0.1250jt" terbaca dan rantai menurun lapis 41
+  // sudah membacanya). Bulat bukan nol tetap ambigu desimal
+  // Indonesia vs grup ribuan Inggris ("1.125jt"/"1,125jt")
+  // fail-closed NaN, sama pola rantai lapis 41.
+  const dec = s.match(/^[.,](\d+)$/) || s.match(/^(\d+)[.,](\d+)$/);
+  if (dec && dec[dec.length - 1].length === 3
+    && !(dec.length === 2 || Number(dec[1]) === 0)) return NaN;
   return Number(s.replace(',', '.'));
+};
+// Lapis 40: koefisien digit non-bulat + rantai menurun 3 satuan
+// dulu terbaca pengali berantai (nilai salah jauh): "0.5 gross
+// score dozen five thousand" terbaca 17.285.000, "1,5 rim gros
+// lusin lima ribu" 1.296.005.000, "1/2 gross score dozen five
+// thousand" 17.285.000, "1 1/2 gross score dozen five thousand"
+// 51.845.000, padahal bentuk katanya aditif menurun ("half a
+// gross score dozen five thousand" = 109.000, "satu koma lima
+// rim gros lusin lima ribu" = 911.000, lapis 39). Koefisien
+// desimal/pecahan digit kini sama: koefisien x satuan pertama +
+// tiap satuan berikutnya tambahan utuh, sisa wajib di bawah
+// satuan terakhir. Rantai menaik tetap pengali ("1.5 dozen
+// gross" = 2.592), koefisien bulat tetap pengali ("2 gross
+// score dozen" = 34.560), couple/pair/pasang di rantai tetap
+// pengali lama. null = bukan pola ini (jalur lama), NaN = pola
+// cocok tapi sisa/sampah tidak sah (fail-closed, jangan jatuh
+// ke pengali berantai).
+// Lapis 41: koefisien desimal 3+ digit dulu NaN atau salah jauh
+// ("0,125 gross score dozen" terbaca 4.320.000 pengali ribuan,
+// "0.125 gross score dozen five thousand" NaN, "0.500 ..."
+// NaN) dan koefisien rapat tanpa spasi ke satuan pertama
+// ("0.5gross score dozen five", "1/2gross ...", "1½gross ...")
+// NaN padahal satuan tunggal rapat terbaca ("0.5gross" = 72).
+// Desimal tak ambigu kini dibaca: bagian bulat nol (0.125 /
+// 0,125 / .125 / 0.500) atau digit desimal >= 4 (1.1250 /
+// 1,1250 bukan grup ribuan). Tepat 3 digit desimal berbulat
+// bukan nol ("1,125 rim gros lusin lima ribu" dulu
+// 972.000.005.000) ambigu desimal-vs-ribuan: NaN fail-closed
+// khusus pola rantai menurun; satuan tunggal tetap jalur lama
+// ("1,125 rim" = 562.500 grup ribuan Inggris). Plural satuan
+// rims/hundreds ikut dikenali seperti dozens/scores/grosses.
+const parseDigitCoeffDescendingChain = (t: string): number | null => {
+  const body = t.toLowerCase().replace(/([a-z]),\s*/g, '$1 ');
+  let coeff = NaN;
+  let sign = 1;
+  let restStr = '';
+  let ambiguousCoeff = false;
+  let m = body.match(/^([+-]?)(?:(\d+)\s*)?\(\s*(\d+)\/(\d+)\)\s*(.+)$/);
+  if (m) {
+    if (!(Number(m[4]) > 0) || Number(m[3]) >= Number(m[4])) return null;
+    sign = m[1] === '-' ? -1 : 1;
+    coeff = Number(m[2] || 0) + Number(m[3]) / Number(m[4]);
+    restStr = m[5];
+  } else if ((m = body.match(/^([+-]?)(\d+)\s+(\d+)\/(\d+)\s*(.+)$/))) {
+    if (!(Number(m[4]) > 0) || Number(m[3]) >= Number(m[4])) return null;
+    sign = m[1] === '-' ? -1 : 1;
+    coeff = Number(m[2]) + Number(m[3]) / Number(m[4]);
+    restStr = m[5];
+  } else if ((m = body.match(/^([+-]?)(\d+)\/(\d+)\s*(.+)$/))) {
+    if (!(Number(m[3]) > 0)) return null;
+    sign = m[1] === '-' ? -1 : 1;
+    coeff = Number(m[2]) / Number(m[3]);
+    restStr = m[4];
+  } else if ((m = body.match(/^([+-]?)(?:(\d+)[.,](\d{1,15})|[.,](\d{1,15}))\s*(.+)$/))) {
+    sign = m[1] === '-' ? -1 : 1;
+    const intPart = m[2] || '0';
+    const decPart = m[3] || m[4];
+    // Tepat 3 digit desimal + bulat bukan nol ambigu dengan
+    // grup ribuan; ditandai, diputuskan sesudah rantai terbukti.
+    ambiguousCoeff = decPart.length === 3 && Number(intPart) > 0;
+    coeff = Number(`${intPart}.${decPart}`);
+    restStr = m[5];
+  } else return null;
+  if (!Number.isFinite(coeff) || coeff <= 0 || Number.isInteger(coeff)) return null;
+  const raw = restStr.split(/[\s-]+/).filter(Boolean);
+  const tokens: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const w = raw[i];
+    if ((w === 'great' || w === 'small')
+      && (raw[i + 1] === 'gross' || raw[i + 1] === 'grosses')) {
+      tokens.push(w === 'great' ? 'greatgross' : 'smallgross'); i++; continue;
+    }
+    if ((w === "baker's" || w === 'bakers' || w === 'baker')
+      && (raw[i + 1] === 'dozen' || raw[i + 1] === 'dozens')) {
+      tokens.push('bakersdozen'); i++; continue;
+    }
+    tokens.push(w === 'and' || w === 'dan' ? '&'
+      : w === 'dozens' ? 'dozen' : w === 'grosses' ? 'gross'
+      : w === 'scores' ? 'score' : w === 'rims' ? 'rim'
+      : w === 'hundreds' ? 'hundred' : w);
+  }
+  const UNITS: Record<string, number> = {
+    greatgross: 1728, rim: 500, serim: 500, gross: 144, gros: 144,
+    segros: 144, smallgross: 120, hundred: 100, ratus: 100,
+    score: 20, kodi: 20, sekodi: 20, bakersdozen: 13,
+    dozen: 12, lusin: 12, selusin: 12, ten: 10, puluh: 10,
+  };
+  if (!(tokens[0] in UNITS)) return null;
+  if ((tokens[0] === 'hundred' || tokens[0] === 'ratus') && coeff >= 100) return null;
+  const chain: number[] = [UNITS[tokens[0]]];
+  let i = 1;
+  while (i < tokens.length) {
+    const at = tokens[i] === '&' ? i + 1 : i;
+    if (!(tokens[at] in UNITS)) break;
+    if (UNITS[tokens[at]] >= chain[chain.length - 1]) break;
+    chain.push(UNITS[tokens[at]]);
+    i = at + 1;
+  }
+  if (chain.length < 2) return null;
+  if (ambiguousCoeff) return NaN;
+  let rest = tokens.slice(i);
+  if (rest.some((w) => ['couple', 'couples', 'pair', 'pairs', 'pasang', 'sepasang'].includes(w)))
+    return null;
+  const value = coeff * chain[0] + chain.slice(1).reduce((a, b) => a + b, 0);
+  const bound = chain[chain.length - 1];
+  if (rest[0] === '&') rest = rest.slice(1);
+  if (!rest.length) return sign * value;
+  const SCALES: Record<string, number> = {
+    thousand: 1e3, ribu: 1e3, rb: 1e3, k: 1e3,
+    million: 1e6, juta: 1e6, jt: 1e6,
+    billion: 1e9, miliar: 1e9, milyar: 1e9,
+    trillion: 1e12, triliun: 1e12, trilyun: 1e12,
+  };
+  const groupOf = (arr: string[]): number => {
+    if (arr.length === 1 && /^\d+$/.test(arr[0])) return Number(arr[0]);
+    const id = parseWordGroup(arr);
+    return Number.isFinite(id) ? id : parseEnglishGroup(arr);
+  };
+  const amountOf = (arr: string[]): number => {
+    if (arr.length === 1 && /^\d+$/.test(arr[0])) return Number(arr[0]);
+    const joined = arr.map((w) => (w === '&' ? 'and' : w)).join(' ');
+    const id = parseWordAmount(joined);
+    return Number.isFinite(id) ? id : parseEnglishWordAmount(joined);
+  };
+  const scAt = rest.findIndex((w) => w in SCALES);
+  if (scAt === 0) {
+    const scale = SCALES[rest[0]];
+    const tail = rest.length === 1 ? 0 : amountOf(rest.slice(1));
+    return Number.isFinite(tail) && tail >= 0 && tail < scale
+      ? sign * (value * scale + tail) : NaN;
+  }
+  if (scAt > 0) {
+    const scale = SCALES[rest[scAt]];
+    const rem = groupOf(rest.slice(0, scAt));
+    let tailTokens = rest.slice(scAt + 1);
+    if (tailTokens[0] === '&') tailTokens = tailTokens.slice(1);
+    const tail = !tailTokens.length ? 0 : amountOf(tailTokens);
+    return Number.isFinite(rem) && rem >= 0 && rem < bound
+      && Number.isFinite(tail) && tail >= 0 && tail < scale
+      ? sign * ((value + rem) * scale + tail) : NaN;
+  }
+  const rem = groupOf(rest);
+  return Number.isFinite(rem) && rem >= 0 && rem < bound
+    ? sign * (value + rem) : NaN;
 };
 const parseShorthandAmount = (t: string): number => {
   const sign = t.startsWith('-') ? -1 : 1;
@@ -2136,6 +2294,8 @@ export const parseMoneyAmount = (v: any): number => {
       return finish(mult * ({ K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[wordUnit[2]] as number));
     return NaN;
   }
+  const digitChain = parseDigitCoeffDescendingChain(t);
+  if (digitChain !== null) return finish(digitChain);
   const shorthand = parseShorthandAmount(t);
   if (Number.isFinite(shorthand)) return finish(shorthand);
   const word = parseWordAmount(t);
@@ -2196,14 +2356,438 @@ export const parseCommissionRate = (v: any): number => {
     // saldo/release sebagai invalid. Lapis 22: titik akhir singkatan
     // ("30 pct."), pecahan ("3/10", "30/100", "½"), dan kata
     // bilangan ("tiga puluh persen") ikut terbaca.
-    let t = normalizeDigits(expandVulgarFractions(v).normalize('NFKC')).trim();
+    // Lapis 47 (gabungan v46 paralel + parts-in): superscript
+    // pangkat dinormalkan sebelum NFKC agar "10³" tidak menjadi
+    // "103"; bentuk every/tiap/setiap, garis miring
+    // "parts/thousand", satuan sesudah penyebut "per 1000 parts",
+    // "part(s)", dan penyebut pangkat "per 10^3" dulu NaN.
+    let t = normalizeDigits(expandVulgarFractions(
+      v.replace(/10([²³⁴])/g, (_, e) => '10^' + '234'['²³⁴'.indexOf(e)]),
+    ).normalize('NFKC')).trim();
+    t = t
+      .replace(/\bparts?\(s\)/gi, 'parts')
+      // Lapis 75 (awal): sisa varian determiner
+      // septendecuple given v74 dulu NaN — octodecuple
+      // "each and every and any and all" x4 "and each and
+      // every given thousand", tanpa konjungsi, tanpa
+      // preposisi/parts, given di depan, given sesudah
+      // penyebut, preposisi "to", numerik "given 1000",
+      // setara basis/persen "given ten thousand"/"given
+      // hundred", whereinsoever tunggal/sesudah determiner
+      // "any whereinsoever given", Indonesia octodecuple
+      // 18 determiner tiap/setiap/masing-masing/tiap-tiap/
+      // setiap-tiap "satu-satunya seribu tertentu" bentuk
+      // koma/tanpa dalam, dan "selangit|selangitnya dan
+      // tiap satu-satunya seribu tertentu" (= 30%):
+      // dinormalkan ke bentuk in/dalam. Penyebut dibatasi
+      // pangkat sepuluh baku rate agar million/999/sejuta/
+      // kata ekstra tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:respective|separate|distinct|(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:respective|separate|distinct|(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:respective|separate|distinct|(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one[\s-]+sole|sole[\s-]+one|sole|single|one|only|lone|solitary|individual))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s-]+((?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000))[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, 'in $1')
+      .replace(/\b(parts?|bagian)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s-]+((?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000))[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, '$1 in $2')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:both[\s-]+)?(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)(?:(?:\s*(?:,|;|&|\/)\s*|[\s-]+(?:and|or|plus)[\s-]+|[\s-]+as[\s-]+well[\s-]+as[\s-]+|[\s-]+)(?:each|every|any|all|whichever|whatever|whatsoever|whomsoever|whosoever|whoever|whomever|whencesoever|wheresoever|howsoever|whensoever|whithersoever|wherever|whenever|however|whosesoever|whoseso|whereinsoever|whoso|whomso|whatso|howso|whenso|whereso|whitherso|whenceso)){0,17}[\s-]+((?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000))[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, '$1 in $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)(?:(?:\s*(?:,|;|&)\s*|\s+(?:dan|atau|serta|maupun)\s+)(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)){1,17}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)(?:(?:\s*(?:,|;|&)\s*|\s+(?:dan|atau|serta|maupun)\s+)(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)){1,17}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)(?:(?:\s*(?:,|;|&)\s*|\s+(?:dan|atau|serta|maupun)\s+)(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)){1,17}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      .replace(/\b(\d+(?:[.,]\d+)?)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)(?:(?:\s*(?:,|;|&)\s*|\s+(?:dan|atau|serta|maupun)\s+)(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing|kesemuanya|semuanya|keseluruhannya|seluruhnya|segalanya|segenapnya|semua|seluruh|segenap|segala|sekalian|seanteronya|seantero|sejagatnya|sejagat|sedunianya|sedunia|sealamnya|sealam|sebuminya|sebumi|sebuananya|sebuana|seangkasanya|seangkasa|semestanya|semesta|seantariksanya|seantariksa|selangitnya|selangit)){1,17}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      // Lapis 60 (awal): sisa varian each and every given polos
+      // v59 dulu NaN — determiner triple/koma/&/slash "each and
+      // every and any|each, every and any|each, every|each and
+      // every,|each&every|each/every given thousand", ekor
+      // "given only|lone one thousand", given di depan "given
+      // each and every (one single) thousand", preposisi
+      // "to|against each and every given", sinonim given
+      // "stated|designated|specified|certain thousand",
+      // "respective|separate|distinct given", given sesudah
+      // penyebut "each and every thousand given", dan Indonesia
+      // "tiap-tiap dan setiap-tiap satu-satunya", triple "tiap
+      // dan setiap dan masing-masing", tanpa satu "tiap dan
+      // setiap seribu tertentu|yang diberikan", numerik "300
+      // tiap dan setiap seribu tertentu" (= 30%): dinormalkan
+      // ke bentuk in/dalam yang dikenal. Penyebut dibatasi
+      // pangkat sepuluh baku rate agar million/999/sejuta/kata
+      // ekstra tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single|only|lone|solitary|individual|sole)(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single|only|lone|solitary|individual|sole)(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s,-]+(?:(?:respective|separate|distinct)[\s-]+)?(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single|only|lone|solitary|individual|sole)(?:[\s-]+one)?)?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}(?:[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}(?:[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}(?:[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over|to|against)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s-]+(ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, 'in $1')
+      .replace(/\b(parts?|bagian)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s-]+(ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, '$1 in $2')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:each|every|any|all)(?:\s*(?:,|&|\/|[\s-]+and[\s-]+)\s*(?:each|every|any|all)){1,2}[\s-]+(ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)[\s-]+(?:given|particular|specific|chosen|selected|stated|designated|specified|certain)\s*$/gi, '$1 in $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)(?:\s+(?:dan|&)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)){1,2}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)(?:\s+(?:dan|&)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)){1,2}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)(?:\s+(?:dan|&)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)){1,2}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      .replace(/\b(\d+(?:[.,]\d+)?)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)(?:\s+(?:dan|&)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)){1,2}\s+(?:(?:satu[\s-]+satunya|satu)\s+)?(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      // Lapis 59 (awal): sisa varian each and every given v58
+      // dulu NaN — given polos sesudah determiner majemuk
+      // "300 parts in each and every given|particular|specific|
+      // chosen|selected thousand", tanpa preposisi/parts
+      // "300 parts each and every given thousand"/"300 each and
+      // every given thousand", numerik/setara basis-persen
+      // "given 1000"/"given ten thousand"/"given hundred",
+      // bertanda hubung penuh, determiner all "all and each|
+      // each and all|any and all|all and every one single
+      // given", sinonim sole "lone|only|solitary|individual
+      // given", dan Indonesia "300 bagian dalam tiap dan
+      // setiap satu-satunya seribu tertentu"/"setiap dan tiap
+      // satu"/"masing-masing dan tiap" (= 30%): dinormalkan ke
+      // bentuk in/dalam yang dikenal. Penyebut dibatasi pangkat
+      // sepuluh baku rate agar million/999/sejuta/kata ekstra
+      // tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|one[\s-]+(?:lone|only|solitary|individual)|(?:lone|only|solitary|individual)[\s-]+one|sole|single|one|lone|only|solitary|individual)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|one[\s-]+(?:lone|only|solitary|individual)|(?:lone|only|solitary|individual)[\s-]+one|sole|single|one|lone|only|solitary|individual)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:(?:each|every|any|all)(?:[\s-]+(?:and|&)[\s-]+(?:each|every|any|all))?|every[\s-]+each|each[\s-]+every)[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|one[\s-]+(?:lone|only|solitary|individual)|(?:lone|only|solitary|individual)[\s-]+one|sole|single|one|lone|only|solitary|individual)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:dan|&)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:dan|&)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:dan|&)\s+(?:tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      // Lapis 58 (awal): sisa varian each one single given v57
+      // dulu NaN — determiner majemuk "300 parts in each and
+      // every|each & every|every each|any and every one single
+      // given thousand"/"each and every single given", sole
+      // majemuk "every sole one|any sole single|one sole one|
+      // single sole|sole single given", given di depan "each
+      // given|particular one single thousand", ekor majemuk
+      // "each one single given one single one|single one single
+      // thousand", dan Indonesia "300 bagian dalam tiap|setiap|
+      // masing-masing satu-satunya seribu tertentu"/"dalam
+      // tiap-tiap|setiap-tiap satu seribu tertentu"/"bagian tiap
+      // satu-satunya seribu tertentu"/"dalam satu-satunya saja
+      // seribu tertentu"/"dalam tiap satu yang diberikan seribu"
+      // (= 30%): dinormalkan ke bentuk in/dalam yang dikenal.
+      // Penyebut dibatasi pangkat sepuluh baku rate agar million/
+      // 999/sejuta/kata ekstra tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:(?:each|every|any)(?:[\s-]+(?:and|&)[\s-]+(?:each|every))?|every[\s-]+each|each[\s-]+every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:(?:each|every|any)(?:[\s-]+(?:and|&)[\s-]+(?:each|every))?|every[\s-]+each|each[\s-]+every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:(?:(?:each|every|any)(?:[\s-]+(?:and|&)[\s-]+(?:each|every))?|every[\s-]+each|each[\s-]+every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single[\s-]+one|single[\s-]+one[\s-]+single|one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:(?:each|every|any)(?:[\s-]+(?:and|&)[\s-]+(?:each|every))?|every[\s-]+each|each[\s-]+every|a|the)[\s-]+)?(?:given|particular|specific|chosen|selected)[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|sole|single|one)[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:(?:each|every|any)(?:[\s-]+(?:and|&)[\s-]+(?:each|every))?|every[\s-]+each|each[\s-]+every|a|the)[\s-]+)?(?:given|particular|specific|chosen|selected)[\s-]+(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole(?:[\s-]+one)?|sole[\s-]+one|sole[\s-]+single|single[\s-]+sole|sole|single|one)[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap|setiap|masing[\s-]*masing)\s+(?:satu[\s-]+satunya|satu)\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      .replace(/\b(dalam|per|dari)\s+satu[\s-]+satunya\s+saja\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(bagian)\s+satu[\s-]+satunya\s+saja\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      // Lapis 57 (awal): sisa varian one single given v56 dulu
+      // NaN — determiner majemuk "300 parts in each|any|every
+      // one single given thousand"/"any|a|the single one given"/
+      // "one single one given"/"one sole|a sole given", ekor
+      // majemuk "one given single one"/"one single given one
+      // single thousand", numerik tanpa preposisi "300 parts one
+      // single given 1000"/"300 one single given 1000", dan
+      // Indonesia "300 bagian dalam satu-satunya seribu
+      // tertentu"/"dalam seribu yang satu-satunya"/"dalam
+      // satu-satunya yang diberikan seribu"/"dalam tiap|setiap|
+      // masing-masing satu seribu tertentu" (= 30%):
+      // dinormalkan ke bentuk in/dalam yang dikenal. Penyebut
+      // dibatasi pangkat sepuluh baku rate agar million/999/
+      // sejuta/kata ekstra tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:any|each|every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:any|each|every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:(?:any|each|every|a|the)[\s-]+)?(?:one[\s-]+single(?:[\s-]+one)?|single[\s-]+one|one[\s-]+sole|sole|single|one)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one[\s-]+single|single[\s-]+one|one|single))?[\s-]+(?=(?:ten[\s-]+thousand|thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 in ')
+      .replace(/\b(dalam|per|dari)\s+(?:tiap|setiap|masing[\s-]*masing)\s+satu\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+satu[\s-]+satunya\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 $2')
+      .replace(/\b(dalam|per|dari)\s+satu[\s-]+satunya\s+yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:(?:tiap|setiap|masing[\s-]*masing)\s+satu|satu[\s-]+satunya)\s+(seribu|seratus|sepuluh\s+ribu)(?:\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun))?\b/gi, '$1 dalam $2')
+      .replace(/\b(seribu|seratus|sepuluh\s+ribu)\s+(?:yang\s+)?satu[\s-]+satunya\b/gi, '$1')
+      // Lapis 56 (awal): sisa varian one given v55 dulu NaN —
+      // "300 parts in one single|a one|the one given thousand",
+      // bertanda hubung "one-given"/"300-parts-in-one-given-
+      // thousand", ekor "one given one|single thousand", dan
+      // Indonesia "300 bagian dalam satu seribu yang diberikan|
+      // tertentu|pilihan|terpilih"/"dalam satu yang diberikan
+      // seribu"/"dalam seribu terpilih" (= 30%): dinormalkan ke
+      // bentuk in/dalam yang dikenal. Penyebut dibatasi pangkat
+      // sepuluh baku rate agar million/999/sejuta/kata ekstra
+      // tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)[\s-]+(?:(?:a|the)[\s-]+)?(?:one[\s-]+single|one|single)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one|single))?[\s-]+(?=(?:thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)[\s-]+(?:(?:a|the)[\s-]+)?(?:one[\s-]+single|one|single)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one|single))?[\s-]+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(?:(?:a|the)[\s-]+)?(?:one[\s-]+single|one|single)[\s-]+(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one|single))?[\s-]+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(dalam|per|dari)\s+satu\s+(seribu|seratus|sepuluh\s+ribu)\s+(?:yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)|tertentu|pilihan|terpilih|sembarang|sebarang|mana\s*pun|apa\s*pun)\b/gi, '$1 $2')
+      .replace(/\b(seribu|seratus|sepuluh\s+ribu)\s+(?:yang\s+terpilih|terpilih)\b/gi, '$1')
+      .replace(/\b(dalam|per|dari)\s+satu\s+yang\s+(?:diberikan|tertentu|dipilih|dimaksud|terpilih)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      // Lapis 55 (awal): sisa varian given v54 dulu NaN —
+      // bertanda hubung "300-parts-in-given-thousand"/"300 parts
+      // in any-particular thousand"/"given-one thousand",
+      // determiner terbalik "300 parts in one|a single|any single
+      // given thousand", dan Indonesia "300 bagian dalam seribu
+      // sembarang|sebarang"/"dalam sembarang seribu"/"seribu mana
+      // pun juga" (= 30%): dinormalkan ke bentuk in/dalam yang
+      // dikenal. Penyebut dibatasi pangkat sepuluh baku rate agar
+      // million/999/sejuta/kata ekstra tetap fail-closed NaN.
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(parts?|bagian)[\s-]+(?:in|per|dalam)[\s-]+(?:(?:any|a|each|every)[\s-]+)?(?:given|particular|specific|chosen|selected)(?:[\s-]+(?:one|single))?[\s-]+(?=(?:thousand|hundred|ten|seribu|seratus)\b)/gi, '$1 $2 in ')
+      .replace(/\b(parts?|bagian)-(?=(?:in|per|dalam)-)/gi, '$1 ')
+      .replace(/\b(in|per|dalam)-(?=(?:given|particular|specific|chosen|selected|any|a|each|every)\b)/gi, '$1 ')
+      .replace(/\b(any|a|each|every|given|particular|specific|chosen|selected)-(?=(?:given|particular|specific|chosen|selected|one|single)\b)/gi, '$1 ')
+      .replace(/\b(given|particular|specific|chosen|selected)-(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)\s+(?:one|a\s+single|any\s+single|each\s+single|every\s+single|single)\s+(?:given|particular|specific|chosen|selected)\s+(?=(?:thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)\s+(?:one|a\s+single|any\s+single|each\s+single|every\s+single|single)\s+(?:given|particular|specific|chosen|selected)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)\s+(?:one|a\s+single|any\s+single|each\s+single|every\s+single|single)\s+(?:given|particular|specific|chosen|selected)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(seribu|seratus|sepuluh\s+ribu)\s+(?:sembarang|sebarang|mana\s*pun\s+juga|apa\s*pun\s+juga)\b/gi, '$1')
+      .replace(/\b(dalam|per|dari)\s+(?:sembarang|sebarang)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(?:sembarang|sebarang)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 dalam ')
+      // Lapis 54 (awal): sisa varian any given v53 dulu NaN —
+      // given polos "300 parts in|per|within given thousand"/
+      // "300 parts given thousand"/"300 any given thousand"/
+      // "300 given thousand", sinonim "any|a particular|specific|
+      // chosen|selected thousand", dan Indonesia "300 bagian
+      // dalam seribu apapun|apa pun|manapun|mana-mana|tertentu|
+      // yang tertentu|pilihan|yang dipilih"/"dalam apapun|mana
+      // saja seribu" (= 30%): dinormalkan ke bentuk in/dalam yang
+      // dikenal. Penyebut dibatasi pangkat sepuluh baku rate agar
+      // million/999/kata ekstra tetap fail-closed NaN.
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)\s+(?:(?:any|a|each|every|the)\s+)?(?:given|particular|specific|chosen|selected)(?:\s+(?:one|single))?\s+(?=(?:thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)\s+(?:(?:any|a|each|every)\s+)?(?:given|particular|specific|chosen|selected)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(\d+(?:[.,]\d+)?)\s+(?:(?:any|a|each|every)\s+)?(?:given|particular|specific|chosen|selected)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(seribu|seratus|sepuluh\s+ribu)\s+(?:mana\s+pun\s+yang\s+diberikan|yang\s+(?:tertentu|dipilih|mana\s+pun|diberikan|dimaksud)|apa\s*pun|mana\s*pun|mana\s*saja|mana[\s-]+mana|tertentu|pilihan)\b/gi, '$1')
+      .replace(/\b(dalam|per|dari)\s+(?:apa\s*pun|mana\s*pun|mana\s*saja|mana[\s-]+mana)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      // Lapis 53 (awal): sisa varian any given v52 dulu NaN —
+      // bertanda hubung "300 parts in any-given thousand"/
+      // "300-parts-in-any-given-thousand", preposisi lain
+      // "300 parts from|for|between|across|over any given
+      // thousand", tanpa preposisi "300 parts any given
+      // thousand", determiner diperluas "any given one|single",
+      // "a given single", "any one given", "the given",
+      // numerik "300 parts per|in any given 1000", dan Indonesia
+      // "300 bagian dalam seribu mana pun|mana saja|yang
+      // diberikan" (= 30%): dinormalkan ke bentuk in/dalam yang
+      // dikenal. Penyebut dibatasi pangkat sepuluh baku rate
+      // agar million/999 tetap fail-closed NaN.
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(parts?|bagian)[\s-]+(?:in|per|dalam)[\s-]+(?:any|a|each|every)[\s-]+given[\s-]+(?=(?:thousand|hundred|ten|seribu|seratus)\b)/gi, '$1 $2 in ')
+      .replace(/\b(any|a|each|every)[\s-]+given\b/gi, '$1 given')
+      .replace(/\b(?:in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of|from|for|between|across|over)\s+(?:any\s+given\s+(?:one|single)|a\s+given\s+(?:one|single)|each\s+given\s+(?:one|single)|every\s+given\s+(?:one|single)|any\s+one\s+given|the\s+given|given\s+single|any\s+given|a\s+given|each\s+given|every\s+given)\s+(?=(?:thousand|hundred|ten|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(parts?|bagian)\s+(?:any\s+given|a\s+given|each\s+given|every\s+given)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 in ')
+      .replace(/\b(seribu|seratus|sepuluh\s+ribu)\s+(?:mana\s+pun|mana\s+saja|yang\s+(?:mana\s+pun|diberikan|dimaksud))\b/gi, '$1')
+      .replace(/\b(dalam|per|dari)\s+(?:mana\s+pun|apa\s+pun)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 ')
+      // Lapis 52 (awal): determiner gabungan sisa v51 dulu NaN —
+      // "300 parts in each and every single|every single one|any
+      // given|a given|each given|one single|a single one|any one
+      // single thousand", "300 parts out of each and every single
+      // thousand", "300 parts per any single thousand", Indonesia
+      // "300 bagian dalam tiap-tiap|setiap-tiap seribu"/"per
+      // masing-masing tiap seribu" (= 30%): determiner gabungan
+      // dibuang, preposisi dipertahankan. Penyebut dibatasi
+      // pangkat sepuluh baku rate agar million tetap fail-closed.
+      .replace(/\b(in|per|within|among|amongst|inside(?:\s+of)?|out\s+of|of)\s+(?:each\s+and\s+every\s+single|each\s+and\s+every\s+one|every\s+single\s+one|any\s+one\s+single|a\s+single\s+one|one\s+single|any\s+single|any\s+given|a\s+given|each\s+given|every\s+given)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\b(bagian)\s+(dalam|per|dari)\s+(?:tiap[\s-]+tiap|setiap[\s-]+tiap|tiap[\s-]+setiap|masing[\s-]*masing\s+(?:tiap|setiap)|(?:tiap|setiap)\s+masing[\s-]*masing)\s+(?=(?:seribu|seratus|sepuluh\s+ribu|satu\s+ribu|satu\s+ratus)\b)/gi, '$1 $2 ')
+      // Lapis 51 (awal, sebelum lapis 50 menelan sebagian bentuk):
+      // compound determiner + preposisi bertumpuk + Indonesia.
+      .replace(/\b(?:within|among|amongst|inside)(?:\s+of)?\s+(?:each\s+and\s+every|every\s+single|any\s+single|any\s+one|one\s+single|a\s+single\s+one|each\s+single|every\s+each|single)\s+(?=(?:thousand|hundred|ten)\b)/gi, 'in ')
+      .replace(/\b(?:out\s+from|from\s+(?:inside|within|among|amongst)(?:\s+of)?|in\s+(?:inside|within)(?:\s+of)?|per\s+(?:inside|within)(?:\s+of)?|(?:inside|within)(?:\s+of)?\s+per)\s+(?=(?:a\s+single\s+|any\s+|one\s+|a\s+|the\s+|each\s+|every\s+)?(?:thousand|hundred|ten\s+thousand|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(bagian|parts?)\s+(?:di\s+antara|antara|di\s+dalam\s+dari|dalam\s+dari|dari\s+dalam|ke\s+dalam)\s+(?=(?:seribu|seratus|sepuluh\s+ribu|satu\s+ribu|satu\s+ratus)\b)/gi, '$1 dalam ')
+      .replace(/\b(?:parts?|bagian)\s*\/\s*(thousand|hundred|seribu|seratus|100|1000|10000|1[.,]000|10[.,]000)\b/gi,
+        (_, u) => 'per ' + u)
+      .replace(/\b(per|in|dalam)\s+(100|1000|10000|1[.,]000|10[.,]000)\s+(?:parts?|bagian)\b/gi, '$1 $2')
+      .replace(/\b(per|in|dalam|dari|out\s+of|of|\/)\s*10\^([234])\b/gi,
+        (_, p, e) => p + ' ' + String(10 ** Number(e)))
+      .replace(/\bdi\s+dalam\s+/gi, 'dalam ')
+      .replace(/\bdalam\s+(?:tiap|setiap)\s+/gi, 'dalam ')
+      .replace(/\bdari\s+(?:tiap|setiap)\s+/gi, 'dari ')
+      .replace(/\b(?:in|per|within|among|amongst|inside)\s+every\s+/gi, 'per ')
+      .replace(/\bout\s+of\s+every\s+/gi, 'out of ')
+      .replace(/\b(bagian|parts?)\s+(?:tiap|setiap|every)\s+/gi, '$1 per ')
+      .replace(/\b(?:tiap|setiap|every)\s+(?=(?:seribu|seratus|sepuluh|thousand|hundred|ten)\b)/gi, 'per ')
+      // Lapis 48: varian parts-in yang sama dulu NaN semua —
+      // "300 parts within/among thousand", "300 parts in each
+      // thousand"/"300 per each thousand", "300 bagian di dalam
+      // seribu"/"300 bagian dari setiap seribu", "300 parts in
+      // the thousand", numerik "300 parts within 1000" (= 30%):
+      // dinormalkan ke bentuk in/per/dari yang sudah dikenal.
+      .replace(/\b(?:within|among|amongst|inside)\s+(?=(?:a\s+single\s+|any\s+|one\s+|a\s+|the\s+|each\s+|every\s+)?(?:thousand|hundred|ten|seribu|seratus|sepuluh|\d))/gi, 'in ')
+      .replace(/\b(?:in|per)\s+each\s+/gi, 'per ')
+      .replace(/\b(bagian|parts?)\s+each\s+/gi, '$1 per ')
+      .replace(/\b(in|per|dalam)\s+the\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      // Lapis 49: sisa varian within yang sama dulu NaN semua —
+      // "300 parts within every thousand" (every hanya ditangani
+      // sesudah in/per), "300 parts amongst/inside (a) thousand",
+      // "300 parts within one thousand"/"within a 1000"/"in a
+      // 1000", "300 parts within/in a single|any thousand", dan
+      // ekor satuan sesudah penyebut kata "300 parts within/in/
+      // per thousand parts"/"300 bagian dalam seribu bagian"
+      // (= 30%): dinormalkan ke bentuk in/per/dalam yang dikenal.
+      .replace(/\b(in|per|dalam)\s+(?:a\s+single|any)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\b(in|per|dalam)\s+a\s+(?=\d)/gi, '$1 ')
+      .replace(/\b(per|in|dalam)\s+(ten\s+thousand|sepuluh\s+ribu|thousand|hundred|seribu|seratus|100|1000|10000|1[.,]000|10[.,]000)\s+(?:parts?|bagian)\b/gi, '$1 $2')
+      // Lapis 50: sisa varian inside yang sama dulu NaN semua —
+      // "300 parts inside of (each|every|a) thousand", "300 parts
+      // out of each|any|a single|the thousand", "300 parts from
+      // (each) a thousand", ekor berartikel "300 parts inside a
+      // thousand parts", numerik berartikel "300 parts inside a
+      // single|any|the 1000", "300 parts in every single|each and
+      // every thousand", Indonesia "300 bagian di|per tiap
+      // seribu"/"300 bagian (per|dalam|dari) masing-masing
+      // seribu"/"tiap-tiap", dan bertanda hubung "300-parts-
+      // inside-thousand" (= 30%): dinormalkan ke bentuk yang
+      // dikenal. Penyebut dibatasi pangkat sepuluh baku rate
+      // agar million/999 tetap fail-closed NaN.
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(parts?|bagian)[\s-]+(?=(?:per|in|dalam|inside|within|among|amongst)\b)/gi, '$1 $2 ')
+      .replace(/\bparts?\s*-\s*(?:inside|within|among|amongst)\s*-\s*(?=(?:thousand|hundred|ten)\b)/gi, 'parts in ')
+      .replace(/\b(?:within|among|amongst|inside)[\s-]+(?=(?:thousand|hundred|ten|seribu|seratus|sepuluh)\b)/gi, 'in ')
+      .replace(/\b(?:within|among|amongst|inside)\s+each\s+and\s+(?:every|per)\s+(?=(?:thousand|hundred|ten)\b)/gi, 'in ')
+      .replace(/\b(?:within|among|amongst|inside)\s+of\s+per\s+(?=(?:thousand|hundred|ten)\b)/gi, 'in ')
+      .replace(/\b(?:within|among|amongst|inside)(?:\s+of)?\s+(?=(?:a\s+single\s+|any\s+|one\s+|a\s+|the\s+|each\s+|every\s+)?(?:thousand|hundred|ten|seribu|seratus|sepuluh|satu\s+ribu|satu\s+ratus|\d))/gi, 'in ')
+      .replace(/\b(per|in)\s+and\s+every\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\bfrom\s+(?=(?:a\s+single\s+|any\s+|one\s+|a\s+|the\s+|each\s+|every\s+)?(?:thousand|hundred|ten\s+thousand|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'out of ')
+      .replace(/\b(out\s+of|of)\s+(?:each|any|the|a\s+single)\s+(?=(?:thousand|hundred|ten\s+thousand|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 ')
+      .replace(/\bout\s+of\s+a\s+(?=(?:100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'out of ')
+      .replace(/\b(?:in|per)\s+(?:every|each)\s+/gi, 'per ')
+      .replace(/\b(per|in)\s+and\s+(?:every|per)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\b(in|per|dalam)\s+(?:a\s+single|single|any|the|every\s+single|each\s+and\s+every|every\s+each)\s+(?=(?:thousand|hundred|ten)\b)/gi, '$1 ')
+      .replace(/\b(in|per|dalam)\s+(?:a\s+single|any|the)\s+(?=(?:100|1000|10000|1[.,]000|10[.,]000)\b)/gi, '$1 ')
+      .replace(/\b(in|per|dalam)\s+a\s+(?=\d)/gi, '$1 ')
+      .replace(/\b(per|in|dalam|out\s+of|of|dari)\s+(?:a\s+|one\s+|the\s+)?(ten\s+thousand|sepuluh\s+ribu|thousand|hundred|seribu|seratus|satu\s+ribu|satu\s+ratus|100|1000|10000|1[.,]000|10[.,]000)\s+(?:parts?|bagian)\b/gi, '$1 $2')
+      .replace(/\b(bagian|parts?)\s+(?:per\s+|dalam\s+|dari\s+)?masing[\s-]*masing\s+(?=(?:seribu|seratus|sepuluh\s+ribu|satu\s+ribu|satu\s+ratus)\b)/gi, '$1 per ')
+      .replace(/\b(bagian|parts?)\s+(?:per\s+){2,}(?=(?:seribu|seratus|sepuluh\s+ribu|thousand|hundred|ten)\b)/gi, '$1 per ')
+      .replace(/\b(bagian|parts?)\s+di\s+per\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 per ')
+      .replace(/\b(bagian|parts?)\s+tiap[\s-]*(?:tiap|per)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 per ')
+      .replace(/\b(bagian|parts?)\s+per\s+(?:tiap|setiap)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 per ')
+      .replace(/\b(bagian|parts?)\s+di\s+(?:tiap|setiap)\s+(?=(?:seribu|seratus|sepuluh\s+ribu)\b)/gi, '$1 dalam ')
+      .replace(/\b(bagian|parts?)\s+di\s+(?=(?:seribu|seratus|sepuluh\s+ribu|satu\s+ribu|satu\s+ratus)\b)/gi, '$1 dalam ')
+      // Lapis 51: sisa varian inside-of yang sama dulu NaN semua —
+      // compound determiner "300 parts inside of each and every|
+      // every single|any single|any one thousand", bertanda hubung
+      // "300-parts-inside-of-a-thousand", preposisi bertumpuk
+      // "300 parts out from|from inside|in inside|per inside of|
+      // inside per thousand", dan Indonesia "300 bagian di antara|
+      // antara|di dalam dari|dari dalam seribu" (= 30%):
+      // dinormalkan ke bentuk in/dalam yang dikenal. Penyebut
+      // tetap dibatasi pangkat sepuluh baku rate agar million/999
+      // fail-closed NaN.
+      .replace(/\b(\d+(?:[.,]\d+)?)[\s-]+(parts?|bagian)[\s-]+inside[\s-]+of[\s-]+(?=(?:a[\s-]+|the[\s-]+|each[\s-]+|every[\s-]+)?(?:thousand|hundred|ten)\b)/gi, '$1 $2 in ')
+      .replace(/\bparts?[\s-]+inside[\s-]+of[\s-]+(?=(?:a[\s-]+|the[\s-]+|each[\s-]+|every[\s-]+)?(?:thousand|hundred|ten)\b)/gi, 'parts in ')
+      .replace(/\b(?:within|among|amongst|inside)(?:\s+of)?\s+(?:each\s+and\s+every|every\s+single|any\s+single|any\s+one|one\s+single|a\s+single\s+one|each\s+single|every\s+each|single)\s+(?=(?:thousand|hundred|ten)\b)/gi, 'in ')
+      .replace(/\b(?:out\s+from|from\s+(?:inside|within|among|amongst)(?:\s+of)?|in\s+(?:inside|within)(?:\s+of)?|per\s+(?:inside|within)(?:\s+of)?|(?:inside|within)(?:\s+of)?\s+per)\s+(?=(?:a\s+single\s+|any\s+|one\s+|a\s+|the\s+|each\s+|every\s+)?(?:thousand|hundred|ten\s+thousand|100|1000|10000|1[.,]000|10[.,]000)\b)/gi, 'in ')
+      .replace(/\b(bagian|parts?)\s+(?:di\s+antara|antara|di\s+dalam\s+dari|dalam\s+dari|dari\s+dalam|ke\s+dalam)\s+(?=(?:seribu|seratus|sepuluh\s+ribu|satu\s+ribu|satu\s+ratus)\b)/gi, '$1 dalam ');
     // Ejaan Inggris "per cent"/"per-cent" ("thirty per cent",
     // "30 per cent") dulu NaN: komisi sah ber-rate begitu hilang.
-    const percent = /%\s*\.?$/.test(t) || /\s*(?:persen|percent|per[\s-]*cent|pct|pc)\.?$/i.test(t);
-    if (percent) t = t.replace(/%\s*\.?$|\s*(?:persen|percent|per[\s-]*cent|pct|pc)\.?$/i, '').trim();
+    // Lapis 43: satuan rate legacy lain dulu NaN semua — permil
+    // ("300‰"/"300 per mil"/"300 promil" = 30%), basis points
+    // ("3000 bp"/"3000bps"/"3000 basis points"/"3000 poin basis"
+    // = 30%), notasi ilmiah string ekspor ("3e-1" = 0,3,
+    // "3e1%" = 30%), dan rasio kata ("30 dari 100"/"30 out of
+    // 100" = 30%): komisi sah ber-rate begitu hilang dari
+    // saldo/release sebagai invalid.
+    // Lapis 44: varian satuan yang sama dulu NaN — permil
+    // Indonesia "300 per seribu"/legacy "300 o/oo", basis points
+    // simbol per-myriad "3000‱"/"3000 per sepuluh ribu"/
+    // "3000 per ten thousand"/"3000 o/ooo"/bertitik "3000 b.p.s.",
+    // dan poin persentase "30 pp"/"30 percentage points"/
+    // "30 poin persentase"/"30 per seratus"/legacy "30 o/o"
+    // (= 30%): komisi sah ber-rate begitu hilang sebagai invalid.
+    // Lapis 45: bentuk legacy Inggris/Indonesia yang setara dulu
+    // NaN atau salah skala — "300 per thousand"/"300 parts per
+    // thousand"/"300 bagian per seribu"/"300 pro mille",
+    // "3000 parts per ten thousand"/"3000 bagian per sepuluh
+    // ribu", "30 parts per hundred"/"30 bagian per seratus",
+    // pecahan satuan "30 hundredths"/"300 thousandths"/"3000
+    // ten-thousandths" (dulu terbaca ±0,3001/3,00001/30,0001),
+    // dan notasi lama berjarak/angka nol "300 o / oo"/"300 0/00"
+    // (= 30%): komisi sah hilang atau menggelembung. Basis dicek
+    // sebelum permil agar "ten-thousandths" tidak tertangkap
+    // sebagai thousandths biasa.
+    // Lapis 46: bentuk "parts in ..." legacy dulu NaN semua —
+    // "300 parts in thousand"/"300 parts in a thousand"/"300 in
+    // thousand"/"300 bagian dalam seribu" (= 30%), setara basis
+    // "3000 parts in ten thousand" dan persen "30 parts in a
+    // hundred", numerik "300 parts in 1000"/"300 in 1000", dan
+    // rasio "300 out of thousand"/"300 of a thousand": komisi
+    // sah ber-rate begitu hilang sebagai invalid.
+    const basisPointsRe = /(?:‱|bps?|b\.p\.s?|basis[\s-]*points?|poin[\s-]*basis|(?:parts?|bagian)[\s-]+(?:per|in|dalam)[\s-]*(?:sepuluh[\s-]*ribu|(?:a[\s-]*)?ten[\s-]*thousand|10[\s-]*(?:ribu|thousand))|(?:per|in|dalam)[\s-]*(?:sepuluh[\s-]*ribu|(?:a[\s-]*)?ten[\s-]*thousand|10[\s-]*(?:ribu|thousand)|myriad)|permyriad|ten[\s-]*thousandths?|(?:o\s*[/∕⁄]\s*ooo|(?:^|\s)0\s*[/∕⁄]\s*000))\s*\.?$/i;
+    const permilRe = /(?:‰|per[\s-]*mil(?:le)?|permil(?:le)?|pro[\s-]*mil(?:le)?|promil(?:le)?|(?:parts?|bagian)[\s-]+(?:per|in|dalam)[\s-]*(?:seribu|satu[\s-]*ribu|1[\s-]*ribu|thousand|one[\s-]*thousand|a[\s-]*thousand|1[\s-]*thousand)|(?:per|in|dalam)[\s-]*(?:seribu|satu[\s-]*ribu|1[\s-]*ribu|thousand|one[\s-]*thousand|a[\s-]*thousand|1[\s-]*thousand)|perthousand|thousandths?|(?:o\s*[/∕⁄]\s*oo|(?:^|\s)0\s*[/∕⁄]\s*00))\s*\.?$/i;
+    const percentRe = /%\s*\.?$|\s*(?:persen|percent|per[\s-]*cent|pct|pc|pp|percentage[\s-]*points?|poin[\s-]*persentase|persen[\s-]*poin|(?:parts?|bagian)[\s-]+(?:per|in|dalam)[\s-]*(?:seratus|satu[\s-]*ratus|1[\s-]*ratus|hundred|one[\s-]*hundred|a[\s-]*hundred)|(?:per|in|dalam)[\s-]*(?:seratus|satu[\s-]*ratus|1[\s-]*ratus|hundred|one[\s-]*hundred|a[\s-]*hundred)|hundredths?|(?:o\s*[/∕⁄]\s*o|(?:^|\s)0\s*[/∕⁄]\s*0))\.?$/i;
+    const basisPoints = basisPointsRe.test(t);
+    const permil = !basisPoints && permilRe.test(t);
+    if (basisPoints) t = t.replace(basisPointsRe, '').trim();
+    else if (permil) t = t.replace(permilRe, '').trim();
+    const percent = !permil && !basisPoints && percentRe.test(t);
+    if (percent) t = t.replace(percentRe, '').trim();
     if (/^[+-]?[.,]\d/.test(t)) t = t.replace(/^([+-]?)[.,]/, '$10.');
-    n = parseMoneyAmount(t);
-    if (Number.isFinite(n) && (percent || n > 1)) n = n / 100;
+    // Bagian rasio: desimal 3 digit ikut aturan rate, kecuali
+    // grup ribuan legacy berakhiran 000 pada skala ribuan
+    // ("1.000"/"10,000" = seribu/sepuluh ribu, bukan 1/10).
+    const parseRatePart = (s: string, groupedThousands = false) => {
+      const u = s.trim().replace(/^([+-]?)[.,](?=\d)/, '$10.');
+      if (groupedThousands && /^[+-]?\d{1,3}[.,]000$/.test(u)) return Number(u.replace(/[.,]/, ''));
+      return /^[+-]?\d+[.,]\d{3}$/.test(u) ? Number(u.replace(',', '.')) : parseMoneyAmount(u);
+    };
+    // Lapis 44: penyebut numerik eksplisit ("30 per 100"/
+    // "300 per 1000"/"3000 per 10000" = 30%) dulu NaN. Hanya
+    // penyebut pangkat sepuluh baku rate; selain itu fail-closed
+    // lewat jalur biasa (sampah tetap NaN).
+    // Lapis 45: penyebut bergrup ribuan/titik akhir ("300 per
+    // 1.000"/"300 per 1,000"/"3000 per 10.000"/"30 per 100.")
+    // dulu NaN.
+    const perNumeric = !percent && !permil && !basisPoints
+      ? t.match(/^(.+?)(?:\s+(?:parts?|bagian))?\s+(?:per|in|dalam)\s+(100|1000|1[.,\s]000|10000|10[.,\s]000)\.?$/i) : null;
+    if (perNumeric) {
+      const den = Number(perNumeric[2].replace(/[.,\s]/g, ''));
+      const num = parseRatePart(perNumeric[1], den >= 1000);
+      const r = Number.isFinite(num) ? num / den : NaN;
+      return Number.isFinite(r) && r > 0 ? r : NaN;
+    }
+    // Rasio kata/simbol: pembilang/penyebut sama-sama angka,
+    // penyebut wajib positif. Lapis 45: "300 bagian dari
+    // seribu"/"300 parts out of 1,000" dan rasio berjarak/
+    // unicode/titik dua ("300 / 1000"/"300∕1000"/"300:1000")
+    // dulu NaN; penyebut grup ribuan "300 dari 1.000" dulu
+    // terbaca 300/1 = 300 (menggelembung 1000x), sekarang 0,3.
+    const ratio = !percent && !permil && !basisPoints
+      ? t.match(/^(.+?)(?:\s+(?:bagian|parts?))?\s+(?:dari|out\s+of|of)\s+(.+?)\.?$/i)
+        || t.match(/^(.+?)\s*(\/|∕|⁄|÷|:)\s*(.+?)\.?$/)
+      : null;
+    if (ratio) {
+      const denWord = (ratio[3] ?? ratio[2]).trim().toLowerCase().replace(/[\s-]+/g, ' ');
+      const denUnit = { hundred: 100, seratus: 100, thousand: 1000, seribu: 1000,
+        'ten thousand': 10000, 'sepuluh ribu': 10000 }[denWord];
+      const den = denUnit ?? parseRatePart(ratio[3] ?? ratio[2], true);
+      // Pecahan campuran "30 1/2" bukan rasio 301/2: nilai utuh
+      // + pecahan, lalu skala persen bare seperti jalur biasa.
+      const mixed = ratio[3] && ratio[2] !== ':' && ratio[2] !== '÷'
+        ? ratio[1].trim().match(/^([+-]?\d+)\s+(\d+)$/) : null;
+      if (mixed && Number.isFinite(den) && den > 0 && Number(mixed[2]) < den) {
+        const whole = Number(mixed[1]);
+        const value = whole + Math.sign(whole || 1) * Number(mixed[2]) / den;
+        const r = value > 1 ? value / 100 : value;
+        return Number.isFinite(r) && r > 0 ? r : NaN;
+      }
+      const num = parseRatePart(ratio[1], den >= 1000);
+      const r = Number.isFinite(num) && Number.isFinite(den) && den > 0 ? num / den : NaN;
+      return Number.isFinite(r) && r > 0 ? r : NaN;
+    }
+    // Notasi ilmiah: eksponen dibatasi agar sampah raksasa
+    // fail-closed, bukan Infinity yang lolos jadi rate.
+    // Lapis 44: notasi ilmiah bentuk kali-sepuluh ekspor
+    // ("3×10^-1"/"3×10⁻¹" = 0,3) dulu NaN; superscript
+    // dinormalkan dulu, eksponen tetap dibatasi sama.
+    const sciT = t.replace(/−/g, '-').replace(/[⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => '-0123456789'['⁻⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)]);
+    const sci = sciT.match(/^([+-]?\d+(?:[.,]\d+)?)[eE]([+-]?\d+)$/)
+      || sciT.match(/^([+-]?\d+(?:[.,]\d+)?)\s*[×x*]\s*10\^([+-]?\d+)$/i)
+      || sciT.match(/^([+-]?\d+(?:[.,]\d+)?)\s*×\s*10([+-]\d+)$/);
+    if (sci) {
+      const exp = Number(sci[2]);
+      n = Math.abs(exp) <= 6 ? Number(sci[1].replace(',', '.')) * 10 ** exp : NaN;
+      if (Number.isFinite(n)) n = permil ? n / 1000 : basisPoints ? n / 10000 : (percent || n > 1) ? n / 100 : n;
+      return Number.isFinite(n) && n > 0 ? n : NaN;
+    }
+    // Lapis 42: desimal tepat 3 digit di konteks rate dulu jatuh
+    // ke grup ribuan uang ("0.125%" terbaca 1,25 = 125%, "30.500%"
+    // terbaca 305, "0.005%" terbaca 0,05 — semua 1000x lipat).
+    // Di konteks rate/persen angka itu desimal ("0.125%" =
+    // 0,00125, "30.500%" = 0,305, bare "0.125" = 0,125 sama
+    // "0.1250" yang sudah terbaca). Nominal uang polos di luar
+    // rate tidak berubah ("0.125" uang tetap grup ribuan 125).
+    n = /^[+-]?\d+[.,]\d{3}$/.test(t)
+      ? Number(t.replace(',', '.'))
+      : parseMoneyAmount(t);
+    if (Number.isFinite(n)) n = permil ? n / 1000 : basisPoints ? n / 10000 : (percent || n > 1) ? n / 100 : n;
     return Number.isFinite(n) && n > 0 ? n : NaN;
   } else return NaN;
   if (!Number.isFinite(n) || n <= 0) return NaN;

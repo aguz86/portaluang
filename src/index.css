@@ -16,6 +16,17 @@
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
 }
+/* Chrome mengabaikan ::-webkit-scrollbar (6px di bawah) bila
+   scrollbar-width/color standar diset: gutter rail tablet jadi
+   +-11px, label menyempit dan ikon geser dari tengah. Di browser
+   webkit kembalikan standar ke auto agar lebar 6px yang berlaku;
+   Firefox (tanpa webkit) tetap thin. */
+@supports selector(::-webkit-scrollbar) {
+  .custom-scrollbar {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
 .custom-scrollbar::-webkit-scrollbar {
   height: 6px;
   width: 6px;
@@ -702,7 +713,9 @@ div.fixed.inset-0 > form {
     bottom: 0;
     padding-top: 0.75rem;
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-    background: inherit;
+    /* inherit = transparan (form tanpa bg): konten sheet tembus
+       pandang di belakang aksi sticky saat scroll. */
+    background: #fff;
   }
   .sheet-actions button { min-height: 52px; border-radius: 1rem; font-size: 0.875rem; }
   /* Big amount entry like e-wallet transfer screens */
@@ -714,8 +727,9 @@ div.fixed.inset-0 > form {
     text-align: left;
   }
 }
-/* Bottom nav: always visible, content never hidden behind it */
-@media (max-width: 1023px) {
+/* Bottom nav: HP saja (<768, tablet pakai rail ikon), konten tidak
+   pernah tertutup di belakangnya */
+@media (max-width: 767px) {
   #main-app-container { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)) !important; }
 }
 
@@ -916,6 +930,15 @@ body { background-color: #F7F8FA; color: #0F172A; }
 
 /* Grafik: grid & label mengikuti tema (seri pemasukan/pengeluaran
    diseragamkan hijau/merah di komponen grafik). */
+.user-theme-scope .recharts-cartesian-grid line { stroke: var(--ut-chart-grid); }
+.user-theme-scope .recharts-text { fill: var(--ut-chart-tick); }
+.user-theme-scope .recharts-tooltip-wrapper .recharts-default-tooltip {
+  background-color: var(--ut-tooltip-bg) !important;
+  border-color: var(--ut-tooltip-border) !important;
+  color: var(--ut-ink) !important;
+  border-radius: 0.75rem !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10) !important;
+}
 /* Seri grafik satu makna: pemasukan hijau, pengeluaran merah,
    di dashboard dan laporan, terang maupun gelap. */
 .user-theme-scope .recharts-bar path[fill="var(--ut-accent)"],
@@ -1332,3 +1355,1217 @@ a { text-underline-offset: 3px; }
 :where(.landing-shell, .member-portal-shell, .admin-shell) :where(button, a) {
   touch-action: manipulation;
 }
+
+/* ===== merge landing: register OTP sheet (register-otp-scroll v24 = design v5 prefix) ===== */
+/* Sheet modal OTP: aksi sticky terakhir rata tepi bawah sheet.
+   Padding bawah sheet dinolkan (aksi sticky sudah punya
+   padding-bottom safe-area sendiri) agar tidak ada celah dobel
+   di bawah tombol saat scroll mentok. !important mengalahkan
+   padding-bottom global bottom-sheet mobile di bawah. Offset
+   -bottom-* utility tidak dipakai: kalah urutan dari
+   .sheet-actions di atas. */
+.otp-sheet { padding-bottom: 0 !important; }
+/* v4: tinggi sheet mengikuti overlay (yang disinkronkan ke
+   visualViewport di Register.tsx), bukan 100dvh — di iOS dvh tidak
+   menyusut saat keyboard terbuka sehingga sheet + aksi sticky bisa
+   tertutup keyboard. Persen terhadap content-box overlay; !important
+   mengalahkan max-height global div.fixed.inset-0 > div di atas dan
+   aturan bottom-sheet mobile di bawah. */
+.otp-sheet {
+  /* v6: celah atas sheet minimal safe-area-inset-top agar header
+     tidak masuk area notch/status bar saat sheet tinggi
+     (info+error tampil) di iPhone. */
+  max-height: calc(100% - max(0.75rem, env(safe-area-inset-top))) !important;
+}
+@media (min-width: 641px) {
+  .otp-sheet { max-height: 100% !important; }
+}
+/* v5 keyboard iOS: saat keyboard terbuka (data-kb dari sinkronisasi
+   visualViewport di Register.tsx) safe-area-inset-bottom sudah
+   tertutup keyboard tapi env() tetap melaporkan 34px di iPhone,
+   sehingga padding aksi sticky jadi celah dobel di atas keyboard.
+   Kecilkan ke padding biasa selama keyboard terbuka. */
+.otp-overlay[data-kb="1"] .sheet-actions {
+  padding-bottom: 0.75rem;
+}
+/* v5 landscape/area terlihat sangat pendek (data-compact, vv < 360px):
+   header+info+input+aksi tidak muat di sisa layar di atas keyboard.
+   Ringkaskan: subtitle + ikon disembunyikan, input 44px (tetap
+   >=16px font agar iOS tidak zoom), padding header/aksi dipadatkan.
+   Tombol tutup/verifikasi tetap >=44px. */
+.otp-overlay[data-compact="1"] .otp-sheet { padding-top: 0.75rem; }
+.otp-overlay[data-compact="1"] .otp-sheet > div.sticky {
+  padding-top: 0.5rem; padding-bottom: 0.375rem; margin-bottom: 0.5rem;
+}
+.otp-overlay[data-compact="1"] .otp-sheet > div.sticky p { display: none; }
+.otp-overlay[data-compact="1"] #otp-code { min-height: 44px; }
+.otp-overlay[data-compact="1"] .sheet-actions { padding-top: 0.5rem; }
+/* v6 compact lanjutan: padding-top sheet 0.75rem tapi header sticky
+   masih -mt-6 (-1.5rem) dari utility, sehingga header tertarik
+   0.75rem ke atas melewati tepi sheet dan terpotong overflow.
+   Samakan margin + offset sticky dengan padding compact, sembunyi-
+   kan ikon (komentar v5 menyebutnya tapi aturannya belum ada),
+   padatkan info/error, dan sembunyikan petunjuk spam agar baris
+   kirim ulang satu baris pendek di landscape+keyboard. */
+.otp-overlay[data-compact="1"] .otp-sheet > div.sticky {
+  margin-top: -0.75rem; top: -0.5rem;
+}
+.otp-overlay[data-compact="1"] .otp-sheet > div.sticky > div > div:first-child {
+  display: none;
+}
+.otp-overlay[data-compact="1"] #otp-info,
+.otp-overlay[data-compact="1"] #otp-error {
+  padding: 0.5rem; margin-bottom: 0.5rem;
+}
+.otp-overlay[data-compact="1"] .otp-resend-row { justify-content: flex-end; }
+.otp-overlay[data-compact="1"] .otp-resend-row > span { display: none; }
+/* v6: backdrop-blur di atas area yang di-resize tiap frame
+   visualViewport saat keyboard membuka = repaint mahal di iOS;
+   matikan blur selama keyboard terbuka, gelapnya tetap. */
+.otp-overlay[data-kb="1"] { backdrop-filter: none; -webkit-backdrop-filter: none; }
+/* v6 pin aksi sungguhan: sheet flex-column, form satu-satunya area
+   scroll di antara info dan aksi. Header/info/aksi flex-none
+   selalu terlihat; input+kirim ulang scroll di dalam form.
+   Info/error panjang dibatasi agar tidak memakan area form. */
+.otp-sheet { display: flex; flex-direction: column; }
+.otp-sheet > div.sticky, .otp-sheet > .sheet-actions { flex: none; }
+.otp-sheet > #otp-info, .otp-sheet > #otp-error {
+  flex: none; max-height: 7rem; overflow-y: auto;
+}
+.otp-sheet > form {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain; touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.otp-overlay[data-compact="1"] #otp-info,
+.otp-overlay[data-compact="1"] #otp-error { max-height: 4rem; }
+/* v6 compact ekstrem (landscape+keyboard, vv ~200px): header+info+
+   aksi saja sudah melebihi tinggi sheet, form terdesak 0px dan
+   input tidak terlihat. Info "kode terkirim" disembunyikan visual
+   khusus compact (tetap terbaca screen reader, muncul lagi saat
+   keyboard tutup/rotasi); error tetap tampil. Padding bawah aksi
+   dipadatkan, tombol tetap 48px. */
+.otp-overlay[data-compact="1"] #otp-info {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+.otp-overlay[data-compact="1"] .sheet-actions { padding-bottom: 0.5rem; }
+/* Label input ikut disembunyikan visual khusus compact (judul modal
+   + placeholder sudah menjelaskan; label tetap terhubung untuk
+   screen reader) agar input 44px muat utuh di area form. */
+.otp-overlay[data-compact="1"] .otp-sheet form label {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+/* v7 safe-area kiri/kanan: landscape iPhone notch di samping
+   (inset ~47px) lebih lebar dari padding sheet 1.5rem, tepi
+   input/tombol ter-pin bisa masuk area notch. Padding inline
+   sheet mengikuti inset terbesar; header + aksi full-bleed
+   memakai variabel yang sama agar tetap rata tepi. */
+.otp-sheet {
+  --otp-pad-x: max(1.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  padding-left: var(--otp-pad-x) !important;
+  padding-right: var(--otp-pad-x) !important;
+}
+@media (min-width: 640px) {
+  .otp-sheet {
+    --otp-pad-x: max(2rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+}
+.otp-sheet > div.sticky, .otp-sheet > .sheet-actions {
+  margin-left: calc(-1 * var(--otp-pad-x));
+  margin-right: calc(-1 * var(--otp-pad-x));
+  padding-left: var(--otp-pad-x);
+  padding-right: var(--otp-pad-x);
+}
+/* Info/error yang bisa di-scroll sendiri harus menerima geser
+   sentuh (overlay touch-none di atasnya). */
+.otp-sheet > #otp-info, .otp-sheet > #otp-error {
+  touch-action: pan-y; overscroll-behavior: contain;
+}
+/* v7 tiny (vv < 250px, landscape+keyboard/split-screen): di v6
+   header+error+aksi memenuhi sheet dan form terdesak 0px —
+   input tertutup tombol ter-pin saat error tampil. Padatkan
+   header/error/aksi (tombol tutup tetap 44px, verifikasi
+   44px) agar input 44px muat utuh di atas tombol. */
+.otp-overlay[data-tiny="1"] .otp-sheet { padding-top: 0.5rem; }
+.otp-overlay[data-tiny="1"] .otp-sheet > div.sticky {
+  margin-top: -0.5rem; top: -0.25rem;
+  padding-top: 0.125rem; padding-bottom: 0; margin-bottom: 0.125rem;
+}
+.otp-overlay[data-tiny="1"] .otp-sheet > div.sticky h3 { font-size: 0.875rem; }
+.otp-overlay[data-tiny="1"] #otp-error {
+  padding: 0.25rem 0.5rem; margin-bottom: 0.125rem;
+  max-height: 2rem; line-height: 1.35;
+}
+.otp-overlay[data-tiny="1"] .sheet-actions {
+  padding-top: 0.125rem; padding-bottom: 0.125rem;
+}
+.otp-overlay[data-tiny="1"] .sheet-actions button { min-height: 44px; }
+/* Tiny tanpa keyboard (split-screen): safe-area bawah belum
+   tertutup keyboard, tombol jangan mepet home indicator. */
+.otp-overlay[data-tiny="1"][data-kb="0"] .sheet-actions {
+  padding-bottom: max(0.125rem, env(safe-area-inset-bottom));
+}
+/* v7 micro (vv < 195px): error satu-dua baris ter-scroll,
+   header tanpa margin bawah — input+tombol tetap terlihat. */
+.otp-overlay[data-micro="1"] .otp-sheet > div.sticky { margin-bottom: 0; }
+.otp-overlay[data-micro="1"] #otp-error { max-height: 1.375rem; }
+/* Celah atas sheet dipersempit (safe-area tetap dihormati). */
+.otp-overlay[data-micro="1"] .otp-sheet {
+  max-height: calc(100% - max(0.25rem, env(safe-area-inset-top))) !important;
+}
+/* v8 QC error landscape lebar >=640px: landscape HP (mis.
+   844x390, keyboard vv ~200px) melewati breakpoint sm, jadi
+   overlay sm:p-4 + sheet sm:my-auto + input sm:text-2xl ikut
+   berlaku — padding overlay memakan 32px tinggi dan input
+   membengkak ~54px, error+input terpotong walau tiny/micro
+   aktif (replika v7 tidak meniru breakpoint sm). Compact
+   sekarang selalu bottom-sheet rapat tanpa padding overlay,
+   input dipaksa 44px/18px di semua lebar. */
+.otp-overlay[data-compact="1"] {
+  padding: 0 !important; align-items: flex-end !important;
+}
+.otp-overlay[data-compact="1"] .otp-sheet {
+  margin-top: 0; margin-bottom: 0;
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+  max-height: calc(100% - max(0.75rem, env(safe-area-inset-top))) !important;
+}
+.otp-overlay[data-tiny="1"] .otp-sheet {
+  max-height: calc(100% - max(0.25rem, env(safe-area-inset-top))) !important;
+}
+.otp-overlay[data-compact="1"] #otp-code {
+  font-size: 1.125rem; line-height: 1.25rem;
+  padding-top: 0.5rem; padding-bottom: 0.5rem;
+}
+/* Error tiny/micro: font sm:text-xs (12px) + ikon 16px membuat
+   satu baris ~26px, terpotong descender di max-height micro
+   22px. Kecilkan font/ikon; micro 24px memuat satu baris utuh
+   + petunjuk baris berikutnya yang bisa di-scroll. */
+.otp-overlay[data-tiny="1"] #otp-error { font-size: 0.6875rem; }
+.otp-overlay[data-tiny="1"] #otp-error svg {
+  width: 0.875rem; height: 0.875rem;
+}
+.otp-overlay[data-micro="1"] #otp-error {
+  max-height: 1.5rem; padding-top: 0.125rem; padding-bottom: 0.125rem;
+}
+/* v8 nano (vv < 170px, keyboard landscape layar sangat pendek/
+   split-screen ekstrem): header 44px + error + input 44px +
+   aksi 44px tetap tidak muat (v7 vv150 form 15px, input
+   terpotong). Judul disembunyikan visual (tetap di DOM untuk
+   screen reader), tombol tutup 44px melayang kanan atas,
+   error/form diberi ruang kanan agar tidak tertutup tombol. */
+.otp-overlay[data-nano="1"] .otp-sheet {
+  position: relative; padding-top: 0.25rem;
+  max-height: calc(100% - max(0.25rem, env(safe-area-inset-top))) !important;
+}
+.otp-overlay[data-nano="1"] .otp-sheet > div.sticky {
+  position: absolute; top: 0; right: 0; left: auto; width: auto;
+  margin: 0; padding: 0.25rem var(--otp-pad-x) 0 0;
+  border-bottom: 0; background: transparent; z-index: 20;
+}
+.otp-overlay[data-nano="1"] .otp-sheet > div.sticky > div:first-child {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+.otp-overlay[data-nano="1"] #otp-error {
+  margin-top: 0.25rem; padding-right: 3.75rem;
+}
+.otp-overlay[data-nano="1"] .otp-sheet > form { padding-right: 3.5rem; }
+/* v9 landscape lebar pendek (data-short, vv.width > vv.height
+   dan vv.height < 520px; tablet/fold + keyboard): compact
+   (<360px) mati sehingga padding overlay sm:p-4, sheet
+   sm:p-8, header penuh, info/error maks 7rem, dan input
+   sm:text-2xl 52px+ memakan form — input mepet/terpotong
+   dan baris kirim ulang terdorong scroll walau layar lebar.
+   Padatkan secukupnya (tetap nyaman: input 48px, tombol
+   48px, target tutup 44px); compact/tiny/micro/nano di
+   bawahnya tetap menang karena aturan mereka lebih spesifik
+   per mode dan short tidak mengubah ukurannya ke atas. */
+.otp-overlay[data-short="1"]:not([data-compact="1"]) { padding: 0.5rem !important; }
+.otp-overlay[data-short="1"]:not([data-compact="1"]) .otp-sheet {
+  padding-top: 1rem; max-height: 100% !important;
+}
+.otp-overlay[data-short="1"]:not([data-compact="1"]) .otp-sheet > div.sticky {
+  margin-top: -1rem; top: -0.5rem;
+  padding-top: 0.5rem; padding-bottom: 0.5rem; margin-bottom: 0.5rem;
+}
+.otp-overlay[data-short="1"]:not([data-compact="1"]) .otp-sheet > div.sticky p { display: none; }
+.otp-overlay[data-short="1"]:not([data-compact="1"]) #otp-info,
+.otp-overlay[data-short="1"]:not([data-compact="1"]) #otp-error {
+  padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; max-height: 3.5rem;
+}
+.otp-overlay[data-short="1"]:not([data-compact="1"]) #otp-code {
+  min-height: 48px; font-size: 1.25rem; line-height: 1.75rem;
+  padding-top: 0.5rem; padding-bottom: 0.5rem;
+}
+.otp-overlay[data-short="1"]:not([data-compact="1"]) .sheet-actions {
+  padding-top: 0.5rem; padding-bottom: 0.5rem;
+}
+/* v10 short-tight (vv <430px, landscape/split pendek): label
+   disembunyikan visual (tetap untuk screen reader, judul +
+   placeholder menjelaskan) dan info/error maks 3rem agar
+   input 48px + baris kirim ulang (teks EN panjang membungkus
+   dua baris) muat utuh di form, tidak terdorong scroll. */
+.otp-overlay[data-short-tight="1"]:not([data-compact="1"]) .otp-sheet form label {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+.otp-overlay[data-short-tight="1"]:not([data-compact="1"]) #otp-info,
+.otp-overlay[data-short-tight="1"]:not([data-compact="1"]) #otp-error {
+  max-height: 3rem;
+}
+/* v10 short portrait sempit (split-screen HP <640px): tetap
+   bottom-sheet rapat menempel tepi bawah (padding overlay
+   short 0.5rem membuatnya melayang dengan celah + radius
+   bawah), celah atas minimal safe-area. */
+@media (max-width: 639px) {
+  .otp-overlay[data-short="1"]:not([data-compact="1"]) {
+    padding: 0 !important; align-items: flex-end !important;
+  }
+  .otp-overlay[data-short="1"]:not([data-compact="1"]) .otp-sheet {
+    margin-top: 0; margin-bottom: 0;
+    border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+    max-height: calc(100% - max(0.75rem, env(safe-area-inset-top))) !important;
+  }
+}
+/* v11 portrait pendek split (data-portrait-short): terukur
+   replika v10 info+error EN tampil — 320x360 form 103px
+   baris kirim ulang di luar form; 280x440 judul membungkus
+   dua baris (header 74px) dan kirim ulang terdorong 2px.
+   Info (kode terkirim ke email) disembunyikan visual bila
+   error tampil — error yang harus dibaca, info tetap di DOM
+   untuk screen reader/aria-describedby, sama pola compact.
+   Lebar sangat sempit: ikon header + petunjuk spam
+   disembunyikan agar judul satu baris dan tombol kirim
+   ulang 44px tidak terdesak teks membungkus. */
+.otp-overlay[data-portrait-short="1"]:not([data-compact="1"])
+  .otp-sheet:has(> #otp-error) > #otp-info {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+@media (max-width: 340px) {
+  .otp-overlay[data-portrait-short="1"]:not([data-compact="1"])
+    .otp-sheet > div.sticky > div > div:first-child { display: none; }
+  .otp-overlay[data-portrait-short="1"]:not([data-compact="1"])
+    .otp-sheet > div.sticky h3 { white-space: nowrap; }
+  .otp-overlay[data-portrait-short="1"]:not([data-compact="1"])
+    .otp-resend-row { justify-content: flex-end; }
+  .otp-overlay[data-portrait-short="1"]:not([data-compact="1"])
+    .otp-resend-row > span { display: none; }
+}
+/* v12 split sangat sempit (lebar <=300px, tinggi berapa pun —
+   split 1/3 layar, layar lipat tertutup, jendela desktop
+   sempit): terukur replika v11 info+error tampil — lebar
+   efektif 225px judul nowrap 174px + tombol tutup 44px
+   melebihi konten sheet, tombol tutup terdorong keluar tepi
+   sheet (scrollWidth sheet 242 > 225, overflow horizontal);
+   split sempit-tinggi 225x640 header 135px (judul+subtitle
+   membungkus berkali-kali di samping ikon) dan baris kirim
+   ulang 84px (petunjuk spam membungkus kolom sempit),
+   karena data-portrait-short mati di tinggi >=520px.
+   Padding samping sheet 1rem (safe-area tetap menang),
+   ikon+subtitle+petunjuk spam disembunyikan, judul 14px
+   satu baris dengan ellipsis + min-width:0 agar tombol
+   tutup tidak pernah terdorong keluar di lebar berapa pun. */
+@media (max-width: 300px) {
+  .otp-overlay .otp-sheet {
+    --otp-pad-x: max(1rem, env(safe-area-inset-left),
+      env(safe-area-inset-right));
+  }
+  .otp-overlay .otp-sheet > div.sticky > div {
+    min-width: 0;
+  }
+  .otp-overlay .otp-sheet > div.sticky > div > div:first-child {
+    display: none;
+  }
+  .otp-overlay .otp-sheet > div.sticky > div > div:last-child {
+    min-width: 0;
+  }
+  .otp-overlay .otp-sheet > div.sticky h3 {
+    font-size: 0.875rem; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .otp-overlay .otp-sheet > div.sticky p { display: none; }
+  .otp-overlay .otp-resend-row { justify-content: flex-end; }
+  .otp-overlay .otp-resend-row > span { display: none; }
+}
+
+/* ===== merge landing: register OTP split v13/v14 ===== */
+/* v13 split sangat sempit lanjutan (lebar <=300px): terukur
+   replika v12 info+error EN tampil — di lebar <=~235px judul
+   nowrap 135px menimpa tombol tutup (180px: titleRight 159 >
+   closeLeft 105) karena wadah judul flex item min-width auto
+   tidak menyusut walau h3 ellipsis; label uppercase membungkus
+   30px di lebar <=220px; tinggi 300px (compact) error 64px
+   membuat form 85px dan baris kirim ulang terdorong keluar
+   form di semua lebar sempit. Wadah header boleh menyusut
+   (flex:1 1 auto + min-width:0 berjenjang) agar ellipsis
+   benar-benar bekerja dan tombol tutup 44px tidak tertimpa,
+   label satu baris ellipsis 10px, teks tombol verifikasi
+   tidak membungkus, error compact maks 3rem (tetap bisa
+   di-scroll, tiny/micro/nano di bawahnya tidak berubah). */
+@media (max-width: 300px) {
+  .otp-overlay .otp-sheet > div.sticky > div:first-child {
+    flex: 1 1 auto;
+  }
+  .otp-overlay .otp-sheet > div.sticky > div > div:last-child {
+    flex: 1 1 auto;
+  }
+  .otp-overlay .otp-sheet form label {
+    font-size: 0.625rem; letter-spacing: 0.02em;
+    white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .otp-overlay .sheet-actions button {
+    font-size: 0.75rem; gap: 0.25rem;
+  }
+  .otp-overlay .sheet-actions button span {
+    min-width: 0; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .otp-overlay[data-compact="1"]:not([data-tiny="1"]) #otp-error {
+    max-height: 3rem;
+  }
+}
+/* v14 split sempit + keyboard (lebar <=300px, vv tinggi
+   360-519px): compact mati (tinggi >=360) dan short mati
+   (portrait keyboard kb=1 bukan split tanpa keyboard), jadi
+   info+error tampil penuh memakan form — terukur replika v13
+   info+error EN: 240x440 form 48px input 52px terpotong dan
+   kirim ulang di luar form, 300x380 form tinggal 7px.
+   Samakan pola short-tight/portrait-short khusus lebar ini:
+   info disembunyikan visual bila error tampil (tetap DOM
+   screen reader), info/error maks 3.5rem bisa di-scroll,
+   header/input/aksi dipadatkan. Judul+tutup v13 tidak
+   berubah. Lebar <=220px: padding samping 0.75rem
+   (safe-area tetap menang), judul 13px, tombol kirim ulang
+   boleh membungkus dua baris di dalam 44px (nowrap
+   "Kirim Ulang OTP"/"Resend Code (45s)" melebihi konten),
+   digit OTP tracking dirampingkan agar 6 digit tidak
+   terpotong tepi input. */
+@media (max-width: 300px) {
+  .otp-overlay:not([data-compact="1"]) .otp-sheet {
+    padding-top: 1rem;
+  }
+  .otp-overlay:not([data-compact="1"])
+    .otp-sheet > div.sticky {
+    margin-top: -1rem; top: -0.75rem;
+    padding-top: 0.75rem; padding-bottom: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .otp-overlay:not([data-compact="1"])
+    .otp-sheet:has(> #otp-error) > #otp-info {
+    position: absolute; width: 1px; height: 1px; margin: -1px;
+    padding: 0; overflow: hidden; clip-path: inset(50%);
+    white-space: nowrap; border: 0;
+  }
+  .otp-overlay:not([data-compact="1"]) #otp-info,
+  .otp-overlay:not([data-compact="1"]) #otp-error {
+    padding: 0.5rem; margin-bottom: 0.5rem;
+    max-height: 3.5rem;
+  }
+  .otp-overlay:not([data-compact="1"]) #otp-code {
+    min-height: 48px; padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .otp-overlay:not([data-compact="1"]) .sheet-actions {
+    padding-top: 0.5rem;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 220px) {
+  .otp-overlay .otp-sheet {
+    --otp-pad-x: max(0.75rem, env(safe-area-inset-left),
+      env(safe-area-inset-right));
+  }
+  .otp-overlay .otp-sheet > div.sticky h3 {
+    font-size: 0.8125rem;
+  }
+  .otp-overlay .otp-resend-row button {
+    max-width: 100%; margin-right: 0;
+    padding-left: 0.5rem; padding-right: 0.5rem;
+    font-size: 0.75rem; line-height: 1.15;
+    white-space: normal; text-align: right;
+  }
+  .otp-overlay #otp-code {
+    font-size: 1rem; letter-spacing: 0.18em;
+    text-indent: 0.18em;
+    padding-left: 0.5rem; padding-right: 0.5rem;
+  }
+  .otp-overlay .sheet-actions button {
+    padding-left: 0.5rem; padding-right: 0.5rem;
+  }
+}
+
+/* ===== merge landing: device-system (device-detect-prioritas) ===== */
+/* ============================================================
+   device-system: auto-detect device terpusat (Sam 2026-12-22).
+   src/utils/device.ts menulis data-device-class / data-form-factor /
+   data-pointer / data-orientation / data-short-landscape di <html>
+   sebelum render pertama. Aturan di sini membuat menu & layout
+   menyesuaikan di HP lipat, HP kecil/besar, tablet portrait/
+   landscape, laptop, desktop lebar: tidak crash, tidak tumpang
+   tindih, tidak overflow horizontal. Media query tetap dipakai
+   sebagai fondasi agar tetap benar walau JS belum jalan.
+   Kelas: fold <360, phone 360-429, phone-lg 430-599,
+   tablet 600-1023, laptop 1024-1439, desktop 1440-1919,
+   desktop-xl >=1920.
+   ============================================================ */
+:root {
+  --pu-gutter: clamp(0.875rem, 4vw, 2rem);
+  --pu-content-max: 80rem;
+  --pu-sidebar-w: 16rem;
+  --pu-admin-sidebar-w: 16rem;
+  --pu-bottomnav-h: 4.25rem;
+  --pu-touch: 2.75rem;
+  --pu-safe-top: env(safe-area-inset-top, 0px);
+  --pu-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --pu-safe-left: env(safe-area-inset-left, 0px);
+  --pu-safe-right: env(safe-area-inset-right, 0px);
+}
+html[data-device-class="fold"] { --pu-gutter: 0.75rem; }
+html[data-device-class="phone"] { --pu-gutter: 1rem; }
+html[data-device-class="phone-lg"] { --pu-gutter: 1.25rem; }
+html[data-device-class="tablet"] { --pu-gutter: 1.5rem; --pu-bottomnav-h: 4.5rem; }
+html[data-device-class="laptop"] { --pu-gutter: 2rem; }
+html[data-device-class="desktop"],
+html[data-device-class="desktop-xl"] { --pu-gutter: 2.5rem; --pu-content-max: 84rem; }
+
+/* Anti-overflow global: clip (bukan hidden) agar sticky tetap jalan
+   dan scroll mouse/touch halaman tidak macet. */
+html, body { max-width: 100%; overflow-x: clip; }
+@supports not (overflow: clip) {
+  html, body { overflow-x: hidden; }
+}
+body { padding-left: var(--pu-safe-left); padding-right: var(--pu-safe-right); }
+
+/* Anak flex/grid boleh menyusut: penyebab nomor satu menu tumpang
+   tindih adalah min-width:auto. Utilitas min-w-* Tailwind tetap
+   menang (spesifisitas kelas), jadi tabel scroll tidak rusak. */
+.landing-shell *, .member-portal-shell *, .admin-shell *,
+.landing-shell *::before, .member-portal-shell *::before, .admin-shell *::before {
+  min-width: 0;
+}
+img, video, canvas, svg, iframe { max-width: 100%; }
+img, video { height: auto; }
+pre, code { max-width: 100%; overflow-x: auto; }
+p, li, td, th, dd, dt, figcaption { overflow-wrap: break-word; }
+a, button { overflow-wrap: break-word; }
+.overflow-x-auto { max-width: 100%; -webkit-overflow-scrolling: touch; }
+
+/* Container query: komponen menyesuaikan lebar wadahnya sendiri,
+   bukan hanya lebar layar (penting saat sidebar terbuka). */
+.pu-container { container-type: inline-size; }
+.pu-grid-auto {
+  display: grid;
+  gap: clamp(0.75rem, 2.5cqw, 1.5rem);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+@container (max-width: 30rem) {
+  .pu-grid-auto { grid-template-columns: 1fr; }
+}
+.pu-fluid-h1 { font-size: clamp(1.375rem, 1rem + 2.6vw, 2.5rem); line-height: 1.22; }
+.pu-fluid-h2 { font-size: clamp(1.125rem, 0.95rem + 1.6vw, 1.875rem); line-height: 1.28; }
+
+/* Sentuh: target ketuk nyaman di perangkat sentuh ukuran apa pun
+   (tablet juga), tanpa membesarkan UI mouse desktop. */
+html[data-pointer="coarse"] button,
+html[data-pointer="coarse"] [role="button"],
+html[data-pointer="coarse"] nav a,
+html[data-pointer="coarse"] nav button { min-height: var(--pu-touch); }
+html[data-pointer="coarse"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-pointer="coarse"] select,
+html[data-pointer="coarse"] textarea { min-height: 3rem; }
+@media (hover: none) {
+  .landing-shell a:hover, .member-portal-shell a:hover { text-decoration: none; }
+}
+
+/* --- Landing top nav: tablet besar tampilkan menu tengah,
+   jangan paksa hamburger; tablet kecil tetap hamburger rapi. --- */
+@media (min-width: 834px) and (max-width: 1023px) {
+  .pu-topnav .pu-nav-links { display: flex !important; gap: 1rem; }
+  .pu-topnav .pu-nav-links a { font-size: 0.8125rem; }
+  .pu-topnav .pu-nav-toggle { display: none !important; }
+  .pu-topnav .pu-nav-drawer { display: none !important; }
+}
+@media (max-width: 359px) {
+  .pu-topnav .pu-nav-actions { gap: 0.375rem; }
+}
+
+/* --- Dashboard: sidebar menyempit di laptop kecil (1024-1279)
+   agar konten tidak terjepit; bottom-nav melebar di tablet. --- */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  :root { --pu-sidebar-w: 13.5rem; }
+  .pu-sidebar { width: var(--pu-sidebar-w) !important; }
+  .pu-dash-header, .pu-dash-mainwrap { padding-left: var(--pu-sidebar-w) !important; }
+}
+@media (min-width: 600px) and (max-width: 1023px) {
+  .pu-bottomnav > div { max-width: 42rem; height: var(--pu-bottomnav-h); }
+  .pu-bottomnav a, .pu-bottomnav button { font-size: 0.8125rem; }
+  .pu-bottomnav svg { width: 1.5rem; height: 1.5rem; }
+}
+@media (max-width: 359px) {
+  .pu-bottomnav > div { padding-left: 0.25rem; padding-right: 0.25rem; }
+  .pu-bottomnav a, .pu-bottomnav button { font-size: 0.625rem; }
+}
+
+/* --- Admin: tablet kecil (600-767) rail ikon 72px, tablet
+   (768-1023) sidebar ramping 208px; konten selalu dapat ruang. --- */
+@media (min-width: 600px) and (max-width: 767px) {
+  .pu-admin-sidebar { display: flex !important; width: 4.5rem !important; }
+  .pu-admin-sidebar .pu-admin-brand-text,
+  .pu-admin-sidebar a span,
+  .pu-admin-sidebar .pu-admin-logout-text { display: none !important; }
+  .pu-admin-sidebar a { justify-content: center; padding-left: 0.5rem; padding-right: 0.5rem; }
+  .pu-admin-topbar { display: none !important; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  :root { --pu-admin-sidebar-w: 13rem; }
+  .pu-admin-sidebar { width: var(--pu-admin-sidebar-w) !important; }
+  .pu-admin-sidebar a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.admin-shell main { min-width: 0; }
+.admin-shell table { max-width: 100%; }
+
+/* --- Landscape pendek (HP diputar, tinggi <=500): chrome ramping,
+   sheet modal tidak menelan layar, bottom-nav tidak menutup konten. --- */
+html[data-short-landscape="true"] { --pu-bottomnav-h: 3.5rem; }
+html[data-short-landscape="true"] .pu-bottomnav > div { height: var(--pu-bottomnav-h); }
+html[data-short-landscape="true"] .pu-bottomnav a,
+html[data-short-landscape="true"] .pu-bottomnav button { min-height: 2.75rem; font-size: 0.625rem; }
+html[data-short-landscape="true"] #main-app-container {
+  padding-bottom: calc(var(--pu-bottomnav-h) + 1.5rem + var(--pu-safe-bottom)) !important;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  div.fixed.inset-0 { align-items: center !important; padding: 0.5rem !important; }
+  div.fixed.inset-0 > div:not(.absolute) {
+    width: min(100%, 40rem) !important;
+    max-height: calc(100dvh - 1rem) !important;
+    border-radius: 1.25rem !important;
+    overflow-y: auto;
+  }
+  .pu-topnav { position: static; }
+}
+
+/* Tombol melayang menghormati safe-area (notch/home indicator). */
+.pu-wa {
+  bottom: calc(1.25rem + var(--pu-safe-bottom)) !important;
+  right: calc(1.25rem + var(--pu-safe-right)) !important;
+}
+
+/* ===== merge landing: device-system nav + header/footer (header-footer v27/v28) ===== */
+/* device-system nav (Sam 2026-12-22 14:04 WIB): menu/layout menyesuaikan
+   lebar + tinggi + pointer perangkat, bukan merek. Kelas: HP <768
+   (bottom nav + sheet), tablet 768-1023 (rail ikon 84px, tanpa bottom
+   nav), PC >=1024 (sidebar penuh). Atribut data-* dari deteksi device
+   lane paralel dipakai bila ada; media query di bawah berdiri sendiri
+   agar tetap benar sebelum JS jalan / jendela PC disempitkan. */
+
+/* Dropdown/popover tidak pernah keluar viewport, di ukuran apa pun. */
+.pu-dropdown {
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 5.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Modal/sheet: tinggi selalu di dalam viewport di semua ukuran
+   (aturan max-height global di atas); lebar dibatasi padding overlay
+   + max-w tiap modal, tidak ditimpa di sini agar modal kecil tidak
+   melebar. */
+/* Pointer kasar (jari/stylus tablet & HP): target sentuh menu >=44px
+   walau lebar layar besar; mouse halus tidak diubah. */
+@media (pointer: coarse) {
+  .pu-sidebar a, .pu-sidebar button,
+  .pu-topbar a, .pu-topbar button,
+  .pu-bottomnav a, .pu-bottomnav button,
+  .pu-dropdown a, .pu-dropdown button,
+  .pu-drawer a, .pu-drawer button,
+  .pu-scrollnav a, .pu-scrollnav button {
+    min-height: 44px;
+  }
+  .pu-sidebar a, .pu-sidebar button { min-width: 44px; }
+}
+/* Landscape pendek (HP diputar, tinggi <=500): chrome ramping agar
+   konten tidak tertutup header/bottom-nav/sheet. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pu-bottomnav > div { height: 56px !important; }
+  .pu-bottomnav a, .pu-bottomnav button { min-height: 44px !important; }
+  #mobile-more-sheet { max-height: calc(100dvh - 0.5rem) !important; }
+  .pu-dropdown { max-height: calc(100dvh - 4.5rem); }
+  .pu-drawer { max-height: calc(100dvh - 3.5rem); }
+  div.fixed.inset-0 > div:not(.absolute),
+  div.fixed.inset-0 > form {
+    max-height: calc(100dvh - 1rem);
+  }
+}
+/* Tablet: konten dashboard tidak lagi menyisakan ruang bottom-nav. */
+@media (min-width: 768px) {
+  #main-app-container { padding-bottom: 2.5rem !important; }
+}
+
+/* Header HP ringkas (screenshot Sam 14:12): tombol ID/EN target
+   sentuh 44px tinggi, lebar hemat agar chip akun tidak bertumpuk. */
+.pu-lang-compact button { min-height: 44px; min-width: 36px; }
+@media (min-width: 640px) { .pu-lang-compact button { min-width: 44px; } }
+
+/* Header tablet menu tengah (QC 14:16): kelas pu-topnav/pu-nav-*
+   sempat hilang di paket header-footer sehingga aturan device
+   834px tidak pernah mengenai elemennya (tablet selalu hamburger).
+   Aturan mandiri di sini: menu tengah tampil 768-1023px, hamburger
+   + drawer sembunyi. Terukur replika: tanpa ringkas overflow
+   26-54px di 768/834 (email chip + login/trial EN panjang);
+   ringkas (email/login sembunyi, gap 12px, trial 12px) nol
+   overflow 768-1023 ID/EN auth+guest. Email/login tetap di
+   dropdown/drawer HP dan header >=1024. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  /* QC v5 menu tengah overflow: ukuran px tetap (bukan rem) agar
+     skala font root 125% tidak menggelembungkan header (terukur
+     v4 overflow 15-64px di 768/834 root 20px, brand wrap 2-3
+     baris); padding hormati safe-area notch landscape (sm:px-6
+     menimpa safe-area bawaan); gap rapat agar scrollbar klasik
+     15px (layout 753px) + chip Kedaluwarsa/gratis + appName
+     panjang tetap nol overflow. */
+  nav.pu-topnav .pu-topbar-inner {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  nav.pu-topnav .pu-topbar-row { gap: 8px; }
+  nav.pu-topnav .font-display {
+    display: block; font-size: 18px; max-width: 120px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  nav.pu-topnav .pu-nav-links { display: flex !important; gap: 8px; }
+  nav.pu-topnav .pu-nav-links a { font-size: 13px; display: inline-flex; align-items: center; min-height: 44px; }
+  nav.pu-topnav .pu-nav-toggle, nav.pu-topnav .pu-nav-drawer { display: none !important; }
+  nav.pu-topnav .pu-nav-actions { gap: 8px; }
+  nav.pu-topnav .pu-lang-compact { font-size: 12px; }
+  nav.pu-topnav .pu-account-email, nav.pu-topnav .pu-login-link { display: none !important; }
+  nav.pu-topnav .pu-account-short { display: block !important; }
+  nav.pu-topnav .pu-trial-link { font-size: 12px; padding-left: 12px; padding-right: 12px; }
+}
+
+/* Brand header satu baris semua lebar (QC v7, superset v5 tablet
+   + chip v6): sebelumnya nowrap/ellipsis hanya 768-1023px, jadi
+   appName custom panjang wrap 2-3 baris di HP >=400px dan laptop
+   1024-1279px mendesak menu tengah/chip. Link BrandLogo shrink-0
+   juga bisa melewati wrapper-nya. Sekarang nama brand selalu satu
+   baris ellipsis (nama penuh tetap di title/aria BrandLogo),
+   lebar maks mengikuti ruang: HP 120px, tablet 120px (aturan di
+   atas), laptop kecil 150px, desktop 200px. Di bawah 400px nama
+   tetap sembunyi (ikon saja, aturan Tailwind wrapper). */
+nav.pu-topnav .pu-brand-wrap > a { min-width: 0; max-width: 100%; }
+nav.pu-topnav .pu-brand-wrap .font-display {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100px;
+}
+@media (min-width: 640px) {
+  nav.pu-topnav .pu-brand-wrap .font-display { max-width: 120px; }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  nav.pu-topnav .pu-brand-wrap .font-display { max-width: 150px; }
+  nav.pu-topnav .pu-nav-links { gap: 16px; }
+  nav.pu-topnav .pu-account-email { max-width: 120px; }
+}
+@media (min-width: 1280px) {
+  nav.pu-topnav .pu-brand-wrap .font-display { max-width: 200px; }
+}
+
+/* Brand footer + safe-area header (QC v9, superset v7): v7 hanya
+   mengunci brand header; brand footer appName panjang wrap 4 baris
+   (90px) + tagline custom 5 baris (63px) di kolom footer sempit.
+   Sekarang nama + tagline footer satu baris ellipsis semua lebar
+   (nama penuh tetap title/aria BrandLogo + copyright).
+   Safe-area: sm:px-6 (640-767px) dan lg:px-8 (>=1024px) menimpa
+   padding safe-area bawaan, jadi landscape notch 47px brand/chip
+   bisa masuk area notch; aturan tablet 768-1023 sudah aman.
+   Spesifisitas nav.pu-topnav menang atas utilitas Tailwind. */
+.pu-brand-footer > a { min-width: 0; max-width: 100%; }
+.pu-brand-footer .font-display,
+.pu-brand-footer a > span:last-child > span:last-child {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100%;
+}
+@media (min-width: 640px) and (max-width: 767px) {
+  nav.pu-topnav .pu-topbar-inner {
+    padding-left: max(24px, env(safe-area-inset-left));
+    padding-right: max(24px, env(safe-area-inset-right));
+  }
+}
+@media (min-width: 1024px) {
+  nav.pu-topnav .pu-topbar-inner {
+    padding-left: max(32px, env(safe-area-inset-left));
+    padding-right: max(32px, env(safe-area-inset-right));
+  }
+}
+
+/* Brand footer satu baris QC v11 (gabung brand v9 + chip v10):
+   celah v9 — link brand footer tinggi logo 40px di HP (<44px
+   target sentuh), tagline uppercase tracking 0.14em terpotong
+   ellipsis di kolom footer md (768px kolom ~165px, teks ~115px,
+   jargon bawaan ~150px) walau satu baris, copyright brandName
+   panjang (cap 80) wrap berbaris-baris mendesak chip versi.
+   Sekarang link min-height 44px, kolom teks min-width 0, tagline
+   footer 9px tracking 0.02em, di md logo di atas nama agar teks
+   selebar kolom dan jargon muat utuh satu baris, copyright satu
+   baris ellipsis (penuh di title), chip versi tidak menyusut. */
+.pu-brand-footer > a { min-height: 44px; }
+.pu-brand-footer a > span:last-child { min-width: 0; }
+.pu-brand-footer a > span:last-child > span:last-child {
+  font-size: 9px; letter-spacing: 0.02em;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .pu-brand-footer a > span:last-child > span:last-child {
+    font-size: 9px;
+  }
+  .pu-brand-footer > a {
+    flex-direction: column; align-items: flex-start; gap: 6px;
+  }
+  .pu-brand-footer a > span:last-child { max-width: 100%; }
+}
+.pu-copyright {
+  flex: 1 1 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Tagline footer satu baris QC v12 (superset v11): kolom md 768px
+   pas 165/165 di replika v11 — scrollbar klasik 15px menyusutkan
+   kolom ke ~161px dan jargon bawaan ikut terpotong ellipsis.
+   Tagline md 8.5px tracking 0 memberi margin; selektor cadangan
+   span bukan .font-display bila struktur BrandLogo berubah;
+   unicode-bidi plaintext agar tagline RTL tidak mengacaukan
+   tanda baca/ellipsis; footer hormati safe-area notch landscape
+   (header sudah, footer belum). */
+.pu-brand-footer .font-display,
+.pu-brand-footer a > span:last-child > span:last-child,
+.pu-brand-footer a > span:last-child > span:not(.font-display) {
+  unicode-bidi: plaintext;
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .pu-brand-footer a > span:last-child > span:last-child,
+  .pu-brand-footer a > span:last-child > span:not(.font-display) {
+    font-size: 8.5px; letter-spacing: 0;
+  }
+}
+.pu-footer-inner {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+@media (min-width: 640px) {
+  .pu-footer-inner {
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+  }
+}
+@media (min-width: 1024px) {
+  .pu-footer-inner {
+    padding-left: max(2rem, env(safe-area-inset-left));
+    padding-right: max(2rem, env(safe-area-inset-right));
+  }
+}
+
+/* ===== merge landing: rail tablet pill (device-autodetect-nav v8) ===== */
+/* Rail tablet: pill menu tetap 63px (md:w-[63px] md:mx-auto di
+   Navbar/AdminLayout) agar ikon selalu di tengah rail dan tepi pill
+   sejajar pill bawah (Landing/QuickAdd/Sign Out 63px), berapa pun
+   lebar gutter scrollbar: Chrome klasik 6px, Safari/overlay 0px.
+   Firefox tanpa ::-webkit-scrollbar memakai scrollbar-width:thin
+   (gutter +-11px dua sisi): rail 84px menyisakan item 53px dan
+   label 45px (kata patah tengah lagi). Di browser itu rail
+   dilebarkan 84->94px (63 pill + 8 padding + 22 gutter + 1 border)
+   dan offset header/konten dashboard mengikuti; sidebar admin
+   dalam flow flex menyesuaikan sendiri. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  @supports not selector(::-webkit-scrollbar) {
+    .pu-sidebar { width: 94px !important; }
+    .pu-dash-topbar, .pu-dash-mainwrap { padding-left: 94px !important; }
+  }
+}
+
+/* ===== merge landing: design-uiux-pro v5 layers ===== */
+/* ============================================================
+   design-uiux-pro v1 (skill UI/UX Design Pro, Sam 2026-12-22):
+   Sophistication & Trust untuk fintech e-wallet, DENGAN aturan
+   Sam menang atas skill: bawaan warna tetap biru sekarang
+   (#2563EB/#1D4ED8, landing Clean), hero tidak dikecilkan,
+   font Microsoft YaHei saja (saran IBM Plex/font pairing skill
+   ditolak), tema per user tidak bocor (semua token di scope).
+   Intent: orang Indonesia cek uang di HP, harus tenang & jelas
+   dalam 3 detik. Depth: border lembut + bayangan biru tipis
+   berlapis hanya di landing; dashboard tetap datar clean.
+   Spacing: basis 4px, ritme section lega. Motion: 150-220ms,
+   transform/opacity saja, mati di prefers-reduced-motion.
+   ============================================================ */
+
+/* Hierarki teks: judul seimbang, paragraf tidak yatim.
+   h1 hero TIDAK disentuh (ukuran/wrap keputusan Sam). */
+h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
+/* YaHei saja: font-mono lama (durasi pricing, nomor invoice)
+   dipetakan ke YaHei + angka tabular agar kolom tetap sejajar. */
+.font-mono {
+  font-family: "Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Kontras AA: slate-400 (#94A3B8, 2.56:1 di putih) untuk label
+   10-11px gagal WCAG. Naikkan ke #5B6B80 (5.44:1) di terang;
+   tema gelap sudah punya aturan sendiri yang lebih spesifik. */
+body:not([data-theme-dark="true"]) .text-slate-400 { color: #5B6B80; }
+.landing-shell .text-slate-400 { color: #5B6B80; }
+::placeholder { color: #5B6B80; opacity: 1; }
+
+/* Target sentuh >=44px di SEMUA pointer kasar (tablet/HP
+   landscape >640px sebelumnya lolos: tombol checkout 36-42px).
+   Checkbox/radio dikecualikan (labelnya yang jadi target). */
+@media (pointer: coarse) {
+  button, a, [role="button"], summary { min-height: 44px; touch-action: manipulation; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-height: 44px; }
+}
+button, a, [role="button"] { touch-action: manipulation; }
+
+/* State lengkap: disabled terbaca tapi jelas mati, bukan pudar
+   sampai hilang; busy tidak bisa diklik dobel secara visual. */
+button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
+button:disabled { opacity: 0.62; }
+[aria-busy="true"] { cursor: progress; }
+
+/* Focus keyboard jelas di semua kontrol, termasuk input yang
+   memakai outline-none: cincin biru bawaan + halo lembut.
+   Aksen per user tetap menang lewat --ut-accent di scope-nya. */
+input:focus-visible, select:focus-visible, textarea:focus-visible,
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--ut-accent, #2563EB);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+@media (forced-colors: active) {
+  input:focus-visible, select:focus-visible, textarea:focus-visible,
+  button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid Highlight; box-shadow: none;
+  }
+}
+
+/* Depth landing: kartu putih rounded-3xl dapat bayangan biru
+   berlapis sangat tipis (brand-tinted shadow skill) agar
+   hierarki kartu > canvas terbaca tanpa dekorasi. Dashboard
+   (member shell) tidak disentuh: tetap datar clean. */
+.landing-shell .bg-white.rounded-3xl.border,
+.landing-shell .bg-white.rounded-2xl.border {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(37, 99, 235, 0.14);
+}
+@media (hover: hover) and (pointer: fine) {
+  .landing-shell a.bg-white.rounded-3xl.border,
+  .landing-shell a.bg-white.rounded-2xl.border {
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms ease, border-color 180ms ease;
+  }
+  .landing-shell a.bg-white.rounded-3xl.border:hover,
+  .landing-shell a.bg-white.rounded-2xl.border:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 2px 4px rgba(15, 23, 42, 0.05), 0 16px 32px -12px rgba(37, 99, 235, 0.20);
+  }
+}
+
+/* Skeleton/loading & empty state siap pakai (kelas utilitas,
+   belum dipasang ke komponen di lapis ini): shimmer biru-abu
+   lembut, mati total di reduced-motion. */
+.pu-skeleton {
+  border-radius: 0.75rem;
+  background: linear-gradient(100deg, #E8EEF5 40%, #F4F7FC 50%, #E8EEF5 60%);
+  background-size: 200% 100%;
+  animation: puSkeleton 1.4s ease-in-out infinite;
+}
+@keyframes puSkeleton { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+.pu-empty {
+  border: 1.5px dashed rgba(100, 116, 139, 0.40);
+  border-radius: 1rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  color: #5B6B80;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pu-skeleton { animation: none; }
+  .landing-shell a.bg-white.rounded-3xl.border,
+  .landing-shell a.bg-white.rounded-2xl.border { transition: none; }
+  .landing-shell a.bg-white.rounded-3xl.border:hover,
+  .landing-shell a.bg-white.rounded-2xl.border:hover { transform: none; }
+}
+
+/* ============================================================
+   design-uiux-pro v2 (skill UI/UX Design Pro, Sam 2026-12-22
+   14:51 WIB): bawaan warna TETAP biru sekarang (#2563EB/
+   #1D4ED8, landing Clean) — saran skill navy #0f172a/dark
+   glass ditolak Sam. Hero h1 TIDAK disentuh, font YaHei saja,
+   tema per user tidak bocor. Basis union register OTP v21 +
+   scrollbar webkit header + layer v1; v2 hanya append ekor.
+   ============================================================ */
+
+/* Kontras AA warna status di landing terang: emerald-400/500
+   (1.92/2.54:1), amber-400/500 (1.67/2.15), rose-400/500
+   (2.69/3.67), blue-500 (3.68), slate-300 (1.48) semua gagal
+   untuk teks kecil di putih/tint. Naikkan ke 700/biru bawaan:
+   emerald-700 5.48 (tint 5.21), amber-700 5.02 (4.84),
+   rose-700 5.72 di rose-50, biru #2563EB 5.17 (4.75),
+   slate #5B6B80 5.44. Scope main landing saja: dashboard/
+   tema gelap per user tidak disentuh. */
+.landing-shell main .text-emerald-400,
+.landing-shell main .text-emerald-500 { color: #047857; }
+.landing-shell main .text-amber-400,
+.landing-shell main .text-amber-500 { color: #B45309; }
+.landing-shell main .text-rose-400,
+.landing-shell main .text-rose-500 { color: #BE123C; }
+.landing-shell main .text-blue-500 { color: #2563EB; }
+.landing-shell main .text-slate-300 { color: #5B6B80; }
+
+/* Lantai keterbacaan label landing: 10px terlalu kecil untuk
+   label harga/status di HP (skill: label min 11px). Naik 1px
+   + line-height aman; header/footer/hero tidak disentuh. */
+.landing-shell main .text-\[10px\] { font-size: 11px; line-height: 1.4; }
+
+/* Tautan di paragraf tidak boleh hanya beda warna (WCAG
+   1.4.1): garis bawah biru lembut, menguat saat hover/fokus. */
+.landing-shell main p a {
+  text-decoration-line: underline;
+  text-decoration-color: rgba(37, 99, 235, 0.45);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.landing-shell main p a:hover,
+.landing-shell main p a:focus-visible { text-decoration-color: #2563EB; }
+
+/* Anchor section landing tidak tertutup header sticky saat
+   lompat dari menu/CTA (#calculator/#features/#comparison). */
+.landing-shell main section[id] { scroll-margin-top: 5.5rem; }
+
+/* Tabel perbandingan landing: baris hover biru sangat tipis
+   hanya pointer presisi, bantu mata mengikuti baris. */
+@media (hover: hover) and (pointer: fine) {
+  .landing-shell main table tbody tr { transition: background-color 150ms ease; }
+  .landing-shell main table tbody tr:hover { background-color: rgba(37, 99, 235, 0.05); }
+}
+
+/* Input nyaman: kursor ketik biru bawaan, autofill browser
+   tidak mengubah latar jadi kuning/abu yang merusak tema. */
+input, select, textarea { caret-color: #2563EB; }
+input:-webkit-autofill {
+  -webkit-text-fill-color: #0F172A;
+  -webkit-box-shadow: 0 0 0 1000px #F4F7FC inset;
+  transition: background-color 9999s ease-out;
+}
+
+/* Reduced-motion menyeluruh (sebelumnya hanya running-text):
+   transisi/animasi dekoratif mati, scroll instan; spinner
+   loading tetap berputar pelan agar status terbaca. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
+}
+
+/* ============================================================
+   design-uiux-pro v3 (skill UI/UX Design Pro, Sam 2026-12-22
+   14:51 WIB): bawaan warna TETAP biru sekarang (#2563EB/
+   #1D4ED8, landing Clean) — saran skill navy/dark glass
+   ditolak. Hero h1 TIDAK disentuh, font YaHei saja, tema
+   per user tidak bocor, admin shell gelap tidak disentuh.
+   Basis design v2 utuh (union register OTP) + append ekor.
+   ============================================================ */
+
+/* Kontras AA warna status di permukaan terang dashboard/
+   landing (v2 baru main landing): emerald-400 1.92, amber-400
+   1.67, rose-400 2.69, red-500 3.76 di putih — semua gagal
+   teks kecil. Naik ke 700: emerald 5.48, amber 5.02, rose
+   6.29, red 6.47, green 5.02, orange 5.18, yellow 4.92.
+   Hanya di dalam permukaan terang + tema terang per user,
+   agar teks status di kartu gelap/admin tidak ikut digelapkan. */
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50) :is(.text-emerald-400, .text-emerald-500),
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-emerald-50.text-emerald-400, .bg-emerald-50.text-emerald-500) { color: #047857; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50) :is(.text-amber-400, .text-amber-500, .text-yellow-400, .text-yellow-500),
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-amber-50.text-amber-400, .bg-amber-50.text-amber-500) { color: #B45309; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50) :is(.text-rose-400, .text-rose-500, .text-red-400, .text-red-500),
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-rose-50.text-rose-400, .bg-rose-50.text-rose-500) { color: #BE123C; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50) :is(.text-green-400, .text-green-500) { color: #15803D; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50) :is(.text-orange-400, .text-orange-500) { color: #C2410C; }
+
+/* Error form tidak boleh hanya beda warna teks (skill form
+   error state + WCAG 1.4.1): input invalid dapat border
+   rose-700 tebal + cincin fokus rose, terbaca sekilas. */
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"],
+input:user-invalid, select:user-invalid, textarea:user-invalid {
+  border-color: #BE123C !important;
+}
+input[aria-invalid="true"]:focus-visible, select[aria-invalid="true"]:focus-visible,
+textarea[aria-invalid="true"]:focus-visible,
+input:user-invalid:focus-visible, select:user-invalid:focus-visible,
+textarea:user-invalid:focus-visible {
+  outline-color: #BE123C;
+  box-shadow: 0 0 0 4px rgba(190, 18, 60, 0.16);
+}
+
+/* Kontrol native (date picker tagihan, scrollbar, checkbox)
+   mengikuti tema: terang bawaan biru, gelap hanya di scope
+   tema gelap per user. Checkbox/radio biru bawaan, aksen
+   per user tetap menang lewat --ut-accent. */
+:root { color-scheme: light; }
+.user-theme-scope[data-theme-dark="true"] { color-scheme: dark; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ut-accent, #2563EB); }
+
+/* Angka tabel keuangan sejajar kolom (YaHei tabular), kata/
+   URL panjang tidak mendorong layout keluar layar. */
+td, th { font-variant-numeric: tabular-nums lining-nums; }
+p, li, td, th { overflow-wrap: break-word; }
+a { overflow-wrap: anywhere; }
+
+/* FAQ details/summary: jelas bisa diklik, penanda biru
+   bawaan; target sentuh 44px sudah dari layer v1. */
+details > summary { cursor: pointer; }
+details > summary::marker { color: #2563EB; }
+.landing-shell main li::marker { color: #2563EB; }
+
+/* Lompat anchor: section tujuan sesaat ditandai tint biru
+   agar mata menemukan posisi; mati di reduced-motion v2
+   (transisi dipaksa 0.01ms di sana). */
+.landing-shell main section[id]:target {
+  background-color: rgba(37, 99, 235, 0.05);
+  border-radius: 1rem;
+  transition: background-color 600ms ease;
+}
+
+/* Pengguna minta kontras lebih (OS): teks sekunder naik
+   slate-700 (10.35:1), tautan paragraf selalu bergaris
+   bawah penuh, border kartu dipertegas. */
+@media (prefers-contrast: more) {
+  body:not([data-theme-dark="true"]) .text-slate-400,
+  .landing-shell .text-slate-400 { color: #334155; }
+  .landing-shell main p a { text-decoration-color: #1D4ED8; text-decoration-thickness: 2px; }
+  .landing-shell .bg-white.rounded-3xl.border,
+  .landing-shell .bg-white.rounded-2xl.border { border-color: #94A3B8; }
+}
+
+/* Mode warna paksa Windows: tombol/tautan tetap punya
+   batas terlihat, bayangan dekoratif dibuang. */
+@media (forced-colors: active) {
+  button, a, summary { forced-color-adjust: auto; }
+  .landing-shell .bg-white.rounded-3xl.border,
+  .landing-shell .bg-white.rounded-2xl.border { box-shadow: none; border: 1px solid CanvasText; }
+  .landing-shell main p a { text-decoration-color: LinkText; }
+}
+
+/* ============================================================
+   design-uiux-pro v4 (skill UI/UX Design Pro): bawaan warna
+   TETAP biru sekarang (#2563EB/#1D4ED8, landing Clean) —
+   saran skill navy/dark glass ditolak (Sam 2026-12-22
+   14:51 WIB). Hero h1 TIDAK disentuh/dikecilkan, font YaHei
+   saja, tema per user tidak bocor, admin shell gelap tidak
+   disentuh. Basis design v3 utuh (union register OTP v21,
+   CSS register v23 identik v21) + append ekor.
+   ============================================================ */
+
+/* Kontras AA sisa warna status/info di permukaan terang
+   (v3 baru emerald/amber/rose/green/orange): cyan-400 1.81,
+   sky-400 2.14, blue-400 2.54, indigo-400 2.98, purple-400
+   2.64, yellow-300 1.32, slate-300 1.48 di putih — gagal
+   teks kecil. Keluarga biru naik ke biru bawaan #2563EB
+   (5.17) agar identitas tetap biru sekarang; cyan/teal/
+   violet/purple/pink/lime/yellow naik ke 700 (4.92-7.10).
+   Scope permukaan terang + tema terang saja; kartu gelap/
+   admin tidak ikut digelapkan. */
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-blue-50, .bg-sky-50, .bg-cyan-50, .bg-indigo-50) :is(.text-blue-300, .text-blue-400, .text-blue-500, .text-sky-300, .text-sky-400, .text-sky-500, .text-indigo-300, .text-indigo-400, .text-indigo-500) { color: #2563EB; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-cyan-50, .bg-teal-50) :is(.text-cyan-300, .text-cyan-400, .text-cyan-500) { color: #0E7490; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-teal-50) :is(.text-teal-300, .text-teal-400, .text-teal-500) { color: #0F766E; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-violet-50, .bg-purple-50) :is(.text-violet-300, .text-violet-400, .text-violet-500) { color: #6D28D9; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-purple-50) :is(.text-purple-300, .text-purple-400, .text-purple-500) { color: #7E22CE; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-pink-50) :is(.text-pink-300, .text-pink-400, .text-pink-500, .text-fuchsia-300, .text-fuchsia-400, .text-fuchsia-500) { color: #BE185D; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-lime-50) :is(.text-lime-400, .text-lime-500) { color: #4D7C0F; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-yellow-50) :is(.text-yellow-300, .text-yellow-400, .text-yellow-500) { color: #A16207; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50) .text-slate-300 { color: #5B6B80; }
+
+/* Lantai keterbacaan label dashboard: text-[9px]/[10px] di
+   main naik 11px/1.4 (v2 baru landing main). Header/nav/
+   chip akun tidak disentuh agar tidak sesak/overlap. */
+.user-theme-scope main .text-\[9px\],
+.user-theme-scope main .text-\[10px\] { font-size: 11px; line-height: 1.4; }
+
+/* Placeholder Firefox bawaan opacity .54 membuat warna
+   placeholder v1 (#5B6B80) turun di bawah AA: kunci 1. */
+input::placeholder, textarea::placeholder { opacity: 1; }
+
+/* Nav aktif tidak hanya beda warna (WCAG 1.4.1): aria-current
+   dapat garis bawah biru bawaan offset 4px. */
+a[aria-current="page"], button[aria-current="page"] {
+  text-decoration-line: underline;
+  text-decoration-color: #2563EB;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+/* Anchor dashboard di bawah header sticky tidak tertutup:
+   scroll-padding global sekelas landing v2. */
+html { scroll-padding-top: 5.5rem; }
+
+/* Gambar/ikon tidak mendorong layout: img responsif bawaan,
+   svg dalam tombol/link tidak menyusut gepeng. */
+img { max-width: 100%; height: auto; }
+button svg, a svg { flex-shrink: 0; }
+
+/* ============================================================
+   design-uiux-pro v5 (skill UI/UX Design Pro): bawaan warna
+   TETAP biru sekarang (#2563EB/#1D4ED8, landing Clean) —
+   saran skill navy/dark glass ditolak (Sam 2026-12-22
+   14:51 WIB). Hero h1 TIDAK disentuh/dikecilkan, font YaHei
+   saja, tema per user tidak bocor, admin shell gelap tidak
+   disentuh. Basis design v4 utuh (union register OTP) +
+   append ekor.
+   ============================================================ */
+
+/* Kontras AA teks netral hangat/dingin di permukaan terang
+   (v4 baru slate-300): stone-400 2.52, stone-300 1.49,
+   gray-400 2.54, zinc-400 2.56, neutral-400 2.52 di putih
+   — gagal teks kecil, padahal stone-300/400 dipakai ratusan
+   kali. Naik ke 500: stone #78716C 4.80, gray #6B7280 4.83,
+   zinc #71717A 4.83, neutral #737373 4.74. Scope permukaan
+   terang + tema terang saja; kartu gelap/admin tidak ikut
+   digelapkan. */
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-stone-50, .bg-gray-50) :is(.text-stone-300, .text-stone-400) { color: #78716C; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-gray-50) :is(.text-gray-300, .text-gray-400) { color: #6B7280; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-zinc-50) :is(.text-zinc-300, .text-zinc-400) { color: #71717A; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-neutral-50) :is(.text-neutral-300, .text-neutral-400) { color: #737373; }
+.landing-shell :is(.bg-white, .bg-slate-50, .bg-stone-50) :is(.text-stone-300, .text-stone-400) { color: #78716C; }
+
+/* Dialog native: backdrop gelap lembut + sudut membulat
+   sekelas kartu, agar modal tidak tampil polos bawaan
+   browser. Isi dialog tetap tema komponennya. */
+dialog::backdrop { background: rgba(15, 23, 42, 0.55); }
+dialog { border: none; border-radius: 1rem; padding: 0; max-width: min(92vw, 32rem); }
+
+/* Kode/nomor referensi (invoice, referral) tetap YaHei
+   tabular, bukan monospace asing; bisa dipilih utuh sekali
+   klik untuk disalin. */
+code, kbd, samp { font-family: inherit; font-variant-numeric: tabular-nums lining-nums; }
+code { user-select: all; }
+
+/* Garis pemisah dan fieldset tidak tampil abu bawaan
+   browser yang kontrasnya liar antar tema. */
+hr { border-color: rgba(100, 116, 139, 0.25); }
+fieldset { border: 1px solid rgba(100, 116, 139, 0.25); border-radius: 0.75rem; }
+legend { padding-inline: 0.375rem; font-weight: 600; }
+
+/* Tautan di dalam tabel (nama transaksi/tagihan) jelas
+   bisa diklik tanpa menunggu hover: garis bawah biru
+   lembut offset 3px, menguat saat fokus. */
+td a, th a {
+  text-decoration-line: underline;
+  text-decoration-color: rgba(37, 99, 235, 0.4);
+  text-underline-offset: 3px;
+}
+td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-decoration-thickness: 2px; }

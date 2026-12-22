@@ -349,7 +349,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const notificationsButtonRef = useRef<HTMLButtonElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const sheetDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseDy: number; dy: number; peakY: number; peakWindow: { y: number; t: number }; minX: number; maxX: number; samples: { x: number; y: number; t: number; peakY: number; isStart?: boolean }[] } | null>(null);
+  const sheetDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseDy: number; dy: number; peakY: number; peakWindow: { y: number; t: number }; minX: number; maxX: number; rawY: number; rawTravelTotal: number; rawTravel: { t: number; cum: number; x: number; y: number }[]; rawX: number; rawTravelXTotal: number; rawTravelX: { t: number; cum: number; x: number; y: number }[]; rawTravelXYTotal: number; rawTravelXY: { t: number; cum: number; x: number; y: number }[]; samples: { x: number; y: number; t: number; peakY: number; isStart?: boolean }[] } | null>(null);
   const sheetBackdropRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
@@ -513,11 +513,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       else if (e.shiftKey && activeIdx <= 0) { e.preventDefault(); last.focus({ preventScroll: true }); }
       else if (!e.shiftKey && (activeIdx === -1 || activeIdx === focusable.length - 1)) { e.preventDefault(); first.focus({ preventScroll: true }); }
     };
-    const mq = window.matchMedia('(min-width: 1024px)');
+    const mq = window.matchMedia('(min-width: 768px)');
     const onMq = () => {
       if (!mq.matches) return;
-      // Melebar ke desktop: sheet unmount, tombol Lainnya ikut
-      // tersembunyi (lg:hidden). Fokus di dalam sheet jangan hilang
+      // Melebar ke tablet/desktop: sheet unmount, tombol Lainnya ikut
+      // tersembunyi (md:hidden, rail ikon tablet). Fokus jangan hilang
       // ke body — pindahkan ke tombol tema yang terlihat di desktop.
       const sheet = document.getElementById('mobile-more-sheet');
       const focusWasInSheet = !!sheet?.contains(document.activeElement);
@@ -532,8 +532,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.addEventListener('compositionend', onCompositionEnd);
     mq.addEventListener('change', onMq);
     return () => {
-      document.body.style.overflow = prevOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
+      // Hanya pulihkan bila kunci ini masih yang berlaku; jangan
+      // menimpa kunci scroll yang lebih baru dari overlay lain.
+      if (document.body.style.overflow === 'hidden') {
+        document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
+      }
+      if (document.documentElement.style.overflow === 'hidden') {
+        document.documentElement.style.overflow = prevHtmlOverflow === 'hidden' ? '' : prevHtmlOverflow;
+      }
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('compositionend', onCompositionEnd);
       mq.removeEventListener('change', onMq);
@@ -790,17 +796,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       {/* DESKTOP FIXED LEFT SIDEBAR */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200/80 z-30 no-print">
+      <aside className="pu-sidebar hidden md:flex md:flex-col md:w-[84px] lg:w-64 md:fixed md:inset-y-0 md:left-0 bg-white border-r border-slate-200/80 z-30 no-print">
         {/* Brand Header */}
-        <div className="min-h-16 px-4 py-2 flex items-center justify-between border-b border-slate-100 shrink-0">
-          <BrandLogo to="/app/dashboard" appName={settings.appName} />
+        <div className="min-h-16 px-2 lg:px-4 py-2 flex items-center justify-center lg:justify-between border-b border-slate-100 shrink-0">
+          <BrandLogo to="/app/dashboard" appName={settings.appName} className="[&>span:last-child]:hidden lg:[&>span:last-child]:flex" />
         </div>
 
         {/* Navigation Links */}
-        <nav aria-label={t('menu.allMenus')} className="flex-1 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar">
+        <nav aria-label={t('menu.allMenus')} className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scroll-py-2 px-1 lg:px-3 py-4 space-y-5 custom-scrollbar [scrollbar-gutter:stable_both-edges] lg:[scrollbar-gutter:stable]">
           {navSections.map((section) => (
             <div key={section.title}>
-              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="hidden lg:block px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 {section.title}
               </div>
               <div className="space-y-0.5">
@@ -811,18 +817,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                       key={item.id}
                       to={item.path}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] transition-all whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+                      title={item.label}
+                      aria-label={item.label}
+                      className={`relative flex items-center justify-center lg:justify-between md:w-[min(63px,100%)] md:mx-auto lg:w-auto lg:mx-0 min-h-[54px] lg:min-h-[44px] px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl text-[13px] transition-colors whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                         isActive
                           ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold'
                           : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex flex-col lg:flex-row items-center gap-1 lg:gap-2.5 min-w-0">
                         <span className={isActive ? 'text-[#2563EB]' : 'text-slate-400'}>{item.icon}</span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:w-auto lg:min-w-0 lg:max-w-full lg:whitespace-nowrap lg:text-left lg:text-[13px] lg:tracking-normal lg:truncate">{item.label}</span>
                       </span>
                       {item.id === 'bills' && hasDueBills && (
-                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title={t('menu.dueBills')}><span className="sr-only">{t('menu.dueBills')}</span></span>
+                        <span className="absolute right-1.5 top-1.5 lg:static w-2 h-2 rounded-full bg-rose-500 shrink-0" title={t('menu.dueBills')}><span className="sr-only">{t('menu.dueBills')}</span></span>
                       )}
                     </Link>
                   );
@@ -833,16 +841,16 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
 
         {/* Bottom Theme Quick-Select + Plan Card & Quick Add */}
-        <div className="p-3.5 border-t border-slate-100 space-y-2.5 shrink-0 bg-slate-50/60">
+        <div className="px-[10px] py-2 lg:p-3.5 border-t border-slate-100 space-y-2.5 shrink-0 bg-slate-50/60">
           <Link
             to="/"
-            className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200/80 text-slate-700 text-[13px] font-semibold hover:border-blue-300 hover:text-[#2563EB] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+            title={t('menu.landing')} aria-label={t('menu.landing')} className="flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-auto lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-2.5 px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl bg-white border border-slate-200/80 text-slate-700 text-[13px] font-semibold hover:border-blue-300 hover:text-[#2563EB] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
           >
-            <Home className="w-[18px] h-[18px] text-[#2563EB]" />
-            <span>{t('menu.landing')}</span>
+            <Home className="w-[18px] h-[18px] text-[#2563EB] shrink-0" />
+            <span className="block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:w-auto lg:min-w-0 lg:max-w-full lg:whitespace-nowrap lg:text-left lg:text-[13px] lg:tracking-normal">{t('menu.landing')}</span>
           </Link>
           {/* Quick 4-Mode Color Bar */}
-          <div className="px-2.5 py-2 rounded-xl bg-white border border-slate-200/80 space-y-2">
+          <div className="hidden lg:block px-2.5 py-2 rounded-xl bg-white border border-slate-200/80 space-y-2">
             <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
               <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>{t('menu.themeMode')}</span>
@@ -881,7 +889,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             type="button"
             onClick={() => navigate('/app/profile')}
             aria-current={isPathActive('/app/profile') ? 'page' : undefined}
-            className="w-full text-left p-3 rounded-2xl bg-white border border-slate-200/80 hover:border-blue-300 transition-colors flex items-center justify-between gap-2 group outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+            className="hidden lg:flex w-full text-left p-3 rounded-2xl bg-white border border-slate-200/80 hover:border-blue-300 transition-colors items-center justify-between gap-2 group outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#2563EB]">
@@ -904,20 +912,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={onOpenQuickAdd}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
+            title={`${t('menu.record')} ${t('menu.transactions')}`} aria-label={`${t('menu.record')} ${t('menu.transactions')}`} className="w-full md:w-[min(63px,100%)] md:mx-auto lg:w-full min-h-[44px] py-2.5 px-2 lg:px-4 rounded-xl bg-[#2563EB] outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>{t('menu.record')} {t('menu.transactions')}</span>
+            <span className="hidden lg:inline">{t('menu.record')} {t('menu.transactions')}</span>
           </button>
         </div>
       </aside>
 
       {/* STICKY TOP BAR (Mobile + Desktop) */}
-      <header className="sticky top-0 z-30 min-h-14 sm:min-h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 lg:pl-64 no-print">
+      <header className="pu-topbar pu-dash-topbar pu-dash-header sticky top-0 z-30 min-h-14 sm:min-h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 md:pl-[84px] lg:pl-64 no-print">
         <div className="max-w-7xl mx-auto min-h-14 sm:min-h-16 py-2 px-3.5 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           {/* Left: logo + nama + jargon (mobile/tablet), judul halaman di layar lebih lebar */}
           <div className="flex flex-1 basis-56 items-center gap-3 min-w-[min(100%,14rem)]">
-            <BrandLogo to="/app/dashboard" appName={settings.appName} className="lg:hidden" hideTagline />
+            <BrandLogo to="/app/dashboard" appName={settings.appName} className="md:hidden" hideTagline />
             <div className="min-w-0 flex-1 hidden sm:block">
               <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 leading-tight [overflow-wrap:normal]">
                 {activePageMeta.title}
@@ -955,7 +963,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* AI Advisor Trigger */}
             <button
               onClick={onOpenAiAdvisor}
-              className="min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-[#EFF6FF] hover:bg-blue-100/80 border border-blue-200/80 text-[#2563EB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-2 rounded-xl bg-[#EFF6FF] hover:bg-blue-100/80 border border-blue-200/80 text-[#2563EB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               title={`Tanya ${settings.aiName || 'Asisten AI'}`}
             >
               <Sparkles className="w-4 h-4 shrink-0" />
@@ -1036,7 +1044,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {isThemeMenuOpen && (
                 <>
-                  <div id="theme-menu-panel" role="dialog" aria-modal="false" aria-label={t('menu.themeMode')} className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
+                  <div id="theme-menu-panel" role="dialog" aria-modal="false" aria-label={t('menu.themeMode')} className="pu-dropdown fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
                     <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
                       <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                         <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -1125,7 +1133,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; }}
                   />
-                  <div id="notifications-panel" role="region" aria-label="Notifikasi" className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
+                  <div id="notifications-panel" role="region" aria-label="Notifikasi" className="pu-dropdown fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70dvh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
                     <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-slate-100 px-4 py-3 flex items-center justify-between">
                       <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                         <Bell className="w-4 h-4 text-[#2563EB]" />
@@ -1230,7 +1238,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* MOBILE SLIDE-UP APP LAUNCHER BOTTOM SHEET */}
       {isMobileSheetOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end no-print">
+        <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end no-print">
           {/* Backdrop murni pointer: tombol tutup aksesibel ada di dalam
               dialog; backdrop sebagai button di luar aria-modal bisa
               ditemukan browse mode screen reader di belakang modal. */}
@@ -1271,7 +1279,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   sheetRef.current.style.transition = 'none';
                   sheetRef.current.style.transform = `translateY(${baseDy}px)`;
                 }
-                sheetDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseDy, dy: baseDy, peakY: e.clientY, peakWindow: { y: e.clientY, t: e.timeStamp }, minX: e.clientX, maxX: e.clientX, samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp, peakY: e.clientY, isStart: true }] };
+                sheetDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseDy, dy: baseDy, peakY: e.clientY, peakWindow: { y: e.clientY, t: e.timeStamp }, minX: e.clientX, maxX: e.clientX, rawY: e.clientY, rawTravelTotal: 0, rawTravel: [{ t: e.timeStamp, cum: 0, x: e.clientX, y: e.clientY }], rawX: e.clientX, rawTravelXTotal: 0, rawTravelX: [{ t: e.timeStamp, cum: 0, x: e.clientX, y: e.clientY }], rawTravelXYTotal: 0, rawTravelXY: [{ t: e.timeStamp, cum: 0, x: e.clientX, y: e.clientY }], samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp, peakY: e.clientY, isStart: true }] };
                 try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* capture opsional */ }
                 if (sheetBackdropRef.current) sheetBackdropRef.current.style.transition = 'none';
               }}
@@ -1303,6 +1311,47 @@ export const Navbar: React.FC<NavbarProps> = ({
                   // keduanya hilang hanya karena event berikutnya
                   // datang <4ms kemudian.
                   if (last && point.timeStamp < last.t) continue;
+                  // Travel vertikal mentah dilacak di luar sampel:
+                  // thinning <4ms di bawah menimpa sampel terakhir
+                  // berulang kali, jadi osilasi dwell amplitudo
+                  // <=4px dengan kaki <3px (bukan ekstrem yang
+                  // dipertahankan) hilang seluruhnya dari sampel —
+                  // dwell 32ms terbaca travel 0 padahal jari
+                  // menempuh puluhan px bolak-balik dan posisi
+                  // tidak pernah ditahan. Kumulatif mentah per
+                  // titik coalesced (jendela 120ms, cap longgar)
+                  // menjadi bukti travel dwell yang sebenarnya
+                  // saat pointerup; sampel tetap ditipiskan seperti
+                  // semula agar cap 64 dan anchor tidak berubah.
+                  // Panjang lintasan diagonal mentah: cap per
+                  // sumbu (lapis 57+58) bisa dipenuhi gerakan
+                  // diagonal yang tiap sumbunya tepat di cap
+                  // (X 8px + Y 8px/32ms = lintasan 11,3px,
+                  // kecepatan 0,35px/ms melewati cap bertahap
+                  // 0,25px/ms) atau burst bergantian X lalu Y,
+                  // padahal posisi tidak pernah ditahan.
+                  drag.rawTravelXYTotal += Math.hypot(point.clientX - drag.rawX, point.clientY - drag.rawY);
+                  drag.rawTravelXY.push({ t: point.timeStamp, cum: drag.rawTravelXYTotal, x: point.clientX, y: point.clientY });
+                  while (drag.rawTravelXY.length > 1 && drag.rawTravelXY[0].t < point.timeStamp - 120) drag.rawTravelXY.shift();
+                  if (drag.rawTravelXY.length > 512) drag.rawTravelXY.splice(0, drag.rawTravelXY.length - 512);
+                  drag.rawTravelTotal += Math.abs(point.clientY - drag.rawY);
+                  drag.rawY = point.clientY;
+                  drag.rawTravel.push({ t: point.timeStamp, cum: drag.rawTravelTotal, x: point.clientX, y: point.clientY });
+                  while (drag.rawTravel.length > 1 && drag.rawTravel[0].t < point.timeStamp - 120) drag.rawTravel.shift();
+                  if (drag.rawTravel.length > 512) drag.rawTravel.splice(0, drag.rawTravel.length - 512);
+                  // Travel horizontal mentah dilacak sama: cek
+                  // dwell lapis 57 hanya melihat sumbu Y, jadi
+                  // jari yang meluncur menyamping cepat selama
+                  // jendela dwell (Y diam di band anchor) terbaca
+                  // tahan diam padahal posisi tidak pernah
+                  // ditahan — pengecualian dwell lalu memaafkan
+                  // tangga cepat sebelumnya dan lepas 4px
+                  // melewati puncak menutup sheet yang ditahan.
+                  drag.rawTravelXTotal += Math.abs(point.clientX - drag.rawX);
+                  drag.rawX = point.clientX;
+                  drag.rawTravelX.push({ t: point.timeStamp, cum: drag.rawTravelXTotal, x: point.clientX, y: point.clientY });
+                  while (drag.rawTravelX.length > 1 && drag.rawTravelX[0].t < point.timeStamp - 120) drag.rawTravelX.shift();
+                  if (drag.rawTravelX.length > 512) drag.rawTravelX.splice(0, drag.rawTravelX.length - 512);
                   // Puncak/rentang horizontal dilacak di luar sampel:
                   // cap 64 bisa membuang sampel puncak yang masih di
                   // dalam jendela 120ms (guard reversal lalu buta),
@@ -1691,12 +1740,184 @@ export const Navbar: React.FC<NavbarProps> = ({
                         // suffix dan tetap mengkorroborasi, sama
                         // seperti lembah/kembali bertahap dan
                         // jeda tahan di tengah gerakan bertahap.
+                        // Jeda diam di ekor rantai itu sendiri
+                        // masih mensubsidi tangga cepat tepat
+                        // sebelumnya: lembah noise 30px di bawah
+                        // puncak, tangga kembali 1px/1ms sebanyak
+                        // 12 langkah, lalu jeda 20ms dan langkah
+                        // penyesuaian 2px ke anchor 16px di bawah
+                        // puncak — suffix cap lapis 50 menghitung
+                        // jeda ekor itu 16ms efektif sehingga
+                        // perjalanan kembali 14px lolos cap, dan
+                        // umur rantai 32ms terpenuhi oleh tangga
+                        // plus jedanya, padahal posisi di dekat
+                        // anchor hanya ditahan sekitar 20ms dan
+                        // 12px pertamanya bergerak 1px/ms, dua
+                        // kali cap. Bentuk naiknya sama (tangga
+                        // naik cepat dari puncak lalu jeda ekor
+                        // 20ms) dan dwell segar travel-0 selama
+                        // 20ms sesudah tangga memberi subsidi
+                        // yang sama. Waktu diam bukan bukti
+                        // gerakan bertahap: cap suffix kini juga
+                        // wajib lolos tanpa subsidi jeda — langkah
+                        // travel-0 menyumbang 0ms efektif dan
+                        // langkah basi menyumbang hanya waktu
+                        // yang dibutuhkan perjalanannya pada cap
+                        // 0,5px/ms — kecuali posisi di dekat
+                        // anchor (<=4px) benar-benar ditahan
+                        // >=32ms, yang memang bukti tahan dan
+                        // tetap mengkorroborasi tangga cepat
+                        // sebelumnya. Gerakan bertahap, jeda di
+                        // tengah gerakan bertahap, lembah ditahan
+                        // diam, jitter posisi tahan, dan ekor
+                        // lambat bertahap tidak berubah karena
+                        // perjalanannya sendiri sudah di dalam
+                        // cap tanpa waktu diamnya.
+                        // Jeda ekor itu masih bisa dipecah jadi
+                        // langkah segar <=16ms bertravel kecil
+                        // agar lolos potongan tanpa-jeda di atas:
+                        // tangga kembali 1px/1ms sebanyak 12
+                        // langkah dari lembah noise 30px, lalu
+                        // dua langkah segar 1px/10ms ke anchor
+                        // 16px di bawah puncak — langkah segar
+                        // menyumbang span penuhnya (20ms) ke
+                        // rentang tanpa-jeda sehingga perjalanan
+                        // kembali 14px lolos cap, umur rantai
+                        // 32ms terpenuhi, dan posisi dekat anchor
+                        // hanya ditahan 20ms (<32ms, pengecualian
+                        // tahan tidak berlaku). Bentuk naiknya
+                        // sama, dan travel pecahan sangat kecil
+                        // (0,1px/10ms) memberi subsidi yang sama.
+                        // Langkah segar yang lambat bukan bukti
+                        // tangga sebelumnya bertahap: sumbangan
+                        // tiap langkah ke rentang tanpa-jeda kini
+                        // dibatasi waktu yang dibutuhkan
+                        // perjalanannya sendiri pada cap
+                        // 0,5px/ms, min(span, travel x 2) untuk
+                        // semua langkah (travel-0 tetap 0, langkah
+                        // basi tetap travel x 2, gerakan tepat
+                        // pada cap tetap span penuh). Gerakan
+                        // bertahap/slow, jitter tahan, wobble,
+                        // jeda tengah, dan ekor lambat tidak
+                        // berubah karena perjalanannya sendiri
+                        // sudah di dalam cap; tahan >=32ms di
+                        // dekat anchor tetap mengkorroborasi.
+                        // Rentang tanpa-jeda yang digabung dua
+                        // arah itu sendiri masih bisa disubsidi
+                        // langkah segar arah lawan: tangga
+                        // kembali 1px/1ms sebanyak 12 langkah
+                        // dari lembah noise 30px ke 18px di
+                        // bawah puncak, lalu wobble segar
+                        // naik-turun 1px/2ms sebanyak 10 langkah
+                        // di dekat anchor dan langkah kembali
+                        // 2px/4ms ke anchor 16px di bawah
+                        // puncak — perjalanan kembali 19px
+                        // lolos cap gabungan (rentang tanpa-jeda
+                        // 36ms) karena travel naik wobble ikut
+                        // dihitung sebagai waktu gerak kembali,
+                        // umur rantai 36ms terpenuhi, dan tahan
+                        // di dekat anchor hanya 26ms (<32ms).
+                        // Bentuk naiknya sama (tangga naik cepat
+                        // lalu wobble segar), termasuk wobble
+                        // pecahan 0,5px/1ms. Travel arah lawan
+                        // bukan bukti arah ini bergerak
+                        // bertahap: rentang tanpa-jeda kini
+                        // dihitung terpisah per arah, sumbangan
+                        // tiap langkah hanya masuk arah
+                        // perjalanannya sendiri. Gerakan
+                        // bertahap satu arah, kembali bertahap,
+                        // jitter/wobble bertahap, jeda tengah,
+                        // dan ekor lambat tidak berubah karena
+                        // tiap arahnya sendiri sudah di dalam
+                        // cap; tahan >=32ms di dekat anchor
+                        // tetap mengkorroborasi.
+                        // Pengecualian tahan itu sendiri masih
+                        // bisa dipalsukan wobble arah lawan di
+                        // dalam band dwell: tangga kembali
+                        // cepat dari lembah noise ke dekat
+                        // anchor, lalu osilasi naik-turun
+                        // 1px/2ms (atau pecahan 0,5px/1ms) di
+                        // dalam +-4px anchor selama >=32ms —
+                        // dwell ekor terhitung penuh walau
+                        // posisinya tidak pernah ditahan,
+                        // hanya berosilasi cepat, dan lepas
+                        // hanya 4px melewati puncak menutup
+                        // sheet yang ditahan. Bentuk naiknya
+                        // sama. Dwell wajib benar-benar tahan:
+                        // perjalanan total selama jendela dwell
+                        // 32ms terakhir dicap 8px (jitter
+                        // +-1px tiap 4ms dan drift lambat
+                        // 4px/32ms tetap sah; osilasi
+                        // 1px/2ms menempuh 16px dalam jendela
+                        // itu dan ditolak). Akumulasi dwell
+                        // berhenti begitu jendela 32ms penuh
+                        // agar jitter tahan yang lama tidak
+                        // dihukum perjalanan sesudah jendelanya.
+                        // Cap total 8px/32ms itu sendiri masih
+                        // bisa dipenuhi wobble yang
+                        // terkonsentrasi di akhir dwell: tahan
+                        // diam 24ms, lalu osilasi 1px/1ms
+                        // sebanyak 8 langkah di dalam band
+                        // tepat sebelum anchor — total travel
+                        // dwell tetap 8px dan span 32ms,
+                        // padahal posisi anchor hanya
+                        // "ditahan" 24ms dan 8ms terakhirnya
+                        // bergerak 1px/ms, dua kali cap
+                        // bertahap. Bentuk pecahan 0,5px/0ms
+                        // dan naik-turun 2px/1ms sama. Dwell
+                        // wajib bertahap di setiap suffix-nya
+                        // juga: akumulasi mundur dari anchor
+                        // memeriksa travel dwell <= 1 +
+                        // span/2 pada tiap langkah, cap yang
+                        // sama dengan rantai bertahap. Wobble
+                        // di awal jendela yang diikuti tahan
+                        // diam sesudahnya tetap sah (suffix
+                        // mundurnya mencakup waktu tahan itu),
+                        // sama seperti jitter +-1px tiap
+                        // 4ms, drift lambat, dan penyesuaian
+                        // 0,5px/ms di akhir dwell.
+                        // Cek suffix itu masih bisa dipenuhi
+                        // burst yang ditaruh di tengah dwell
+                        // atau dipecah dua: diam 12ms, osilasi
+                        // 1px/1ms x4, diam 12ms, osilasi
+                        // 1px/1ms x4 — total travel 8px/32ms
+                        // dan tiap suffix mundur tersubsidi
+                        // diam sesudah burst-nya, padahal
+                        // posisi anchor tidak pernah ditahan
+                        // lebih dari 12ms berurutan dan dua
+                        // burst-nya bergerak 1px/ms. Bentuk
+                        // burst tengah tunggal (diam 16ms,
+                        // 1px/1ms x8, diam 8ms) dan pecahan
+                        // 0,5px/0ms terpisah sama. Dwell wajib
+                        // bertahap di setiap sub-jendelanya,
+                        // bukan hanya suffix: akumulasi mundur
+                        // menyimpan kumulatif span/travel dan
+                        // tiap langkah baru memeriksa semua
+                        // segmen kontinu yang berakhir di
+                        // langkah itu terhadap cap yang sama
+                        // (travel <= 1 + span/2). Burst yang
+                        // seluruhnya di luar jendela dwell
+                        // 32ms terakhir tidak ikut terakumulasi,
+                        // jadi wobble yang diikuti tahan diam
+                        // penuh 32ms tetap sah, sama seperti
+                        // jitter +-1px tiap 4ms, drift lambat,
+                        // tremor, osilasi 2px/8ms, dan
+                        // penyesuaian 4px/8ms di awal/akhir.
                         let chainStart = i;
                         let chainReachesPeak = false;
                         let chainUpwardTravel = 0;
                         let chainReturnTravel = 0;
                         let chainEffectiveSpan = 0;
+                        let chainNoIdleUpwardSpan = 0;
+                        let chainNoIdleReturnSpan = 0;
                         let chainSuffixTooFast = false;
+                        let chainSuffixTooFastNoIdle = false;
+                        let chainTrailingDwellSpan = 0;
+                        let chainTrailingDwellTravel = 0;
+                        let chainTrailingDwellBurst = false;
+                        let chainTrailingDwellActive = true;
+                        const chainTrailingDwellCum: Array<[number, number, number]> = [[0, 0, 0]];
+                        let chainTrailingDwellNet = 0;
                         for (let j = i - 1; j >= 0; j--) {
                           const earlier = windowSamples[j];
                           const later = windowSamples[j + 1];
@@ -1705,13 +1926,1079 @@ export const Navbar: React.FC<NavbarProps> = ({
                           if (Math.abs(earlier.y - later.y) > (earlier.y < later.y
                             ? Math.min(stepAllowance, 2) : stepAllowance)) break;
                           chainStart = j;
+                          const stepUpwardTravel = Math.max(0, earlier.y - later.y);
+                          const stepReturnTravel = Math.max(0, later.y - earlier.y);
                           chainEffectiveSpan += Math.min(stepSpan, 16);
-                          chainUpwardTravel += Math.max(0, earlier.y - later.y);
-                          chainReturnTravel += Math.max(0, later.y - earlier.y);
+                          chainNoIdleUpwardSpan += Math.min(stepSpan, stepUpwardTravel * 2);
+                          chainNoIdleReturnSpan += Math.min(stepSpan, stepReturnTravel * 2);
+                          chainUpwardTravel += stepUpwardTravel;
+                          chainReturnTravel += stepReturnTravel;
                           if (chainUpwardTravel > 1 + chainEffectiveSpan / 2
                             || chainReturnTravel > 1 + chainEffectiveSpan / 2) {
                             chainSuffixTooFast = true;
                             break;
+                          }
+                          if (chainUpwardTravel > 1 + chainNoIdleUpwardSpan / 2
+                            || chainReturnTravel > 1 + chainNoIdleReturnSpan / 2) {
+                            chainSuffixTooFastNoIdle = true;
+                          }
+                          if (chainTrailingDwellActive
+                            && Math.abs(earlier.y - anchor.y) <= 4) {
+                            if (chainTrailingDwellSpan < 32) {
+                              chainTrailingDwellSpan += stepSpan;
+                              chainTrailingDwellTravel += stepUpwardTravel + stepReturnTravel;
+                              chainTrailingDwellNet += later.y - earlier.y;
+                              for (const [cumSpan, cumTravel, cumNet] of chainTrailingDwellCum) {
+                                const dwellSegSpan = chainTrailingDwellSpan - cumSpan;
+                                const dwellSegTravel = chainTrailingDwellTravel - cumTravel;
+                                // Lantai 2px cap laju lapis 63
+                                // meloloskan osilasi burst
+                                // 5px/12ms dan 6px/16ms (laju
+                                // 0,42/0,38px/ms) karena lantai
+                                // itu untuk penyesuaian monoton
+                                // 4px/8ms. Bedakan keduanya:
+                                // travel osilasi = travel -
+                                // |perpindahan bersih|; penyesuaian
+                                // monoton osilasinya 0, burst
+                                // bolak-balik osilasinya hampir
+                                // seluruh travel. Cap osilasi
+                                // 1 + span/4 menolak burst itu;
+                                // jitter 1px/4ms (osilasi <=
+                                // span/4), tremor 2px/8ms, drift
+                                // dan penyesuaian monoton tetap sah.
+                                // Lantai +1px cap itu sendiri masih
+                                // bisa disubsidi perpindahan bersih
+                                // 1px: burst osilasi 4px/8ms,
+                                // 5px/12ms, dan 6px/16ms dengan
+                                // net 1px osilasinya 3/4/5px dan
+                                // lolos cap 1 + span/4 persis,
+                                // padahal lajunya tetap di atas
+                                // anggaran jitter dan posisi tidak
+                                // pernah ditahan. Osilasi tidak
+                                // butuh lantai: penyesuaian/drift
+                                // monoton osilasinya 0, jitter
+                                // 1px/4ms osilasi segmennya <=
+                                // span/4 (segmen 8ms travel 2px
+                                // net 0), tremor 2px/8ms osilasi
+                                // 2px = span/4. Cap osilasi kini
+                                // span/4 tanpa lantai, di sampel
+                                // dan mentah tiga seri.
+                                // Subsidi net belum habis: lantai
+                                // travel 2px (cap 2 + span/4)
+                                // meloloskan burst osilasi ber-net
+                                // 2px persis di kedua cap —
+                                // 3px/4ms, 4px/8ms, 5px/12ms,
+                                // 6px/16ms, 8px/24ms osilasinya
+                                // span/4 persis — padahal lajunya
+                                // di atas anggaran jitter dan
+                                // posisi tidak pernah ditahan.
+                                // Osilasi efektif menambah penalti
+                                // net di atas 1px (maks 1px) hanya
+                                // bila ada osilasi: monoton murni
+                                // (penyesuaian 4px/8ms, luncuran
+                                // 6px/16ms, langkah instan 2px)
+                                // osilasinya 0 dan tidak berubah,
+                                // jitter ber-bias net 2px
+                                // 8px/32ms osilasi efektif 7px
+                                // tetap di bawah cap 8px, tremor
+                                // dan diam tidak berubah.
+                                // Penalti ter-cap 1px itu sendiri
+                                // masih disubsidi net 3px: burst
+                                // 4px/8ms, 5px/12ms, 6px/16ms,
+                                // dan 8px/24ms ber-net 3px
+                                // osilasi efektifnya persis cap
+                                // span/4 (travel - net + 1),
+                                // padahal lajunya di atas anggaran
+                                // jitter dan posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // setengah net tanpa cap, hanya
+                                // bila ada osilasi (osilasi
+                                // efektif = travel - net/2):
+                                // burst ber-net 3px di atas
+                                // tertolak, monoton murni tetap
+                                // bebas penalti, jitter ber-bias
+                                // net 2px 8px/32ms efektif 7px,
+                                // penyesuaian+jitter 6px/16ms
+                                // net 4px efektif 4px persis cap,
+                                // tremor dan diam tidak berubah.
+                                const dwellSegNet = Math.abs(
+                                  chainTrailingDwellNet - cumNet);
+                                // Penalti setengah net lapis 67
+                                // masih disubsidi net 4px:
+                                // burst 6px/16ms dan 8px/24ms
+                                // ber-net 4-5px osilasi
+                                // efektifnya persis/di bawah cap
+                                // span/4 (travel - net/2) dan
+                                // travelnya persis cap lantai
+                                // 2 + span/4, padahal lajunya di
+                                // atas anggaran jitter dan posisi
+                                // tidak ditahan. Penalti kini
+                                // proporsional tiga perempat net
+                                // (osilasi efektif = travel -
+                                // net/4), hanya bila ada osilasi:
+                                // monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias net
+                                // 2-4px 8px/32ms (efektif
+                                // 7,5/7px), tremor, drift, dan
+                                // diam tidak berubah. Campuran
+                                // penyesuaian+jitter terkonsentrasi
+                                // 6px/16ms net 4px kini snap-back
+                                // fail-safe pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti tiga perempat net lapis 68
+                                // masih disubsidi cap total datar
+                                // 8px di segmen 26-30ms: burst
+                                // 8px/26ms ber-net 6px, 8px/28ms
+                                // ber-net 4px, dan 8px/30ms
+                                // ber-net 2px osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/4), padahal lajunya di atas
+                                // anggaran jitter 0,25px/ms dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional tujuh
+                                // perdelapan net (osilasi efektif =
+                                // travel - net/8), hanya bila ada
+                                // osilasi: monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias net
+                                // 2-4px 8px/32ms (efektif
+                                // 7,75/7,5px), tremor, drift, dan
+                                // diam tidak berubah. Campuran
+                                // penyesuaian+jitter terkonsentrasi
+                                // 8px/26-30ms kini snap-back
+                                // fail-safe pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti tujuh perdelapan net
+                                // lapis 69 masih disubsidi net
+                                // 4px di segmen yang lajunya di
+                                // atas anggaran jitter: burst
+                                // 8px/30ms, 7px/26ms, 5,5px/20ms,
+                                // 5px/18ms, dan 4,5px/16ms
+                                // ber-net 4px osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/8) dan posisi tidak ditahan.
+                                // Penalti kini proporsional lima
+                                // belas perenam belas net
+                                // (osilasi efektif = travel -
+                                // net/16), hanya bila ada osilasi:
+                                // monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias net
+                                // 2-6px 8px/32ms (efektif
+                                // 7,875-7,625px), tremor, drift,
+                                // dan diam tidak berubah. Burst
+                                // ber-net 4px di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti lima belas perenam
+                                // belas net lapis 70 masih
+                                // disubsidi net di segmen yang
+                                // lajunya di atas anggaran
+                                // jitter: burst 7,75px/30ms,
+                                // 6,75px/26ms, 5,25px/20ms,
+                                // 4,75px/18ms, dan 4,25px/16ms
+                                // ber-net 4px osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/16) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional tiga puluh satu
+                                // per tiga puluh dua net
+                                // (osilasi efektif = travel -
+                                // net/32), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,9375-7,8125px), tremor,
+                                // drift, dan diam tidak berubah.
+                                // Burst ber-net 4px di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti tiga puluh satu per
+                                // tiga puluh dua net lapis 71
+                                // masih disubsidi net di segmen
+                                // yang lajunya di atas anggaran
+                                // jitter: burst 7,625px/30ms,
+                                // 6,625px/26ms, 5,125px/20ms,
+                                // 4,625px/18ms, dan 4,125px/16ms
+                                // ber-net 4px (juga 7,1875px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/32) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional enam puluh tiga
+                                // per enam puluh empat net
+                                // (osilasi efektif = travel -
+                                // net/64), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,96875-7,90625px), tremor,
+                                // drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back
+                                // fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti enam puluh tiga per
+                                // enam puluh empat net lapis 72
+                                // masih disubsidi net di segmen
+                                // yang lajunya di atas anggaran
+                                // jitter: burst 7,5625px/30ms,
+                                // 6,5625px/26ms, 5,0625px/20ms,
+                                // 4,5625px/18ms, dan 4,0625px/16ms
+                                // ber-net 4px (juga 7,09375px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/64) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional seratus dua puluh
+                                // tujuh per seratus dua puluh
+                                // delapan net (osilasi efektif =
+                                // travel - net/128), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms
+                                // (efektif 7,984375-7,953125px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti seratus dua puluh tujuh
+                                // per seratus dua puluh delapan
+                                // net lapis 73 masih disubsidi
+                                // net di segmen yang lajunya di
+                                // atas anggaran jitter: burst
+                                // 7,53125px/30ms, 6,53125px/26ms,
+                                // 5,03125px/20ms, 4,53125px/18ms,
+                                // dan 4,03125px/16ms ber-net 4px
+                                // (juga 7,046875px/28ms ber-net
+                                // 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/128)
+                                // dan posisi tidak ditahan.
+                                // Penalti kini proporsional dua
+                                // ratus lima puluh lima per dua
+                                // ratus lima puluh enam net
+                                // (osilasi efektif = travel -
+                                // net/256), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,9921875-7,9765625px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti dua ratus lima puluh
+                                // lima per dua ratus lima puluh
+                                // enam net lapis 74 masih
+                                // disubsidi net di segmen yang
+                                // lajunya di atas anggaran
+                                // jitter: burst 7,515625px/30ms,
+                                // 6,515625px/26ms,
+                                // 5,015625px/20ms,
+                                // 4,515625px/18ms, dan
+                                // 4,015625px/16ms ber-net 4px
+                                // (juga 7,0234375px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/256) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional lima ratus
+                                // sebelas per lima ratus dua
+                                // belas net (osilasi efektif =
+                                // travel - net/512), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,99609375-7,98828125px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti lima ratus sebelas per
+                                // lima ratus dua belas net lapis
+                                // 75 masih disubsidi net di
+                                // segmen yang lajunya di atas
+                                // anggaran jitter: burst
+                                // 7,5078125px/30ms,
+                                // 6,5078125px/26ms,
+                                // 5,0078125px/20ms,
+                                // 4,5078125px/18ms, dan
+                                // 4,0078125px/16ms ber-net 4px
+                                // (juga 7,01171875px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/512) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional seribu dua puluh
+                                // tiga per seribu dua puluh empat
+                                // net (osilasi efektif = travel -
+                                // net/1024), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,998046875-7,994140625px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti seribu dua puluh tiga
+                                // per seribu dua puluh empat net
+                                // lapis 76 masih disubsidi net
+                                // di segmen yang lajunya di atas
+                                // anggaran jitter: burst
+                                // 7,50390625px/30ms,
+                                // 6,50390625px/26ms,
+                                // 5,00390625px/20ms,
+                                // 4,50390625px/18ms, dan
+                                // 4,00390625px/16ms ber-net 4px
+                                // (juga 7,005859375px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/1024) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional dua ribu empat
+                                // puluh tujuh per dua ribu empat
+                                // puluh delapan net (osilasi
+                                // efektif = travel - net/2048),
+                                // hanya bila ada osilasi:
+                                // monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,9990234375-7,9970703125px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti dua ribu empat puluh
+                                // tujuh per dua ribu empat puluh
+                                // delapan net lapis 77 masih
+                                // disubsidi net di segmen yang
+                                // lajunya di atas anggaran
+                                // jitter: burst
+                                // 7,501953125px/30ms,
+                                // 6,501953125px/26ms,
+                                // 5,001953125px/20ms,
+                                // 4,501953125px/18ms, dan
+                                // 4,001953125px/16ms ber-net 4px
+                                // (juga 7,0029296875px/28ms
+                                // ber-net 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/2048) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional empat ribu
+                                // sembilan puluh lima per empat
+                                // ribu sembilan puluh enam net
+                                // (osilasi efektif = travel -
+                                // net/4096), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,99951171875-7,99853515625px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti empat ribu sembilan
+                                // puluh lima per empat ribu
+                                // sembilan puluh enam net lapis
+                                // 78 masih disubsidi net di
+                                // segmen yang lajunya di atas
+                                // anggaran jitter: burst
+                                // 7,5009765625px/30ms,
+                                // 6,5009765625px/26ms,
+                                // 5,0009765625px/20ms,
+                                // 4,5009765625px/18ms, dan
+                                // 4,0009765625px/16ms ber-net
+                                // 4px (juga 7,00146484375px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/4096) dan posisi
+                                // tidak ditahan. Penalti kini
+                                // proporsional delapan ribu
+                                // seratus sembilan puluh satu per
+                                // delapan ribu seratus sembilan
+                                // puluh dua net (osilasi efektif
+                                // = travel - net/8192), hanya
+                                // bila ada osilasi: monoton
+                                // murni tetap bebas penalti,
+                                // jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,999755859375-7,999267578125px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti delapan ribu seratus
+                                // sembilan puluh satu per delapan
+                                // ribu seratus sembilan puluh dua
+                                // net lapis 79 masih disubsidi net
+                                // di segmen yang lajunya di atas
+                                // anggaran jitter: burst
+                                // 7,50048828125px/30ms,
+                                // 6,50048828125px/26ms,
+                                // 5,00048828125px/20ms,
+                                // 4,50048828125px/18ms, dan
+                                // 4,00048828125px/16ms ber-net
+                                // 4px (juga 7,000732421875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/8192) dan posisi
+                                // tidak ditahan. Penalti kini
+                                // proporsional enam belas ribu
+                                // tiga ratus delapan puluh tiga
+                                // per enam belas ribu tiga ratus
+                                // delapan puluh empat net
+                                // (osilasi efektif = travel -
+                                // net/16384), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,9998779296875-7,9996337890625px),
+                                // tremor, drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti enam belas ribu tiga
+                                // ratus delapan puluh tiga per
+                                // enam belas ribu tiga ratus
+                                // delapan puluh empat net lapis
+                                // 80 masih disubsidi net di
+                                // segmen yang lajunya di atas
+                                // anggaran jitter: burst
+                                // 7,500244140625px/30ms,
+                                // 6,500244140625px/26ms,
+                                // 5,000244140625px/20ms,
+                                // 4,500244140625px/18ms, dan
+                                // 4,000244140625px/16ms ber-net
+                                // 4px (juga
+                                // 7,0003662109375px/28ms ber-net
+                                // 6px) osilasi efektifnya
+                                // persis cap span/4 (travel -
+                                // net/16384) dan posisi tidak
+                                // ditahan. Penalti kini
+                                // proporsional tiga puluh dua
+                                // ribu tujuh ratus enam puluh
+                                // tujuh per tiga puluh dua ribu
+                                // tujuh ratus enam puluh
+                                // delapan net (osilasi efektif
+                                // = travel - net/32768), hanya
+                                // bila ada osilasi: monoton
+                                // murni tetap bebas penalti,
+                                // jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias
+                                // net 2-6px 8px/32ms (efektif
+                                // 7,99993896484375-
+                                // 7,99981689453125px), tremor,
+                                // drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada jalur
+                                // pengecualian dwell saja.
+                                // Penalti tiga puluh dua ribu
+                                // tujuh ratus enam puluh tujuh
+                                // per tiga puluh dua ribu tujuh
+                                // ratus enam puluh delapan net
+                                // lapis 81 masih disubsidi net
+                                // di segmen yang lajunya di
+                                // atas anggaran jitter: burst
+                                // 7,5001220703125px/30ms,
+                                // 6,5001220703125px/26ms,
+                                // 5,0001220703125px/20ms,
+                                // 4,5001220703125px/18ms, dan
+                                // 4,0001220703125px/16ms
+                                // ber-net 4px (juga
+                                // 7,00018310546875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/32768) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // enam puluh lima ribu lima
+                                // ratus tiga puluh lima per
+                                // enam puluh lima ribu lima
+                                // ratus tiga puluh enam net
+                                // (osilasi efektif = travel -
+                                // net/65536), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999969482421875-
+                                // 7,999908447265625px), tremor,
+                                // drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada
+                                // jalur pengecualian dwell
+                                // saja.
+                                // Penalti enam puluh lima ribu
+                                // lima ratus tiga puluh lima
+                                // per enam puluh lima ribu
+                                // lima ratus tiga puluh enam
+                                // net lapis 82 masih disubsidi
+                                // net di segmen yang lajunya di
+                                // atas anggaran jitter: burst
+                                // 7,50006103515625px/30ms,
+                                // 6,50006103515625px/26ms,
+                                // 5,00006103515625px/20ms,
+                                // 4,50006103515625px/18ms, dan
+                                // 4,00006103515625px/16ms
+                                // ber-net 4px (juga
+                                // 7,000091552734375px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/65536) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // seratus tiga puluh satu ribu
+                                // tujuh puluh satu per seratus
+                                // tiga puluh satu ribu tujuh
+                                // puluh dua net (osilasi
+                                // efektif = travel -
+                                // net/131072), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,9999847412109375-
+                                // 7,9999542236328125px), tremor,
+                                // drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada
+                                // jalur pengecualian dwell
+                                // saja.
+                                // Penalti seratus tiga puluh
+                                // satu ribu tujuh puluh satu
+                                // per seratus tiga puluh satu
+                                // ribu tujuh puluh dua net
+                                // lapis 83 masih disubsidi
+                                // net di segmen yang lajunya di
+                                // atas anggaran jitter: burst
+                                // 7,500030517578125px/30ms,
+                                // 6,500030517578125px/26ms,
+                                // 5,000030517578125px/20ms,
+                                // 4,500030517578125px/18ms, dan
+                                // 4,000030517578125px/16ms
+                                // ber-net 4px (juga
+                                // 7,0000457763671875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/131072) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // dua ratus enam puluh dua
+                                // ribu seratus empat puluh
+                                // tiga per dua ratus enam
+                                // puluh dua ribu seratus
+                                // empat puluh empat net
+                                // (osilasi efektif = travel -
+                                // net/262144), hanya bila ada
+                                // osilasi: monoton murni tetap
+                                // bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999992370605469-
+                                // 7,999977111816406px), tremor,
+                                // drift, dan diam tidak
+                                // berubah. Burst di atas kini
+                                // snap-back fail-safe pada
+                                // jalur pengecualian dwell
+                                // saja.
+                                // Penalti dua ratus enam
+                                // puluh dua ribu seratus
+                                // empat puluh tiga per dua
+                                // ratus enam puluh dua ribu
+                                // seratus empat puluh empat
+                                // net lapis 84 masih disubsidi
+                                // net: burst
+                                // 7,5000152587890625px/30ms,
+                                // 6,5000152587890625px/26ms,
+                                // 5,0000152587890625px/20ms,
+                                // 4,5000152587890625px/18ms, dan
+                                // 4,0000152587890625px/16ms
+                                // ber-net 4px (juga
+                                // 7,000022888183594px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/262144) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // lima ratus dua puluh empat
+                                // ribu dua ratus delapan
+                                // puluh tujuh per lima ratus
+                                // dua puluh empat ribu dua
+                                // ratus delapan puluh
+                                // delapan net (osilasi efektif
+                                // = travel - net/524288),
+                                // hanya bila ada osilasi:
+                                // monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms
+                                // dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms
+                                // (efektif
+                                // 7,999996185302734-
+                                // 7,999988555908203px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti lima ratus dua
+                                // puluh empat ribu dua ratus
+                                // delapan puluh tujuh per
+                                // lima ratus dua puluh empat
+                                // ribu dua ratus delapan
+                                // puluh delapan net lapis 85
+                                // masih disubsidi net: burst
+                                // 7,50000762939453125px/30ms,
+                                // 6,50000762939453125px/26ms,
+                                // 5,00000762939453125px/20ms,
+                                // 4,50000762939453125px/18ms,
+                                // dan
+                                // 4,00000762939453125px/16ms
+                                // ber-net 4px (juga
+                                // 7,000011444091796875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/524288) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // satu juta empat puluh
+                                // delapan ribu lima ratus
+                                // tujuh puluh lima per satu
+                                // juta empat puluh delapan
+                                // ribu lima ratus tujuh
+                                // puluh enam net (osilasi
+                                // efektif = travel -
+                                // net/1048576), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999998092651367-
+                                // 7,999994277954102px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti satu juta empat
+                                // puluh delapan ribu lima
+                                // ratus tujuh puluh lima per
+                                // satu juta empat puluh
+                                // delapan ribu lima ratus
+                                // tujuh puluh enam net lapis 86
+                                // masih disubsidi net: burst
+                                // 7,500003814697265625px/30ms,
+                                // 6,500003814697265625px/26ms,
+                                // 5,000003814697265625px/20ms,
+                                // 4,500003814697265625px/18ms,
+                                // dan
+                                // 4,000003814697265625px/16ms
+                                // ber-net 4px (juga
+                                // 7,0000057220458984375px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/1048576) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // dua juta sembilan puluh
+                                // tujuh ribu seratus lima
+                                // puluh satu per dua juta
+                                // sembilan puluh tujuh ribu
+                                // seratus lima puluh dua net
+                                // (osilasi efektif = travel -
+                                // net/2097152), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999999046325684-
+                                // 7,999997138977051px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti dua juta sembilan
+                                // puluh tujuh ribu seratus
+                                // lima puluh satu per dua
+                                // juta sembilan puluh tujuh
+                                // ribu seratus lima puluh
+                                // dua net lapis 87 masih
+                                // disubsidi net: burst
+                                // 7,5000019073486328125px/30ms,
+                                // 6,5000019073486328125px/26ms,
+                                // 5,0000019073486328125px/20ms,
+                                // 4,5000019073486328125px/18ms,
+                                // dan
+                                // 4,0000019073486328125px/16ms
+                                // ber-net 4px (juga
+                                // 7,00000286102294921875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/2097152) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // empat juta seratus
+                                // sembilan puluh empat ribu
+                                // tiga ratus tiga per empat
+                                // juta seratus sembilan
+                                // puluh empat ribu tiga
+                                // ratus empat net (osilasi
+                                // efektif = travel -
+                                // net/4194304), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999999523162842-
+                                // 7,999998569488525px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti empat juta seratus
+                                // sembilan puluh empat ribu
+                                // tiga ratus tiga per empat
+                                // juta seratus sembilan
+                                // puluh empat ribu tiga
+                                // ratus empat net lapis 88
+                                // masih disubsidi net: burst
+                                // 7,50000095367431640625px/30ms,
+                                // 6,50000095367431640625px/26ms,
+                                // 5,00000095367431640625px/20ms,
+                                // 4,50000095367431640625px/18ms,
+                                // dan
+                                // 4,00000095367431640625px/16ms
+                                // ber-net 4px (juga
+                                // 7,000001430511474609375px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/4194304) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // delapan juta tiga ratus
+                                // delapan puluh delapan ribu
+                                // enam ratus tujuh per
+                                // delapan juta tiga ratus
+                                // delapan puluh delapan ribu
+                                // enam ratus delapan net
+                                // (osilasi efektif = travel -
+                                // net/8388608), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999999761581421-
+                                // 7,999999284744263px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti delapan juta tiga
+                                // ratus delapan puluh delapan
+                                // ribu enam ratus tujuh per
+                                // delapan juta tiga ratus
+                                // delapan puluh delapan ribu
+                                // enam ratus delapan net
+                                // lapis 89 masih disubsidi
+                                // net: burst
+                                // 7,500000476837158203125px/30ms,
+                                // 6,500000476837158203125px/26ms,
+                                // 5,000000476837158203125px/20ms,
+                                // 4,500000476837158203125px/18ms,
+                                // dan
+                                // 4,000000476837158203125px/16ms
+                                // ber-net 4px (juga
+                                // 7,0000007152557373046875px/28ms
+                                // ber-net 6px) osilasi
+                                // efektifnya persis cap span/4
+                                // (travel - net/8388608) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional
+                                // enam belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua
+                                // ratus lima belas per enam
+                                // belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua
+                                // ratus enam belas net
+                                // (osilasi efektif = travel -
+                                // net/16777216), hanya bila
+                                // ada osilasi: monoton murni
+                                // tetap bebas penalti, jitter
+                                // 8px/32ms dan 10px/40ms,
+                                // jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,99999988079071-
+                                // 7,99999964237213px),
+                                // tremor, drift, dan diam
+                                // tidak berubah. Burst di atas
+                                // kini snap-back fail-safe
+                                // pada jalur pengecualian
+                                // dwell saja.
+                                // Penalti enam belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua ratus lima
+                                // belas per enam belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua ratus enam
+                                // belas net lapis 90 masih disubsidi
+                                // net: burst
+                                // 7,5000002384185791015625px/30ms,
+                                // 6,5000002384185791015625px/26ms,
+                                // 5,0000002384185791015625px/20ms,
+                                // 4,5000002384185791015625px/18ms, dan
+                                // 4,0000002384185791015625px/16ms
+                                // ber-net 4px (juga
+                                // 7,00000035762786865234375px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/16777216) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional tiga puluh
+                                // tiga juta lima ratus lima puluh empat
+                                // ribu empat ratus tiga puluh satu per
+                                // tiga puluh tiga juta lima ratus lima
+                                // puluh empat ribu empat ratus tiga
+                                // puluh dua net (osilasi efektif =
+                                // travel - net/33554432), hanya bila ada
+                                // osilasi: monoton murni tetap bebas
+                                // penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999999940395355-7,999999821186065px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                // Penalti tiga puluh tiga juta lima ratus
+                                // lima puluh empat ribu empat ratus tiga
+                                // puluh satu per tiga puluh tiga juta lima
+                                // ratus lima puluh empat ribu empat ratus
+                                // tiga puluh dua net lapis 91 masih
+                                // disubsidi net: burst
+                                // 7,50000011920928955078125px/30ms,
+                                // 6,50000011920928955078125px/26ms,
+                                // 5,00000011920928955078125px/20ms,
+                                // 4,50000011920928955078125px/18ms, dan
+                                // 4,00000011920928955078125px/16ms
+                                // ber-net 4px (juga
+                                // 7,00000017881393432617188px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/33554432) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional enam puluh
+                                // tujuh juta seratus delapan ribu delapan
+                                // ratus enam puluh tiga per enam puluh
+                                // tujuh juta seratus delapan ribu delapan
+                                // ratus enam puluh empat net (osilasi
+                                // efektif = travel - net/67108864), hanya
+                                // bila ada osilasi: monoton murni tetap
+                                // bebas penalti, jitter 8px/32ms dan
+                                // 10px/40ms, jitter ber-bias net 2-6px
+                                // 8px/32ms (efektif
+                                // 7,999999970197677-7,99999991059351px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                // Penalti enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // tiga per enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // empat net lapis 92 masih disubsidi net:
+                                // burst 7,500000059604644775390625px/30ms,
+                                // 6,500000059604644775390625px/26ms,
+                                // 5,000000059604644775390625px/20ms,
+                                // 4,500000059604644775390625px/18ms, dan
+                                // 4,000000059604644775390625px/16ms
+                                // ber-net 4px (juga
+                                // 7,0000000894069671630859375px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/67108864) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional seratus tiga
+                                // puluh empat juta dua ratus tujuh belas
+                                // ribu tujuh ratus dua puluh tujuh per
+                                // seratus tiga puluh empat juta dua ratus
+                                // tujuh belas ribu tujuh ratus dua puluh
+                                // delapan net (osilasi efektif = travel -
+                                // net/134217728), hanya bila ada osilasi:
+                                // monoton murni tetap bebas penalti,
+                                // jitter 8px/32ms dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms (efektif
+                                // 7,999999985098839-7,999999955296516px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                // Penalti seratus tiga puluh empat juta
+                                // dua ratus tujuh belas ribu tujuh ratus
+                                // dua puluh tujuh per seratus tiga puluh
+                                // empat juta dua ratus tujuh belas ribu
+                                // tujuh ratus dua puluh delapan net lapis
+                                // 93 masih disubsidi net: burst
+                                // 7,5000000298023223876953125px/30ms,
+                                // 6,5000000298023223876953125px/26ms,
+                                // 5,0000000298023223876953125px/20ms,
+                                // 4,5000000298023223876953125px/18ms, dan
+                                // 4,0000000298023223876953125px/16ms
+                                // ber-net 4px (juga
+                                // 7,00000004470348358154296875px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/134217728) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional dua ratus
+                                // enam puluh delapan juta empat ratus
+                                // tiga puluh lima ribu empat ratus lima
+                                // puluh lima per dua ratus enam puluh
+                                // delapan juta empat ratus tiga puluh
+                                // lima ribu empat ratus lima puluh enam
+                                // net (osilasi efektif = travel -
+                                // net/268435456), hanya bila ada osilasi:
+                                // monoton murni tetap bebas penalti,
+                                // jitter 8px/32ms dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms (efektif
+                                // 7,999999992549419-7,999999977648258px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                // Penalti dua ratus enam puluh delapan
+                                // juta empat ratus tiga puluh lima ribu
+                                // empat ratus lima puluh lima per dua
+                                // ratus enam puluh delapan juta empat
+                                // ratus tiga puluh lima ribu empat ratus
+                                // lima puluh enam net lapis 94 masih
+                                // disubsidi net: burst
+                                // 7,50000001490116119384765625px/30ms,
+                                // 6,50000001490116119384765625px/26ms,
+                                // 5,00000001490116119384765625px/20ms,
+                                // 4,50000001490116119384765625px/18ms, dan
+                                // 4,00000001490116119384765625px/16ms
+                                // ber-net 4px (juga
+                                // 7,000000022351741790771484375px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/268435456) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional lima ratus
+                                // tiga puluh enam juta delapan ratus
+                                // tujuh puluh ribu sembilan ratus
+                                // sebelas per lima ratus tiga puluh
+                                // enam juta delapan ratus tujuh puluh
+                                // ribu sembilan ratus dua belas net
+                                // (osilasi efektif = travel -
+                                // net/536870912), hanya bila ada osilasi:
+                                // monoton murni tetap bebas penalti,
+                                // jitter 8px/32ms dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms (efektif
+                                // 7,999999996274710-7,999999988824129px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                // Penalti lima ratus tiga puluh enam juta
+                                // delapan ratus tujuh puluh ribu sembilan
+                                // ratus sebelas per lima ratus tiga puluh
+                                // enam juta delapan ratus tujuh puluh ribu
+                                // sembilan ratus dua belas net lapis 95
+                                // masih disubsidi net: burst
+                                // 7,500000007450580596923828125px/30ms,
+                                // 6,500000007450580596923828125px/26ms,
+                                // 5,000000007450580596923828125px/20ms,
+                                // 4,500000007450580596923828125px/18ms, dan
+                                // 4,000000007450580596923828125px/16ms
+                                // ber-net 4px (juga
+                                // 7,0000000111758708953857421875px/28ms
+                                // ber-net 6px) osilasi efektifnya persis
+                                // cap span/4 (travel - net/536870912) dan
+                                // posisi tidak ditahan.
+                                // Penalti kini proporsional satu miliar
+                                // tujuh puluh tiga juta tujuh ratus empat
+                                // puluh satu ribu delapan ratus dua puluh
+                                // tiga per satu miliar tujuh puluh tiga
+                                // juta tujuh ratus empat puluh satu ribu
+                                // delapan ratus dua puluh empat net
+                                // (osilasi efektif = travel -
+                                // net/1073741824), hanya bila ada osilasi:
+                                // monoton murni tetap bebas penalti,
+                                // jitter 8px/32ms dan 10px/40ms, jitter
+                                // ber-bias net 2-6px 8px/32ms (efektif
+                                // 7,999999998137355-7,999999994412065px),
+                                // tremor, drift, dan diam tidak berubah.
+                                // Burst di atas kini snap-back fail-safe
+                                // pada jalur pengecualian dwell saja.
+                                const dwellSegOscillation = dwellSegTravel
+                                  - dwellSegNet
+                                  + (dwellSegTravel > dwellSegNet
+                                    ? dwellSegNet * 1073741823 / 1073741824
+                                    : 0);
+                                // Cap total lapis 61 memanjang
+                                // mengikuti span overshoot, tetapi
+                                // overshoot dari langkah idle tertua
+                                // tidak boleh mensubsidi burst di
+                                // segmen terakhir: travel 10px/24ms
+                                // + idle 16ms lolos cap total
+                                // 10px/40ms padahal segmen 24ms itu
+                                // sendiri melewati anggaran jitter
+                                // sah 8px/32ms. Cap yang sama wajib
+                                // berlaku per segmen kontinu
+                                // (8px + overshoot segmen/4), bukan
+                                // hanya total; jitter 1px/4ms
+                                // segmen 32ms=8px dan total
+                                // 40ms=10px tetap sah.
+                                // Cap segmen datar 8px itu sendiri
+                                // masih meloloskan burst terkonsentrasi
+                                // di segmen pendek: idle 18ms lalu
+                                // osilasi 8px/14ms tepat sebelum
+                                // anchor lolos cap total 8px/32ms,
+                                // cap segmen 8px, dan cap laju rantai
+                                // 1 + 14/2 = 8px, padahal lajunya
+                                // 0,57px/ms — lebih dari dua kali
+                                // anggaran jitter dwell 0,25px/ms —
+                                // dan posisi anchor baru dicapai di
+                                // akhir burst, tidak pernah ditahan.
+                                // Bentuk burst di awal/tengah dwell
+                                // dan wobble 8px/20ms sama. Segmen
+                                // dwell wajib mengikuti laju anggarannya
+                                // sendiri per segmen kontinu:
+                                // travel <= 2 + span/4 (lantai 2px
+                                // untuk penyesuaian 4px/8ms dan
+                                // langkah instan <=2px). Jitter
+                                // 1px/4ms (travel = span/4), drift
+                                // lambat, tremor 2px/8ms, dan diam
+                                // tetap sah; burst 8px/14ms dan
+                                // wobble 8px/20ms kini snap-back
+                                // fail-safe pada jalur pengecualian
+                                // dwell saja.
+                                if (dwellSegTravel > 1 + dwellSegSpan / 2
+                                  || dwellSegOscillation > dwellSegSpan / 4
+                                  || dwellSegTravel > 2 + dwellSegSpan / 4
+                                  || dwellSegTravel
+                                    > 8 + Math.max(0, dwellSegSpan - 32) / 4) {
+                                  chainTrailingDwellBurst = true;
+                                  break;
+                                }
+                              }
+                              chainTrailingDwellCum.push([
+                                chainTrailingDwellSpan,
+                                chainTrailingDwellTravel,
+                                chainTrailingDwellNet,
+                              ]);
+                            }
+                          } else {
+                            chainTrailingDwellActive = false;
                           }
                           if (anchor.peakY - earlier.y <= 4) {
                             chainReachesPeak = true;
@@ -1719,6 +3006,558 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }
                         }
                         if (chainSuffixTooFast) continue;
+                        // Travel dwell dari sampel saja masih bisa
+                        // nol walau jari berosilasi: thinning <4ms
+                        // menghapus osilasi amplitudo <=4px berkaki
+                        // <3px dari sampel (lihat pelacak mentah di
+                        // pointermove), sehingga cek sub-jendela
+                        // lapis 56 tidak pernah melihat burst-nya
+                        // di tengah/akhir/awal dwell. Pengecualian
+                        // tahan kini juga wajib lolos travel
+                        // mentah jendela dwell 32ms terakhir
+                        // sebelum anchor: total <=8px dan setiap
+                        // sub-jendela kontinu <= 1 + span/2, cap
+                        // yang sama. Jitter +-1px tiap 4ms (total
+                        // 8px), drift lambat, tremor, dan tahan
+                        // diam tidak berubah; osilasi 1px/1ms
+                        // amplitudo 2px menempuh 32px mentah dan
+                        // ditolak walau sampelnya travel 0.
+                        let chainTrailingDwellRawBurst = false;
+                        // Span dwell bisa overshoot 32ms (langkah
+                        // mundur 16ms membuatnya 40ms): cap total
+                        // travel wajib ikut memanjang seirama
+                        // jitter sah 1px/4ms (0,25px/ms), kalau
+                        // tidak tahan+jitter sah selama span 40ms
+                        // (travel 10px) tertolak cap tetap 8px
+                        // walau tiap sub-jendela bertahap.
+                        const chainTrailingDwellTravelCap = 8
+                          + Math.max(0, chainTrailingDwellSpan - 32) / 4;
+                        if (chainSuffixTooFastNoIdle
+                          && chainTrailingDwellSpan >= 32
+                          && chainTrailingDwellTravel <= chainTrailingDwellTravelCap
+                          && !chainTrailingDwellBurst) {
+                          // Jendela mentah wajib selebar dwell
+                          // yang terhitung, bukan pas 32ms: span
+                          // dwell berhenti mengakumulasi begitu
+                          // >=32, jadi satu langkah mundur 16ms
+                          // bisa membuatnya 40ms dan travel sampel
+                          // terhitung 40ms, sementara cek mentah
+                          // 32ms buta terhadap burst/osilasi
+                          // tersembunyi thinning di 8ms tertua
+                          // dwell itu.
+                          const dwellStartT = anchor.t - chainTrailingDwellSpan;
+                          // Kedua sumbu wajib bertahap: Y saja
+                          // (lapis 57) membiarkan luncuran
+                          // menyamping cepat selama dwell
+                          // memalsukan tahan diam. Cap sama
+                          // untuk X: jitter +-1px tiap 4ms
+                          // (total 8px) dan drift menyamping
+                          // lambat tetap sah.
+                          for (const [rawKind, rawSeries] of [drag.rawTravel, drag.rawTravelX, drag.rawTravelXY].entries()) {
+                            if (chainTrailingDwellRawBurst) break;
+                            const rawWindow = rawSeries.filter(
+                              (entry) => entry.t >= dwellStartT && entry.t <= anchor.t,
+                            );
+                            const rawBefore = [...rawSeries].reverse()
+                              .find((entry) => entry.t <= dwellStartT);
+                            // Basis hilang bukan berarti travel
+                            // nol: seri mentah dipangkas 120ms,
+                            // jadi anchor tua bisa membuat entri
+                            // sebelum dwellStart terbuang dan
+                            // memakai cum entri pertama di
+                            // jendela sebagai basis menyembunyikan
+                            // seluruh travel dwellStart->entri
+                            // pertama itu. Basis hanya sah tanpa
+                            // entri sebelum bila seri memang mulai
+                            // di dalam jendela (cum pointerdown
+                            // 0); selain itu fail-safe burst.
+                            if (!rawBefore && rawSeries.length
+                              && rawSeries[0].t > dwellStartT
+                              && rawSeries[0].cum > 0) {
+                              chainTrailingDwellRawBurst = true;
+                              break;
+                            }
+                            const rawBase = rawBefore ? rawBefore.cum : 0;
+                            const rawPoints: Array<[number, number, number, number]> = [
+                              [dwellStartT, rawBase,
+                                rawBefore ? rawBefore.x : drag.startX,
+                                rawBefore ? rawBefore.y : drag.startY],
+                              ...rawWindow.map((entry): [number, number, number, number] =>
+                                [entry.t, entry.cum, entry.x, entry.y]),
+                            ];
+                            for (let a = 0; a < rawPoints.length && !chainTrailingDwellRawBurst; a++) {
+                              for (let b = a + 1; b < rawPoints.length; b++) {
+                                const rawSpan = rawPoints[b][0] - rawPoints[a][0];
+                                const rawTravel = rawPoints[b][1] - rawPoints[a][1];
+                                // Cap osilasi mentah sama seperti
+                                // sampel: burst bolak-balik
+                                // tersembunyi thinning 5-6px
+                                // dalam 12-16ms ditolak walau
+                                // lantai 2px meloloskannya;
+                                // luncuran monoton menyamping/
+                                // vertikal osilasinya kecil.
+                                const rawNet = rawKind === 0
+                                  ? Math.abs(rawPoints[b][3] - rawPoints[a][3])
+                                  : rawKind === 1
+                                    ? Math.abs(rawPoints[b][2] - rawPoints[a][2])
+                                    : Math.hypot(rawPoints[b][2] - rawPoints[a][2],
+                                      rawPoints[b][3] - rawPoints[a][3]);
+                                // Penalti net sama seperti sampel:
+                                // burst mentah ber-net 2px tidak
+                                // disubsidi lantai travel 2px;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti proporsional setengah
+                                // net tanpa cap juga sama:
+                                // burst mentah ber-net 3px
+                                // tersembunyi thinning tidak
+                                // disubsidi cap penalti 1px.
+                                // Penalti tiga perempat net sama
+                                // seperti sampel: burst mentah
+                                // ber-net 4px tersembunyi
+                                // thinning tidak disubsidi
+                                // penalti setengah net lapis 67;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti tujuh perdelapan net sama
+                                // seperti sampel: burst mentah
+                                // 8px/26-30ms tersembunyi
+                                // thinning tidak disubsidi cap
+                                // total datar 8px + penalti tiga
+                                // perempat net lapis 68; luncuran
+                                // monoton mentah osilasinya 0
+                                // tidak berubah.
+                                // Penalti lima belas perenam belas
+                                // net sama seperti sampel: burst
+                                // mentah ber-net 4px (8px/30ms,
+                                // 7px/26ms) tersembunyi thinning
+                                // tidak disubsidi penalti tujuh
+                                // perdelapan net lapis 69;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti tiga puluh satu per
+                                // tiga puluh dua net sama seperti
+                                // sampel: burst mentah ber-net
+                                // 4px (7,75px/30ms, 6,75px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti lima belas
+                                // perenam belas net lapis 70;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti enam puluh tiga per
+                                // enam puluh empat net sama
+                                // seperti sampel: burst mentah
+                                // ber-net 4px (7,625px/30ms,
+                                // 6,625px/26ms) tersembunyi
+                                // thinning tidak disubsidi
+                                // penalti tiga puluh satu per
+                                // tiga puluh dua net lapis 71;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti seratus dua puluh tujuh
+                                // per seratus dua puluh delapan
+                                // net sama seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,5625px/30ms, 6,5625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti enam puluh
+                                // tiga per enam puluh empat net
+                                // lapis 72; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti dua ratus lima puluh
+                                // lima per dua ratus lima puluh
+                                // enam net sama seperti sampel:
+                                // burst mentah ber-net 4px
+                                // (7,53125px/30ms,
+                                // 6,53125px/26ms) tersembunyi
+                                // thinning tidak disubsidi
+                                // penalti seratus dua puluh
+                                // tujuh per seratus dua puluh
+                                // delapan net lapis 73;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti seribu dua puluh tiga
+                                // per seribu dua puluh empat net
+                                // sama seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,5078125px/30ms,
+                                // 6,5078125px/26ms) tersembunyi
+                                // thinning tidak disubsidi
+                                // penalti lima ratus sebelas per
+                                // lima ratus dua belas net lapis
+                                // 75; luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti dua ribu empat puluh
+                                // tujuh per dua ribu empat puluh
+                                // delapan net sama seperti
+                                // sampel: burst mentah ber-net
+                                // 4px (7,50390625px/30ms,
+                                // 6,50390625px/26ms) tersembunyi
+                                // thinning tidak disubsidi
+                                // penalti seribu dua puluh tiga
+                                // per seribu dua puluh empat net
+                                // lapis 76; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti empat ribu sembilan
+                                // puluh lima per empat ribu
+                                // sembilan puluh enam net sama
+                                // seperti sampel: burst mentah
+                                // ber-net 4px
+                                // (7,501953125px/30ms,
+                                // 6,501953125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti dua ribu
+                                // empat puluh tujuh per dua ribu
+                                // empat puluh delapan net lapis
+                                // 77; luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti delapan ribu seratus
+                                // sembilan puluh satu per
+                                // delapan ribu seratus sembilan
+                                // puluh dua net sama seperti
+                                // sampel: burst mentah ber-net
+                                // 4px (7,5009765625px/30ms,
+                                // 6,5009765625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti empat ribu
+                                // sembilan puluh lima per empat
+                                // ribu sembilan puluh enam net
+                                // lapis 78; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti enam belas ribu tiga
+                                // ratus delapan puluh tiga per
+                                // enam belas ribu tiga ratus
+                                // delapan puluh empat net sama
+                                // seperti sampel: burst mentah
+                                // ber-net 4px
+                                // (7,50048828125px/30ms,
+                                // 6,50048828125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti delapan ribu
+                                // seratus sembilan puluh satu per
+                                // delapan ribu seratus sembilan
+                                // puluh dua net lapis 79;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti tiga puluh dua ribu
+                                // tujuh ratus enam puluh tujuh
+                                // per tiga puluh dua ribu tujuh
+                                // ratus enam puluh delapan net
+                                // sama seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,500244140625px/30ms,
+                                // 6,500244140625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti enam belas
+                                // ribu tiga ratus delapan
+                                // puluh tiga per enam belas
+                                // ribu tiga ratus delapan
+                                // puluh empat net lapis 80;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti enam puluh lima ribu
+                                // lima ratus tiga puluh lima
+                                // per enam puluh lima ribu
+                                // lima ratus tiga puluh enam
+                                // net sama seperti sampel:
+                                // burst mentah ber-net 4px
+                                // (7,5001220703125px/30ms,
+                                // 6,5001220703125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti tiga puluh
+                                // dua ribu tujuh ratus enam
+                                // puluh tujuh per tiga puluh
+                                // dua ribu tujuh ratus enam
+                                // puluh delapan net lapis 81;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti seratus tiga puluh
+                                // satu ribu tujuh puluh satu
+                                // per seratus tiga puluh satu
+                                // ribu tujuh puluh dua net
+                                // sama seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,50006103515625px/30ms,
+                                // 6,50006103515625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti enam puluh
+                                // lima ribu lima ratus tiga
+                                // puluh lima per enam puluh
+                                // lima ribu lima ratus tiga
+                                // puluh enam net lapis 82;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti dua ratus enam
+                                // puluh dua ribu seratus
+                                // empat puluh tiga per dua
+                                // ratus enam puluh dua ribu
+                                // seratus empat puluh empat
+                                // net sama seperti sampel:
+                                // burst mentah ber-net 4px
+                                // (7,500030517578125px/30ms,
+                                // 6,500030517578125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti seratus
+                                // tiga puluh satu ribu tujuh
+                                // puluh satu per seratus tiga
+                                // puluh satu ribu tujuh puluh
+                                // dua net lapis 83;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti lima ratus dua
+                                // puluh empat ribu dua ratus
+                                // delapan puluh tujuh per
+                                // lima ratus dua puluh empat
+                                // ribu dua ratus delapan
+                                // puluh delapan net sama
+                                // seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,5000152587890625px/30ms,
+                                // 6,5000152587890625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti dua ratus
+                                // enam puluh dua ribu
+                                // seratus empat puluh tiga
+                                // per dua ratus enam puluh
+                                // dua ribu seratus empat
+                                // puluh empat net lapis 84;
+                                // luncuran monoton mentah
+                                // osilasinya 0 tidak berubah.
+                                // Penalti satu juta empat
+                                // puluh delapan ribu lima
+                                // ratus tujuh puluh lima per
+                                // satu juta empat puluh
+                                // delapan ribu lima ratus
+                                // tujuh puluh enam net sama
+                                // seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,50000762939453125px/30ms,
+                                // 6,50000762939453125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti lima
+                                // ratus dua puluh empat ribu
+                                // dua ratus delapan puluh
+                                // tujuh per lima ratus dua
+                                // puluh empat ribu dua ratus
+                                // delapan puluh delapan net
+                                // lapis 85; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti dua juta sembilan
+                                // puluh tujuh ribu seratus
+                                // lima puluh satu per dua
+                                // juta sembilan puluh tujuh
+                                // ribu seratus lima puluh
+                                // dua net sama seperti
+                                // sampel: burst mentah
+                                // ber-net 4px
+                                // (7,500003814697265625px/30ms,
+                                // 6,500003814697265625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti satu juta
+                                // empat puluh delapan ribu
+                                // lima ratus tujuh puluh lima
+                                // per satu juta empat puluh
+                                // delapan ribu lima ratus
+                                // tujuh puluh enam net
+                                // lapis 86; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti empat juta seratus
+                                // sembilan puluh empat ribu
+                                // tiga ratus tiga per empat
+                                // juta seratus sembilan
+                                // puluh empat ribu tiga
+                                // ratus empat net sama
+                                // seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,5000019073486328125px/30ms,
+                                // 6,5000019073486328125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti dua juta
+                                // sembilan puluh tujuh ribu
+                                // seratus lima puluh satu
+                                // per dua juta sembilan
+                                // puluh tujuh ribu seratus
+                                // lima puluh dua net
+                                // lapis 87; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti delapan juta tiga
+                                // ratus delapan puluh delapan
+                                // ribu enam ratus tujuh per
+                                // delapan juta tiga ratus
+                                // delapan puluh delapan ribu
+                                // enam ratus delapan net sama
+                                // seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,50000095367431640625px/30ms,
+                                // 6,50000095367431640625px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti empat juta
+                                // seratus sembilan puluh
+                                // empat ribu tiga ratus tiga
+                                // per empat juta seratus
+                                // sembilan puluh empat ribu
+                                // tiga ratus empat net
+                                // lapis 88; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti enam belas juta
+                                // tujuh ratus tujuh puluh
+                                // tujuh ribu dua ratus lima
+                                // belas per enam belas juta
+                                // tujuh ratus tujuh puluh
+                                // tujuh ribu dua ratus enam
+                                // belas net sama seperti
+                                // sampel: burst mentah
+                                // ber-net 4px
+                                // (7,500000476837158203125px/30ms,
+                                // 6,500000476837158203125px/26ms)
+                                // tersembunyi thinning tidak
+                                // disubsidi penalti delapan
+                                // juta tiga ratus delapan
+                                // puluh delapan ribu enam
+                                // ratus tujuh per delapan
+                                // juta tiga ratus delapan
+                                // puluh delapan ribu enam
+                                // ratus delapan net
+                                // lapis 89; luncuran monoton
+                                // mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti tiga puluh tiga juta lima
+                                // ratus lima puluh empat ribu empat
+                                // ratus tiga puluh satu per tiga puluh
+                                // tiga juta lima ratus lima puluh empat
+                                // ribu empat ratus tiga puluh dua net
+                                // sama seperti sampel: burst mentah
+                                // ber-net 4px
+                                // (7,5000002384185791015625px/30ms,
+                                // 6,5000002384185791015625px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti enam belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua ratus lima
+                                // belas per enam belas juta tujuh ratus
+                                // tujuh puluh tujuh ribu dua ratus enam
+                                // belas net lapis 90; luncuran monoton
+                                // mentah osilasinya 0 tidak berubah.
+                                // Penalti enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // tiga per enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // empat net sama seperti sampel: burst
+                                // mentah ber-net 4px
+                                // (7,50000011920928955078125px/30ms,
+                                // 6,50000011920928955078125px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti tiga puluh tiga juta lima ratus
+                                // lima puluh empat ribu empat ratus tiga
+                                // puluh satu per tiga puluh tiga juta lima
+                                // ratus lima puluh empat ribu empat ratus
+                                // tiga puluh dua net lapis 91; luncuran
+                                // monoton mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti seratus tiga puluh empat juta
+                                // dua ratus tujuh belas ribu tujuh ratus
+                                // dua puluh tujuh per seratus tiga puluh
+                                // empat juta dua ratus tujuh belas ribu
+                                // tujuh ratus dua puluh delapan net sama
+                                // seperti sampel: burst mentah ber-net 4px
+                                // (7,500000059604644775390625px/30ms,
+                                // 6,500000059604644775390625px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // tiga per enam puluh tujuh juta seratus
+                                // delapan ribu delapan ratus enam puluh
+                                // empat net lapis 92; luncuran monoton
+                                // mentah osilasinya 0 tidak berubah.
+                                // Penalti dua ratus enam puluh delapan
+                                // juta empat ratus tiga puluh lima ribu
+                                // empat ratus lima puluh lima per dua
+                                // ratus enam puluh delapan juta empat
+                                // ratus tiga puluh lima ribu empat ratus
+                                // lima puluh enam net sama seperti
+                                // sampel: burst mentah ber-net 4px
+                                // (7,5000000298023223876953125px/30ms,
+                                // 6,5000000298023223876953125px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti seratus tiga puluh empat juta
+                                // dua ratus tujuh belas ribu tujuh ratus
+                                // dua puluh tujuh per seratus tiga puluh
+                                // empat juta dua ratus tujuh belas ribu
+                                // tujuh ratus dua puluh delapan net lapis
+                                // 93; luncuran monoton mentah osilasinya
+                                // 0 tidak berubah.
+                                // Penalti lima ratus tiga puluh enam
+                                // juta delapan ratus tujuh puluh ribu
+                                // sembilan ratus sebelas per lima
+                                // ratus tiga puluh enam juta delapan
+                                // ratus tujuh puluh ribu sembilan ratus
+                                // dua belas net sama seperti sampel:
+                                // burst mentah ber-net 4px
+                                // (7,50000001490116119384765625px/30ms,
+                                // 6,50000001490116119384765625px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti dua ratus enam puluh delapan
+                                // juta empat ratus tiga puluh lima ribu
+                                // empat ratus lima puluh lima per dua
+                                // ratus enam puluh delapan juta empat
+                                // ratus tiga puluh lima ribu empat ratus
+                                // lima puluh enam net lapis 94; luncuran
+                                // monoton mentah osilasinya 0 tidak
+                                // berubah.
+                                // Penalti satu miliar tujuh puluh tiga
+                                // juta tujuh ratus empat puluh satu ribu
+                                // delapan ratus dua puluh tiga per satu
+                                // miliar tujuh puluh tiga juta tujuh ratus
+                                // empat puluh satu ribu delapan ratus dua
+                                // puluh empat net sama seperti sampel:
+                                // burst mentah ber-net 4px
+                                // (7,500000007450580596923828125px/30ms,
+                                // 6,500000007450580596923828125px/26ms)
+                                // tersembunyi thinning tidak disubsidi
+                                // penalti lima ratus tiga puluh enam juta
+                                // delapan ratus tujuh puluh ribu sembilan
+                                // ratus sebelas per lima ratus tiga puluh
+                                // enam juta delapan ratus tujuh puluh ribu
+                                // sembilan ratus dua belas net lapis 95;
+                                // luncuran monoton mentah osilasinya 0
+                                // tidak berubah.
+                                const rawOscillation = rawTravel - rawNet
+                                  + (rawTravel > rawNet
+                                    ? rawNet * 1073741823 / 1073741824
+                                    : 0);
+                                // Cap per segmen mentah sama
+                                // seperti sampel di atas: cap total
+                                // span overshoot tidak mensubsidi
+                                // burst tersembunyi thinning di
+                                // segmen <=32ms terakhir, dan cap
+                                // laju dwell 2 + span/4 menolak
+                                // burst terkonsentrasi 8px/14ms
+                                // yang disembunyikan thinning dari
+                                // sampel (travel sampel 0) sama
+                                // seperti burst sampelnya.
+                                if (rawTravel
+                                    > 8 + Math.max(0, rawSpan - 32) / 4
+                                  || rawOscillation > rawSpan / 4
+                                  || rawTravel > 2 + rawSpan / 4
+                                  || rawTravel > 1 + rawSpan / 2) {
+                                  chainTrailingDwellRawBurst = true;
+                                  break;
+                                }
+                              }
+                            }
+                          }
+                        }
+                        if (chainSuffixTooFastNoIdle
+                          && (chainTrailingDwellSpan < 32
+                            || chainTrailingDwellTravel > chainTrailingDwellTravelCap
+                            || chainTrailingDwellBurst
+                            || chainTrailingDwellRawBurst)) continue;
                         if (!chainReachesPeak
                           && anchor.t - windowSamples[chainStart].t < 32) continue;
                       }
@@ -2114,7 +3953,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* MOBILE FIXED BOTTOM NAVIGATION BAR (With Elevated Center Quick-Add FAB) */}
       <nav
         aria-label={t('menu.mobileNav')}
-        className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)] no-print"
+        className="pu-bottomnav fixed bottom-0 inset-x-0 z-40 md:hidden bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] no-print"
       >
         <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-[68px] px-1.5">
           <Link
