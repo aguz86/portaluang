@@ -29,6 +29,8 @@ import {
   Globe,
   LifeBuoy,
   DatabaseBackup,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 
 const ADMIN_NAV = [
@@ -42,6 +44,7 @@ const ADMIN_NAV = [
   { path: '/admin/site-settings', label: 'Pengaturan Situs', icon: <Globe className="w-5 h-5" /> },
   { path: '/admin/contact-tickets', label: 'Tiket Kontak', icon: <LifeBuoy className="w-5 h-5" /> },
   { path: '/admin/db-backup', label: 'Backup Database', icon: <DatabaseBackup className="w-5 h-5" /> },
+  { path: '/admin/security', label: 'Keamanan & Whitelist IP', icon: <ShieldCheck className="w-5 h-5" /> },
   { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },
@@ -66,6 +69,7 @@ export const AdminLayout: React.FC = () => {
   const [socials, setSocials] = useState<any>({});
   const token = localStorage.getItem('admin_token');
   const [sessionVerified, setSessionVerified] = useState(false);
+  const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -73,8 +77,12 @@ export const AdminLayout: React.FC = () => {
     fetch('/api/admin/session-check', {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((res) => {
+      .then(async (res) => {
         if (!active) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (active && typeof data.totpEnabled === 'boolean') setTotpEnabled(data.totpEnabled);
+        }
         if (res.status === 401) {
           localStorage.removeItem('admin_token');
           navigate('/admin/login?expired=1', { replace: true });
@@ -192,6 +200,21 @@ export const AdminLayout: React.FC = () => {
         {/* Scrollable Content */}
         <main className="flex-1 overflow-y-auto bg-stone-950 p-4 md:p-8 custom-scrollbar">
           <div className="max-w-6xl mx-auto min-h-[calc(100vh-8rem)]">
+            {totpEnabled === false && location.pathname !== '/admin/security' && (
+              <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                <p className="flex-1 text-sm text-amber-200">
+                  <strong>2FA Authenticator belum aktif.</strong> Akun admin lama tidak dikunci, tetapi sangat
+                  disarankan enrollment QR code sekarang agar login berikutnya wajib kode 6 digit.
+                </p>
+                <Link
+                  to="/admin/security"
+                  className="inline-flex shrink-0 items-center justify-center rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-stone-950 hover:bg-amber-400"
+                >
+                  Enrollment 2FA
+                </Link>
+              </div>
+            )}
             <Outlet />
           </div>
           {/* Admin Footer */}

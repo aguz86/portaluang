@@ -59,6 +59,7 @@ const AdminBanners = lazy(() => import('./pages/admin/AdminBanners').then((m) =>
 const AdminSiteSettings = lazy(() => import('./pages/admin/AdminSiteSettings').then((m) => ({ default: m.AdminSiteSettings })));
 const AdminContactTickets = lazy(() => import('./pages/admin/AdminContactTickets').then((m) => ({ default: m.AdminContactTickets })));
 const AdminDbBackup = lazy(() => import('./pages/admin/AdminDbBackup').then((m) => ({ default: m.AdminDbBackup })));
+const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity').then((m) => ({ default: m.AdminSecurity })));
 
 const RouteFallback = () => {
   const { t } = useLanguage();
@@ -146,6 +147,7 @@ function AppRoutes() {
               <Route path="site-settings" element={<AdminSiteSettings />} />
               <Route path="contact-tickets" element={<AdminContactTickets />} />
               <Route path="db-backup" element={<AdminDbBackup />} />
+              <Route path="security" element={<AdminSecurity />} />
               <Route path="transactions" element={<AdminTransactions />} />
               <Route path="subscriptions" element={<AdminSubscriptions />} />
               <Route path="payments" element={<AdminPayments />} />

@@ -1,88 +1,182 @@
-import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Plus, Trash2, AlertTriangle, Save, AlertCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ShieldCheck, Plus, Trash2, AlertTriangle, AlertCircle, KeyRound,
+  Copy, Check, RefreshCw, Lock,
+} from 'lucide-react';
+
+interface WhitelistEntry {
+  value: string;
+  enabled: boolean;
+  label?: string;
+  createdAt?: string;
+}
+
+// Validasi ringan di browser; server tetap memvalidasi IPv4/IPv6/CIDR.
+const isPlausibleIpRule = (raw: string): boolean => {
+  const value = raw.trim();
+  if (value === '*') return true;
+  const [addr, prefix, ...rest] = value.split('/');
+  if (rest.length > 0 || !addr) return false;
+  const isV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(addr);
+  const isV6 = addr.includes(':') && /^[0-9a-fA-F:]+$/.test(addr);
+  if (!isV4 && !isV6) return false;
+  if (prefix !== undefined) {
+    if (!/^\d+$/.test(prefix)) return false;
+    const n = Number(prefix);
+    if (n < 0 || n > (isV4 ? 32 : 128)) return false;
+  }
+  return true;
+};
 
 export const AdminSecurity: React.FC = () => {
-  const [ips, setIps] = useState<string[]>([]);
-  const [newIp, setNewIp] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // 2FA enrollment
+  const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
+  const [configuredViaEnv, setConfiguredViaEnv] = useState(false);
+  const [envTotpInvalid, setEnvTotpInvalid] = useState(false);
+  const [qrCodeUrl, setQrCodeUrl] = useState('');
+  const [manualKey, setManualKey] = useState('');
+  const [code, setCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [copied, setCopied] = useState('');
+
+  // Whitelist IP
+  const [enabled, setEnabled] = useState(true);
+  const [entries, setEntries] = useState<WhitelistEntry[]>([]);
+  const [envEntries, setEnvEntries] = useState<WhitelistEntry[]>([]);
+  const [currentIp, setCurrentIp] = useState('');
+  const [currentIpAllowed, setCurrentIpAllowed] = useState(true);
+  const [allowAll, setAllowAll] = useState(true);
+  const [newIp, setNewIp] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [lockoutPrompt, setLockoutPrompt] = useState<{ nextEnabled: boolean; nextEntries: WhitelistEntry[]; message: string } | null>(null);
+  const [lockoutConfirmText, setLockoutConfirmText] = useState('');
+
+  const authHeaders = () => ({
+    Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}`,
+    'Content-Type': 'application/json',
+  });
+
+  const load2fa = useCallback(async (regenerate = false) => {
+    const res = await fetch(`/api/admin/2fa/setup${regenerate ? '?regenerate=1' : ''}`, {
+      headers: authHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Gagal memuat status 2FA.');
+    setTotpEnabled(Boolean(data.enabled));
+    setConfiguredViaEnv(Boolean(data.configuredViaEnv));
+    setEnvTotpInvalid(Boolean(data.envTotpInvalid));
+    setQrCodeUrl(data.qrCodeUrl || '');
+    setManualKey(data.manualKey || '');
+  }, []);
+
+  const loadWhitelist = useCallback(async () => {
+    const res = await fetch('/api/admin/ip-whitelist', { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || 'Gagal memuat Whitelist IP.');
+    setEnabled(data.enabled !== false);
+    setEntries(Array.isArray(data.entries) ? data.entries : []);
+    setEnvEntries(Array.isArray(data.envEntries) ? data.envEntries : []);
+    setCurrentIp(data.currentIp || '');
+    setCurrentIpAllowed(data.currentIpAllowed !== false);
+    setAllowAll(Boolean(data.allowAll));
+  }, []);
+
   useEffect(() => {
-    const fetchIps = async () => {
+    (async () => {
       try {
-        const adminToken = localStorage.getItem('admin_token');
-        if (!adminToken) return;
-        const res = await fetch('/api/admin/ip-whitelist', {
-          headers: { 'Authorization': `Bearer ${adminToken}` }
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.ips) {
-            setIps(data.ips);
-          }
-        }
-      } catch (err) {
-        console.error('Error fetching IPs:', err);
-        setError('Gagal memuat data IP Whitelist');
+        await Promise.all([load2fa(), loadWhitelist()]);
+      } catch (err: any) {
+        setError(err?.message || 'Gagal memuat pengaturan keamanan.');
       } finally {
         setLoading(false);
       }
-    };
-    fetchIps();
-  }, []);
+    })();
+  }, [load2fa, loadWhitelist]);
 
-  const handleSave = async (updatedIps: string[]) => {
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+      setTimeout(() => setCopied(''), 2000);
+    } catch {
+      setError('Gagal menyalin. Salin manual teks yang tampil.');
+    }
+  };
+
+  const handleVerify2fa = async () => {
+    setError('');
+    setSuccess('');
+    setVerifying(true);
+    try {
+      const res = await fetch('/api/admin/2fa/verify', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Kode 2FA tidak valid.');
+      setTotpEnabled(true);
+      setQrCodeUrl('');
+      setManualKey('');
+      setCode('');
+      setRecoveryCodes(Array.isArray(data.recoveryCodes) ? data.recoveryCodes : []);
+      setSuccess('2FA Authenticator berhasil diaktifkan. Simpan kode pemulihan di tempat aman, kode hanya tampil sekali ini.');
+    } catch (err: any) {
+      setError(err?.message || 'Gagal verifikasi 2FA.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const saveWhitelist = async (nextEnabled: boolean, nextEntries: WhitelistEntry[], confirmLockout = false) => {
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      const adminToken = localStorage.getItem('admin_token');
       const res = await fetch('/api/admin/ip-whitelist', {
         method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${adminToken}`,
-          'Content-Type': 'application/json' 
-        },
-        body: JSON.stringify({ ips: updatedIps })
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: nextEnabled, entries: nextEntries, confirmLockout }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setIps(updatedIps);
-        setSuccess('IP Whitelist berhasil diperbarui.');
-      } else {
-        setError(data.error || 'Gagal menyimpan IP Whitelist.');
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.requiresLockoutConfirmation) {
+        setLockoutPrompt({ nextEnabled, nextEntries, message: data.error || '' });
+        setLockoutConfirmText('');
+        return;
       }
-    } catch (err) {
-      console.error(err);
-      setError('Koneksi gagal saat menyimpan.');
+      if (!res.ok || !data.success) throw new Error(data.error || 'Gagal menyimpan Whitelist IP.');
+      setEnabled(data.enabled !== false);
+      setEntries(Array.isArray(data.entries) ? data.entries : nextEntries);
+      setCurrentIp(data.currentIp || currentIp);
+      setCurrentIpAllowed(data.currentIpAllowed !== false);
+      setAllowAll(Boolean(data.allowAll));
+      setLockoutPrompt(null);
+      setSuccess('Whitelist IP berhasil disimpan.');
+    } catch (err: any) {
+      setError(err?.message || 'Koneksi gagal saat menyimpan Whitelist IP.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleAddIp = () => {
-    if (!newIp.trim()) return;
-    const isIpv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(newIp.trim());
-    const isIpv6 = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/.test(newIp.trim());
-    
-    if (!isIpv4 && !isIpv6) {
-      setError('Format IP address tidak valid. Contoh: 192.168.1.1 (IPv4) atau 2404:c0:b201... (IPv6)');
+    const value = newIp.trim().toLowerCase();
+    if (!value) return;
+    if (!isPlausibleIpRule(value)) {
+      setError('Format IP/CIDR tidak valid. Contoh: 203.0.113.10, 203.0.113.0/24, 2001:db8::1, 2001:db8::/32.');
       return;
     }
-    if (ips.includes(newIp.trim())) {
-      setError('IP sudah ada dalam whitelist.');
+    if (entries.some((e) => e.value === value)) {
+      setError('IP/CIDR sudah ada dalam whitelist.');
       return;
     }
-    const updatedIps = [...ips, newIp.trim()];
-    handleSave(updatedIps);
     setNewIp('');
-  };
-
-  const handleRemoveIp = (ipToRemove: string) => {
-    const updatedIps = ips.filter(ip => ip !== ipToRemove);
-    handleSave(updatedIps);
+    saveWhitelist(enabled, [...entries, { value, enabled: true }]);
   };
 
   return (
@@ -90,82 +184,286 @@ export const AdminSecurity: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">
           <ShieldCheck className="w-6 h-6 text-rose-500" />
-          Security & IP Whitelist
+          Keamanan &amp; Whitelist IP
         </h1>
-        <p className="text-sm text-stone-400 mt-1">Kelola daftar IP Address yang diizinkan untuk mengakses portal admin.</p>
+        <p className="text-sm text-stone-400 mt-1">
+          Enrollment Authenticator 2FA dan daftar IP yang diizinkan login ke portal admin.
+        </p>
       </div>
 
-      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
-        <div className="flex items-start gap-4 mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
-          <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-          <div className="text-sm text-amber-200">
-            <strong>Peringatan Penting:</strong> Jika daftar ini kosong, maka semua IP Address (publik) dapat mencoba login ke portal admin. Jika Anda menambahkan setidaknya satu IP ke daftar ini, maka <strong>HANYA</strong> IP yang terdaftar yang dapat mengakses portal admin, IP lain akan langsung ditolak (Access Denied). Pastikan IP statis Anda terdaftar!
+      {error && (
+        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 text-sm flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
+        </div>
+      )}
+      {success && (
+        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 shrink-0" /> {success}
+        </div>
+      )}
+
+      {/* 2FA Enrollment */}
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
+        <h2 className="text-lg font-bold text-stone-100 flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-emerald-500" />
+          Authenticator 2FA
+        </h2>
+        {loading || totpEnabled === null ? (
+          <p className="text-sm text-stone-500 mt-4">Memuat status 2FA...</p>
+        ) : totpEnabled ? (
+          <div className="mt-4 space-y-4">
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
+              2FA sudah aktif{configuredViaEnv ? ' melalui Environment Variable server' : ''}. Setiap login admin wajib kode 6 digit
+              dari aplikasi Authenticator{configuredViaEnv ? '' : ' atau kode pemulihan sekali pakai'}.
+              QR code dan secret tidak ditampilkan lagi setelah enrollment.
+            </div>
+            {recoveryCodes.length > 0 && (
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                <p className="text-sm font-bold text-amber-200">Kode pemulihan, tampil sekali ini saja</p>
+                <p className="text-xs text-amber-200/80 mt-1">
+                  Simpan di password manager. Tiap kode hanya bisa dipakai satu kali bila HP Authenticator hilang.
+                </p>
+                <div className="grid grid-cols-2 gap-2 mt-3 font-mono text-sm text-stone-100">
+                  {recoveryCodes.map((c) => (
+                    <span key={c} className="bg-stone-950 border border-stone-800 rounded-lg px-3 py-2 text-center">{c}</span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(recoveryCodes.join('\n'), 'recovery')}
+                  className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-sm font-bold"
+                >
+                  {copied === 'recovery' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  Salin semua kode
+                </button>
+              </div>
+            )}
           </div>
+        ) : (
+          <div className="mt-4 space-y-4">
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-sm">
+              2FA belum aktif. Pindai QR code dengan Google Authenticator, Microsoft Authenticator, Authy,
+              atau aplikasi TOTP lain, lalu masukkan kode 6 digit untuk mengaktifkan.
+              {envTotpInvalid && ' Secret 2FA lama di Environment Variable tidak valid sehingga diabaikan, enrollment baru ini menggantikannya.'}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-6 items-start">
+              <div className="w-56 h-56 bg-white p-3 rounded-2xl shrink-0 flex items-center justify-center">
+                {qrCodeUrl
+                  ? <img src={qrCodeUrl} alt="QR code enrollment Authenticator 2FA" className="w-full h-full object-contain" />
+                  : <span className="text-stone-500 text-sm">Memuat QR...</span>}
+              </div>
+              <div className="flex-1 space-y-4 w-full">
+                {manualKey && (
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-stone-400">Kunci manual bila QR tidak bisa dipindai</p>
+                    <div className="mt-2 flex gap-2">
+                      <code className="flex-1 break-all bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-sm text-stone-100">{manualKey}</code>
+                      <button
+                        type="button"
+                        onClick={() => copyText(manualKey, 'manual')}
+                        className="px-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100"
+                        aria-label="Salin kunci manual"
+                      >
+                        {copied === 'manual' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    <p className="text-xs text-stone-500 mt-1">Kunci ini hanya tampil selama enrollment dan hilang setelah 2FA aktif.</p>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-sm font-medium text-stone-300" htmlFor="totp-code">Kode 6 digit dari Authenticator</label>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      id="totp-code"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder="123456"
+                      className="flex-1 min-w-0 bg-stone-950 border border-stone-700 rounded-xl px-4 py-3 text-center font-mono tracking-[0.3em] text-lg text-stone-100 focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={code.length !== 6 || verifying}
+                      onClick={handleVerify2fa}
+                      className="px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-bold disabled:opacity-50"
+                    >
+                      {verifying ? 'Memverifikasi...' : 'Aktifkan 2FA'}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => load2fa(true).catch((e) => setError(e.message))}
+                  className="inline-flex items-center gap-2 text-sm text-stone-400 hover:text-stone-100"
+                >
+                  <RefreshCw className="w-4 h-4" /> Buat QR baru, QR lama tidak berlaku
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Whitelist IP */}
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-stone-100 flex items-center gap-2">
+              <Lock className="w-5 h-5 text-rose-500" />
+              Whitelist IP Login Admin
+            </h2>
+            <p className="text-sm text-stone-400 mt-1">
+              IP Anda saat ini: <code className="text-stone-100">{currentIp || 'tidak terdeteksi'}</code>
+              {' '}({currentIpAllowed ? 'diizinkan' : 'tidak termasuk whitelist'}).
+              {allowAll
+                ? ' Saat ini semua IP boleh mencoba login.'
+                : ' Hanya IP/CIDR aktif di bawah dan dari ENV yang boleh login.'}
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-3 cursor-pointer">
+            <span className="text-sm font-bold text-stone-200">{enabled ? 'Aktif' : 'Nonaktif'}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enabled}
+              aria-label="Aktifkan whitelist IP"
+              disabled={saving || loading}
+              onClick={() => saveWhitelist(!enabled, entries)}
+              className={`w-14 h-8 rounded-full p-1 transition-colors disabled:opacity-50 ${enabled ? 'bg-emerald-500' : 'bg-stone-700'}`}
+            >
+              <span className={`block w-6 h-6 rounded-full bg-white transition-transform ${enabled ? 'translate-x-6' : ''}`} />
+            </button>
+          </label>
         </div>
 
-        {error && (
-          <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4" />
-            {error}
-          </div>
-        )}
-        
-        {success && (
-          <div className="mb-4 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4" />
-            {success}
-          </div>
-        )}
+        <div className="flex items-start gap-3 mt-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
+          <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-sm text-amber-200">
+            Hati-hati: IP rumah dan HP biasanya berubah. Tambahkan IP saat ini dulu sebelum mengaktifkan
+            pembatasan. Sistem akan meminta konfirmasi kuat bila pengaturan baru akan mengunci IP Anda sendiri.
+          </p>
+        </div>
 
-        <div className="space-y-4">
-          <h3 className="text-lg font-bold text-stone-100">Daftar IP Diizinkan</h3>
-          
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newIp}
-              onChange={(e) => setNewIp(e.target.value)}
-              placeholder="Contoh: 192.168.1.1"
-              className="flex-1 bg-stone-950 border border-stone-700 rounded-xl px-4 py-2 text-stone-100 focus:outline-none focus:border-rose-500"
-            />
+        <div className="flex flex-col sm:flex-row gap-2 mt-5">
+          <input
+            type="text"
+            value={newIp}
+            onChange={(e) => setNewIp(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleAddIp(); }}
+            placeholder="203.0.113.10 atau 203.0.113.0/24 atau 2001:db8::/32"
+            className="flex-1 min-w-0 bg-stone-950 border border-stone-700 rounded-xl px-4 py-3 text-stone-100 focus:outline-none focus:border-rose-500"
+          />
+          {currentIp && (
             <button
-              onClick={handleAddIp}
+              type="button"
               disabled={saving}
-              className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-bold rounded-xl flex items-center gap-2 disabled:opacity-50"
+              onClick={() => setNewIp(currentIp)}
+              className="px-4 py-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100 text-sm font-bold disabled:opacity-50"
             >
-              <Plus className="w-4 h-4" /> Tambah
+              Pakai IP saya
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={handleAddIp}
+            disabled={saving || !newIp.trim()}
+            className="px-5 py-3 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> Tambah
+          </button>
+        </div>
 
-          <div className="mt-4 border border-stone-800 rounded-xl overflow-hidden">
-            {loading ? (
-              <div className="p-4 text-center text-stone-500 text-sm">Memuat data...</div>
-            ) : ips.length === 0 ? (
-              <div className="p-8 text-center text-stone-500 flex flex-col items-center">
-                <ShieldCheck className="w-8 h-8 mb-2 opacity-50" />
-                <p>Belum ada IP dalam whitelist.</p>
-                <p className="text-xs mt-1">Semua IP saat ini diizinkan untuk login.</p>
-              </div>
-            ) : (
-              <ul className="divide-y divide-stone-800">
-                {ips.map((ip, idx) => (
-                  <li key={idx} className="p-4 flex items-center justify-between hover:bg-stone-800/30 transition-colors">
-                    <span className="font-mono text-stone-200">{ip}</span>
+        <div className="mt-5 border border-stone-800 rounded-xl overflow-hidden">
+          {loading ? (
+            <p className="p-4 text-center text-stone-500 text-sm">Memuat whitelist...</p>
+          ) : entries.length === 0 && envEntries.length === 0 ? (
+            <div className="p-8 text-center text-stone-500">
+              <ShieldCheck className="w-8 h-8 mx-auto mb-2 opacity-50" />
+              <p>Belum ada IP dalam whitelist. Semua IP saat ini boleh mencoba login.</p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-stone-800">
+              {envEntries.map((entry) => (
+                <li key={`env-${entry.value}`} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="font-mono text-stone-200 break-all">{entry.value}</span>
+                    <span className="ml-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">ENV server</span>
+                    <p className="text-xs text-stone-500">Diubah lewat Environment Variable, bukan dari dashboard.</p>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-400 shrink-0">Aktif</span>
+                </li>
+              ))}
+              {entries.map((entry) => (
+                <li key={entry.value} className="p-4 flex items-center justify-between gap-3">
+                  <span className={`font-mono break-all ${entry.enabled ? 'text-stone-100' : 'text-stone-500 line-through'}`}>
+                    {entry.value}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
-                      onClick={() => handleRemoveIp(ip)}
+                      type="button"
                       disabled={saving}
-                      className="text-stone-500 hover:text-rose-500 p-2 rounded-lg hover:bg-stone-800 transition-colors disabled:opacity-50"
-                      title="Hapus IP"
+                      onClick={() => saveWhitelist(enabled, entries.map((e) => e.value === entry.value ? { ...e, enabled: !e.enabled } : e))}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50 ${entry.enabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-stone-800 text-stone-400'}`}
+                    >
+                      {entry.enabled ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => saveWhitelist(enabled, entries.filter((e) => e.value !== entry.value))}
+                      className="text-stone-500 hover:text-rose-400 p-2 rounded-lg hover:bg-stone-800 disabled:opacity-50"
+                      aria-label={`Hapus ${entry.value}`}
+                      title="Hapus entri"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      {lockoutPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-md bg-stone-900 border border-rose-500/40 rounded-2xl p-6 space-y-4">
+            <h3 className="text-lg font-bold text-rose-300 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5" /> Anda bisa terkunci
+            </h3>
+            <p className="text-sm text-stone-300">{lockoutPrompt.message}</p>
+            <p className="text-sm text-stone-400">
+              Lanjutkan hanya bila Anda yakin punya IP lain yang terdaftar atau bisa mengubah
+              Environment Variable server. Ketik <strong className="text-stone-100">KUNCI</strong> untuk konfirmasi.
+            </p>
+            <input
+              value={lockoutConfirmText}
+              onChange={(e) => setLockoutConfirmText(e.target.value.toUpperCase())}
+              placeholder="KUNCI"
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-4 py-3 text-stone-100 focus:outline-none focus:border-rose-500"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setLockoutPrompt(null)}
+                className="flex-1 px-4 py-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100 font-bold"
+              >
+                Batal, jangan kunci saya
+              </button>
+              <button
+                type="button"
+                disabled={lockoutConfirmText !== 'KUNCI' || saving}
+                onClick={() => saveWhitelist(lockoutPrompt.nextEnabled, lockoutPrompt.nextEntries, true)}
+                className="flex-1 px-4 py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold disabled:opacity-50"
+              >
+                Tetap simpan
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

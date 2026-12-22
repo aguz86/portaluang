@@ -251,9 +251,11 @@ export const AdminSettings: React.FC = () => {
     }
 
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         duitkuSandboxWhitelist,
-        adminIpWhitelist: normalizedAdminIpWhitelist,
+        // Whitelist hanya dikirim saat section keamanan disimpan, agar
+        // entri CIDR dari menu Keamanan tidak tertimpa slot cepat di sini.
+        ...(sectionId === 'security' ? { adminIpWhitelist: normalizedAdminIpWhitelist } : {}),
         emailProvider,
         emailFrom: emailFrom.trim(),
         emailOtpEnabled,
@@ -1012,7 +1014,7 @@ export const AdminSettings: React.FC = () => {
             Google Authenticator (2FA)
           </h3>
           <p className="text-sm text-stone-400 mb-6">
-            Amankan akses admin dengan verifikasi dua langkah melalui aplikasi Google Authenticator atau Authy. Secret 2FA dikelola melalui Environment Variable <code className="text-emerald-400">ADMIN_TOTP_SECRET</code> dan tidak pernah ditampilkan sebagai teks polos di dashboard.
+            Amankan akses admin dengan verifikasi dua langkah melalui aplikasi Google Authenticator atau Authy. Enrollment QR dan Whitelist IP dikelola lengkap di menu <strong className="text-stone-200">Keamanan &amp; Whitelist IP</strong>. Secret tidak pernah ditampilkan lagi setelah enrollment selesai.
           </p>
 
           {twoFaMessage && (
@@ -1036,6 +1038,12 @@ export const AdminSettings: React.FC = () => {
             <div className="w-full md:w-1/3 bg-white p-4 rounded-xl flex items-center justify-center shrink-0 aspect-square">
               {qrCodeUrl ? (
                 <img src={qrCodeUrl} alt="QR Code 2FA" className="w-full h-full object-contain" />
+              ) : is2FAEnabled ? (
+                <div className="w-full h-full bg-emerald-50 rounded-lg flex flex-col items-center justify-center gap-2 p-4 text-center">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-600" />
+                  <span className="text-emerald-800 text-sm font-bold">2FA sudah aktif</span>
+                  <span className="text-emerald-700 text-xs">QR dan secret tidak ditampilkan lagi setelah enrollment.</span>
+                </div>
               ) : (
                 <div className="w-full h-full bg-stone-100 animate-pulse rounded-lg flex items-center justify-center">
                   <span className="text-stone-400 text-sm">Memuat QR...</span>

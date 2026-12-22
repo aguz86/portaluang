@@ -53,6 +53,19 @@ import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
+import {
+  normalizeIp as normalizeAdminIp,
+  parseIpRule,
+  isValidIpRule,
+  ipMatchesAnyRule,
+  isValidBase32Secret,
+  normalizeBase32Secret,
+  encryptAdminSecret,
+  decryptAdminSecret,
+  generateRecoveryCodes,
+  hashRecoveryCode,
+  looksLikeRecoveryCode,
+} from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import {
   getEmailConfig,
@@ -497,45 +510,266 @@ async function startServer() {
     }
   });
 
-  // Admin Authentication & TOTP State (secrets from process.env with deterministic fallback across restarts)
+  // Admin Authentication, 2FA enrollment & IP whitelist.
+  // - Instalasi baru (bootstrap admin pertama) WAJIB enrollment QR code
+  //   Authenticator sebelum menerima token dashboard.
+  // - Admin yang sudah ada tidak terkunci: bila 2FA belum aktif, dashboard
+  //   menampilkan banner enrollment (lihat /api/admin/session-check).
+  // - Secret 2FA disimpan terenkripsi di database, tidak pernah ditampilkan
+  //   ulang setelah enrollment selesai dan tidak pernah dicatat ke log.
   const fallbackAdminSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_PASSWORD || process.env.DATABASE_URL || '').trim();
   const ADMIN_AUTH_TOKEN = (process.env.ADMIN_SESSION_SECRET || '').trim()
     || (fallbackAdminSeed
       ? crypto.createHmac('sha256', fallbackAdminSeed).update('portal_uang_admin_session_v1').digest('hex')
       : crypto.randomBytes(32).toString('hex'));
-  const ADMIN_TOTP_SECRET = (process.env.ADMIN_TOTP_SECRET || '').trim() || new OTPAuth.Secret({ size: 20 }).base32;
-  let ADMIN_TOTP_ENABLED = Boolean(process.env.ADMIN_TOTP_SECRET);
+  const adminSecretSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || fallbackAdminSeed).trim()
+    || ADMIN_AUTH_TOKEN;
+  const envTotpSecretRaw = (process.env.ADMIN_TOTP_SECRET || '').trim();
+  const envTotpSecretValid = isValidBase32Secret(envTotpSecretRaw);
+  const envTotpSecret = envTotpSecretValid ? normalizeBase32Secret(envTotpSecretRaw) : '';
 
-  const getTotp = () => new OTPAuth.TOTP({
+  interface Admin2faState {
+    enabled: boolean;
+    secretEnc?: string;
+    pendingSecretEnc?: string;
+    pendingCreatedAt?: string;
+    enrolledAt?: string;
+    recoveryCodeHashes?: Array<{ hash: string; usedAt?: string }>;
+  }
+
+  const loadAppState = async (id: string): Promise<any> => {
+    const result = await pool.query('SELECT data FROM app_state WHERE id = $1', [id]);
+    return result.rows.length > 0 ? result.rows[0].data : null;
+  };
+  const saveAppState = async (id: string, data: any) => {
+    await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+      [id, JSON.stringify(data)]
+    );
+  };
+
+  const loadAdmin2fa = async (): Promise<Admin2faState> => {
+    const data = await loadAppState('admin_2fa');
+    return data && typeof data === 'object' ? data : { enabled: false };
+  };
+
+  // Secret efektif yang dipakai verifikasi login. Env yang valid menang;
+  // env tidak valid (mis. mengandung angka 0) diabaikan agar login tidak
+  // error dan admin bisa enrollment ulang dari dashboard.
+  const getEffectiveTotp = async (): Promise<{ enabled: boolean; secret: string; source: 'env' | 'db' | 'none'; envInvalid: boolean }> => {
+    if (envTotpSecret) return { enabled: true, secret: envTotpSecret, source: 'env', envInvalid: false };
+    const state = await loadAdmin2fa();
+    if (state.enabled && state.secretEnc) {
+      const secret = decryptAdminSecret(state.secretEnc, adminSecretSeed);
+      if (secret && isValidBase32Secret(secret)) {
+        return { enabled: true, secret: normalizeBase32Secret(secret), source: 'db', envInvalid: Boolean(envTotpSecretRaw) };
+      }
+    }
+    return { enabled: false, secret: '', source: 'none', envInvalid: Boolean(envTotpSecretRaw) };
+  };
+
+  const buildTotp = (secret: string, label?: string) => new OTPAuth.TOTP({
     issuer: 'Portal Uang Admin',
-    label: (process.env.ADMIN_EMAIL || 'admin@portaluang.id').trim(),
+    label: label || (process.env.ADMIN_EMAIL || 'admin@portaluang.id').trim(),
     algorithm: 'SHA1',
     digits: 6,
     period: 30,
-    secret: OTPAuth.Secret.fromBase32(ADMIN_TOTP_SECRET)
+    secret: OTPAuth.Secret.fromBase32(normalizeBase32Secret(secret)),
   });
+
+  const verifyTotpCode = (secret: string, code: string): boolean => {
+    const clean = String(code || '').replace(/\D/g, '');
+    if (!/^\d{6}$/.test(clean) || !secret) return false;
+    try {
+      return buildTotp(secret).validate({ token: clean, window: 1 }) !== null;
+    } catch {
+      return false;
+    }
+  };
+
+  // Buat/ambil secret pending enrollment. QR hanya ditampilkan selama
+  // enrollment belum selesai; setelah aktif secret tidak ditampilkan lagi.
+  const getOrCreatePending2fa = async (regenerate: boolean, label?: string) => {
+    const state = await loadAdmin2fa();
+    let pendingSecret = '';
+    if (!regenerate && state.pendingSecretEnc) {
+      pendingSecret = decryptAdminSecret(state.pendingSecretEnc, adminSecretSeed);
+    }
+    if (!pendingSecret || !isValidBase32Secret(pendingSecret)) {
+      pendingSecret = new OTPAuth.Secret({ size: 20 }).base32;
+      state.pendingSecretEnc = encryptAdminSecret(pendingSecret, adminSecretSeed);
+      state.pendingCreatedAt = new Date().toISOString();
+      await saveAppState('admin_2fa', state);
+    }
+    const otpauthUrl = buildTotp(pendingSecret, label).toString();
+    const qrCodeUrl = await QRCode.toDataURL(otpauthUrl);
+    return { qrCodeUrl, manualKey: normalizeBase32Secret(pendingSecret) };
+  };
+
+  // Selesaikan enrollment: secret pending menjadi aktif, kode pemulihan
+  // dibuat dan hanya hash-nya yang disimpan. Kode polos dikembalikan
+  // sekali ini saja untuk ditampilkan ke admin.
+  const complete2faEnrollment = async (code: string): Promise<{ ok: boolean; recoveryCodes?: string[]; error?: string }> => {
+    const state = await loadAdmin2fa();
+    const pendingSecret = state.pendingSecretEnc
+      ? decryptAdminSecret(state.pendingSecretEnc, adminSecretSeed)
+      : '';
+    if (!pendingSecret) {
+      return { ok: false, error: 'Sesi enrollment tidak ditemukan. Muat ulang QR code lalu coba lagi.' };
+    }
+    if (!verifyTotpCode(pendingSecret, code)) {
+      return { ok: false, error: 'Kode 6 digit tidak valid. Pastikan jam HP dan aplikasi Authenticator sudah benar.' };
+    }
+    const recoveryCodes = generateRecoveryCodes(8);
+    await saveAppState('admin_2fa', {
+      enabled: true,
+      secretEnc: encryptAdminSecret(normalizeBase32Secret(pendingSecret), adminSecretSeed),
+      enrolledAt: new Date().toISOString(),
+      recoveryCodeHashes: recoveryCodes.map((c) => ({ hash: hashRecoveryCode(c) })),
+    } satisfies Admin2faState);
+    return { ok: true, recoveryCodes };
+  };
+
+  // Token enrollment jangka pendek untuk alur bootstrap: membuktikan
+  // pemegangnya baru saja membuat kredensial admin pertama / login dengan
+  // password yang benar, tanpa memberi token dashboard sebelum 2FA aktif.
+  const makeEnrollmentToken = (email: string): string => {
+    const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 15 * 60 * 1000 })).toString('base64url');
+    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
+    return `${payload}.${sig}`;
+  };
+  const readEnrollmentToken = (token: string): string | null => {
+    try {
+      const [payload, sig] = String(token || '').split('.');
+      if (!payload || !sig) return null;
+      const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
+      if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (!data.email || Number(data.exp) < Date.now()) return null;
+      return String(data.email).toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+
+  const normalizeIp = normalizeAdminIp;
+
+  const extractClientIps = (req: express.Request): string[] => {
+    // Hanya IP dari Express (trust proxy=1). Header cf-connecting-ip /
+    // x-forwarded-for mentah TIDAK dipercaya: app tidak selalu di belakang
+    // Cloudflare, jadi header itu bisa dipalsukan untuk bypass whitelist.
+    // Hanya req.ip (hasil trust proxy=1). IP socket adalah proxy lokal di
+    // belakang ingress, memasukkannya membuat whitelist selalu lolos.
+    const primary = req.ip || req.socket?.remoteAddress || '';
+    return primary ? [normalizeIp(primary)] : [];
+  };
+
+  const getPrimaryClientIp = (req: express.Request): string => {
+    const list = extractClientIps(req);
+    return list[0] || '';
+  };
+
+  const MAX_ADMIN_WHITELIST_ENTRIES = 20;
+
+  interface WhitelistEntry { value: string; enabled: boolean; label?: string; createdAt?: string }
+  interface WhitelistState { enabled: boolean; entries: WhitelistEntry[] }
+
+  const parseWhitelistEntries = (raw: unknown): WhitelistEntry[] => {
+    if (Array.isArray(raw)) {
+      return raw
+        .map((item: any) => typeof item === 'string'
+          ? { value: normalizeIp(item), enabled: true }
+          : { value: normalizeIp(String(item?.value || '')), enabled: item?.enabled !== false, label: item?.label ? String(item.label).slice(0, 60) : undefined, createdAt: item?.createdAt })
+        .filter((e) => e.value);
+    }
+    return String(raw || '')
+      .split(',')
+      .map((ip) => normalizeIp(ip))
+      .filter(Boolean)
+      .map((value) => ({ value, enabled: true }));
+  };
+
+  const getEnvWhitelistEntries = (): WhitelistEntry[] =>
+    parseWhitelistEntries(process.env.ADMIN_IP_WHITELIST || '');
+
+  // Whitelist tersimpan di app_state 'admin_ip_whitelist'. Data lama dari
+  // global_settings.adminIpWhitelist diwarisi otomatis pada pembacaan
+  // pertama agar pengaturan yang sudah ada tidak hilang.
+  const loadWhitelistState = async (): Promise<WhitelistState> => {
+    const stored = await loadAppState('admin_ip_whitelist');
+    if (stored && typeof stored === 'object' && Array.isArray(stored.entries)) {
+      return { enabled: stored.enabled !== false, entries: parseWhitelistEntries(stored.entries) };
+    }
+    const config = (await loadAppState('global_settings')) || {};
+    const legacy = parseWhitelistEntries(config.adminIpWhitelist || '');
+    return { enabled: true, entries: legacy };
+  };
+
+  const saveWhitelistState = async (state: WhitelistState) => {
+    await saveAppState('admin_ip_whitelist', state);
+    // Sinkronkan string lama agar halaman Pengaturan Sistem tetap konsisten.
+    const config = (await loadAppState('global_settings')) || {};
+    config.adminIpWhitelist = state.enabled
+      ? state.entries.filter((e) => e.enabled).map((e) => e.value).join(', ')
+      : '';
+    await saveAppState('global_settings', config);
+  };
+
+  // Aturan efektif: entri ENV yang spesifik selalu berlaku; entri dashboard
+  // berlaku bila fitur aktif. '*' atau daftar kosong berarti semua IP boleh.
+  const getEffectiveWhitelistRules = (state: WhitelistState): string[] => {
+    const envRules = getEnvWhitelistEntries().filter((e) => e.enabled && e.value !== '*').map((e) => e.value);
+    const dbRules = state.enabled
+      ? state.entries.filter((e) => e.enabled && e.value !== '*').map((e) => e.value)
+      : [];
+    return Array.from(new Set([...envRules, ...dbRules]));
+  };
+
+  const isClientIpAllowed = (clientIps: string[], state: WhitelistState): boolean => {
+    const rules = getEffectiveWhitelistRules(state);
+    if (rules.length === 0) return true;
+    if (clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost')) return true;
+    return ipMatchesAnyRule(clientIps, rules);
+  };
+
+  // Kompatibilitas untuk bagian lain server.ts yang masih memakai info lama.
+  const getAdminIpWhitelistInfo = (dbWhitelistRaw?: string) => {
+    const envIps = getEnvWhitelistEntries().map((e) => e.value);
+    const dbIps = parseWhitelistEntries(dbWhitelistRaw || '').map((e) => e.value);
+    const combined = Array.from(new Set([...envIps, ...dbIps]));
+    const allowAll = combined.includes('*') || combined.length === 0;
+    return { envIps, dbIps, combined, allowAll, maxIps: MAX_ADMIN_WHITELIST_ENTRIES };
+  };
 
   app.get('/api/admin/bootstrap-status', async (req, res) => {
     try {
+      const totp = await getEffectiveTotp();
       const hasEnvPass = Boolean((process.env.ADMIN_PASSWORD || '').trim());
       if (hasEnvPass) {
-        return res.json({ success: true, needsBootstrap: false, totpEnabled: ADMIN_TOTP_ENABLED, source: 'env' });
+        return res.json({ success: true, needsBootstrap: false, totpEnabled: totp.enabled, source: 'env' });
       }
-      const credRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_auth_credentials']);
-      const claimed = Boolean(credRes.rows.length > 0 && credRes.rows[0].data?.passwordHash);
-      return res.json({ success: true, needsBootstrap: !claimed, totpEnabled: ADMIN_TOTP_ENABLED, source: claimed ? 'db' : 'unclaimed' });
+      const cred = await loadAppState('admin_auth_credentials');
+      const claimed = Boolean(cred?.passwordHash);
+      return res.json({
+        success: true,
+        needsBootstrap: !claimed,
+        totpEnabled: totp.enabled,
+        source: claimed ? 'db' : 'unclaimed',
+      });
     } catch {
-      return res.json({ success: true, needsBootstrap: false, totpEnabled: ADMIN_TOTP_ENABLED });
+      return res.json({ success: true, needsBootstrap: false, totpEnabled: envTotpSecretValid });
     }
   });
 
+  // Instalasi pertama: buat kredensial, lalu WAJIB enrollment QR 2FA.
+  // Token dashboard belum diberikan sebelum kode Authenticator terverifikasi.
   app.post('/api/admin/bootstrap', async (req, res) => {
     try {
       if ((process.env.ADMIN_PASSWORD || '').trim()) {
         return res.status(403).json({ success: false, error: 'Admin password sudah dikonfigurasi melalui Environment Variable.' });
       }
-      const existing = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_auth_credentials']);
-      if (existing.rows.length > 0 && existing.rows[0].data?.passwordHash) {
+      const existing = await loadAppState('admin_auth_credentials');
+      if (existing?.passwordHash) {
         return res.status(403).json({ success: false, error: 'Admin pertama sudah di-setup sebelumnya.' });
       }
       const { email, password } = req.body || {};
@@ -546,78 +780,55 @@ async function startServer() {
       }
       const salt = crypto.randomBytes(16).toString('hex');
       const pwHash = crypto.scryptSync(pw, salt, 64).toString('hex');
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        ['admin_auth_credentials', JSON.stringify({ email: cleanEmail, passwordHash: `${salt}:${pwHash}`, createdAt: new Date().toISOString() })]
-      );
-      return res.json({ success: true, token: ADMIN_AUTH_TOKEN });
+      await saveAppState('admin_auth_credentials', {
+        email: cleanEmail,
+        passwordHash: `${salt}:${pwHash}`,
+        createdAt: new Date().toISOString(),
+        mustEnroll2fa: true,
+      });
+      const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(true, cleanEmail);
+      return res.json({
+        success: true,
+        needs2faEnrollment: true,
+        enrollmentToken: makeEnrollmentToken(cleanEmail),
+        qrCodeUrl,
+        manualKey,
+      });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
-  const normalizeIp = (raw: string) => raw.trim().replace(/^::ffff:/i, '');
-
-  const extractClientIps = (req: express.Request): string[] => {
-    // Hanya IP dari Express (trust proxy=1). Header cf-connecting-ip /
-    // x-forwarded-for mentah TIDAK dipercaya: app tidak selalu di belakang
-    // Cloudflare, jadi header itu bisa dipalsukan untuk bypass whitelist.
-    const candidates: string[] = [];
-    if (req.ip) candidates.push(normalizeIp(req.ip));
-    if (req.socket?.remoteAddress) candidates.push(normalizeIp(req.socket.remoteAddress));
-    return Array.from(new Set(candidates.filter(Boolean)));
-  };
-
-  const getPrimaryClientIp = (req: express.Request): string => {
-    const list = extractClientIps(req);
-    return list[0] || '';
-  };
-
-  const MAX_ADMIN_WHITELIST_IPS = 3;
-
-  const getAdminIpWhitelistInfo = (dbWhitelistRaw?: string) => {
-    const envIps = Array.from(
-      new Set(
-        (process.env.ADMIN_IP_WHITELIST || '')
-          .split(',')
-          .map((ip) => normalizeIp(ip))
-          .filter(Boolean)
-      )
-    ).slice(0, MAX_ADMIN_WHITELIST_IPS);
-    const dbIps = Array.from(
-      new Set(
-        String(dbWhitelistRaw || '')
-          .split(',')
-          .map((ip) => normalizeIp(ip))
-          .filter(Boolean)
-      )
-    );
-    const combined = Array.from(new Set([...envIps, ...dbIps])).slice(0, MAX_ADMIN_WHITELIST_IPS);
-    const allowAll = combined.includes('*') || combined.length === 0;
-    return { envIps, dbIps, combined, allowAll, maxIps: MAX_ADMIN_WHITELIST_IPS };
-  };
+  // Selesaikan enrollment wajib instalasi pertama / admin bootstrap yang
+  // belum enrollment. Berhasil -> token dashboard + kode pemulihan sekali tampil.
+  app.post('/api/admin/bootstrap/2fa-verify', async (req, res) => {
+    try {
+      const email = readEnrollmentToken(String(req.body?.enrollmentToken || ''));
+      if (!email) {
+        return res.status(401).json({ success: false, error: 'Sesi enrollment kedaluwarsa. Login kembali untuk melanjutkan enrollment 2FA.' });
+      }
+      const result = await complete2faEnrollment(String(req.body?.code || req.body?.token || ''));
+      if (!result.ok) {
+        return res.status(400).json({ success: false, error: result.error });
+      }
+      const cred = await loadAppState('admin_auth_credentials');
+      if (cred?.passwordHash) {
+        cred.mustEnroll2fa = false;
+        await saveAppState('admin_auth_credentials', cred);
+      }
+      return res.json({ success: true, token: ADMIN_AUTH_TOKEN, recoveryCodes: result.recoveryCodes });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
+  });
 
   // Admin Authentication
   app.post('/api/admin/login', async (req, res) => {
     try {
       const clientIps = extractClientIps(req);
-      const primaryIp = clientIps[0] || '';
-
-      const configResult = await pool.query('SELECT data FROM app_state WHERE id = $1', ['global_settings']);
-      const config = configResult.rows.length > 0 ? configResult.rows[0].data : {};
-
-      const { combined: whitelistedIps, allowAll } = getAdminIpWhitelistInfo(config.adminIpWhitelist);
-
-      const isLocalhost = clientIps.some(
-        (ip) => ip === '127.0.0.1' || ip === '::1' || ip.toLowerCase() === 'localhost'
-      );
-      const isAllowed =
-        isLocalhost ||
-        allowAll ||
-        clientIps.some((clientIp) => whitelistedIps.includes(clientIp));
-
-      if (!isAllowed) {
-        console.warn(`[Admin Login Blocked] Client IP [${clientIps.join(', ')}] not in whitelist [${whitelistedIps.join(', ')}]`);
+      const whitelist = await loadWhitelistState();
+      if (!isClientIpAllowed(clientIps, whitelist)) {
+        console.warn(`[Admin Login Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
         return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
       }
 
@@ -628,32 +839,63 @@ async function startServer() {
       const envPass = (process.env.ADMIN_PASSWORD || '').trim();
 
       let credentialsValid = false;
+      let mustEnroll2fa = false;
       if (envPass) {
         const pwOk = rawPassword.length === envPass.length &&
           crypto.timingSafeEqual(Buffer.from(rawPassword), Buffer.from(envPass));
         credentialsValid = cleanEmail === envEmail && pwOk;
       } else {
-        const credRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_auth_credentials']);
-        const savedCred = credRes.rows?.[0]?.data;
+        const savedCred = await loadAppState('admin_auth_credentials');
         if (savedCred?.passwordHash && cleanEmail === String(savedCred.email || '').toLowerCase()) {
           const [salt, storedHash] = String(savedCred.passwordHash).split(':');
           if (salt && storedHash) {
             const candidate = crypto.scryptSync(rawPassword, salt, 64).toString('hex');
-            credentialsValid = crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(storedHash));
+            credentialsValid = candidate.length === storedHash.length &&
+              crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(storedHash));
+            mustEnroll2fa = Boolean(savedCred.mustEnroll2fa);
           }
         }
       }
 
-      if (credentialsValid) {
-        const totp = getTotp();
-        const delta = totp.validate({ token: String(twoFactor || ''), window: 1 });
-        const isTotpValid = delta !== null;
-        if (!ADMIN_TOTP_ENABLED || isTotpValid) {
-          res.json({ success: true, token: ADMIN_AUTH_TOKEN });
-          return;
+      if (!credentialsValid) {
+        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+      }
+
+      const totp = await getEffectiveTotp();
+      if (!totp.enabled) {
+        if (mustEnroll2fa) {
+          // Instalasi baru yang enrollment-nya belum selesai: lanjutkan
+          // enrollment, jangan beri token dashboard dulu.
+          const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(false, cleanEmail);
+          return res.json({
+            success: true,
+            needs2faEnrollment: true,
+            enrollmentToken: makeEnrollmentToken(cleanEmail),
+            qrCodeUrl,
+            manualKey,
+          });
+        }
+        // Admin lama: tidak terkunci, banner enrollment tampil di dashboard.
+        return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: false });
+      }
+
+      const code = String(twoFactor || '');
+      if (verifyTotpCode(totp.secret, code)) {
+        return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true });
+      }
+      // Kode pemulihan sekali pakai (hanya untuk secret dari enrollment DB).
+      if (totp.source === 'db' && looksLikeRecoveryCode(code)) {
+        const state = await loadAdmin2fa();
+        const hashes = Array.isArray(state.recoveryCodeHashes) ? state.recoveryCodeHashes : [];
+        const idx = hashes.findIndex((h) => !h.usedAt && h.hash === hashRecoveryCode(code));
+        if (idx >= 0) {
+          hashes[idx].usedAt = new Date().toISOString();
+          state.recoveryCodeHashes = hashes;
+          await saveAppState('admin_2fa', state);
+          return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true, usedRecoveryCode: true });
         }
       }
-      res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+      return res.status(401).json({ success: false, error: 'Kode 2FA tidak valid. Masukkan kode 6 digit dari aplikasi Authenticator atau kode pemulihan.' });
     } catch (err: any) {
       console.error('Login error:', err);
       res.status(500).json({ success: false, error: 'Internal server error.' });
@@ -684,37 +926,136 @@ async function startServer() {
   registerContactTicketRoutes(app, pool);
   registerDbBackupRoutes(app, pool);
 
-  // Verify current admin Bearer token is still valid
-  app.get('/api/admin/session-check', (_req, res) => {
-    res.json({ success: true, authenticated: true });
-  });
-
-  // API Route: Admin 2FA Setup (never exposes raw TOTP secret string to client)
-  app.get('/api/admin/2fa/setup', async (req, res) => {
+  // Verify current admin Bearer token is still valid. totpEnabled=false
+  // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
+  app.get('/api/admin/session-check', async (_req, res) => {
     try {
-      const totp = getTotp();
-      const otpauthUrl = totp.toString();
-      const qrCodeUrl = await QRCode.toDataURL(otpauthUrl);
-      res.json({
-        qrCodeUrl,
-        enabled: ADMIN_TOTP_ENABLED,
-        configuredViaEnv: Boolean(process.env.ADMIN_TOTP_SECRET),
-      });
-    } catch (err) {
-      res.status(500).json({ error: 'Failed to generate QR code' });
+      const totp = await getEffectiveTotp();
+      res.json({ success: true, authenticated: true, totpEnabled: totp.enabled, totpSource: totp.source, envTotpInvalid: totp.envInvalid });
+    } catch {
+      res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid });
     }
   });
 
-  app.post('/api/admin/2fa/verify', (req, res) => {
-    const { token } = req.body;
-    const totp = getTotp();
-    const delta = totp.validate({ token, window: 1 });
-    const isValid = delta !== null;
-    if (isValid) {
-      ADMIN_TOTP_ENABLED = true;
-      res.json({ success: true });
-    } else {
-      res.status(400).json({ success: false, error: 'Invalid token' });
+  // Status + QR enrollment 2FA untuk admin yang sudah login. Bila 2FA sudah
+  // aktif, QR/secret TIDAK ditampilkan lagi.
+  app.get('/api/admin/2fa/setup', async (req, res) => {
+    try {
+      const totp = await getEffectiveTotp();
+      if (totp.enabled) {
+        return res.json({
+          success: true,
+          enabled: true,
+          configuredViaEnv: totp.source === 'env',
+          qrCodeUrl: null,
+          manualKey: null,
+        });
+      }
+      const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(req.query.regenerate === '1');
+      return res.json({
+        success: true,
+        enabled: false,
+        configuredViaEnv: false,
+        envTotpInvalid: totp.envInvalid,
+        qrCodeUrl,
+        manualKey,
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, error: 'Gagal membuat QR code 2FA.' });
+    }
+  });
+
+  app.post('/api/admin/2fa/verify', async (req, res) => {
+    try {
+      const totp = await getEffectiveTotp();
+      if (totp.enabled) {
+        return res.json({ success: true, enabled: true, alreadyEnabled: true });
+      }
+      const result = await complete2faEnrollment(String(req.body?.code || req.body?.token || ''));
+      if (!result.ok) {
+        return res.status(400).json({ success: false, error: result.error });
+      }
+      const cred = await loadAppState('admin_auth_credentials');
+      if (cred?.passwordHash && cred.mustEnroll2fa) {
+        cred.mustEnroll2fa = false;
+        await saveAppState('admin_auth_credentials', cred);
+      }
+      return res.json({ success: true, enabled: true, recoveryCodes: result.recoveryCodes });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
+  });
+
+  // Whitelist IP admin: lihat IP saat ini, tambah/hapus, aktif/nonaktif
+  // (master + per entri), validasi IPv4/IPv6/CIDR, dan perlindungan agar
+  // admin tidak mengunci diri sendiri tanpa konfirmasi kuat.
+  app.get('/api/admin/ip-whitelist', async (req, res) => {
+    try {
+      const state = await loadWhitelistState();
+      const clientIps = extractClientIps(req);
+      const envEntries = getEnvWhitelistEntries();
+      const rules = getEffectiveWhitelistRules(state);
+      res.json({
+        success: true,
+        enabled: state.enabled,
+        entries: state.entries,
+        ips: state.entries.filter((e) => e.enabled).map((e) => e.value),
+        envEntries,
+        currentIp: clientIps[0] || '',
+        currentIps: clientIps,
+        currentIpAllowed: isClientIpAllowed(clientIps, state),
+        allowAll: rules.length === 0,
+        maxEntries: MAX_ADMIN_WHITELIST_ENTRIES,
+      });
+    } catch {
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
+  });
+
+  app.post('/api/admin/ip-whitelist', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const entries = parseWhitelistEntries(body.entries ?? body.ips ?? []);
+      const enabled = body.enabled !== false;
+      if (entries.length > MAX_ADMIN_WHITELIST_ENTRIES) {
+        return res.status(400).json({ success: false, error: `Whitelist IP maksimal ${MAX_ADMIN_WHITELIST_ENTRIES} entri.` });
+      }
+      const seen = new Set<string>();
+      for (const entry of entries) {
+        if (!isValidIpRule(entry.value)) {
+          return res.status(400).json({
+            success: false,
+            error: `Format IP/CIDR tidak valid: "${entry.value}". Contoh: 203.0.113.10, 203.0.113.0/24, 2001:db8::1, 2001:db8::/32.`,
+          });
+        }
+        if (seen.has(entry.value)) {
+          return res.status(400).json({ success: false, error: `Entri duplikat: ${entry.value}` });
+        }
+        seen.add(entry.value);
+        if (!entry.createdAt) entry.createdAt = new Date().toISOString();
+      }
+      const nextState: WhitelistState = { enabled, entries };
+      const clientIps = extractClientIps(req);
+      const isLocalhost = clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost');
+      if (!isLocalhost && !isClientIpAllowed(clientIps, nextState) && body.confirmLockout !== true) {
+        return res.status(409).json({
+          success: false,
+          requiresLockoutConfirmation: true,
+          currentIp: clientIps[0] || '',
+          error: `IP Anda saat ini (${clientIps[0] || 'tidak terdeteksi'}) tidak termasuk whitelist baru. Menyimpan pengaturan ini akan mengunci Anda dari login admin berikutnya.`,
+        });
+      }
+      await saveWhitelistState(nextState);
+      return res.json({
+        success: true,
+        enabled: nextState.enabled,
+        entries: nextState.entries,
+        currentIp: clientIps[0] || '',
+        currentIpAllowed: isClientIpAllowed(clientIps, nextState),
+        allowAll: getEffectiveWhitelistRules(nextState).length === 0,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1062,7 +1403,7 @@ async function startServer() {
   });
 
   // Skema afiliasi resmi Sam: komisi 30% RECURRING selama downline memperpanjang,
-  // masa tahan 14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment
+  // masa tahan 14 hari, minimal pencairan Rp20.000 ditransfer sebagai saldo JargonPayment
   // (ID J00001-J10000). Artikel lama di DB/CMS yang masih menyebut skema lama
   // (15% pembayaran pertama, bonus Rp25.000 per 5 referral, flowchart generik
   // salin link referral dan pencairan ke rekening/e-wallet) dibersihkan di sini
@@ -1071,8 +1412,10 @@ async function startServer() {
   const AFFILIATE_SCHEME_NOTE =
     'Skema resmi program afiliasi Portal Uang: komisi berulang 30% dari pembayaran ' +
     'pertama dan setiap perpanjangan langganan pengguna yang kamu ajak selama ia tetap berlangganan. Komisi ditahan selama ' +
-    '14 hari. Pencairan minimum Rp20.000 ke saldo e-wallet JargonPayment menggunakan ID ' +
-    'pencairan J00001 sampai J10000 setelah disetujui admin.';
+    '14 hari. Pencairan minimum Rp20.000 menggunakan ID pencairan J00001 sampai J10000. ' +
+    'Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment ' +
+    '(bukan transfer otomatis dari Portal Uang). Saldo tersebut bisa ditarik tunai ke e-wallet ' +
+    'atau dipakai untuk kebutuhan PPOB lain di JargonPayment.';
   const AFFILIATE_FLOW_NOTE =
     'Alur pendaftaran afiliator: 1) Daftar Portal Uang. 2) Verifikasi email terdaftar ' +
     'di halaman afiliator. 3) Setelah email terverifikasi, tombol Daftar JargonPayment muncul. ' +
@@ -1081,7 +1424,8 @@ async function startServer() {
     'Alur pencairan komisi: 1) Pengguna yang kamu ajak membayar atau memperpanjang langganan. ' +
     '2) Komisi berulang 30% ditahan selama 14 hari. 3) Setelah tersedia, pencairan minimum ' +
     'Rp20.000. 4) Isi ID pencairan dan konfirmasi PIN. 5) Admin memberikan persetujuan. ' +
-    '6) Komisi masuk ke saldo e-wallet JargonPayment.';
+    '6) Admin mentransfer komisi secara manual sebagai saldo JargonPayment. ' +
+    '7) Saldo JargonPayment bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.';
   const sanitizeAffiliateSchemeText = (text: string): string => {
     if (!/afiliasi|affiliate|referral|downline/i.test(text)) return text;
     let out = text
@@ -1095,11 +1439,11 @@ async function startServer() {
       // Flowchart lama generik: langkah salin link referral diganti alur resmi.
       .replace(/[^.\n]*salin link referral[^.\n]*(\.|$)/gi,
         'Daftar Portal Uang, verifikasi email terdaftar, lalu setelah tombol Daftar JargonPayment muncul, daftar di jargonpayment.com/register, dapatkan ID pencairan J00001 sampai J10000, bergabung sebagai afiliator, dan terima tautan serta QR referral.')
-      // Tujuan pencairan lama rekening/e-wallet diganti saldo e-wallet JargonPayment.
-      .replace(/rekening\s*(bank\s*)?(\/|atau|dan)\s*e-?wallet/gi, 'saldo e-wallet JargonPayment')
-      .replace(/e-?wallet\s*(\/|atau|dan)\s*rekening(\s*bank)?/gi, 'saldo e-wallet JargonPayment')
+      // Tujuan pencairan lama rekening/e-wallet diganti saldo JargonPayment.
+      .replace(/rekening\s*(bank\s*)?(\/|atau|dan)\s*e-?wallet/gi, 'saldo JargonPayment')
+      .replace(/e-?wallet\s*(\/|atau|dan)\s*rekening(\s*bank)?/gi, 'saldo JargonPayment')
       .replace(/(pencairan|dicairkan|cair|transfer|dikirim|masuk)\s+ke\s+rekening(\s*bank)?(\s*(kamu|anda|pribadi))?/gi,
-        '$1 ke saldo e-wallet JargonPayment')
+        '$1 sebagai saldo JargonPayment')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
     if (!/30\s*%\s*(recurring|berulang)|berulang\s+30\s*%/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
@@ -1510,7 +1854,10 @@ async function startServer() {
         return res.status(400).json({ success: false, error: check.reason });
       }
 
-      // Validate Admin IP Whitelist (max 3 IPs combined between ENV & Dashboard)
+      // Validasi whitelist IP admin: IPv4/IPv6/CIDR. Menu utama ada di
+      // Keamanan & Whitelist IP; jalur ini menjaga Pengaturan Sistem tetap
+      // konsisten dan tidak mengunci admin tanpa konfirmasi kuat.
+      let pendingWhitelistState: WhitelistState | null = null;
       if (data.adminIpWhitelist !== undefined) {
         const parsedDbIps = Array.from(
           new Set(
@@ -1521,22 +1868,37 @@ async function startServer() {
           )
         );
         for (const ip of parsedDbIps) {
-          if (net.isIP(ip) === 0 && ip !== '*' && ip.toLowerCase() !== 'localhost') {
+          if (!isValidIpRule(ip) && ip !== 'localhost') {
             return res.status(400).json({
               success: false,
-              error: `Format IP tidak valid: "${ip}". Gunakan IPv4/IPv6 yang benar (contoh: 114.79.20.150).`,
+              error: `Format IP/CIDR tidak valid: "${ip}". Contoh: 203.0.113.10, 203.0.113.0/24, 2001:db8::/32.`,
             });
           }
         }
-        const { envIps } = getAdminIpWhitelistInfo('');
-        const combinedUnique = Array.from(new Set([...envIps, ...parsedDbIps]));
-        if (combinedUnique.length > MAX_ADMIN_WHITELIST_IPS) {
+        if (parsedDbIps.length > MAX_ADMIN_WHITELIST_ENTRIES) {
           return res.status(400).json({
             success: false,
-            error: `IP Whitelist maksimal ${MAX_ADMIN_WHITELIST_IPS} IP (saat ini total gabungan ENV & Dashboard: ${combinedUnique.length} IP).`,
+            error: `Whitelist IP maksimal ${MAX_ADMIN_WHITELIST_ENTRIES} entri.`,
           });
         }
         data.adminIpWhitelist = parsedDbIps.join(', ');
+        const changed = String(existingData.adminIpWhitelist || '') !== data.adminIpWhitelist;
+        if (changed) {
+          pendingWhitelistState = {
+            enabled: true,
+            entries: parsedDbIps.map((value) => ({ value, enabled: true })),
+          };
+          const clientIps = extractClientIps(req);
+          const isLocalhost = clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost');
+          if (!isLocalhost && !isClientIpAllowed(clientIps, pendingWhitelistState) && req.body?.confirmLockout !== true) {
+            return res.status(409).json({
+              success: false,
+              requiresLockoutConfirmation: true,
+              currentIp: clientIps[0] || '',
+              error: `IP Anda saat ini (${clientIps[0] || 'tidak terdeteksi'}) tidak termasuk whitelist baru. Ubah lewat menu Keamanan & Whitelist IP agar konfirmasi penguncian jelas.`,
+            });
+          }
+        }
       }
 
       // Enforce ENV-only secrets: strip all integration keys, tokens, passwords, and merchant codes
@@ -1549,6 +1911,9 @@ async function startServer() {
          DO UPDATE SET data = $2, updated_at = NOW()`,
         ['global_settings', JSON.stringify(data)]
       );
+      if (pendingWhitelistState) {
+        await saveAppState('admin_ip_whitelist', pendingWhitelistState);
+      }
       res.json({
         success: true,
         envStatus: getIntegrationEnvStatus(),
