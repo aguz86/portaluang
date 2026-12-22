@@ -123,6 +123,13 @@ export const AdminAffiliate: React.FC = () => {
         </span>
       </div>
       <p className="text-sm text-stone-400">Privasi user dijaga: email ditampilkan tersamar, halaman ini hanya statistik agregat dan saldo komisi afiliator untuk pencairan. Saldo dompet member per user tidak ditampilkan.</p>
+      <div className="rounded-2xl border-2 border-[#2563EB] bg-blue-50 p-4 text-sm text-slate-800" role="note">
+        <p className="font-bold text-[#1D4ED8]">Penting: dua saldo berbeda — sampaikan ini ke user bila ditanya</p>
+        <ul className="mt-1.5 space-y-1.5 list-disc pl-5">
+          <li><strong>Saldo afiliator di halaman ini adalah uang sungguhan</strong> dari komisi, bisa dicairkan afiliator (minimal Rp20.000, masa tahan 14 hari, approval admin) hanya ke akun JargonPayment terverifikasi sejak awal daftar.</li>
+          <li><strong>Saldo di dashboard member portaluang.id hanya pencatatan keuangan user sendiri</strong> (dompet, anggaran, tabungan, kekayaan bersih). Uangnya tidak disimpan Portal Uang dan <strong>tidak bisa dicairkan</strong> dari Portal Uang — jangan pernah menjanjikan pencairan saldo dashboard.</li>
+        </ul>
+      </div>
       {msg && <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-sm" role="status">{msg}</div>}
       <input className="min-h-11 w-full rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm" placeholder="Cari email tersamar, kode ajakan, ID pencairan, paket, atau status..." value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Cari data afiliasi" />
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">

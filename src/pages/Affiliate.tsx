@@ -234,6 +234,13 @@ export default function Affiliate() {
           </nav>
           <h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1>
           <p className="text-sm text-slate-600 mt-1">Komisi 30% dari orang yang langsung kamu ajak, masuk lagi setiap mereka memperpanjang. Saldo komisi terpisah dari saldo dompetmu.</p>
+          <div className="mt-3 rounded-2xl border-2 border-[#2563EB] bg-blue-50 p-4 text-sm text-slate-800" role="note">
+            <p className="font-bold text-[#1D4ED8]">{lang === 'en' ? 'Important: two different balances' : 'Penting: ada dua saldo yang berbeda'}</p>
+            <ul className="mt-1.5 space-y-1.5 list-disc pl-5">
+              <li>{lang === 'en' ? <><strong>Affiliate balance is real money.</strong> It comes from commissions and can be withdrawn (minimum Rp20,000, after the 14-day hold and admin approval) to your verified JargonPayment account.</> : <><strong>Saldo afiliator adalah uang sungguhan.</strong> Saldo ini dari komisi dan bisa dicairkan (minimal Rp20.000, sesudah masa tahan 14 hari dan disetujui admin) ke akun JargonPayment terverifikasimu.</>}</li>
+              <li>{lang === 'en' ? <><strong>Balances in the portaluang.id dashboard are records only.</strong> Wallets, budgets, savings and net worth there are your own financial notes — that money is not held by Portal Uang and cannot be withdrawn from Portal Uang.</> : <><strong>Saldo di dashboard portaluang.id hanya catatan keuanganmu sendiri.</strong> Dompet, anggaran, tabungan, dan kekayaan bersih di sana adalah pencatatan saja — uangnya tidak disimpan Portal Uang dan tidak bisa dicairkan dari Portal Uang.</>}</li>
+            </ul>
+          </div>
         </header>
         {msg && <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
         <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
