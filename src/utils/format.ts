@@ -1,15 +1,19 @@
 export const formatRpInput = (value: string | number): string => {
   if (value === undefined || value === null) return '';
-  const strVal = value.toString();
+  const strVal = value.toString().trim();
+  const negative = strVal.startsWith('-');
   const digits = strVal.replace(/\D/g, '');
-  if (!digits) return '';
-  return parseInt(digits, 10).toLocaleString('id-ID');
+  if (!digits) return negative ? '-' : '';
+  const formatted = parseInt(digits, 10).toLocaleString('id-ID');
+  return negative && formatted !== '0' ? `-${formatted}` : formatted;
 };
 
 export const parseRpInput = (value: string): number => {
   if (!value) return 0;
+  const negative = value.trim().startsWith('-');
   const digits = value.replace(/\D/g, '');
-  return digits ? parseInt(digits, 10) : 0;
+  const parsed = digits ? parseInt(digits, 10) : 0;
+  return negative ? -parsed : parsed;
 };
 
 export const formatDateToDDMMYYYY = (date: Date = new Date()): string => {

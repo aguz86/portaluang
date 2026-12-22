@@ -239,7 +239,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
   const getActualForCategory = (catName: string) => {
     return monthTransactions
-      .filter((t) => t.category === catName && t.type !== 'income')
+      .filter((t) => t.category === catName && t.type === 'expense')
       .reduce((sum, t) => sum + t.amount, 0);
   };
 

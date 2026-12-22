@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Account, Bill, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import {
@@ -37,6 +37,10 @@ export const BillsView: React.FC<BillsViewProps> = ({
   const [category] = useState('Listrik, Air & Internet');
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [autoPay, setAutoPay] = useState(true);
+
+  useEffect(() => {
+    if (!accounts.some((a) => a.id === accountId)) setAccountId(accounts[0]?.id || '');
+  }, [accounts, accountId]);
 
   const totalBillAmount = bills.reduce((sum, b) => sum + b.amount, 0);
   const totalPaidAmount = bills.filter((b) => b.isPaid).reduce((sum, b) => sum + b.amount, 0);
@@ -209,7 +213,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
       {/* Bill Matrix Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {sortedBills.map((bill) => {
-          const accName = accounts.find((a) => a.id === bill.accountId)?.name || 'BCA Tabungan Utama';
+          const accName = accounts.find((a) => a.id === bill.accountId)?.name || 'Rekening tidak ditemukan';
 
           const today = new Date();
           const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());

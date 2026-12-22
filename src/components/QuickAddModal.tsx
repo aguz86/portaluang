@@ -52,7 +52,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setPayee('');
       setAmount('50.000');
       setType('expense');
-      setCategory(budgetCategories[0]?.name || 'Kebutuhan Dapur & Rumah');
+      setCategory(budgetCategories.find((c) => c.group !== 'Pemasukan')?.name || budgetCategories[0]?.name || 'Kebutuhan Dapur & Rumah');
       setAccountId(accounts[0]?.id || '');
       setDate(jakartaTodayStr());
       setNotes('');
@@ -143,8 +143,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               >
                 <option value="expense">Pengeluaran</option>
                 <option value="income">Pemasukan</option>
-                <option value="transfer">Transfer Bank</option>
-                <option value="sinking_fund">Tabungan Tujuan</option>
+                {editingTransaction?.type === 'transfer' && <option value="transfer">Transfer Bank</option>}
+                {editingTransaction?.type === 'sinking_fund' && <option value="sinking_fund">Tabungan Tujuan</option>}
               </select>
             </div>
 
@@ -155,7 +155,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             <input
               type="text"
               value={payee}
-              onChange={(e) => setPayee(e.target.value)}
+              onChange={(e) => { setPayee(e.target.value); setPauseConfirmed(false); }}
               placeholder="misal: Indomaret, SPBU Pertamina, Gaji Kantor"
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               required
@@ -187,7 +187,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <label className="text-sm font-semibold text-slate-700 block mb-1">Rekening / Dompet</label>
               <select
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
+                onChange={(e) => { setAccountId(e.target.value); setPauseConfirmed(false); }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 {accounts.map((a) => (
