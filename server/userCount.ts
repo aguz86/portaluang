@@ -17,6 +17,19 @@ export function registeredUserEmails(rows: Array<{ id: unknown }>): Set<string> 
 }
 
 export async function countRegisteredUsers(pool: any): Promise<number> {
-  const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
-  return registeredUserEmails(result.rows).size;
+  // Hitung di SQL: homepage tidak perlu mengunduh semua id user.
+  // Normalisasi sama dengan registeredUserEmails (profil/sync = 1 orang).
+  try {
+    const result = await pool.query(
+      `SELECT COUNT(DISTINCT email)::int AS count FROM (
+         SELECT lower(CASE WHEN id LIKE 'user_profile_%' THEN substr(id, 14) ELSE id END) AS email
+         FROM app_state WHERE id LIKE '%@%'
+       ) t
+       WHERE email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'`
+    );
+    return Number(result.rows[0]?.count || 0);
+  } catch {
+    const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
+    return registeredUserEmails(result.rows).size;
+  }
 }

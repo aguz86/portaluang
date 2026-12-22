@@ -40,7 +40,7 @@ import {
   getDuitkuJakartaDatetime,
   DUITKU_CHANNELS,
   resolveDuitkuChannel,
-  validateIndonesianMobilePhone,
+  normalizeIndonesianPhone,
   fetchLiveActiveDuitkuMethods,
   resolveTransactionExpiryISO,
   isTransactionExpired,
@@ -77,6 +77,7 @@ import {
   looksLikeRecoveryCode,
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
+import { parsePagination, paginate } from './server/pagination';
 import { normalizeEmail, isValidEmail, getUserAuth, saveUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, checkUserAccess, publicUser, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
@@ -1379,7 +1380,8 @@ async function startServer() {
       const approved = all.filter((r: any) => r.status === 'approved');
       const approvedCount = approved.length;
       const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / approvedCount) * 10) / 10 : 0;
-      res.json({ success: true, reviews: all, approvedCount, average, distribution: ratingDistribution(approved) });
+      const pg = paginate(all, parsePagination(_req.query));
+      res.json({ success: true, reviews: pg.items, total: pg.total, page: pg.page, limit: pg.limit, totalPages: pg.totalPages, approvedCount, average, distribution: ratingDistribution(approved) });
     }
     catch { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
@@ -1412,23 +1414,39 @@ async function startServer() {
 
   app.get('/api/admin/users', adminAuthMiddleware, async (req, res) => {
     try {
-      const result = await pool.query("SELECT id, data FROM app_state WHERE id LIKE '%@%'");
-      const validEmails = registeredUserEmails(result.rows);
+      // Skala: jangan unduh blob sync keuangan semua user hanya untuk
+      // daftar admin. Ambil id saja (untuk total yang sama dengan
+      // homepage) + baris profil kecil, lalu saring/urutkan/paginasi.
+      const [idsRes, profilesRes] = await Promise.all([
+        pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'"),
+        pool.query("SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%'"),
+      ]);
+      const validEmails = registeredUserEmails(idsRes.rows);
       const byEmail = new Map<string, any>();
-      for (const r of result.rows) {
+      for (const email of validEmails) byEmail.set(email, { id: email, email });
+      const SAFE_FIELDS = ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider','subscription','emailVerified'];
+      for (const r of profilesRes.rows) {
         const email = String(r.id).replace(/^user_profile_/, '').trim().toLowerCase();
         if (!validEmails.has(email)) continue;
         const data: any = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
-        const existing = byEmail.get(email) || { id: email, email };
-        byEmail.set(email, String(r.id).startsWith('user_profile_')
-          ? { ...existing, ...data, id: email, email }
-          : { ...data?.profile, ...existing, id: email, email, name: existing.name || data?.profile?.name || data?.name });
+        const safe: any = { id: email, email };
+        for (const f of SAFE_FIELDS) if (data[f] !== undefined) safe[f] = data[f];
+        byEmail.set(email, safe);
       }
-      const users = [...byEmail.values()];
-      res.json({ success: true, users });
+      let users = [...byEmail.values()];
+      const q = String(req.query.q || '').trim().toLowerCase();
+      if (q) {
+        users = users.filter((u: any) =>
+          [u.email, u.name, u.city, u.subscription?.planName, u.subscription?.planId]
+            .some((v: any) => String(v || '').toLowerCase().includes(q)));
+      }
+      users.sort((a: any, b: any) =>
+        String(b.lastLoginAt || b.createdAt || '').localeCompare(String(a.lastLoginAt || a.createdAt || '')));
+      const pg = paginate(users, parsePagination(req.query));
+      res.json({ success: true, users: pg.items, total: pg.total, page: pg.page, limit: pg.limit, totalPages: pg.totalPages });
     } catch (err: any) {
       console.error('Failed to get users:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3515,13 +3533,21 @@ async function startServer() {
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const result = await pool.query('SELECT data, updated_at FROM app_state WHERE id = $1', [userId]);
       if (result.rows.length > 0) {
+        const updatedAt = (result.rows[0] as any).updated_at;
+        // Sync kondisional: versi sama cukup penanda unchanged,
+        // bukan payload keuangan penuh setiap tab difokuskan.
+        const sinceMs = req.query.since ? new Date(String(req.query.since)).getTime() : NaN;
+        const updatedMs = updatedAt ? new Date(updatedAt).getTime() : NaN;
+        if (!Number.isNaN(sinceMs) && !Number.isNaN(updatedMs) && sinceMs >= updatedMs) {
+          return res.json({ success: true, unchanged: true, updatedAt });
+        }
         let data: any = result.rows[0].data;
         if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
         if (data && typeof data === 'object') {
           data = { ...data };
           for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete data[f];
         }
-        res.json({ success: true, data, updatedAt: (result.rows[0] as any).updated_at });
+        res.json({ success: true, data, updatedAt });
       } else {
         res.json({ success: true, data: null });
       }
@@ -3587,15 +3613,26 @@ async function startServer() {
         incoming.lastCompensationNotice = existingData.lastCompensationNotice;
       }
 
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) 
-         VALUES ($1, $2, NOW()) 
-         ON CONFLICT (id) 
-         DO UPDATE SET data = $2, updated_at = NOW()`,
+      // Lewati tulis bila isi sama persis (kanonis, urutan kunci jsonb
+      // tidak penting): hemat tulis DB, updated_at tidak berubah sia-sia.
+      const canonical = (v: any): string => {
+        if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+        if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+        return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+      };
+      if (existingData && canonical(existingData) === canonical(incoming)) {
+        const cur = await pool.query('SELECT updated_at FROM app_state WHERE id = $1', [userId]);
+        return res.json({ success: true, unchanged: true, updatedAt: cur.rows[0]?.updated_at || null });
+      }
+      const saved = await pool.query(
+        `INSERT INTO app_state (id, data, updated_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (id)
+         DO UPDATE SET data = $2, updated_at = NOW()
+         RETURNING updated_at`,
         [userId, JSON.stringify(incoming)]
       );
-
-      res.json({ success: true });
+      res.json({ success: true, updatedAt: saved.rows[0]?.updated_at || null });
     } catch (err: any) {
       console.error('DB Sync Error:', err);
       res.status(500).json({ success: false, error: 'Failed to sync state' });
@@ -3611,7 +3648,9 @@ async function startServer() {
       const logsRes = await pool.query("SELECT data FROM app_state WHERE id = 'compensation_logs'");
       const logs = logsRes.rows.length > 0 && Array.isArray(logsRes.rows[0].data) ? logsRes.rows[0].data : [];
 
-      const usersRes = await pool.query("SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%'");
+      const usersRes = await pool.query(
+        "SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%' AND data->'subscription'->>'expiresAt' IS NOT NULL AND COALESCE(data->'subscription'->>'planId','') <> 'free_trial' LIMIT 500"
+      );
       const users = (usersRes.rows || []).map((r: any) => {
         let u = r.data;
         if (typeof u === 'string') {
@@ -4799,20 +4838,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Parameter pembayaran tidak lengkap.' });
       }
 
-      const isOvoPayment = ['OV', 'OL'].includes(String(paymentMethod).trim().toUpperCase())
-        || /\bOVO\b/i.test(String(paymentMethodName || ''));
-      const validatedPhone = validateIndonesianMobilePhone(phoneNumber);
-      if ((isOvoPayment && !validatedPhone) || (String(phoneNumber || '').trim() && !validatedPhone)) {
-        return res.status(400).json({
-          success: false,
-          code: 'INVALID_PHONE_NUMBER',
-          error: isOvoPayment
-            ? 'Masukkan nomor ponsel Indonesia yang terdaftar di akun OVO milikmu. Nomor contoh atau dummy tidak dapat digunakan.'
-            : 'Nomor ponsel harus berupa nomor ponsel Indonesia yang valid. Nomor contoh atau dummy tidak dapat digunakan.',
-        });
-      }
-      const safePhone = validatedPhone || '';
-
       const config = await getDuitkuConfig(pool);
       if (!config.merchantCode || !config.apiKey) {
         return res.status(503).json({
@@ -4915,6 +4940,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const firstName = (nameParts[0] || 'Portal').slice(0, 50);
       const lastName = (nameParts.slice(1).join(' ') || 'Member').slice(0, 50);
       const safeVaName = cleanFullName.slice(0, 20) || 'Portal Uang Member';
+      const safePhone = normalizeIndonesianPhone(phoneNumber, '08123456789');
       const safeProductDetails = `Langganan Portal Uang - ${String(planName || planId)}`.replace(/[^\x20-\x7E]/g, '').slice(0, 100);
 
       // IMPORTANT: Never pass the customer's email to Duitku v2/inquiry so Duitku NEVER sends checkout/invoice/status emails directly to the customer.
@@ -4926,7 +4952,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         merchantOrderId: merchantOrderId,
         productDetails: safeProductDetails,
         email: merchantBillingEmail,
-        ...(safePhone ? { phoneNumber: safePhone } : {}),
+        phoneNumber: safePhone,
         additionalParam: JSON.stringify({ planId, userId: userId || '', planName }).slice(0, 255),
         merchantUserInfo: merchantBillingEmail,
         customerVaName: safeVaName,
@@ -4941,7 +4967,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           firstName,
           lastName,
           email: merchantBillingEmail,
-          ...(safePhone ? { phoneNumber: safePhone } : {}),
+          phoneNumber: safePhone,
         },
         callbackUrl: callbackUrl,
         returnUrl: returnUrl,
@@ -5094,7 +5120,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         email,
         userId: userId || email,
         customerName: cleanFullName,
-        phoneNumber: safePhone || undefined,
+        phoneNumber: safePhone,
         status: 'PENDING',
         vaNumber,
         paymentCode,
@@ -5350,6 +5376,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const config = await getDuitkuConfig(pool);
       let transactions: any[] = [];
       try { transactions = await getAllTransactions(pool); } catch { transactions = []; }
+      const pgTx = paginate(transactions, parsePagination(req.query));
       res.json({
         success: true,
         config: {
@@ -5357,7 +5384,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           env: config.env,
           hasApiKey: Boolean(config.apiKey)
         },
-        transactions
+        transactions: pgTx.items,
+        total: pgTx.total, page: pgTx.page, limit: pgTx.limit, totalPages: pgTx.totalPages
       });
     } catch (err: any) {
       console.error('Error fetching admin transactions:', err);

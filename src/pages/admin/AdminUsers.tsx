@@ -21,6 +21,10 @@ export const AdminUsers: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const PAGE_SIZE = 50;
 
   // Quick "+ Hari" modal state
   const [extendTarget, setExtendTarget] = useState<AdminUserItem | null>(null);
@@ -33,9 +37,11 @@ export const AdminUsers: React.FC = () => {
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
-  const fetchUsers = () => {
+  const fetchUsers = (targetPage = page, term = searchTerm) => {
     setLoading(true);
-    fetch('/api/admin/users', {
+    const params = new URLSearchParams({ page: String(targetPage), limit: String(PAGE_SIZE) });
+    if (term.trim()) params.set('q', term.trim());
+    fetch(`/api/admin/users?${params.toString()}`, {
       headers: {
         Authorization: `Bearer ${getToken()}`,
       },
@@ -62,8 +68,9 @@ export const AdminUsers: React.FC = () => {
               lastLoginTs: u.lastLoginAt ? new Date(u.lastLoginAt).getTime() : 0,
             };
           });
-          formattedUsers.sort((a, b) => b.lastLoginTs - a.lastLoginTs);
           setUsers(formattedUsers);
+          setTotalUsers(Number(data.total ?? formattedUsers.length));
+          setTotalPages(Math.max(1, Number(data.totalPages || 1)));
         }
       })
       .catch((e) => console.error('Error fetching users', e))
@@ -71,8 +78,10 @@ export const AdminUsers: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    const t = window.setTimeout(() => { setPage(1); fetchUsers(1, searchTerm); }, 350);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchTerm]);
 
   const handleQuickExtend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,7 +113,7 @@ export const AdminUsers: React.FC = () => {
           type: 'success',
           text: `Berhasil menambah +${extendDays} hari untuk ${extendTarget.email}${inv ? ` (Invoice: ${inv})` : ''}.`,
         });
-        fetchUsers();
+        fetchUsers(page);
       } else {
         setExtendFeedback({ type: 'error', text: data.error || 'Gagal memperpanjang durasi langganan.' });
       }
@@ -115,13 +124,7 @@ export const AdminUsers: React.FC = () => {
     }
   };
 
-  const filteredUsers = users.filter(
-    (user) =>
-      user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.city.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.planName.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredUsers = users;
 
   const getExpiryBadge = (expiresAt?: string) => {
     if (!expiresAt) return <span className="text-xs text-stone-500">-</span>;
@@ -159,7 +162,7 @@ export const AdminUsers: React.FC = () => {
           </Link>
           <button
             type="button"
-            onClick={fetchUsers}
+            onClick={() => fetchUsers(page)}
             className="p-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-300 hover:bg-stone-800"
             title="Refresh"
           >
@@ -250,6 +253,13 @@ export const AdminUsers: React.FC = () => {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-stone-800 text-xs text-stone-400">
+          <span>Total {totalUsers} pengguna · Halaman {page} dari {totalPages}</span>
+          <div className="flex gap-2">
+            <button type="button" disabled={loading || page <= 1} onClick={() => { const n = page - 1; setPage(n); fetchUsers(n); }} className="px-3 py-1.5 rounded-lg bg-stone-800 text-stone-200 disabled:opacity-40">Sebelumnya</button>
+            <button type="button" disabled={loading || page >= totalPages} onClick={() => { const n = page + 1; setPage(n); fetchUsers(n); }} className="px-3 py-1.5 rounded-lg bg-stone-800 text-stone-200 disabled:opacity-40">Berikutnya</button>
+          </div>
         </div>
       </div>
 

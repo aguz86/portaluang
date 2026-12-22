@@ -320,10 +320,13 @@ export default function DashboardApp() {
     const fetchCloud = async (quiet: boolean = false) => {
       if (!quiet) setIsCloudSyncing(true);
       try {
-        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest', ...userAuthHeaders() } });
+        const since = quiet && lastServerUpdatedAtRef.current ? `?since=${encodeURIComponent(lastServerUpdatedAtRef.current)}` : '';
+        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}${since}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest', ...userAuthHeaders() } });
         const result = await safeParseJson(res);
         if (cancelled) return;
-        if (result?.success && result.data) {
+        if (result?.success && result.unchanged) {
+          if (result.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
+        } else if (result?.success && result.data) {
           const serverUpdatedAt = result.updatedAt ? String(result.updatedAt) : null;
           const isInitial = !quiet;
           const hasNewerServerData =
@@ -412,7 +415,42 @@ export default function DashboardApp() {
   const [isAiAdvisorOpen, setIsAiAdvisorOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
 
-  // Sync to localStorage & Cloud on change
+  // Sync to localStorage & Cloud on change.
+  // Skala: perubahan beruntun digabung 700ms, hanya payload terbaru yang
+  // dikirim, tanpa dua POST bersamaan yang saling menimpa urutan.
+  // Payload sama persis tidak dikirim ulang.
+  const cloudPushTimerRef = React.useRef<number | null>(null);
+  const cloudPushInFlightRef = React.useRef<boolean>(false);
+  const cloudPushQueuedRef = React.useRef<string | null>(null);
+  const lastPushedPayloadRef = React.useRef<string>('');
+
+  const flushCloudPush = React.useCallback(async () => {
+    if (cloudPushInFlightRef.current) return;
+    const body = cloudPushQueuedRef.current;
+    if (!body || !userId) return;
+    cloudPushQueuedRef.current = null;
+    cloudPushInFlightRef.current = true;
+    try {
+      const res = await fetch(`/api/sync/${encodeURIComponent(userId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-id": userId, ...userAuthHeaders() },
+        body,
+        keepalive: body.length < 60000,
+      });
+      const result = await safeParseJson(res).catch(() => null);
+      if (result?.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
+      if (res.ok) lastPushedPayloadRef.current = body;
+    } catch (e) {
+      console.error("Failed to sync to cloud:", e);
+      if (!cloudPushQueuedRef.current) cloudPushQueuedRef.current = body;
+    } finally {
+      cloudPushInFlightRef.current = false;
+      if (cloudPushQueuedRef.current && cloudPushQueuedRef.current !== lastPushedPayloadRef.current) {
+        void flushCloudPush();
+      }
+    }
+  }, [userId]);
+
   useEffect(() => {
     const fullState = {
       themeMode,
@@ -429,29 +467,36 @@ export default function DashboardApp() {
       notificationSettings,
     };
     try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(fullState));
-
+      const body = JSON.stringify(fullState);
+      localStorage.setItem(LOCAL_STORAGE_KEY, body);
       if (skipNextCloudPushRef.current) {
         skipNextCloudPushRef.current = false;
+        lastPushedPayloadRef.current = body;
         return;
       }
-
-      if (cloudSynced && userId) {
+      if (cloudSynced && userId && body !== lastPushedPayloadRef.current) {
         lastLocalMutationAtRef.current = Date.now();
-        fetch(`/api/sync/${encodeURIComponent(userId)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-user-id": userId, ...userAuthHeaders() },
-          body: JSON.stringify(fullState)
-        })
-          .then(() => {
-            lastServerUpdatedAtRef.current = new Date().toISOString();
-          })
-          .catch(e => console.error("Failed to sync to cloud:", e));
+        cloudPushQueuedRef.current = body;
+        if (cloudPushTimerRef.current) window.clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = window.setTimeout(() => { void flushCloudPush(); }, 700);
       }
     } catch (e) {
       console.error('Failed to save state to localStorage:', e);
     }
-  }, [themeMode, accentColor, language, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings]);
+  }, [themeMode, accentColor, language, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings, cloudSynced, userId, flushCloudPush]);
+
+  // Tab disembunyikan/ditutup: kirim antrean terakhir sekarang juga.
+  useEffect(() => {
+    const flushNow = () => {
+      if (document.visibilityState === 'hidden' && cloudPushQueuedRef.current) void flushCloudPush();
+    };
+    document.addEventListener('visibilitychange', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', flushNow);
+      window.removeEventListener('pagehide', flushNow);
+    };
+  }, [flushCloudPush]);
 
   // Zero-Based Unassigned Pool calculation
   const totalPlannedIncome = budgetCategories
