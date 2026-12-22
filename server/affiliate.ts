@@ -4,7 +4,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { countRegisteredUsers } from './userCount';
 import { loadSessionSettings } from './sessionSettings';
 import { checkLoginAttempt, recordLoginFailure, recordLoginSuccess, sleep as firewallSleep } from './loginFirewall';
-import { checkUserAccess } from './userAuth';
+import { checkUserAccess, getUserAuth, verifyPassword } from './userAuth';
 
 // Program afiliasi Portal Uang.
 // Komisi 30% RECURRING, HANYA LEVEL 1 (langsung): berlaku di pembayaran pertama
@@ -3805,24 +3805,30 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const registered = await memberExists(email);
       res.json({ success: true, registered,
         message: registered
-          ? 'Email terdaftar di Portal Uang. Kamu bisa gabung afiliasi, lanjutkan dengan PIN afiliator.'
+          ? 'Email terdaftar di Portal Uang. Kamu bisa gabung afiliasi dengan password akun member yang sama, tanpa akun atau PIN baru.'
           : 'Email belum terdaftar di Portal Uang. Daftar Portal Uang dulu, baru bisa gabung afiliasi.' });
     } catch { res.status(500).json({ success: false, registered: false, error: 'Gagal memeriksa email. Coba lagi.' }); }
   });
 
-  // Login sama (email member) + proteksi tambahan PIN afiliator & sesi terpisah 12 jam.
-  // Server tetap memeriksa email terdaftar di sini, gerbang validasi di UI bukan satu-satunya penjaga.
-  // Gabung baru & pengikatan kode lama atomik (CAS): kode JargonPayment tidak
-  // bisa terikat ke dua afiliator oleh request bersamaan, dan submit dobel
-  // gabung dengan PIN sama tetap login (idempoten), PIN beda ditolak.
+  // Gabung/login afiliasi memakai akun member Portal Uang yang SAMA:
+  // email harus terdaftar dan kepemilikannya dibuktikan dengan password
+  // akun member (getUserAuth + verifyPassword) ATAU token member sah
+  // untuk email yang sama (user masih mode login, password boleh kosong).
+  // Tidak ada akun baru dan tidak ada PIN baru yang dibuat di sini; PIN
+  // lama afiliator yang sudah ada tidak dihapus dan tetap hanya untuk
+  // konfirmasi pencairan (WD). Server tetap memeriksa email terdaftar
+  // di sini, gerbang validasi di UI bukan satu-satunya penjaga.
+  // Gabung baru & pengikatan kode lama atomik (CAS): kode JargonPayment
+  // tidak bisa terikat ke dua afiliator oleh request bersamaan, dan
+  // submit dobel gabung dari member yang sama tetap login (idempoten).
   app.post('/api/affiliate/session', strict, async (req, res) => {
     try {
       const email = String(req.body?.email || '').toLowerCase().trim();
-      const pin = String(req.body?.pin || '');
+      const password = String(req.body?.password || '');
       const jargonPaymentId = normalizeJargonPaymentId(req.body?.jargonPaymentId || req.body?.payoutId);
       const proof = parseProofImage(req.body?.proofImage);
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !/^\d{6}$/.test(pin))
-        return res.status(400).json({ success: false, error: 'Email member dan PIN afiliator 6 digit wajib diisi.' });
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+        return res.status(400).json({ success: false, error: 'Email member Portal Uang wajib diisi dengan format yang benar.' });
       const fw = await checkLoginAttempt('affiliate_pin', req, email);
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
@@ -3830,23 +3836,33 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       }
       if (!(await memberExists(email)))
         return res.status(403).json({ success: false, error: 'Email belum terdaftar sebagai member Portal Uang. Daftar/login member dulu.' });
-      const badPin = async () => {
-        const f = await recordLoginFailure('affiliate_pin', req, email, 'bad_pin');
+      const badPassword = async () => {
+        const f = await recordLoginFailure('affiliate_pin', req, email, 'bad_member_password');
         await firewallSleep(f.delayMs);
-        return res.status(401).json({ success: false, error: 'PIN afiliator salah.' });
+        return res.status(401).json({ success: false, error: 'Email atau password akun member Portal Uang salah. Pakai password yang sama dengan login member, bukan PIN baru.' });
       };
-      const existing = (await loadStore(pool)).affiliates[email];
-      // Klaim PIN pertama & pengikatan kode lama wajib token member sah:
-      // orang lain yang hanya tahu email member tidak bisa membuat PIN
-      // afiliator dan mengunci nomor JargonPayment atas nama member itu.
-      // Login afiliator yang sudah terkunci tetap email + PIN seperti biasa.
-      const needsMemberClaim = !existing || !isValidPuCode(existing.code || '');
-      if (needsMemberClaim) {
-        const memberAccess = await checkUserAccess(pool, req, email);
-        if (!memberAccess.ok)
-          return res.status(memberAccess.status).json({ success: false, code: memberAccess.code, needMemberLogin: true,
-            error: 'Untuk gabung afiliasi pertama kali, login dulu sebagai member Portal Uang di browser ini dengan email yang sama, lalu buat PIN afiliator. Ini mencegah orang lain mengklaim akun afiliasimu.' });
+      // Bukti kepemilikan email member: token member sah email sama
+      // (masih mode login) ATAU password akun member yang cocok.
+      // Tahu email terdaftar saja tidak cukup untuk gabung/login.
+      const memberAccess = await checkUserAccess(pool, req, email);
+      let joinedVia = '';
+      if (memberAccess.ok) {
+        joinedVia = 'member_token';
+      } else if (password) {
+        const rec = await getUserAuth(pool, email);
+        if (!rec) {
+          // Email terdaftar (profil lama) tetapi belum punya password
+          // member: jangan buat akun/password baru dari jalur afiliasi.
+          return res.status(403).json({ success: false, code: 'member_password_not_set', needMemberLogin: true,
+            error: 'Akun member dengan email ini belum punya password login. Login/atur password akun member Portal Uang dulu, lalu kembali ke halaman afiliasi. Afiliasi tidak membuat akun atau PIN baru.' });
+        }
+        if (!verifyPassword(password, rec.passwordHash)) return badPassword();
+        joinedVia = 'member_password';
+      } else {
+        return res.status(401).json({ success: false, code: 'user_auth_required', needMemberLogin: true, needMemberPassword: true,
+          error: 'Isi password akun member Portal Uang yang sama dengan login member, atau login member dulu dengan email yang sama. Tidak perlu akun atau PIN baru.' });
       }
+      const existing = (await loadStore(pool)).affiliates[email];
       let affiliate: any;
       if (!existing) {
         if (!isValidJargonPaymentId(jargonPaymentId))
@@ -3858,31 +3874,29 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         affiliate = await mutateStore(pool, (store) => {
           const raced = store.affiliates[email];
           if (raced) {
-            // Request gabung bersamaan sudah membuat akun ini: hanya PIN yang
-            // sama yang boleh lanjut login, selain itu PIN salah.
-            if (!pinMatches(pin, raced)) throw httpError(401, { success: false, error: 'PIN afiliator salah.', badPin: true });
+            // Request gabung bersamaan sudah membuat afiliator ini dan
+            // member yang sama sudah terverifikasi di atas: idempoten.
             return { save: false, value: raced };
           }
           if (payoutTaken(store, jargonPaymentId))
             throw httpError(409, { success: false, error: 'Nomor JargonPayment tujuan WD ini sudah terikat ke afiliator lain.' });
           if (proofTaken(store, proof.hash))
             throw httpError(409, { success: false, error: 'Bukti screenshot ini sudah dipakai afiliator lain.' });
-          const salt = crypto.randomBytes(8).toString('hex');
           const created = {
             email, code: nextPuCode(store), jargonPaymentId, codeLocked: true, payoutLocked: false,
             codeLockedAt: new Date().toISOString(),
             status: 'pending', verificationStatus: 'pending', createdAt: new Date().toISOString(),
             proofImage: proof.image, proofHash: proof.hash, proofAt: new Date().toISOString(),
-            pinSalt: salt, pinHash: pinHash(pin, salt),
+            // Tanpa PIN baru: login/gabung memakai akun member; WD
+            // dikonfirmasi password member (PIN lama hanya afiliator lama).
+            authMode: 'member_password', joinedVia,
             ipHash: hashSignal(String(req.ip || '')), deviceHash: hashSignal(String(req.body?.deviceId || '')),
           };
           store.affiliates[email] = created;
           audit(store, 'affiliate_joined_pending_verification', email, created.code);
           return { save: true, value: created };
-        }).catch((e: any) => { if (e?.body?.badPin) return null; throw e; });
-        if (!affiliate) return badPin();
+        });
       } else {
-        if (!pinMatches(pin, existing)) return badPin();
         if (existing.status === 'rejected')
           return res.status(403).json({ success: false, error: 'Pengajuan afiliator ditolak admin. Periksa bukti nomor JargonPayment lalu hubungi admin.' });
         if (!['active', 'pending'].includes(existing.status))
@@ -3905,7 +3919,6 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           affiliate = await mutateStore(pool, (store) => {
             const a = store.affiliates[email];
             if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
-            if (!pinMatches(pin, a)) throw httpError(401, { success: false, error: 'PIN afiliator salah.', badPin: true });
             if (isValidPuCode(a.code || '')) return { save: false, value: a };
             if (payoutTaken(store, payoutId, email))
               throw httpError(409, { success: false, error: 'Nomor JargonPayment tujuan WD ini sudah terikat ke afiliator lain.' });
@@ -3923,23 +3936,27 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
               if (attr.affiliateEmail === email) attr.code = a.code;
             audit(store, 'affiliate_pu_code_assigned', email, `${legacyCode}->${a.code};wd:${payoutId}`);
             return { save: true, value: a };
-          }).catch((e: any) => { if (e?.body?.badPin) return null; throw e; });
-          if (!affiliate) return badPin();
+          });
         }
       }
+      if (affiliate.status === 'rejected')
+        return res.status(403).json({ success: false, error: 'Pengajuan afiliator ditolak admin. Periksa bukti nomor JargonPayment lalu hubungi admin.' });
+      if (!['active', 'pending'].includes(affiliate.status))
+        return res.status(403).json({ success: false, error: 'Akun afiliator sedang ditangguhkan. Hubungi admin.' });
       await recordLoginSuccess('affiliate_pin', req, email);
       const sessCfg = await loadSessionSettings(pool);
       res.json({ success: true, token: signSession(email, sessCfg.affiliateHours), code: affiliate.code,
         jargonPaymentId: affiliate.jargonPaymentId || '', codeLocked: true, payoutLocked: Boolean(affiliate.payoutLocked),
-        status: affiliate.status, verificationStatus: affiliate.verificationStatus || (affiliate.status === 'active' ? 'approved' : affiliate.status) });
+        status: affiliate.status, authMode: 'member_password', hasPin: Boolean(affiliate.pinHash), verificationStatus: affiliate.verificationStatus || (affiliate.status === 'active' ? 'approved' : affiliate.status) });
     } catch (e: any) {
       if (e instanceof AffiliateHttpError) return res.status(e.status).json(e.body);
       res.status(500).json({ success: false, error: 'Gagal masuk dashboard afiliator.' });
     }
   });
 
-  // Ganti PIN afiliator: wajib PIN saat ini, atomik, firewall sama seperti
-  // login PIN. Sesi yang sedang berjalan tetap berlaku sampai kedaluwarsa.
+  // Ganti PIN afiliator LAMA (hanya afiliator yang sudah punya PIN untuk
+  // konfirmasi WD): wajib PIN saat ini, atomik. Login/gabung afiliasi
+  // tidak memakai PIN lagi, melainkan password/token akun member.
   app.post('/api/affiliate/pin', strict, auth, async (req: any, res) => {
     try {
       const currentPin = String(req.body?.currentPin || '');
@@ -3956,6 +3973,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const changed = await mutateStore(pool, (store) => {
         const a = store.affiliates[req.affiliateEmail];
         if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
+        if (!a.pinHash) throw httpError(400, { success: false, error: 'Akun afiliator ini tidak memakai PIN. Login dan konfirmasi pencairan memakai password akun member Portal Uang.' });
         if (!pinMatches(currentPin, a)) return { save: false, value: false };
         const salt = crypto.randomBytes(8).toString('hex');
         a.pinSalt = salt;
@@ -3988,6 +4006,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       success: true, version: Number(store.version) || 0, serverTime: new Date().toISOString(),
       code: a.code, jargonPaymentId: a.jargonPaymentId || '',
       codeLocked: Boolean(a.codeLocked), payoutLocked: Boolean(a.payoutLocked), level: 1, status: a.status, rate: AFFILIATE_COMMISSION_RATE,
+      authMode: 'member_password', hasPin: Boolean(a.pinHash),
       holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
       // Saldo KOMISI afiliator saja, terpisah dari saldo/dompet member.
       balance: affiliateBalances(store, req.affiliateEmail),
@@ -4058,7 +4077,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
 
   // Pencairan: ID selalu sama dengan kode referral/user ID JargonPayment yang
   // terkunci (awalan J diikuti angka), tidak diisi bebas dan tidak bisa diganti.
-  // Konfirmasi ulang PIN + persetujuan. Atomik (CAS): saldo tersedia dicek
+  // Konfirmasi ulang PIN lama ATAU password akun member + persetujuan
+  // (afiliator baru tanpa PIN memakai password member). Atomik (CAS): saldo tersedia dicek
   // ulang dan payout dibuat dalam mutasi yang sama, jadi dua pengajuan
   // bersamaan tidak bisa menghabiskan saldo yang sama dua kali.
   // Idempotency-Key (header atau body) membuat klik/retry dobel mengembalikan
@@ -4068,21 +4088,29 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const requestedId = normalizeJargonPaymentId(req.body?.payoutId || req.body?.jargonPaymentId);
       const amount = Math.round(parseMoneyAmount(req.body?.amount));
       const pin = String(req.body?.pin || '');
+      const password = String(req.body?.password || '');
       const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').slice(0, 80);
       if (req.body?.confirm !== true)
         return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib dicentang.' });
-      if (!/^\d{6}$/.test(pin))
-        return res.status(400).json({ success: false, error: 'Konfirmasi PIN afiliator harus 6 digit angka.' });
+      if (!pin && !password)
+        return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib diisi: PIN afiliator lama atau password akun member Portal Uang.' });
       const fwPay = await checkLoginAttempt('affiliate_pin', req, req.affiliateEmail);
       if (fwPay.blocked) {
         if (fwPay.retryAfterSec) res.setHeader('Retry-After', String(fwPay.retryAfterSec));
         return res.status(fwPay.status).json({ success: false, error: fwPay.error, retryAfterSec: fwPay.retryAfterSec });
       }
       const before = (await loadStore(pool)).affiliates[req.affiliateEmail];
-      if (!before || !pinMatches(pin, before)) {
-        const f = await recordLoginFailure('affiliate_pin', req, req.affiliateEmail, 'bad_payout_pin');
+      // PIN lama dicoba dulu (tanpa scrypt password member bila cocok);
+      // bila tidak cocok/tidak ada, password akun member yang menilai.
+      let confirmOk = Boolean(before && /^\d{6}$/.test(pin) && pinMatches(pin, before));
+      if (!confirmOk && before && password) {
+        const rec = await getUserAuth(pool, req.affiliateEmail);
+        confirmOk = Boolean(rec && verifyPassword(password, rec.passwordHash));
+      }
+      if (!before || !confirmOk) {
+        const f = await recordLoginFailure('affiliate_pin', req, req.affiliateEmail, 'bad_payout_confirm');
         await firewallSleep(f.delayMs);
-        return res.status(401).json({ success: false, error: 'Konfirmasi PIN salah.' });
+        return res.status(401).json({ success: false, error: 'Konfirmasi PIN lama/password akun member salah.' });
       }
       await recordLoginSuccess('affiliate_pin', req, req.affiliateEmail);
       const payout = await mutateStore(pool, (store) => {

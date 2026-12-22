@@ -48,11 +48,7 @@ import {
   saveTransaction,
   saveTransactionsBatch,
   updateTransactionStatus,
-  transitionTransactionStatus,
-  claimCheckoutCreationLock,
-  releaseCheckoutCreationLock,
-  DuitkuTransaction,
-  cleanPaymentName
+  DuitkuTransaction
 } from './server/duitku';
 import {
   sendInvoiceEmail,
@@ -62,12 +58,10 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
-import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, normalizePlanId, couponDateMs, strictInt, strictNum, couponReservedCount, planReservedCount } from './server/pricing';
 import { registerBannerRoutes } from './server/banners';
-import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
+import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
-import { scheduleRelationalSchemaSync } from './server/relationalSchema';
 import { registerCmsStudioRoutes } from './server/cmsStudio';
 import {
   normalizeIp as normalizeAdminIp,
@@ -83,11 +77,8 @@ import {
   looksLikeRecoveryCode,
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
-import { parsePagination, paginate } from './server/pagination';
-import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, otpIdentityEmail, UserAuthRecord } from './server/userAuth';
+import { normalizeEmail, isValidEmail, getUserAuth, saveUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, checkUserAccess, publicUser, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
-import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
-import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, clearAdminSessionCookieHeader, adminTokenCandidates, clearAdminSessionCookieHeaders, effectiveWhitelistRules, revokeLegacyAdminTokens, isLegacyAdminTokenRevoked } from './server/adminSession';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -118,10 +109,8 @@ import {
   clearResolvedErrorLogs,
   runScheduledDigestCheck,
   runAllIntegrationHealthChecks,
-  installGlobalErrorHooks,
-  sanitizeErrorText
+  installGlobalErrorHooks
 } from './server/errorMonitor';
-import { crawlAllPages } from './server/pageCrawler';
 import {
   getPayloadConfig,
   DEFAULT_CMS_SETTINGS,
@@ -171,25 +160,9 @@ let pool: any = null;
 
 if (process.env.DATABASE_URL) {
   const { Pool } = require('pg');
-  // TLS database: verifikasi sertifikat penuh bila CA Supabase dipasang
-  // Sam di DATABASE_SSL_CA (PEM, boleh satu baris dengan \n) atau
-  // DATABASE_URL memakai sslmode=verify-ca/verify-full, atau
-  // DATABASE_SSL_REJECT_UNAUTHORIZED=true. Tanpa CA, koneksi tetap
-  // terenkripsi tetapi identitas server belum terverifikasi — dicatat
-  // jujur di log, bukan diklaim aman penuh.
-  const dbUrlRaw = String(process.env.DATABASE_URL || '');
-  const dbCa = String(process.env.DATABASE_SSL_CA || '').replace(/\\n/g, '\n').trim();
-  const dbVerifyTls = Boolean(dbCa)
-    || /sslmode=verify-(ca|full)/i.test(dbUrlRaw)
-    || String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase() === 'true';
-  if (!dbVerifyTls) {
-    console.warn('[DB] TLS terenkripsi tanpa verifikasi sertifikat. Pasang DATABASE_SSL_CA dari dashboard Supabase untuk verifikasi penuh.');
-  }
   const pgPool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: dbVerifyTls
-      ? { rejectUnauthorized: true, ...(dbCa ? { ca: dbCa } : {}) }
-      : { rejectUnauthorized: false },
+    ssl: { rejectUnauthorized: false },
     // Satu instance Altare (125% CPU): pool kecil yang terukur, timeout
     // tegas agar query Supabase yang macet tidak menggantung request dan
     // membuat app terlihat tidak merespons. Transaction pooler Supabase
@@ -355,27 +328,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v15-csp-otp-email-sec',
-      startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
-  });
-
-  // favicon.ico selalu ada (browser/crawler memintanya langsung):
-  // sajikan logo PU shield yang sama, bukan 404.
-  app.get('/favicon.ico', (req, res) => {
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    // Sajikan favicon.ico asli hasil prebuild; fallback logo SVG berversi
-    // agar cache favicon lama tidak pernah tampil lagi.
-    for (const candidate of [
-      path.join(process.cwd(), 'dist', 'favicon.ico'),
-      path.join(process.cwd(), 'public', 'favicon.ico'),
-    ]) {
-      if (fs.existsSync(candidate)) {
-        res.setHeader('Content-Type', 'image/x-icon');
-        return res.sendFile(candidate);
-      }
-    }
-    return res.redirect(302, '/icon.svg?v=11');
   });
 
   // Kompresi gzip bawaan Node (tanpa dependensi baru) untuk teks/JSON/JS/
@@ -472,34 +425,13 @@ async function startServer() {
   app.disable('x-powered-by');
   const BLOCKED_PATH = /(^|\/)(\.git|\.env[^/]*|node_modules|src|scripts|docs|server)(\/|$)|\.(map|sql|bak|backup|tar|tgz|zip|gz|log|pem|key)$|(^|\/)(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.[tj]s|tailwind\.config\.[tj]s|postcss\.config\.[tj]s|server\.ts|\.DS_Store)$/i;
   app.use((req, res, next) => {
-    const cspNonce = crypto.randomBytes(16).toString('base64');
-    (res as any).locals.cspNonce = cspNonce;
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    // CSP ketat: script hanya dari origin sendiri + Google Identity
-    // (GSI untuk Drive), tanpa 'unsafe-inline' (registrasi PWA ada di
-    // /pwa-register.js). Style inline dipakai React. Gambar HTTPS
-    // diizinkan untuk banner/CMS yang diatur admin.
-    res.setHeader('Content-Security-Policy', [
-      "default-src 'self'",
-      `script-src 'self' 'nonce-${cspNonce}' https://accounts.google.com`,
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      "connect-src 'self' https://accounts.google.com https://www.googleapis.com",
-      "frame-src https://accounts.google.com",
-      "worker-src 'self' blob:",
-      "manifest-src 'self'",
-      "media-src 'self' data: blob:",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join('; '));
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     let decoded = req.path;
     try { decoded = decodeURIComponent(req.path); } catch { /* keep raw */ }
@@ -537,17 +469,17 @@ async function startServer() {
     return { isMalicious: false };
   };
 
-  // Rate limiting TIDAK percaya identitas klaim klien (x-user-id/email
-  // body/path bisa dipalsukan untuk menghindari limiter atau mengunci
-  // user lain). Kunci = IP + hash token Authorization bila ada: sesi sah
-  // berbeda di NAT yang sama tidak saling mengunci, token acak tetap
-  // dibatasi plafon per-IP di bawah.
+  // Rate limiting keyed per logged-in user where identity is known, so one
+  // active user (or a shared NAT IP) cannot lock out everyone else. Identity
+  // comes from the x-user-id header, the /sync/:userId path, or a body email.
   const userKey = (req: any) => {
-    const ip = ipKeyGenerator(req.ip || '');
-    const auth = String(req.headers?.authorization || '').trim();
-    if (!auth) return ip;
-    const digest = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
-    return `${ip}:${digest}`;
+    const headerId = String(req.headers?.['x-user-id'] || '').trim().toLowerCase();
+    if (headerId) return `user:${headerId}`;
+    const syncMatch = String(req.path || '').match(/^\/sync\/(.+)$/);
+    if (syncMatch) return `user:${decodeURIComponent(syncMatch[1]).toLowerCase()}`;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (email) return `user:${email}`;
+    return ipKeyGenerator(req.ip || '');
   };
 
   // Global app limiter: generous for normal app reads/writes per user.
@@ -589,8 +521,6 @@ async function startServer() {
   });
   app.use('/api/notify', abuseLimiter);
   app.use('/api/telegram/send', abuseLimiter);
-  app.use('/api/telegram/generate-link', abuseLimiter);
-  app.use('/api/telegram/disconnect', abuseLimiter);
   app.use('/api/telegram/test-push', abuseLimiter);
   app.use('/api/track-event', abuseLimiter);
 
@@ -604,13 +534,6 @@ async function startServer() {
     message: { success: false, error: 'Terlalu banyak percobaan login admin. Coba lagi dalam beberapa menit.' },
   });
   app.use('/api/admin/login', adminLoginLimiter);
-  const adminLoginIpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `admin-ip:${ipKeyGenerator(req.ip || '')}`,
-    message: { success: false, error: 'Terlalu banyak percobaan login admin. Coba lagi dalam beberapa menit.' },
-  });
-  app.use('/api/admin/login', adminLoginIpLimiter);
-  app.use('/api/admin/bootstrap', adminLoginIpLimiter);
 
   // Stricter rate limit for AI API
   const aiLimiter = rateLimit({
@@ -627,7 +550,7 @@ async function startServer() {
   const otpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 15,
-    keyGenerator: (req: any) => `otp:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`, 
+    keyGenerator: (req: any) => `otp:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`, 
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Terlalu banyak permintaan OTP. Silakan coba lagi dalam beberapa menit.' },
@@ -637,57 +560,6 @@ async function startServer() {
   app.use('/api/auth/reset-password', otpLimiter);
   app.use('/api/auth/register', otpLimiter);
   app.use('/api/auth/login', otpLimiter);
-  app.use('/api/auth/verify-email', otpLimiter);
-  app.use('/api/auth/send-verify-email', otpLimiter);
-  app.use('/api/auth/change-password', otpLimiter);
-  app.use('/api/auth/profile', otpLimiter);
-  const authIpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 100, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `auth-ip:${ipKeyGenerator(req.ip || '')}`,
-    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
-  });
-  for (const p of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/reset-password', '/api/auth/register', '/api/auth/login', '/api/auth/verify-email', '/api/auth/send-verify-email', '/api/auth/change-password', '/api/auth/profile']) {
-    app.use(p, authIpLimiter);
-  }
-  // Quote kupon adalah oracle validitas kode: batasi tebakan per IP+email.
-  const quoteLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `quote:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
-    message: { success: false, error: 'Terlalu banyak pemeriksaan kupon. Silakan coba lagi dalam beberapa menit.' },
-  });
-  app.use('/api/pricing/quote', quoteLimiter);
-  // track-user/track-login dikecualikan dari token admin (token user
-  // dicek di handler), tetapi dulu tanpa limiter sama sekali: spam
-  // tanpa token memaksa baca DB checkUserAccess tanpa batas dan spam
-  // bertoken menulis profil berulang. Review POST juga dibatasi per
-  // IP+email kanonis (GET publik tidak ikut dibatasi bucket ini).
-  const profileTrackLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `track:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || '').slice(0, 254))}`,
-    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
-  });
-  // Cap IP saja juga wajib: bucket IP+email saja bisa dirotasi
-  // emailnya per request dari satu IP sehingga spam track/review
-  // memaksa baca DB tanpa batas (bucket baru tiap email).
-  const trackIpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `track-ip:${ipKeyGenerator(req.ip || '')}`,
-    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
-  });
-  app.use('/api/admin/track-user', trackIpLimiter, profileTrackLimiter);
-  app.use('/api/admin/track-login', trackIpLimiter, profileTrackLimiter);
-  const reviewPostLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `review:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || '').slice(0, 254))}`,
-    message: { success: false, error: 'Terlalu banyak ulasan dikirim. Silakan coba lagi dalam beberapa menit.' },
-  });
-  const reviewIpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `review-ip:${ipKeyGenerator(req.ip || '')}`,
-    message: { success: false, error: 'Terlalu banyak ulasan dikirim. Silakan coba lagi dalam beberapa menit.' },
-  });
-  app.use('/api/reviews', (req: any, res: any, next: any) => req.method === 'POST' ? reviewIpLimiter(req, res, next) : next());
-  app.use('/api/reviews', (req: any, res: any, next: any) => req.method === 'POST' ? reviewPostLimiter(req, res, next) : next());
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -775,15 +647,8 @@ async function startServer() {
   app.get('/api/public-marketing', async (req, res) => {
     try {
       const result = await pool.query('SELECT data FROM app_state WHERE id = $1', ['marketing_settings']);
-      const raw = result.rows.length > 0 && result.rows[0].data ? result.rows[0].data : null;
-      if (raw && typeof raw === 'object') {
-        // Allowlist publik: baris marketing_settings tidak boleh bocor utuh
-        // (field secret lama seperti capiToken/apiKey tidak ikut terkirim).
-        const data: any = {};
-        for (const f of ['headline','subHeadline','scarcityEnabled','scarcityText','countdownMinutes','bumpEnabled','bumpTitle','bumpDescription','bumpPrice']) {
-          if (raw[f] !== undefined) data[f] = raw[f];
-        }
-        res.json({ success: true, data });
+      if (result.rows.length > 0 && result.rows[0].data) {
+        res.json({ success: true, data: result.rows[0].data });
       } else {
         res.json({ success: true, data: null });
       }
@@ -800,121 +665,33 @@ async function startServer() {
   // - Secret 2FA disimpan terenkripsi di database, tidak pernah ditampilkan
   //   ulang setelah enrollment selesai dan tidak pernah dicatat ke log.
   const fallbackAdminSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_PASSWORD || process.env.DATABASE_URL || '').trim();
-  // Kunci sesi TIDAK boleh acak per proses: restart/deploy Altare dulu
-  // meng-logout admin tiap kali. Tanpa ADMIN_SESSION_SECRET env, secret
-  // dibuat sekali dan disimpan persisten di Supabase (adminSession.ts).
-  // Token lama yang ditandatangani kunci turunan env tetap diterima
-  // sebagai kunci legacy sampai kedaluwarsa alaminya.
-  const legacyAdminTokenKey = fallbackAdminSeed
-    ? crypto.createHmac('sha256', fallbackAdminSeed).update('portal_uang_admin_session_v1').digest('hex')
-    : '';
-  const getAdminAuthToken = () => resolveAdminSessionSecret(pool);
+  const ADMIN_AUTH_TOKEN = (process.env.ADMIN_SESSION_SECRET || '').trim()
+    || (fallbackAdminSeed
+      ? crypto.createHmac('sha256', fallbackAdminSeed).update('portal_uang_admin_session_v1').digest('hex')
+      : crypto.randomBytes(32).toString('hex'));
   const adminSecretSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || fallbackAdminSeed).trim()
-    || legacyAdminTokenKey;
+    || ADMIN_AUTH_TOKEN;
   // Sesi admin bertanda tangan + kedaluwarsa. Durasi dari pengaturan
   // dashboard admin (Supabase), berlaku login berikutnya. Token lama
   // deterministik tanpa kedaluwarsa tidak lagi diterima: admin wajib
   // login ulang dengan kode Authenticator 6 digit.
-  // Revocation token admin: versi sesi di Supabase. Menaikkan versi
-  // (logout semua / tombol cabut / kode pemulihan / enrollment ulang)
-  // langsung membatalkan semua token admin lama. Token lama tanpa tv
-  // ditolak — admin login ulang sekali dengan Authenticator.
-  let adminSessionVersionCache = { version: 1, loadedAt: 0 };
-  const loadAdminSessionVersion = async (force = false): Promise<number> => {
-    if (!force && Date.now() - adminSessionVersionCache.loadedAt < 5000) {
-      return adminSessionVersionCache.version;
-    }
-    try {
-      const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_session_state']);
-      let d = r.rows[0]?.data;
-      if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
-      const version = Math.max(1, Number(d?.version) || 1);
-      adminSessionVersionCache = { version, loadedAt: Date.now() };
-      return version;
-    } catch {
-      return adminSessionVersionCache.version;
-    }
-  };
-  const bumpAdminSessionVersion = async (): Promise<number> => {
-    const next = (await loadAdminSessionVersion(true)) + 1;
-    await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      ['admin_session_state', JSON.stringify({ version: next, revokedAt: new Date().toISOString() })],
-    );
-    adminSessionVersionCache = { version: next, loadedAt: Date.now() };
-    return next;
-  };
   const issueAdminToken = async (email: string) => {
     const cfg = await loadSessionSettings(pool);
-    const ttlMs = cfg.adminMinutes * 60e3;
-    const secret = await getAdminAuthToken();
-    const signed = signAdminToken(secret, email, ttlMs);
-    // signAdminToken (adminSession.ts) tidak mendukung klaim tambahan,
-    // jadi tv versi sesi (admin_session_state) disisipkan di sini dengan
-    // format tanda tangan yang sama persis (HMAC 'admin-session:<payload>'
-    // memakai secret persisten yang sama): jti/exp dari signAdminToken
-    // dipertahankan, verifyAdminTokenWithSecret tetap memvalidasi token
-    // ini, dan bump versi (revoke-all/kode pemulihan/logout) tetap
-    // membatalkan token ini seperti sebelumnya.
-    const tv = await loadAdminSessionVersion();
-    const claims = JSON.parse(Buffer.from(signed.token.split('.')[0], 'base64url').toString('utf8'));
-    const payload = Buffer.from(JSON.stringify({ ...claims, tv })).toString('base64url');
-    const sig = crypto.createHmac('sha256', secret).update(`admin-session:${payload}`).digest('base64url');
-    const token = `${payload}.${sig}`;
-    return { token, expiresAt: signed.expiresAt, adminMinutes: cfg.adminMinutes, cookie: adminSessionCookieHeader(token, ttlMs) };
+    const exp = Date.now() + cfg.adminMinutes * 60e3;
+    const payload = Buffer.from(JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true })).toString('base64url');
+    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
+    return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), adminMinutes: cfg.adminMinutes };
   };
-  const verifyAdminToken = async (raw: string): Promise<{ email: string; exp: number; jti: string } | null> => {
-    const secret = await getAdminAuthToken();
-    // verifyAdminTokenWithSecret memeriksa tanda tangan (secret persisten,
-    // atau kunci legacy turunan env untuk token lama), scope, 2FA, dan
-    // kedaluwarsa. Galat DB saat mengambil secret/revocation diteruskan
-    // ke pemanggil (middleware menjawab 503 retryable, bukan logout).
-    const session = verifyAdminTokenWithSecret(secret, raw)
-      || (legacyAdminTokenKey && legacyAdminTokenKey !== secret
-        ? verifyAdminTokenWithSecret(legacyAdminTokenKey, raw)
-        : null);
-    if (!session) return null;
-    // tv wajib cocok dengan versi sesi terkini: token tanpa tv (sebelum
-    // revocation versi) ditolak, dan bump versi membatalkan semua token
-    // lama sekaligus. Payload dibaca hanya setelah tanda tangannya
-    // terverifikasi di atas.
-    let tv: unknown;
-    try { tv = JSON.parse(Buffer.from(String(raw).split('.')[0], 'base64url').toString('utf8'))?.tv; } catch { return null; }
-    if (Number(tv) !== await loadAdminSessionVersion()) return null;
-    // Rotasi ADMIN_EMAIL eksplisit: token ber-email admin lama mati.
-    // Tanpa env tidak dicek agar identitas DB bootstrap tidak terkunci.
-    const envAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-    if (envAdminEmail && session.email.trim().toLowerCase() !== envAdminEmail) return null;
-    // raw diteruskan agar token lama tanpa jti tetap bisa dicabut
-    // (identitas pencabutan = hash token, lihat adminSession.ts).
-    if (await isAdminTokenRevoked(pool, session.jti, raw)) return null;
-    if (!session.jti && await isLegacyAdminTokenRevoked(pool, session.iat)) return null;
-    return session;
-  };
-  // Anti-replay TOTP: kode yang sama tidak bisa dipakai dua kali dalam
-  // jendela validasinya. Klaim atomik per langkah waktu di Supabase.
-  const claimTotpCode = async (secret: string, code: string): Promise<boolean> => {
-    const clean = String(code || '').replace(/\D/g, '');
-    if (!/^\d{6}$/.test(clean) || !secret) return false;
-    let delta: number | null = null;
-    try { delta = buildTotp(secret).validate({ token: clean, window: 1 }); } catch { return false; }
-    if (delta === null) return false;
-    const step = Math.floor(Date.now() / 30000) + delta;
-    const hash = crypto.createHash('sha256').update(`totp-replay:${step}:${clean}`).digest('hex');
-    const inserted = await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-       ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [`admin_totp_replay_${hash}`, JSON.stringify({ exp: Date.now() + 5 * 60e3 })],
-    );
-    if (!inserted.rows.length) return false;
-    // Bersihkan klaim kedaluwarsa sesekali (tidak kritis bila gagal).
-    pool.query(
-      `DELETE FROM app_state WHERE id LIKE 'admin_totp_replay_%'
-         AND COALESCE((data->>'exp')::bigint, 0) < $1`,
-      [Date.now()],
-    ).catch(() => {});
-    return true;
+  const verifyAdminToken = (raw: string): { email: string; exp: number } | null => {
+    const [payload, sig] = String(raw || '').split('.');
+    if (!payload || !sig) return null;
+    const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
+    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+      const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (d.scope !== 'admin' || d.twoFactor !== true || !d.exp || Date.now() > d.exp) return null;
+      return { email: String(d.email || ''), exp: d.exp };
+    } catch { return null; }
   };
   const envTotpSecretRaw = (process.env.ADMIN_TOTP_SECRET || '').trim();
   const envTotpSecretValid = isValidBase32Secret(envTotpSecretRaw);
@@ -1037,16 +814,16 @@ async function startServer() {
   // Token enrollment jangka pendek untuk alur bootstrap: membuktikan
   // pemegangnya baru saja membuat kredensial admin pertama / login dengan
   // password yang benar, tanpa memberi token dashboard sebelum 2FA aktif.
-  const makeEnrollmentToken = async (email: string): Promise<string> => {
+  const makeEnrollmentToken = (email: string): string => {
     const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 15 * 60 * 1000 })).toString('base64url');
-    const sig = crypto.createHmac('sha256', await getAdminAuthToken()).update(`enroll:${payload}`).digest('base64url');
+    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
     return `${payload}.${sig}`;
   };
-  const readEnrollmentToken = async (token: string): Promise<string | null> => {
+  const readEnrollmentToken = (token: string): string | null => {
     try {
       const [payload, sig] = String(token || '').split('.');
       if (!payload || !sig) return null;
-      const expected = crypto.createHmac('sha256', await getAdminAuthToken()).update(`enroll:${payload}`).digest('base64url');
+      const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
       if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (!data.email || Number(data.exp) < Date.now()) return null;
@@ -1065,8 +842,7 @@ async function startServer() {
     // Hanya req.ip (hasil trust proxy=1). IP socket adalah proxy lokal di
     // belakang ingress, memasukkannya membuat whitelist selalu lolos.
     const primary = req.ip || req.socket?.remoteAddress || '';
-    // Zone id IPv6 (fe80::1%lo) dibuang agar matcher CIDR cocok.
-    return primary ? [normalizeIp(primary).split('%')[0]] : [];
+    return primary ? [normalizeIp(primary)] : [];
   };
 
   const getPrimaryClientIp = (req: express.Request): string => {
@@ -1131,10 +907,7 @@ async function startServer() {
   };
 
   const isClientIpAllowed = (clientIps: string[], state: WhitelistState): boolean => {
-    const { rules, ignoredPrivateOnly } = effectiveWhitelistRules(getEffectiveWhitelistRules(state));
-    if (ignoredPrivateOnly) {
-      console.warn('[Admin Whitelist] Aturan whitelist hanya berisi IP privat/loopback/invalid/allow-all dan diabaikan agar pemilik tidak terkunci atau semua IP lolos tersamar. Perbarui whitelist dengan IP publik di menu Keamanan.');
-    }
+    const rules = getEffectiveWhitelistRules(state);
     if (rules.length === 0) return true;
     if (clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost')) return true;
     return ipMatchesAnyRule(clientIps, rules);
@@ -1173,16 +946,6 @@ async function startServer() {
   // Token dashboard belum diberikan sebelum kode Authenticator terverifikasi.
   app.post('/api/admin/bootstrap', async (req, res) => {
     try {
-      const fw = await checkLoginAttempt('admin', req, String(req.body?.email || ''));
-      if (fw.blocked) {
-        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
-        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
-      }
-      const whitelist = await loadWhitelistState();
-      if (!isClientIpAllowed(extractClientIps(req), whitelist)) {
-        await recordLoginFailure('admin', req, String(req.body?.email || ''), 'ip_not_whitelisted');
-        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
-      }
       if ((process.env.ADMIN_PASSWORD || '').trim()) {
         return res.status(403).json({ success: false, error: 'Admin password sudah dikonfigurasi melalui Environment Variable.' });
       }
@@ -1198,24 +961,17 @@ async function startServer() {
       }
       const salt = crypto.randomBytes(16).toString('hex');
       const pwHash = crypto.scryptSync(pw, salt, 64).toString('hex');
-      const inserted = await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-         ON CONFLICT (id) DO NOTHING RETURNING id`,
-        ['admin_auth_credentials', JSON.stringify({
-          email: cleanEmail,
-          passwordHash: `${salt}:${pwHash}`,
-          createdAt: new Date().toISOString(),
-          mustEnroll2fa: true,
-        })],
-      );
-      if (!inserted.rows.length) {
-        return res.status(403).json({ success: false, error: 'Admin pertama sudah di-setup sebelumnya.' });
-      }
+      await saveAppState('admin_auth_credentials', {
+        email: cleanEmail,
+        passwordHash: `${salt}:${pwHash}`,
+        createdAt: new Date().toISOString(),
+        mustEnroll2fa: true,
+      });
       const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(true, cleanEmail);
       return res.json({
         success: true,
         needs2faEnrollment: true,
-        enrollmentToken: await makeEnrollmentToken(cleanEmail),
+        enrollmentToken: makeEnrollmentToken(cleanEmail),
         qrCodeUrl,
         manualKey,
       });
@@ -1228,22 +984,7 @@ async function startServer() {
   // belum enrollment. Berhasil -> token dashboard + kode pemulihan sekali tampil.
   app.post('/api/admin/bootstrap/2fa-verify', async (req, res) => {
     try {
-      const fw = await checkLoginAttempt('admin', req, '');
-      if (fw.blocked) {
-        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
-        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
-      }
-      const clientIps = extractClientIps(req);
-      const whitelist = await loadWhitelistState();
-      // isClientIpAllowed menerapkan effectiveWhitelistRules (aturan
-      // privat/loopback saja diabaikan agar pemilik tidak terkunci).
-      if (!isClientIpAllowed(clientIps, whitelist)) {
-        console.warn(`[Admin Enrollment Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
-        const f = await recordLoginFailure('admin', req, '', 'ip_not_whitelisted');
-        await firewallSleep(f.delayMs);
-        return res.status(403).json({ success: false, code: 'ip_not_whitelisted', error: `Enrollment 2FA admin diblokir whitelist IP: IP kamu saat ini (${clientIps[0] || 'tidak terdeteksi'}) belum terdaftar. Tambahkan IP ini di menu Keamanan & Whitelist IP dari jaringan yang sudah diizinkan, atau nonaktifkan whitelist. Kode Authenticator kamu belum diperiksa.` });
-      }
-      const email = await readEnrollmentToken(String(req.body?.enrollmentToken || ''));
+      const email = readEnrollmentToken(String(req.body?.enrollmentToken || ''));
       if (!email) {
         return res.status(401).json({ success: false, error: 'Sesi enrollment kedaluwarsa. Login kembali untuk melanjutkan enrollment 2FA.' });
       }
@@ -1261,7 +1002,6 @@ async function startServer() {
         }
       } catch { /* enrollment tetap sah */ }
       const issuedBoot = await issueAdminToken(email);
-      res.setHeader('Set-Cookie', issuedBoot.cookie);
       return res.json({ success: true, token: issuedBoot.token, expiresAt: issuedBoot.expiresAt, recoveryCodes: result.recoveryCodes, alreadyEnabled: Boolean(result.alreadyEnabled) });
     } catch (err: any) {
       console.error('[2FA enrollment] gagal:', err?.code || err?.message || 'unknown');
@@ -1283,7 +1023,7 @@ async function startServer() {
         console.warn(`[Admin Login Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
         const f = await recordLoginFailure('admin', req, String(req.body?.email || ''), 'ip_not_whitelisted');
         await firewallSleep(f.delayMs);
-        return res.status(403).json({ success: false, code: 'ip_not_whitelisted', error: `Login admin diblokir whitelist IP: IP kamu saat ini (${clientIps[0] || 'tidak terdeteksi'}) belum terdaftar. Tambahkan IP ini di menu Keamanan & Whitelist IP dari jaringan yang sudah diizinkan, atau nonaktifkan whitelist. Email/password/kode 2FA kamu belum diperiksa.` });
+        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
       }
 
       const { email, password, twoFactor } = req.body || {};
@@ -1314,7 +1054,7 @@ async function startServer() {
       if (!credentialsValid) {
         const f = await recordLoginFailure('admin', req, cleanEmail, 'bad_credentials');
         await firewallSleep(f.delayMs);
-        return res.status(401).json({ success: false, code: 'bad_credentials', error: 'Email atau password admin tidak cocok. Periksa lagi lalu coba kembali — whitelist IP kamu sudah lolos, yang belum cocok kredensialnya.' });
+        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
       }
 
       const totp = await getEffectiveTotp();
@@ -1326,17 +1066,16 @@ async function startServer() {
         return res.json({
           success: true,
           needs2faEnrollment: true,
-          enrollmentToken: await makeEnrollmentToken(cleanEmail),
+          enrollmentToken: makeEnrollmentToken(cleanEmail),
           qrCodeUrl,
           manualKey,
         });
       }
 
       const code = String(twoFactor || '');
-      if (verifyTotpCode(totp.secret, code) && await claimTotpCode(totp.secret, code)) {
+      if (verifyTotpCode(totp.secret, code)) {
         await recordLoginSuccess('admin', req, cleanEmail);
         const issued = await issueAdminToken(cleanEmail);
-        res.setHeader('Set-Cookie', issued.cookie);
         return res.json({ success: true, token: issued.token, expiresAt: issued.expiresAt, totpEnabled: true });
       }
       // Kode pemulihan sekali pakai (hanya untuk secret dari enrollment DB).
@@ -1348,11 +1087,8 @@ async function startServer() {
           hashes[idx].usedAt = new Date().toISOString();
           state.recoveryCodeHashes = hashes;
           await saveAppState('admin_2fa', state);
-          // Kode pemulihan dipakai = sesi lama dicabut semua.
-          await bumpAdminSessionVersion().catch(() => {});
           await recordLoginSuccess('admin', req, cleanEmail);
           const issuedRec = await issueAdminToken(cleanEmail);
-          res.setHeader('Set-Cookie', issuedRec.cookie);
           return res.json({ success: true, token: issuedRec.token, expiresAt: issuedRec.expiresAt, totpEnabled: true, usedRecoveryCode: true });
         }
       }
@@ -1360,80 +1096,21 @@ async function startServer() {
       await firewallSleep(f2.delayMs);
       return res.status(401).json({ success: false, error: 'Kode 2FA tidak valid. Masukkan kode 6 digit dari aplikasi Authenticator atau kode pemulihan.' });
     } catch (err: any) {
-      console.error('[Admin Login] gagal:', err?.code || err?.message || 'unknown');
-      res.status(503).json({ success: false, retryable: true, error: 'Server/database sedang memuat ulang (restart/deploy). Kredensial kamu belum tentu salah — tunggu beberapa detik lalu login lagi dengan kode Authenticator terbaru.' });
+      console.error('Login error:', err);
+      res.status(500).json({ success: false, error: 'Internal server error.' });
     }
   });
 
-  const adminAuthMiddleware = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    // Bearer basi di localStorage tidak boleh menutupi cookie segar
-    // (dan sebaliknya): coba keduanya, yang sah yang menang.
-    const candidates = adminTokenCandidates(req.headers.authorization, req.headers.cookie);
-    (req as any).adminTokenCandidates = candidates;
-    let lastErr: any = null;
-    for (const raw of candidates) {
-      try {
-        const session = await verifyAdminToken(raw);
-        if (session) {
-          (req as any).adminSession = session;
-          (req as any).adminRawToken = raw;
-          return next();
-        }
-      } catch (err: any) { lastErr = err; }
+  const adminAuthMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const session = verifyAdminToken(raw);
+    if (session) {
+      (req as any).adminSession = session;
+      next();
+    } else {
+      res.status(401).json({ success: false, error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
     }
-    if (lastErr) {
-      const err = lastErr;
-      // Supabase sesaat tidak terjangkau bukan berarti sesi berakhir:
-      // jangan paksa logout, minta klien mencoba lagi.
-      console.error('[Admin Session] verifikasi gagal sesaat:', err?.code || err?.message || 'unknown');
-      return res.status(503).json({ success: false, retryable: true, error: 'Server sedang memuat ulang sesi admin. Tunggu beberapa detik lalu coba lagi — kamu tidak perlu login ulang.' });
-    }
-    return res.status(401).json({ success: false, code: 'admin_session_expired', error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
   };
-
-  // Logout mencabut token ini secara persisten di Supabase (jti, dan
-  // cutoff legacy untuk token tanpa jti) + menaikkan versi sesi tv
-  // (semua token admin lama batal, perilaku lama) + hapus cookie.
-  app.post('/api/admin/logout', adminAuthMiddleware, async (req, res) => {
-    const sess = (req as any).adminSession;
-    try {
-      // Cabut SEMUA kandidat yang sah (Bearer <redacted> cookie bisa token
-      // berbeda yang sama-sama sah): logout tidak boleh menyisakan
-      // token lain yang masih hidup.
-      const raws: string[] = Array.from(new Set([
-        String((req as any).adminRawToken || ''),
-        ...(((req as any).adminTokenCandidates as string[]) || []),
-      ].filter(Boolean)));
-      for (const raw of raws) {
-        // Error verifikasi (DB hiccup) TIDAK ditelan: kandidat yang
-        // belum terbukti tidak sah bisa masih hidup; logout harus 503
-        // jujur agar bisa dicoba lagi, bukan klaim semua tercabut.
-        const s = raw === (req as any).adminRawToken ? sess : await verifyAdminToken(raw);
-        if (s) {
-          await revokeAdminToken(pool, String(s.jti || ''), Number(s.exp || Date.now()), raw);
-          if (!s.jti) await revokeLegacyAdminTokens(pool);
-        }
-      }
-      // Lalu naikkan versi sesi (tv): semua token admin lain yang
-      // tidak ikut terkirim di request ini ikut batal sekaligus.
-      // Urutan penting: bump SESUDAH verifikasi kandidat di atas,
-      // karena verifyAdminToken menolak tv lama — bump lebih dulu
-      // membuat kandidat lain gagal verifikasi dan tidak tercabut
-      // per-jti (raw untuk token tanpa jti). Cutoff legacy di dalam
-      // loop tidak masalah: kandidat legacy berikutnya yang gagal
-      // verifikasi karena cutoff sudah tercakup cutoff itu sendiri.
-      await bumpAdminSessionVersion();
-    } catch (err: any) {
-      // Jangan klaim tercabut bila pencabutan/bump gagal disimpan:
-      // sesi lain mungkin masih sah sampai kedaluwarsa. Cookie tetap
-      // dihapus, klien diberi tahu jujur + retryable.
-      console.error('[Admin Logout] pencabutan gagal:', err?.code || err?.message || 'unknown');
-      res.setHeader('Set-Cookie', clearAdminSessionCookieHeaders());
-      return res.status(503).json({ success: false, retryable: true, error: 'Logout lokal selesai, tapi pencabutan token/versi sesi di server gagal disimpan (database sesaat tidak terjangkau). Sesi admin lain mungkin masih sah sampai kedaluwarsa alaminya — coba logout lagi beberapa detik lagi.' });
-    }
-    res.setHeader('Set-Cookie', clearAdminSessionCookieHeaders());
-    res.json({ success: true, message: 'Sesi admin dicabut. Token lama tidak bisa dipakai lagi.' });
-  });
 
   app.use('/api/admin', (req, res, next) => {
     // User registration/login tracking is called by logged-in users without
@@ -1447,32 +1124,17 @@ async function startServer() {
   registerSiteSettingsRoutes(app, pool);
   registerContactTicketRoutes(app, pool);
   registerDbBackupRoutes(app, pool);
-  // Skema relasional bertahap: owner_email + tabel mirror, app_state
-  // tetap sumber utama. Non-blocking, gagal hanya dicatat di log.
-  scheduleRelationalSchemaSync(pool);
   registerCmsStudioRoutes(app, pool, inspectPayloadForMaliciousContent);
 
   // Verify current admin Bearer token is still valid. totpEnabled=false
   // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
-  // Cabut semua sesi admin (termasuk token yang sedang dipakai).
-  app.post('/api/admin/session/revoke-all', async (_req, res) => {
-    try {
-      const version = await bumpAdminSessionVersion();
-      res.json({ success: true, version, message: 'Semua sesi admin dicabut. Login kembali dengan kode Authenticator.' });
-    } catch {
-      res.status(500).json({ success: false, error: 'Gagal mencabut sesi admin.' });
-    }
-  });
   app.get('/api/admin/session-check', async (req, res) => {
     try {
       const totp = await getEffectiveTotp();
       const sess = (req as any).adminSession;
       res.json({ success: true, authenticated: true, totpEnabled: totp.enabled, totpSource: totp.source, envTotpInvalid: totp.envInvalid, expiresAt: sess ? new Date(sess.exp).toISOString() : null });
     } catch {
-      // Middleware sudah mengautentikasi; expiresAt tetap dikirim agar
-      // klien tetap menjadwalkan verifikasi ulang sesudah kedaluwarsa.
-      const sess = (req as any).adminSession;
-      res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid, expiresAt: sess ? new Date(sess.exp).toISOString() : null });
+      res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid });
     }
   });
 
@@ -1655,1014 +1317,15 @@ async function startServer() {
   });
 
   // Reviews: real in-app reviews stored in app_state, admin-moderated before public display.
-  // Teks tampil dibersihkan dari kontrol/bidi/zero-width: nama profil
-  // atau ulasan berisi U+202E dsb dulu bisa membalik/menyamarkan teks
-  // di halaman publik dan daftar admin (spoofing tampilan).
-  const cleanDisplayText = (v: any, max: number): string => {
-    // Selain bidi/kontrol v12: ALM, soft-hyphen, grapheme-joiner,
-    // Hangul filler, variation selector, dan tag tak terlihat
-    // (U+E0001/U+E0020-E007F) dulu lolos dan bisa menyamarkan nama
-    // resmi/tautan. Tanda gabung beruntun dibatasi 3 (zalgo merusak
-    // layout daftar admin/publik), tanda gabung di awal dibuang.
-    const base = String(v ?? '').normalize('NFKC')
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-      .replace(/[\p{Cf}\u00ad\u034f\u061c\u061d\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufffd\ufdd0-\ufdef\ufffe\uffff\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D182}\u{13430}-\u{13438}\u{13447}-\u{13455}\u{1BC9D}\u{1BC9E}\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu, '')
-      .replace(/\s+/g, ' ').trim();
-    const out: string[] = [];
-    let marks = 0;
-    for (const ch of base) {
-      if (/\p{M}/u.test(ch)) { if (!out.length || ++marks > 3) continue; }
-      else marks = 0;
-      out.push(ch);
-      if (out.length >= max) break;
-    }
-    return out.join('').trim();
-  };
-  // Nama tampil tidak boleh menyamar jadi pihak resmi atau membawa
-  // kontak/tautan phishing (ulasan publik + daftar admin): token
-  // resmi, gabungan portal+uang/customer+service, URL/email/@handle,
-  // dan deret digit panjang ditolak ke fallback.
-  // Kerangka confusable: huruf Cyrillic/Greek yang mirip Latin
-  // (аdmin, suppοrt) dulu lolos token ASCII v13. v15: Cherokee,
-  // Armenian, Coptic, IPA/small-caps, dan Latin khusus (Ꭺdmin,
-  // օfficial, ⲁdmin, ɑdmin, ᴬdmin) juga dipetakan. Petakan ke
-  // Latin hanya untuk DETEKSI nama resmi; nama sah non-Latin
-  // tidak diubah.
-  const CONFUSABLE_MAP: Record<string, string> = {};
-  const mapConfusables = (chars: string, latin: string) => { for (const c of chars) CONFUSABLE_MAP[c] = latin; };
-  mapConfusables('аАαΑὰἀἁᾳᾴᾀᾁᾂᾃᾄᾅᾆᾇᾈᾉᾊᾋᾌᾍᾎᾏᾰᾱᾲᾳᾴᾶᾷᎪԱաⲁⲀɑᴀᴬª', 'a');
-  mapConfusables('вВβΒᏴԲբⲃⲂʙᴃß', 'b');
-  mapConfusables('сСϲϹᏟԾծⲥⲤᴄƈ¢', 'c');
-  mapConfusables('ԁԴդⲇⲆᴅɗđð', 'd');
-  mapConfusables('еЕєЄεΕὲἐἑἒἓἔἕᎬԵեⲉⲈəɛᴇ€', 'e');
-  mapConfusables('ꜰֆՖⲫⲪƒ', 'f');
-  mapConfusables('ԌԳգⲅⲄɡɢ', 'g');
-  mapConfusables('нНηΗἠἡἢἣἤἥἦἧᾐᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟὴήῆῇῂῃῄῆῇᎻհՀⲏⲎʜħɦ', 'h');
-  mapConfusables('іІїЇιΙὶἰἱἲἳἴἵἶἷῐῑῒΐῖῗᎢԻիⲓⲒɪɩı', 'i');
-  mapConfusables('јЈϳᎫՋջᴊ', 'j');
-  mapConfusables('кКκΚϰᏦԿկⲕⲔᴋƙ', 'k');
-  mapConfusables('ԼլⲗⲖʟł', 'l');
-  mapConfusables('мМμΜᎷՄմⲙⲘᴍ', 'm');
-  mapConfusables('ՆնՈոⲛⲚɴŋ', 'n');
-  mapConfusables('оОοΟὸὀὁὂὃὄὅὈὉὊὋὌὍօՕⲟⲞᴏø', 'o');
-  mapConfusables('рРρΡϱᏢՊպփՓⲡⲠᴘƥ', 'p');
-  mapConfusables('ԚՔքʠ', 'q');
-  mapConfusables('ՌռրⲣⲢʀɍ', 'r');
-  mapConfusables('ѕЅςσΣᏍՍꜱʂ§$', 's');
-  mapConfusables('тТτΤՏտⲧⲦᴛŧ', 't');
-  mapConfusables('υΥὑὒὓὔὕὖὗὙὛὝὟὺύῦῠῡῢΰῦῧսⲩⲨᴜʊʉ', 'u');
-  mapConfusables('νΝᏉՎվᴠʋʌ', 'v');
-  mapConfusables('ѡѠωΩὠὡὢὣὤὥὦὧᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯὼώῶῲῳῴῶῷⲱⲰᴡ', 'w');
-  mapConfusables('хХχΧԽխⲭⲬ', 'x');
-  mapConfusables('уУγΓᎩՅյʏɏ', 'y');
-  mapConfusables('ԶզⲍⲌᴢʐ', 'z');
-  mapConfusables('эЭєЄѣѢ', 'e');
-  mapConfusables('яЯгГґҐѓЃ', 'r');
-  mapConfusables('лЛпПπΠ', 'n');
-  mapConfusables('фФθΘϑ', 'o');
-  mapConfusables('цЦџЏ', 'u');
-  mapConfusables('шШщЩ', 'w');
-  mapConfusables('ъЪьЬҍ', 'b');
-  mapConfusables('һҺђЂ', 'h');
-  mapConfusables('ӏ', 'i');
-  mapConfusables('æÆ', 'ae');
-  mapConfusables('œŒ', 'oe');
-  mapConfusables('þÞ', 'th');
-// v16: aksara lain yang terbaca Latin di font umum dulu lolos
-// (🅰dmin negatif kotak, 🅐dmin lingkaran negatif, 🇦 regional,
-// ᚨdmin runik, 𐌀dmin Italic kuno, ⠁⠙⠍⠊⠝ braille, ɐdmin IPA
-// terbalik, ꓮdmin Lisu, ⰰdmin Glagolitik, ⴰdmin Tifinagh,
-// 𐒰dmin Osage, 𐌰dmin Gothik, 𐤀dmin Fenisia, ㄚdmin bopomofo).
-// Peta fonetik/visual hanya untuk deteksi nama resmi.
-mapConfusables('🅰🅐🇦ɐꓮⰰⰀⴰᚨᚪᛅᛆ𐌀𐒰𐌰𐤀ㄚ⠁', 'a');
-mapConfusables('🅱🅑🇧ꓐⰱⰁⴱᛒᛓ𐌁𐌱𐤁ㄅ⠃', 'b');
-mapConfusables('🅒🇨ꓚᚲᛍ𐌂Ⱌㄘ⠉', 'c');
-mapConfusables('🅓🇩ꓓⰴⰄⴷᛞᛑ𐌃𐒵𐌳𐤃ㄉ⠙ꝄꝅꝹꝺꞹ', 'd');
-mapConfusables('🅔🇪ꓰⰵⰅⴻᛖᛂ𐌄𐒶𐌴𐤄ㄜ⠑ɘɜ℮ℯ', 'e');
-mapConfusables('🅕🇫ꓩⱇⰗⴼᚠ𐌚𐒸𐍆ㄈ⠋ɟʄꝻꝼ', 'f');
-mapConfusables('🅖🇬ꓖⰳⰃⴳᚷᚵᚸ𐒹𐌲𐤂ㄍ⠛ꞠꞡꝽꝾ', 'g');
-mapConfusables('🅗🇭ꓦⱈⰘⵀᚺᚻᚼᚽ𐌇𐒺𐌷ㄏ⠓ɥꞍꞎ', 'h');
-mapConfusables('🅘🇮ꓲⰹⰉⰊⰋⵉᛁᛇ𐌉𐒻𐌹ㄧ⠊ℹꞮꞯㅣ', 'i');
-mapConfusables('🅙🇯ꓙⰼⰌⵊᛃᛄ𐒼𐌾ㄐ⠚ꞲꞳ', 'j');
-mapConfusables('🅚🇰ꓗⰽⰍⴽᚴᚳᛢᛣᛤᛱ𐌊𐒽𐌺𐤊ㄎ⠅ꝂꝃꞰꞱ', 'k');
-mapConfusables('🅛🇱ꓡⰾⰎⵍᛚᛛ𐌋𐒿𐌻𐤋ㄌ⠇ʅℓꝆꝇꝈꝉꞤꞥ', 'l');
-mapConfusables('🅜🇲ꓟⰿⰏⵎᛗᛘᛙ𐌌𐓀𐌼𐤌ㄇ⠍ʍɱꝿꞀ', 'm');
-mapConfusables('🅝🇳ꓠⱀⰐⵏᚾᚿᛀ𐌍𐓁𐌽𐤍ㄋ⠝ɲɳꞁꞐꞑ', 'n');
-mapConfusables('🅞🅾🇴ꓳⱁⰑᛟᚬᚭᚮ𐌏𐓂𐍉𐤏ㄛ⠕ɒɵɸℴꝊꝋꝌꝍㅇロ', 'o');
-mapConfusables('🅟🅿🇵ꓑⱂⰒᛈᛔ𐌐𐓅𐍀𐤐ㄆ⠏℘ꝐꝑꝒꝓꝔꝕ', 'p');
-mapConfusables('🅠🇶Ⱎᛩ𐌒𐌵𐤒ㄑ⠟ꝖꝗꝘꝙ', 'q');
-mapConfusables('🅡🇷ꓣⱃⰓⵔᚱᛦ𐌓𐓆𐍂𐤓ㄖ⠗ɹɺɻɼɽɾʁꝚꝛꝜꝝꞂꞃꞦꞧ', 'r');
-mapConfusables('🅢🇸ꓢⱄⰔⵙᛊᛋᛌ𐌔𐓇𐍃𐤎𐤑𐤔ㄙ⠎ʃʆꞄꞅꞨꞩ', 's');
-mapConfusables('🅣🇹ꓔⱅⰕⵜᛏᛐ𐌕𐓉𐍄𐤈𐤕ㄊ⠞ʈʇꞆꞇꞪꞫト', 't');
-mapConfusables('🅤🇺ꓴⱆⰖⵤᚢ𐌖𐓋𐌿ㄨ⠥', 'u');
-mapConfusables('🅥🇻ⰲⰂ𐌅𐓌ㄩ⠧Ꝟꝟ', 'v');
-mapConfusables('🅦🇼ꓪⱉⰙⵡᚹ𐓍𐍅𐤅ㄨ⠺ɯɰ', 'w');
-mapConfusables('🅧🇽ꓧᛎᛪ𐌗𐓎ㄒ⠭', 'x');
-mapConfusables('🅨🇾ꓬⵢᛨ𐓏ㄧ⠽ʎ', 'y');
-mapConfusables('🅩🇿ꓤⰸⰇⵣᛉ𐌆𐓐𐌶𐤆ㄗ⠵ʑʒʓ', 'z');
-// v17: IPA/Latin-extended sisa (ɔfficial, suppɔrt, Ɵfficial,
-// ɓilling), Deseret/Warang Citi/Canadian Aboriginal/Cherokee
-// small (sisa jujur v16), dan ligatur Latin dulu lolos.
-mapConfusables('ꜲꜳꜴꜵꜶꜷꜸꜹꜼꜽ𐐂𐐃𐐈𐐉𐐌𐐪𐐫𐐰𐐱𐐴𑢡𑢪𑢴𑢵𑢶𑣁𑣊𑣔𑣕𑣖ᐊᐋꭰꭺ', 'a');
-mapConfusables('ɓƀƁƂƄƅ𐐒𐐺𑢷𑣗', 'b');
-mapConfusables('ɕƇ𐐕𐐽ᒋᒍᒐꝮꝯ', 'c');
-mapConfusables('ɖƊƋƌ𐐔𐐼𑢴𑣔ꭣꭧꭩ꭫', 'd');
-mapConfusables('ƎƏƐɚɝɞʚ𐐁𐐇𐐩𐐯𑢨𑢰𑢭𑣈𑣐𑣍ᐁᐂꭱꭸꝪꝫ', 'e');
-mapConfusables('Ƒ𐐙𐑁', 'f');
-mapConfusables('ɠƓ𐐘𐑀𑢫𑣋ꭶꭸꭹꭺꭻꭼ', 'g');
-mapConfusables('ɥɧ𐐐𐐸𑢹𑢺𑢻𑢼𑣙𑣚𑣛𑣜ꭽꭾꭿꮀꮁꮂꮏ', 'h');
-mapConfusables('ɨƖƗ𐐀𐐆𐐨𐐮𑢦𑢮𑢷𑢸𑢹𑢺𑢻𑣆𑣎ᐃᐄꭲꭹꮟꮥꮨꮯꮵꝬꝭ', 'i');
-mapConfusables('ʝ𐐖𐐾𑢯𑣏ꭻ', 'j');
-mapConfusables('Ƙ𐐗𐐿𑢬𑣌ᑭᑯᑲꭷ', 'k');
-mapConfusables('ɫɬɭɮ𐐢𐑊𑢲𑣒ᓕᓗᓚꮃꮄꮅꮆꮇꮈꮬꮭꮮꮯꮰꮱꮲ', 'l');
-mapConfusables('𐐣𐑋𑢶𑣖ᒥᒧᒪꮉꮊꮋꮌꮍ', 'm');
-mapConfusables('Ɲƞɳ𐐤𐐥𐑌𐑍𑢠𑢳𑣀𑣓ᓂᓄᓇᖏᖑᖓꮎꮏꮐꮑꮒꮓꮔꮕ', 'n');
-mapConfusables('ɔƆƟɶɷʘƠơƢƣ𐐄𐐊𐐍𐐦𐐬𐐲𐐵𐑎𑢩𑢱𑢳𑣉𑣑𑣓ᐅᐆꭳꭺꮓꮩꮶꝎꝏ', 'o');
-mapConfusables('Ƥ𐐑𐐹𑢸𑣘ᐯᐱᐳᐸ', 'p');
-mapConfusables('ᖁᖂᖃꮖꮗꮘꮙꮚꮛ', 'q');
-mapConfusables('Ʀ𐐡𐑉𑢻𑣛ᕆᕈᕋ', 'r');
-mapConfusables('ƧƨƩƪʅ𐐝𐐟𐑅𐑇𑢽𑢾𑣝𑣞ᓯᓱᓴꮜꮝꮞꮟꮠꮡꮢꮳꮴꮵꮶꮷꮸ', 's');
-mapConfusables('ƬƭƮʈꝤꝥ𐐓𐐛𐐜𐐻𐑃𐑄𑢲𑢵𑣒𑣕ᑎᑐᑕᖦᖨᖪꮤꮦꮨꮭꮮꮯꮰꮱꮲꮳꮴꮵꮶꮷꮸ', 't');
-mapConfusables('Ʊ𐐅𐐋𐐎𐐭𐐳𐐶𑢧𑢯𑢿𑣇𑣏𑣟ꭴꭻꮔꮚꮡꮪꮷꮽꝰ', 'u');
-mapConfusables('ƲꝠꝡ𐐚𐑂𑢿𑣟ꭵꭼꮂꮈꮕꮛꮢꮫꮲꮸꮾᕕᕗᕙ', 'v');
-mapConfusables('Ɯ𐐍𐐎𐐵𐐶𑢢𑣂ꮹꮺꮻꮼꮽꮾ', 'w');
-mapConfusables('ƳƴɣƔ𐐏𐐷𑢣𑢤𑢥𑢮𑣃𑣄𑣅𑣎ᔨᔪᔭꮿ', 'y');
-mapConfusables('ƵƶƷʒƸƹƺƻƼƽƾꝢꝣ𐐞𐐠𐑆𐑈', 'z');
-// v22: ©/₵/Ɔ terbaca C (©S Budi/ƆS Budi dulu lolos).
-mapConfusables('©₵Ɔ', 'c');
-
-  const confusableSkeleton = (s: string): string => Array.from(s).map((c) => CONFUSABLE_MAP[c] || c).join('');
-  const isReservedDisplayName = (name: string): boolean => {
-    const flat = confusableSkeleton(name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')).toLowerCase();
-    if (/https?:|www\.|@|\.(com|net|org|id|io|xyz|top|click)\b/.test(flat)) return true;
-    if (flat.replace(/\D/g, '').length >= 9) return true;
-    // Badge verifikasi palsu (✅✔🛡) menyamar akun resmi.
-    if (/[\u2705\u2713\u2714\u2611\u269C\u2B50\u{1F451}\u{1F3C5}\u{1F5F8}\u{1F5F9}\u{1F6E1}\u{1F535}\u{1F7E2}\u{1F194}\u{1F197}\u{1F199}\u{1FAAA}\u{1F396}\u{1F7E6}\u{1F537}\u{1F7E6}\u{1F7E9}\u{1F7E8}\u{1F7E7}\u{1F7EA}\u{1F7EB}\u{1F7EC}\u{1F7ED}\u{1F7EE}\u{1F7EF}\u{1F7F0}\u{1F7F1}\u{1F7F2}\u{1F7F3}\u{1F7F4}\u{1F7F5}\u{1F7F6}\u{1F7F7}\u{1F7F8}\u{1F7F9}\u{1F7FA}\u{1F7FB}\u{1F7FC}\u{1F7FD}\u{1F7FE}\u{1F7FF}\u{1F534}\u{1F7E0}\u{1F7E1}\u{1F7E3}\u{1F7E4}\u{1F7E5}\u{1F191}\u{1F192}\u{1F193}\u{1F195}\u{1F196}\u{1F198}\u{1F31F}\u{1F3C6}\u{1F947}\u{1F948}\u{1F949}\u{1F4A0}\u{1F538}\u{1F539}\u{1F530}\u26AA\u26AB\u2B55\u2B1B\u2B1C\u2605\u2606\u2726\u2727\u272A-\u272F\u2730\u{1F48E}\u{1F510}\u{1F512}\u{1F513}\u{1F511}\u{1F5DD}\u{1F3E2}\u{1F3E6}\u{1F3DB}\u2696\u{1F4DC}\u{1F454}\u{1F4BC}\u{1F516}\u{1F4CC}\u{1F6A9}\u{1F4DB}\u{1F3F7}]/u.test(name)) return true;
-    // v26: pekerja kantoran/pejabat (👨‍💼/👩‍💼/🧑‍💼/🕴️) menyamar staf.
-    if (/(?:\u{1F468}|\u{1F469}|\u{1F9D1})\u200D\u{1F4BC}|\u{1F574}/u.test(name)) return true;
-    // Nama resmi aksara non-Latin (管理员/客服/官方, 관리자/공식,
-    // ادمن/الدعم, אדמין, админ/модератор, แอดมิน, एडमिन) dulu
-    // lolos token Latin; cek frasa aslinya.
-    if (/管理员|客服|官方|支持团队|管理者|サポート|公式|관리자|고객지원|고객센터|공식|ادمن|الدعم|رسمي|خدمة العملاء|אדמין|תמיכה|админ|модератор|поддержка|официальный|администратор|служба поддержки|แอดมิน|ฝ่ายสนับสนุน|ทางการ|एडमिन|आधिकारिक|ადმინი|ադմին|αδμιν|υποστήριξη|επίσημο|管理員|管理人|支援團隊|運営|運営者|운영자|운영팀|quản trị|hỗ trợ|chính thức|ผู้ดูแล|pentadbir|sokongan|administrateur|officiel|beheerder|amministratore|supporto|ufficiale|адмін|підтримка|офіційний|wsparcie|yönetici|destek|مدیر|پشتیبانی|ایڈمن|অ্যাডমিন|সাপোর্ট|অফিসিয়াল|নিরাপত্তা|நிர்வாகி|నిర్వాహకుడు|ನಿರ್ವಾಹಕ|അഡ്മിൻ|એડમિન|ਐਡਮਿਨ|පරිපාලක|អ្នកគ្រប់គ្រង|ຜູ້ດູແລ|အက်ဒမင်/i.test(name)) return true;
-    // Simbol leet di tengah kata ($upport, adm!n, supp@rt) jangan
-    // memecah token sebelum deteksi.
-    const symbolFlat = flat.replace(/\$/g, 's').replace(/@/g, 'a').replace(/!/g, 'i').replace(/\|/g, 'i').replace(/\+/g, 't');
-    const tokens = symbolFlat.split(/[^a-z0-9]+/).filter(Boolean);
-    // Kerangka visual: l/I/1 tak terbedakan di banyak font
-    // (offlcial/porta1uang), rn terbaca m (adrnin), vv terbaca w.
-    // Kata resmi ikut ditransformasi sama agar perbandingan adil;
-    // Adminah/Badminton tetap sah (bukan kata resmi utuh).
-    const visual = (t: string) => t
-      .replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e')
-      .replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't')
-      .replace(/8/g, 'b').replace(/9/g, 'g').replace(/l/g, 'i')
-      .replace(/rn/g, 'm').replace(/vv/g, 'w');
-    const reservedWords = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'helpdesk', 'moderator', 'moderador', 'official', 'oficial', 'resmi', 'portaluang', 'jargonpayment', 'jargonpay', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemilik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'cs', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiel', 'ufficiale', 'beheerder', 'destek', 'wsparcie', 'verifikasi', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwalter', 'kundendienst'];
-    const reserved = new Set(reservedWords.map(visual));
-    if (tokens.some((t) => [t, t.replace(/\d+$/, ''), t.replace(/s$/, ''), t.replace(/\d+$/, '').replace(/s$/, '')].some((c) => reserved.has(visual(c))))) return true;
-    const joined = tokens.map(visual).join(' ');
-
-    // v27: jabatan organ/fungsi + nama (Board Member/Dewan
-    // Penasihat/Company Secretary/General Counsel/Internal
-    // Audit/Komite Audit/People Team/Ombudsman/Tata Kelola/
-    // Unit Head/Team Leader/Tenaga Ahli/Caretaker/Treasury
-    // Budi) dulu lolos. joined = bentuk visual (l->i).
-    if (/\b(board member|dewan penasihat|company secretary|generai counsei|corporate affairs|govemment reiations|intemai audit|audit intemai|komite audit|peopie (team|operations)|ombudsman|tata keioia|govemance|(unit|division|department|section) head|(team|squad|chapter|tribe) iead(er)?|(shift|group|iine) ieader|caii agent|tenaga ahii|caretaker)\b/.test(joined)) return true;
-    if (/\b(treasury|treasurer|controiier|comptroiier|payroii|recruiter) [a-z]{3,}\b|\b[a-z]{3,} (treasury|treasurer|controiier|comptroiier|payroii|recruiter)\b/.test(joined)) return true;
-    // v28: jabatan pelaksana/fungsi + nama (Plt/Plh/Pjs/Waka/
-    // Kasubag/Kasubsi/Kanit Budi, Pelaksana Tugas, Penanggung
-    // Jawab, Board Secretary, Kantor Pusat, Pengaduan Pelanggan,
-    // Layanan Digital, Human Capital, Business Development,
-    // Scrum Master, Tech Lead, Quality Assurance, Account
-    // Officer, Digital Banking, Tim Audit, Divisi Kredit,
-    // Head/Officer/Analyst Budi) dulu lolos. joined = visual
-    // (l->i, rn->m); AML/KYC dicek token asli agar nama Ami sah.
-    if (/\b(pit|pih|pjs|waka|kasubag|kasubsi|kanit) [a-z]{3,}\b|\b[a-z]{3,} (pit|pih|pjs|waka|kasubag|kasubsi|kanit)\b/.test(joined)) return true;
-    if (/\b(aml|kyc) [a-z]{3,}\b/.test(tokens.join(' '))) return true;
-    if (/\b(peiaksana (tugas|harian)|penjabat sementara|penanggung jawab|board secretary|executive office|president office|kantor (pusat|cabang)|cabang utama|pengaduan (peianggan|nasabah|pengguna)|keiuhan (peianggan|nasabah|pengguna)|customer (compiaint|engagement)|compiaint handiing|service (quaiity|exceiience)|interaction (center|centre)|iayanan (digitai|prioritas|prima|ungguian|terpadu|satu pintu)|human capitai|taient acquisition|peopie partner|corporate (communication|communications|pianning)|strategic pianning|business deveiopment|scrum master|tech iead|data (anaiyst|scientist)|quaiity (assurance|controi)|intemai controi|account officer|reiationship officer|credit anaiyst|merchant acquisition|digitai banking|mobiie banking|intemet banking|perbankan digitai)\b/.test(joined)) return true;
-    if (/\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi) (audit|investigasi|pemasaran|penjuaian|rekrutmen|peiatihan|pengembangan|kredit|pembiayaan|digitai|teknoiogi|informasi|data|anaiitik|pengaduan|keiuhan)\b|\b(audit|investigasi|pemasaran|penjuaian|rekrutmen|pengembangan|pengaduan) (tim|team)\b/.test(joined)) return true;
-    if (/\b(head|iead|officer|anaiyst|speciaiist|superintendent|mandor|principai) [a-z]{3,}\b|\b[a-z]{3,} (officer|anaiyst|speciaiist|superintendent|mandor)\b/.test(joined)) return true;
-    // v29: jabatan pelaksana lanjutan + nama (Deputy/Assistant/
-    // Asisten/Sekjen/Stafsus/Jubir/Juru Bicara/Spokesperson/
-    // Pelaksana/Tenaga Pendukung/Penyelenggara/Webmaster/DevOps/
-    // Onboarding/Verification/Live Chat/Chat Agent Budi,
-    // Customer Onboarding, Implementation Team, Payment/
-    // Merchant/Business/Revenue Operations, Identity/Account
-    // Verification) dulu lolos. QA/QC/SRE/Ops dicek token asli
-    // kapital agar nama Qa sah. joined = visual (l->i).
-    if (/\b(deputy|assistant|asisten|sekjen|stafsus|jubir|spokesperson|peiaksana|penyeienggara|webmaster|devops|onboarding|verification) [a-z]{3,}\b|\b[a-z]{3,} (deputy|assistant|asisten|sekjen|stafsus|jubir|spokesperson|peiaksana|webmaster|devops)\b/.test(joined)) return true;
-    if (/\b(juru bicara|tenaga pendukung|customer onboarding|impiementation (team|tim)|(payment|merchant|business|revenue|marketing) operations|(identity|account|customer) verification|verification (team|tim)|iive chat|(chat|service|customer) agent|peiaksana (iapangan|teknis|operasionai)|qa (team|tim))\b/.test(joined)) return true;
-    if (/\b(?:QA|QC|SRE|Ops)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:QA|QC|SRE)\b/.test(name)) return true;
-    // v30: singkatan jabatan pelaksana/organ + nama (Dirjen/
-    // Irjen/Sesjen/Sesmen/Sesditjen/Wamen/Kapus/Asdir/Asmen/
-    // Satpam Budi dua arah, Karo Budi awal saja agar marga
-    // Karo di akhir tetap sah), frasa Tenaga Kontrak/Alih Daya
-    // dan Kuasa Pengguna Anggaran dulu lolos. KPA/PPK/NOC/SOC
-    // dicek token asli kapital agar nama Noc/Soc sah.
-    if (/\b(dirjen|irjen|sesjen|sesmen|sesditjen|wamen|kapus|asdir|asmen|satpam) [a-z]{3,}\b|\b[a-z]{3,} (dirjen|irjen|sesjen|sesmen|sesditjen|wamen|kapus|asdir|asmen|satpam)\b|\bkaro [a-z]{3,}\b|\b(tenaga (kontrak|aiih daya)|kuasa pengguna anggaran)\b/.test(joined)) return true;
-    if (/\b(?:KPA|PPK|NOC|SOC)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:KPA|PPK|NOC|SOC)\b/.test(name)) return true;
-    // v31: singkatan jabatan sisa + nama (Sekda/Sekwan/Kabiro/
-    // Kadis/Kasat/Katim/Korlap/Kepsek/Wakasek/Wakomut/Dirtek
-    // Budi dua arah) dulu lolos. PIC/PJ dicek token asli kapital
-    // agar pic/pj polos ambigu tetap sah. Singkatan dieja huruf
-    // atau bertitik (M G R Budi, M.G.R. Budi, K A D I V Budi,
-    // Budi C E O) dulu lolos karena token satu huruf.
-    if (/\b(sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek) [a-z]{3,}\b|\b[a-z]{3,} (sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek)\b/.test(joined)) return true;
-    if (/\b(?:PIC|PJ)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:PIC|PJ)\b/.test(name)) return true;
-    const spelledAbbr = new Set(['mgr','spv','koord','kadiv','kabag','kasi','dirut','presdir','komut','sekda','sekwan','sesjen','dirjen','irjen','kabiro','korlap','kepsek','ceo','cfo','cto','coo','cmo','cio','chro','cro','cpo','cdo','cao','clo','cso','cco','ciso','dpo','sdm','hrd','svp','evp','avp','plt','plh','pjs','sekjen','jubir','kanit','kpa','ppk','noc','soc','pic']);
-    for (let k = 2; k <= 7 && k < tokens.length; k++) {
-      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 1) return true;
-      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 1) return true;
-    }
-    // v32: singkatan dieja fonetik nama huruf ID/EN (Em Ge Er
-    // Budi=MGR, Ce Es Budi=CS, Ce E O Budi=CEO, Ka A De I Ve
-    // Budi=KADIV, Es Pe Ve=SPV, A De Em I En Budi=ADMIN),
-    // dieja sebagian/suku kata (MG R Budi, Ka Div Budi, Sek Da
-    // Budi, Dir Jen Budi, Kor Lap Budi), dan singkatan di luar
-    // set v31 dieja huruf (G M/V P/Q A/A M L/K Y C Budi,
-    // S T A F/L E G A L Budi) dulu lolos. Inisial biasa
-    // A B Budi dan nama Ami/Kanita tetap sah.
-    const spelledAbbr32 = new Set([...spelledAbbr, 'cs', 'gm', 'vp', 'pj', 'qa', 'qc', 'aml', 'kyc', 'waka', 'kasubag', 'kasubsi', 'kadis', 'kasat', 'katim', 'wakasek', 'wakomut', 'dirtek', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'asmen', 'satpam', 'staf', 'legal', 'admin', 'support', 'resmi', 'official']);
-    for (let k = 2; k <= 8 && k < tokens.length; k++) {
-      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 1) return true;
-      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 1) return true;
-    }
-    const letterName: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y', charli: 'c', brafo: 'b', dhelta: 'd', golp: 'g', hotil: 'h', indiya: 'i', juliyet: 'j', nopember: 'n', romio: 'r', kwebek: 'q', yuniporm: 'u', uniporm: 'u', eksrei: 'x', yengki: 'y', siyera: 's', tanggo: 't', sulu: 'z' };
-    const phonetic = (fr: string[]): string | null => fr.every((t) => letterName[t] || t.length === 1) ? fr.map((t) => letterName[t] || t).join('') : null;
-    // v34: NATO/fonetik mengeja kata jabatan PANJANG di tengah/
-    // awal/akhir (Budi Mike Alfa November Alfa Golf Echo Romeo
-    // Santoso=MANAGER, Kilo Oscar Mike India Sierra Alfa Romeo
-    // India Sierra=KOMISARIS) dan campuran fragmen+NATO (Budi MG
-    // Romeo Santoso, Budi Em GR Santoso) dulu lolos: set v33
-    // hanya singkatan pendek dan decoder menolak token fragmen.
-    const spelledAbbr34 = new Set([...spelledAbbr32, 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','divisi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
-    // v53: typo rapat satu kata jabatan substitusi 1-2 huruf
-    // kerangka konsonan sama (Monager/Managor/Moneger=MANAGER,
-    // Sopervisor=SUPERVISOR, Ownor=OWNER, Moderotor/Bendohara/
-    // Pengowas/Operotor/Komisoris/Direktar) dulu lolos; nama sah
-    // Ketut (kerangka ktt!=kt ketua)/Manageria/Superman/Megara/
-    // Sahara/Melati/Csilla/Emilia/Santoso/Monica tetap sah.
-    { const skel53 = (x: string) => x.replace(/[aeiou]/g, '');
-      if (tokens.some((t0) => { const t = t0.replace(/\d+$/, ''); return /^[a-z]+$/.test(t) && t.length >= 5 && [...spelledAbbr34].some((w) => w.length >= 5 && (t.length === w.length || t.length >= w.length + 2) && [t.slice(0, w.length), t.slice(-w.length)].some((seg54) => skel53(w) === skel53(seg54) && (() => { const d = [...w].filter((c, ci) => c !== seg54[ci]).length; return d >= 1 && d <= (w.length >= 7 ? 2 : 1); })())) /* v54 typo rapat+sisa MonagerBo/SopervisorBo/ManagoRoBo */; })) return true; }
-    // v35: fragmen 4-6 huruf + >=2 token NATO (Budi Mana Golf
-    // Echo Romeo Santoso=MANAGER, Budi Super Victor India
-    // Sierra Oscar Romeo Santoso) dulu lolos decoder <=3.
-    // v36: NATO rapat tanpa pemisah (MikeGolfRomeo Budi=MGR,
-    // CharliSiera Budi=CS, EmGeEr Budi, MaikAlfaNopemberAlfa
-    // GolpEkoRomio Budi=MANAGER) dan varian ejaan Indonesia
-    // lapis kedua (Charli/Siyera/Tanggo/Nopember/Romio/Golp/
-    // Kwebek/Yuniporm/Eksrei/Yengki/Brafo/Dhelta/Hotil/Indiya/
-    // Juliyet/Sulu) dulu lolos: token rapat >6 huruf ditolak
-    // decoder fragmen. Segmentasi DP token jadi >=2 kata NATO/
-    // nama huruf; hanya ditolak bila hasil eja kata jabatan/
-    // resmi, nama sah OscarPapa/AlfaRomeo/Romio/Nopember tetap
-    // lolos.
-    const natoConcatCache = new Map<string, string | null>();
-    const natoConcat = (t: string): string | null => {
-      if (t.length < 4 || t.length > 120 || !/^[a-z]+$/.test(t)) return null;
-      const hit = natoConcatCache.get(t); if (hit !== undefined) return hit;
-      const keys = Object.keys(letterName).filter((k) => k.length >= 2);
-      const memo = new Map<number, Set<string>>();
-      const dec = (i: number): Set<string> => {
-        if (i === t.length) return new Set(['']);
-        const m = memo.get(i); if (m) return m;
-        const out = new Set<string>();
-        for (const k of keys) if (t.startsWith(k, i)) for (const rest of dec(i + k.length)) out.add(letterName[k] + rest);
-        memo.set(i, out); return out;
-      };
-      let found: string | null = null;
-      for (const d of dec(0)) { if (d.length < 2) continue; if (spelledAbbr34.has(d)) { found = d; break; } if (!found) found = d; }
-      natoConcatCache.set(t, found); return found;
-    };
-    if (tokens.some((t) => !letterName[t] && spelledAbbr34.has(natoConcat(t) || ''))) return true;
-    // v37: NATO rapat ditempel nama/fragmen satu token
-    // (MikeGolfRomeoBudi, BudiCharliSiera, ManaGolfEchoRomeo,
-    // BudiManaGolfEchoRomeoSantoso, leet M1keGolfRomeo/Charli5iera,
-    // ekor digit MikeGolfRomeo123) dulu lolos: natoConcat hanya
-    // token utuh. Pindai substring token: >=2 kata NATO/nama
-    // huruf + maks 1 fragmen 2-6 huruf mengeja kata jabatan,
-    // sisa nama >=3 huruf di sisi mana pun. OscarPapaBudi/
-    // AlfaRomeoBudi/DeltaEchoBudi tetap sah (hasil eja bukan
-    // kata jabatan).
-    // v38: sisa nama 1-2 huruf ditempel (BoMikeGolfRomeo,
-    // MikeGolfRomeoBo, ACharliSiera), fragmen >6/multi
-    // (SekretarIndiaSierraBudi, CustoMerSerVictorIndia
-    // CharlieEchoBudi), huruf dobel/hilang di kata NATO
-    // (Miike/Mikke/Gollf/MikGolfRomeoBudi), dan digit di
-    // tengah (MikeGolfRomeo123Budi) dulu lolos v37. Sekarang
-    // sisa nama berapa pun, maks 3 fragmen 2-8 huruf, kata
-    // NATO boleh 1 huruf dobel/hilang, varian digit dibuang;
-    // decoded wajib awalan kata jabatan agar nama sah
-    // OscarPapaBudi/AlfaRomeoBudi/Manageria tetap lolos.
-    const natoRapat38 = (rawT: string): boolean => {
-      const leet = rawT.replace(/\d+$/, '').replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
-      const variants = [...new Set([leet, rawT.replace(/\d+/g, '')])];
-      const keysByFirst: Record<string, string[]> = {};
-      for (const k of Object.keys(letterName)) if (k.length >= 2) for (const c of new Set(k) /* v47: anagram segmen pendek mulai huruf mana pun (Eg/Ec/Ske) */) (keysByFirst[c] ||= []).push(k);
-        const keysBySuffix: Record<string, string[]> = {}; for (const k of Object.keys(letterName)) if (k.length >= 2) (keysBySuffix[k.slice(1)] ||= []).push(k); // v44: substitusi huruf awal rapat (NikeGolf...) via indeks sufiks persis // v43: anagram huruf awal beda (Ikem/Olfg rapat) perlu indeks semua huruf
-      const prefixes = new Set<string>();
-      for (const w of spelledAbbr34) for (let i = 1; i <= w.length; i++) prefixes.add(w.slice(0, i));
-      const keyEnds = (t: string, i: number, k: string): [number, boolean][] => {
-        const ends: [number, boolean][] = []; // v46 flag diff fonetik pendek
-        if (t.startsWith(k, i)) ends.push([i + k.length, false]);
-        if (k.length >= 4) for (let p = 0; p < k.length; p++) {
-          const dup = k.slice(0, p + 1) + k[p] + k.slice(p + 1);
-          if (t.startsWith(dup, i)) ends.push([i + dup.length, false]);
-          const del = k.slice(0, p) + k.slice(p + 1);
-          if (t.startsWith(del, i)) ends.push([i + del.length, false]);
-          // v41: transposisi huruf bersebelahan (Mkie/Charlei/
-          // Seira rapat) + substitusi 1 huruf bukan huruf awal
-          // (Mika/Roneo rapat) dulu lolos.
-          if (p + 1 < k.length) { const sw = k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2); if (t.startsWith(sw, i)) ends.push([i + sw.length, false]); }
-        }
-        if (k.length >= 2) { const seg = t.slice(i, i + k.length); if (seg.length === k.length) { let diff = 0; for (let p = 0; p < k.length; p++) if (seg[p] !== k[p]) diff++; if ((k.length >= 4 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) || (k.length < 4 && diff > 0 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) /* v47: transposisi/anagram fonetik pendek rapat (EmEgEr/EcEs/CeSe), jangkar persis tetap wajib */) ends.push([i + k.length, k.length < 4]); } } // v45: fonetik 2-3 huruf rapat substitusi 1 huruf posisi/segmen mana pun v46 (AmXeEr/EmGaEr), Manageria tetap sah // v42 anagram huruf awal sama + v43 anagram huruf awal beda (Ikem/Olfg/Omero rapat)
-        return ends;
-      };
-      for (const t of variants) {
-        if (t.length < 6 || t.length > 80 || !/^[a-z]+$/.test(t) || letterName[t]) continue;
-        for (let start = 0; start < t.length; start++) {
-          const seen = new Set<string>();
-          const walk = (i: number, decoded: string, nato: number, frags: number, diffShort = false, exactNato = 0, single = false, fragSubs = 0, fragSubsFirst = 0): boolean => { // v48: segmen 1 huruf rapat (KaADeIVe=KADIV); v51 fragSubs rapat (DoVoSi=DIVISI)
-            if (decoded.length > 20 || (decoded && !prefixes.has(decoded))) return false;
-            if (spelledAbbr34.has(decoded) && (!diffShort || exactNato >= 1) && (!fragSubs || (fragSubs <= 2 && nato >= 2) || (decoded.length === 5 && frags === 2 && nato >= 1 && fragSubs <= 2 && fragSubsFirst === 0) /* v54 KodoVeBo, Manageria kabag huruf-pertama sah */ || (decoded.length === 6 && frags === 3 && nato === 0) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */) && (((nato >= 2 && fragSubs <= 2) && (!single || decoded.length <= 5)) || (decoded.length <= 5 && frags >= 1 && nato + frags >= 2) || (decoded.length === 6 && frags >= 2 && nato + frags >= 3 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0)) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */)) return true; // v51 rapat 2+ fragmen substitusi hasil 6 huruf (DoVoSiBo/DiVoSiBo=DIVISI) dulu lolos, Manageria (7) sah // v48: rapat fragmen/1 huruf hanya singkatan pendek <=5 (KaDiv/AkDiv/KaADeIVe), Manageria (7) tetap sah // v46 rapat diff pendek wajib jangkar fonetik persis (Manageria/Superman/Emilia sah)
-            const key = i + '|' + decoded + '|' + Math.min(nato, 2) + '|' + frags + '|' + (diffShort ? 1 : 0) + '|' + Math.min(exactNato, 1) + '|' + (single ? 1 : 0) + '|' + fragSubs + '|' + fragSubsFirst;
-            if (seen.has(key)) return false; seen.add(key);
-            const candKeys = new Set(keysByFirst[t[i]] || []); for (let L = 2; L <= 12 && i + L <= t.length; L++) for (const k of keysBySuffix[t.slice(i + 1, i + L)] || []) candKeys.add(k); // v44 kandidat substitusi huruf awal
-            for (const k of candKeys) {
-              const nd = decoded + letterName[k];
-              if (!prefixes.has(nd)) continue;
-              for (const [end, isDiffShort] of keyEnds(t, i, k)) if (!(isDiffShort && frags > 0) && walk(end, nd, nato + 1, frags, diffShort || isDiffShort, exactNato + (isDiffShort ? 0 : 1), single, fragSubs, fragSubsFirst)) return true; // v51 fragSubs diteruskan cabang NATO (Manageria/Megara/Superman sah) // v46 diff pendek rapat hanya tanpa fragmen (Manageria/Superman/Emilia sah)
-            }
-            if (nato >= 1 && decoded.length < 5 && i < t.length && 'aeiou'.includes(t[i]) /* v48: hanya vokal a/e/i/o/u segmen 1 huruf, Megara (g tunggal) tetap sah */ && prefixes.has(decoded + t[i]) && walk(i + 1, decoded + t[i], nato + 1, frags, diffShort, exactNato, true, fragSubs, fragSubsFirst)) return true; // v48: huruf tunggal di tengah fonetik rapat (Ka-A-De-I-Ve), hasil wajib singkatan <=5
-            if (!diffShort && frags < 4) for (let fl = 2; /* v54 rapat 4 fragmen MoDoRoToRomeo */ fl <= 8 && i + fl <= t.length; fl++) {
-              const frag = t.slice(i, i + fl);
-              // v42: fragmen transposisi (Mnaa/Supre rapat) dulu lolos.
-              const fragVars = new Map<string, number>(); const addVar51 = (fv: string, sub: number) => { if (!fragVars.has(fv) || sub < (fragVars.get(fv) as number)) fragVars.set(fv, sub); }; addVar51(frag, 0); if (fl === 2) addVar51(frag[1] + frag[0], 0); // v48 fragmen 2 huruf transposisi rapat (AkDiv=KADIV); v51 substitusi rapat
-              if (fl >= 3) for (let p = 0; p + 1 < fl; p++) addVar51(frag.slice(0, p) + frag[p + 1] + frag[p] + frag.slice(p + 2), 0);
-              // v43: fragmen anagram penuh (Aamn/Persu rapat) dulu lolos.
-              if (fl >= 3) { const fs2 = [...frag].sort().join(''); for (const pre of prefixes) if (pre.length === decoded.length + fl && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); const fd51 = [...fv].filter((c,ci) => c !== frag[ci]).length; if ((fl >= 4 && [...fv].sort().join('') === fs2) || fd51 === 1) addVar51(fv, 0); } } // v51: fragmen rapat tetap beda 1 (beda 2 menabrak Manageria/Megara/Sahara, teruji) // v46 fragmen pendek substitusi posisi mana pun (Non/Min/Mun/MenAlfa...) // v44: + fragmen substitusi huruf awal (NanaGolf...)
-              if (fl === 2) for (const pre of prefixes) if (pre.length === decoded.length + 2 && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); if ((fv[0] !== frag[0]) !== (fv[1] !== frag[1])) addVar51(fv, 1); } // v51 fragmen 2 huruf substitusi rapat (DoVoSi/DiVoSi=DIVISI, maks 2)
-              for (const [fv, sub51] of fragVars) { const nd = decoded + fv; if (fragSubs + sub51 <= 3 && prefixes.has(nd) && walk(i + fl, nd, nato, frags + 1, diffShort, exactNato, single, fragSubs + sub51, fragSubsFirst + (sub51 && fv[0] !== frag[0] ? 1 : 0))) return true; }
-            }
-            return false;
-          };
-          if (walk(start, '', 0, 0)) return true;
-        }
-      }
-      return false;
-    };
-    if (tokens.some((t) => natoRapat38(t))) return true;
-    // v40: NATO/fonetik terpisah typo/leet (Miike/Mikke/Mik
-    // Golf Romeo Bo, M1ke Golf R0meo Bo, Char1ie 5iera Bo,
-    // Em Ge Err Bo) dan fragmen panjang terpisah (Sekretar
-    // India Sierra Bo) dulu lolos v39 walau bentuk rapatnya
-    // ditolak v38. Varian 1 huruf dobel/hilang kata NATO/
-    // nama huruf >=3 huruf yang tak ambigu + leet digit
-    // dipetakan; hasil eja tetap wajib kata jabatan/resmi
-    // di pemanggil, nama sah Miike Budi/Oscar Papa Bo lolos.
-    const fuzzyLetterName: Record<string, string> = {};
-    for (const [k, v] of Object.entries(letterName)) {
-      if (k.length < 2) continue;
-      for (let p = 0; p < k.length; p++) {
-        // v41: + transposisi bersebelahan (Mkie/Charlei/Seira/
-        // Em Ge Re) dan substitusi 1 huruf bukan awal kata
-        // >=4 huruf (Mika/Roneo); varian ambigu dibuang di
-        // bawah, hasil eja tetap wajib kata jabatan/resmi.
-        for (const variant of [k.slice(0, p + 1) + k[p] + k.slice(p + 1), ...(k.length >= 3 ? [k.slice(0, p) + k.slice(p + 1)] : []), ...(p + 1 < k.length ? [k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2)] : [])]) {
-          if (variant.length < 2 || letterName[variant]) continue; // v41: transposisi fonetik 2 huruf (er->re, em->me)
-          if (fuzzyLetterName[variant] && fuzzyLetterName[variant] !== v) fuzzyLetterName[variant] = '';
-          else fuzzyLetterName[variant] = v;
-        }
-      }
-    }
-    // v41: substitusi 1 huruf bukan awal kata NATO >=4 huruf
-    // (Mika->Mike, Roneo->Romeo) dicek on-demand per token
-    // agar peta fuzzy tidak membengkak; ambigu = null.
-    const fuzzySub = (t: string): string | null => {
-      if (t.length < 2 || letterName[t]) return null;
-      let found: string | null = null;
-      for (const [k, v] of Object.entries(letterName)) {
-        if (k.length !== t.length) continue; // v44: substitusi huruf awal (Nike->Mike) ikut, sisa huruf wajib persis
-        let diff = 0; for (let p = 0; p < k.length; p++) if (t[p] !== k[p]) diff++;
-        if (diff === 1) { if (found && found !== v) return null; found = v; }
-      }
-      return found;
-    };
-    // v42: anagram kata NATO >=4 huruf huruf awal sama
-    // (Meki=Mike, Novmebre=November) dulu lolos; ambigu=null,
-    // hasil eja tetap wajib kata jabatan/resmi di pemanggil.
-    const fuzzyAnagram = (t: string): string | null => {
-      if (t.length < 4 || letterName[t]) return null;
-      const sorted = [...t].sort().join(''); let found: string | null = null;
-      for (const [k, v] of Object.entries(letterName)) {
-        if (k.length !== t.length) continue; // v43: anagram huruf awal beda (Ikem/Olfg/Omero)
-        if ([...k].sort().join('') === sorted) { if (found && found !== v) return null; found = v; }
-      }
-      return found;
-    };
-    const phoneticMixed = (fr: string[]): string | null => {
-      const frag2Sub49 = (t: string): string[] => t.length !== 2 ? [] : [...new Set([...spelledAbbr34].flatMap((w) => { const o: string[] = []; for (let i = 0; i + 2 <= w.length; i++) { const sg = w.slice(i, i + 2); if ((sg[0] !== t[0]) !== (sg[1] !== t[1])) o.push(sg); } return o; }))]; // v49: fragmen 2 huruf substitusi 1 huruf (Mo En Alfa...=MANAGER, Xa/Kx Div=KADIV) dulu lolos terpisah
-      const segs: { text: string; frag: boolean; cand?: string[]; src?: string }[] = []; let phoneticCount = 0; let longFrag = false;
-      for (const t of fr) {
-        const leet = t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
-        if (letterName[t]) { segs.push({ text: letterName[t], frag: false, ...(t.length === 2 ? { cand: [...new Set([letterName[t], t, ...frag2Sub49(t)])], src: t } : {}) }); phoneticCount++; } // v49: token 2 huruf nama huruf persis ikut opsi fragmennya (Ka De I Ve=KADIV, Di Vi Si=DIVISI, Ke Div substitusi) dulu lolos
-        else if (t.length === 1) { segs.push({ text: t, frag: false }); phoneticCount++; }
-        else if (t.length >= 2 && t.length <= 3 && /^[a-z]+$/.test(t) && Object.entries(letterName).some(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */)) { const cand45 = [...new Set([...(t.length === 2 ? [t, t[1] + t[0], ...frag2Sub49(t)] : []) /* v50: fragmen persis ikut cabang fonetik pendek (Ow No Er=OWNER, ow dulu hanya terbaca oh) */ /* v48: fragmen 2 huruf transposisi terpisah (Am En Alfa...=MANAGER, Wo En Ee Er=OWNER, Da Em Ai En=ADMIN, Us Pe Pe O Ar Te=SUPPORT, Ak Div=KADIV) dulu lolos */, ...(letterName[t] ? [letterName[t]] : []), ...(fuzzyLetterName[t] ? [fuzzyLetterName[t]] : []), ...Object.entries(letterName).filter(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */).map(([, v]) => v)])]; segs.push({ text: t, frag: false, cand: cand45, src: t }); phoneticCount++; } // v45: fonetik pendek substitusi 1 huruf posisi mana pun ambigu (Am/Ga/Xe) dicabang v46, hasil eja wajib jabatan
-        else if (letterName[leet] || fuzzyLetterName[leet] || (fuzzySub(leet) || fuzzyAnagram(leet)) || letterName[t.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')]) { segs.push({ text: letterName[leet] || fuzzyLetterName[leet] || (fuzzySub(leet) || fuzzyAnagram(leet)) || letterName[t.replace(/1/g, 'l').replace(/0/g, 'o').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')], frag: false }); phoneticCount++; }
-        else if (!letterName[t] && natoConcat(t)) { segs.push({ text: natoConcat(t) as string, frag: false, cand: [natoConcat(t) as string, t], src: t }); phoneticCount += 2; }
-        else if (t.length <= 10 && /^[a-z]+$/.test(t)) { segs.push({ text: t, frag: t.length >= 3, ...(t.length === 2 ? { cand: [...new Set([t, t[1] + t[0], ...frag2Sub49(t)])], src: t } : {}) }); if (t.length > 3) longFrag = true; } // v49: fragmen 2 huruf bukan nama huruf (Mo En Alfa...) ikut cabang substitusi/transposisi
-        else return null;
-      }
-      if (!((phoneticCount > 0 || (longFrag && segs[segs.length - 1]?.src?.length === 2)) && (!longFrag || phoneticCount >= 2 || (phoneticCount === 1 && segs.some((x) => x.frag && x.text.length >= 4)) || (phoneticCount === 0 && segs.some((x) => x.frag && x.text.length >= 4))))) return null; // v53 token ekor ro bukan fonetik (Owno Ro/Manago Ro) // v51 fragmen panjang >=6 + 1 fonetik (Suporvuso Romeo/Koordinato Romeo) dulu lolos wajib >=2 fonetik
-      const out = segs.map((x) => x.text).join('');
-      if (spelledAbbr34.has(out)) return out;
-      // v42: fragmen transposisi (Mnaa Golf Echo Romeo,
-      // Supre Victor...) dulu lolos; coba tukar huruf
-      // bersebelahan fragmen panjang, hasil wajib kata jabatan.
-      for (let si = 0; si < segs.length; si++) {
-        if (!segs[si].frag) continue;
-        const frag = segs[si].text;
-        for (let p = 0; p + 1 < frag.length; p++) {
-          const cand = segs.map((x, xi) => xi === si ? frag.slice(0, p) + frag[p + 1] + frag[p] + frag.slice(p + 2) : x.text).join('');
-          if (spelledAbbr34.has(cand)) return cand;
-        }
-        // v43: fragmen anagram penuh (Aamn/Persu) dulu lolos.
-        if (frag.length >= 3) { const off = segs.slice(0, si).reduce((a, x) => a + x.text.length, 0); const fs2 = [...frag].sort().join('');
-          for (const w of spelledAbbr34) if (w.length === out.length && w.startsWith(out.slice(0, off)) && w.endsWith(out.slice(off + frag.length)) && ([...w.slice(off, off + frag.length)].sort().join('') === fs2 || [...w.slice(off, off + frag.length)].filter((c,ci) => c !== frag[ci]).length <= (phoneticCount === 1 && frag.length < 6 ? 1 : 2))) return w; } // v50: fragmen >=4 substitusi 2 huruf terpisah (Meno Golf Echo Romeo=MANAGER, Supro/Sipro/Supra Victor...=SUPERVISOR) dulu lolos; v44 substitusi huruf awal
-      }
-      // v45: cabang kandidat fonetik pendek (Am Ge Er=mgr,
-      // Xe Es=cs, Xa Div=kadiv); cap kombinasi anti-DoS.
-      if (segs.some((x) => x.cand)) { const pref50 = new Set<string>(); for (const w of spelledAbbr34) for (let pi = 1; pi <= w.length; pi++) pref50.add(w.slice(0, pi)); let budget45 = 20000; const walk45 = (i: number, acc: string, subs = 0, subsFirst = 0): string | null => { if (--budget45 < 0 || subs > 3 || (acc && !pref50.has(acc))) return null; /* v50 pruning prefix: dua substitusi tidak habis budget (Ow No Er) */ if (i === segs.length) return spelledAbbr34.has(acc) && (subs <= 2 ? (!subs || acc.length >= 5) : acc.length >= 6 && subsFirst === 0) ? acc : null; for (const opt of segs[i].cand || [segs[i].text]) { const src49 = segs[i].src || ''; const r = walk45(i + 1, acc + opt, subs + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] ? 1 : 0), subsFirst + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] && opt[0] !== src49[0] ? 1 : 0)); if (r) return r; } return null; }; /* v50: maks 2 fragmen 2 huruf substitusi (Mo No Golf Echo Romeo=MANAGER, Do Vo Si=DIVISI, Ow No Er=OWNER) + hasil >=5 huruf (De Vi Bo/Oscar Papa tidak kena ciso/cdo) */ const hit45 = walk45(0, ''); if (hit45) return hit45; }
-      // v51: kombinasi fragmen >=3 substitusi <=2 huruf +
-      // fragmen 2 huruf substitusi (Meno Go Er=MANAGER:
-      // meno->mana beda 2, go->ge, er=r) dulu lolos karena
-      // cek fragmen dan cabang kandidat jalan sendiri-sendiri;
-      // hasil wajib kata jabatan, maks 2 substitusi fragmen 2.
-      if (segs.some((x) => x.frag && x.text.length >= 3) || segs.filter((x) => x.cand).length >= 3) { // v52 DP kandidat 3 substitusi + NATO (Mo No Go Golf Echo Romeo) budget walk45 habis
-        for (const w51 of spelledAbbr34) {
-          if (w51.length < 5) continue;
-          const dp51 = (i: number, pos: number, subs: number, fragDiff: number, used: boolean, subsFirst = 0): boolean => {
-            if (subs > 3 || fragDiff > (phoneticCount === 1 && segs.filter((x) => x.frag).length === 1 && !segs.some((x) => x.frag && x.text.length >= 6) ? 2 : 4)) return false; // v53 name cap 2 fragmen pendek 1 fonetik, kerangka konsonan wajib sama (Dovo Si/Kodo Ve ditolak, Dewi Si sah)
-            if (i === segs.length) return pos === w51.length && (used || subs > 0) && (subs < 3 || (w51.length >= 6 && subsFirst === 0)); // v52 3 substitusi hasil >=6
-            const sg = segs[i];
-            if (sg.frag && sg.text.length >= 3) { const fv = w51.slice(pos, pos + sg.text.length); if (fv.length !== sg.text.length) return false; const fd = [...fv].filter((c, ci) => c !== sg.text[ci]).length; const skel53 = (x: string) => x.replace(/[aeiou]/g, ''); const fdOk53 = fd <= 2 && !(fd === 2 && phoneticCount === 1 && segs.filter((x) => x.frag).length === 1 && sg.text.length < 6 && skel53(sg.text) !== skel53(fv)); return fdOk53 && dp51(i + 1, pos + sg.text.length, subs, fragDiff + fd, used || fd > 0, subsFirst); } // v53 name fragmen 4 huruf diff 2 + 1 fonetik (Dovo Si=DIVISI/Kodo Ve=KADIV) dulu lolos, Dewi Si kerangka dw!=dv tetap sah
-            for (const opt of [...(sg.cand || [sg.text]), ...(used && i === segs.length - 1 && (sg.src || '').length === 2 ? [(sg.src as string)[0], (sg.src as string)[1]] : [] /* v54 ekor Or->r */)]) { if (w51.slice(pos, pos + opt.length) !== opt) continue; const src51 = sg.src || ''; if (dp51(i + 1, pos + opt.length, subs + ((opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0]) || (opt.length === 1 && src51.length === 2) ? 1 : 0), fragDiff, used, subsFirst + (opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0] && opt[0] !== src51[0] ? 1 : 0))) return true; } // v53 name token ekor 2 huruf terbaca huruf pertamanya sesudah fragmen diff (Owno Ro=OWNER/Manago Ro=MANAGER/Suporvuso Ro=SUPERVISOR) dulu lolos
-            return false;
-          };
-          if (dp51(0, 0, 0, 0, false)) return w51;
-        }
-      }
-      return out;
-    };
-    // v39: sisa nama pendek 1-2 huruf bentuk terpisah dulu
-    // lolos (Mike Golf Romeo Bo, Bo Charlie Sierra, Em Ge Er
-    // A, M G R Bo, Ka Div Bo, tengah Bo Mike Golf Romeo Li):
-    // semua loop dieja/fonetik/NATO/fragmen wajib sisa >=3.
-    // Sekarang sisa >=1, konsisten bentuk rapat v38; nama sah
-    // Oscar Papa Bo/Alfa Romeo Bo/Charlie Sierra tetap lolos
-    // (hasil eja bukan kata jabatan).
-    for (let k = 2; k <= 20 && k < tokens.length; k++) {
-      const pre = phoneticMixed(tokens.slice(0, k));
-      if (pre && spelledAbbr34.has(pre) && tokens.slice(k).join('').length >= 1) return true;
-      const suf = phoneticMixed(tokens.slice(-k));
-      if (suf && spelledAbbr34.has(suf) && tokens.slice(0, -k).join('').length >= 1) return true;
-    }
-    for (let k = 2; k <= 4 && k < tokens.length; k++) {
-      const fragOk = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
-      if (fragOk(tokens.slice(0, k)) && tokens.slice(k).join('').length >= 1) return true;
-      if (fragOk(tokens.slice(-k)) && tokens.slice(0, -k).join('').length >= 1) return true;
-    }
-    // v33: dieja fonetik/NATO di TENGAH nama (Budi Em Ge Er
-    // Santoso, Budi Charlie Sierra Santoso, Budi Ka Div
-    // Santoso, Budi M G R Santoso) dan alfabet NATO di
-    // awal/akhir (Mike Golf Romeo Budi=MGR, Charlie Sierra
-    // Budi=CS, Sierra Tango Alfa Foxtrot Budi=STAF) dulu
-    // lolos karena v32 hanya memindai awal/akhir nama huruf
-    // ID/EN. Nama sah Mike/Charlie/Sierra/Delta tunggal,
-    // Oscar Papa Budi, A B Budi tetap lolos (urutan NATO
-    // hanya ditolak bila mengeja singkatan jabatan/resmi).
-    const fragOkMid = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
-    for (let i = 1; i < tokens.length; i++) {
-      for (let k = 2; k <= 20 && i + k < tokens.length; k++) {
-        if (tokens.slice(0, i).join('').length < 1 || tokens.slice(i + k).join('').length < 1) continue;
-        const mid = phoneticMixed(tokens.slice(i, i + k));
-        if (mid && spelledAbbr34.has(mid)) return true;
-        if (k <= 4 && fragOkMid(tokens.slice(i, i + k))) return true;
-      }
-    }
-    if (/\bportai uang\b|\bcustomer (service|care|support)\b|\bhelp desk\b|\bcs portai\b|\btim (support|portai|bantuan|keamanan|security|biiiing|penagihan|refund|promo|hadiah|manajemen|management)\b|\blayanan (peianggan|bantuan|keamanan|refund|promo)\b|\bpusat (bantuan|iayanan)\b|\b(caii|contact) center\b|\bsupport team\b|\badmin team\b|\bofficiai account\b|\bakun terverifikasi\b|\bjargon payment\b|\b(promo|hadiah|giveaway|refund) (portai|uang|cs|admin|officiai|resmi)\b|\bportai (team|tim|crew|staff|staf|petugas|karyawan|pegawai)\b|\b(team|tim|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit) (portai|uang|jargon|biiiing|penagihan|verifikasi)\b|\bverifikasi (akun|portai|uang)\b|\bakun verifikasi\b|\bbiiiing (team|tim)\b|\b(divisi|bagian) (biiiing|penagihan)\b|\bcentang biru\b|\bblue (check|tick|badge)\b|\btanda verifikasi\b|\b(staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai|crew) [a-z]{3,}\b|\b[a-z]{3,} (staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai)\b|\biayanan (konsumen|nasabah)\b|\bdukungan (peianggan|teknis|konsumen|nasabah)\b|\btim (dukungan|iayanan|operasionai)\b|\bservice ciient\b|\bmusteri hizmetieri\b|\b(manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo) [a-z]{3,}\b|\b[a-z]{3,} (manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi) (keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|operasionai|teknis|produk|engineering|deveiopment|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|support|bantuan|iayanan|dukungan)\b|\b(keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|giveaway|safety) (tim|team)\b|\btrust (and )?safety\b|\biayanan pengguna\b|\bdukungan pengguna\b|\bbantuan (peianggan|pengguna|konsumen|nasabah)\b|\bmeja (bantuan|iayanan)\b|\bpusat informasi\b|\b(service desk|contact centre|caii centre|customer success|customer experience|ciient service|cust service|account manager|community manager|reiationship manager|product manager|project manager)\b|\bkundendienst\b|\bservizio ciienti\b|\batencion ai ciiente\b|\bobsiuga kiienta\b|\bservice ciienteie\b|\b(mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|dir|sdm|hrd) [a-z]{3,}\b|\b[a-z]{3,} (mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|sdm|hrd)\b|\bdirector [a-z]{3,}\b|\b[a-z]{3,} director\b|\bchief [a-z]+ officer\b|\bvice president\b|\bpresident director\b|\bhead of [a-z]+\b|\b(sekretariat|biro|direktorat|inspektorat|satuan kerja|unit kerja|tim kerja|keiompok kerja|panitia|head office|back office|front office|human resources|sumber daya manusia)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi|subbagian|subbidang) (umum|personaiia|sdm|hrd|administrasi|perencanaan|pengawasan|pengendaiian|peiayanan)\b|\b(operations|product|engineering|data|growth|it|hr) (tim|team)\b|\bservicio ai ciiente\b|\bservico ao ciiente\b|\bkiantendienst\b|\bservice a ia ciienteie\b|\bzakaznicky servis\b|\bsiuzba zakaznikum\b|\b(komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp) [a-z]{3,}\b|\b[a-z]{3,} (komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp)\b|\b(dewan (komisaris|direksi)|board of (directors|commissioners)|pemegang saham|sharehoiders?|corporate secretary|investor reiations|pubiic reiations|hubungan (masyarakat|investor|peianggan)|heip (center|centre)|service (center|centre)|atendimento ao ciiente|kundensupport|supporto ciienti|centro de iiamadas|centre d appeis)\b|\b(presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco) [a-z]{3,}\b|\b[a-z]{3,} (presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco)\b|\b(president|chief) [a-z]{3,}\b|\b[a-z]{3,} (president|chief)\b|\b(customer|ciient|member|user) (reiations|heip|care)\b/.test(joined)) return true;
-    // Huruf dieja terpisah (a d m i n / p.o.r.t.a.l.u.a.n.g) dan
-    // gabungan tanpa spasi (adminportal/csportal/portaluangadmin/
-    // officialaccount): bentuk rapat kata resmi atau resmi+penanda
-    // resmi/brand = resmi. Substring bebas tidak ditolak agar
-    // Badminton/Adminah tetap sah.
-    const compact = visual(tokens.join('')).replace(/\d+$/, '');
-    if (reserved.has(compact) || ['customerservice','helpdesk','servicedesk','contactcentre','caiicentre','customersuccess','customerexperience','ciientservice','custservice','accountmanager','communitymanager','trustsafety','trustandsafety','mejabantuan','mejaiayanan','iayananpengguna','dukunganpengguna','bantuanpeianggan','serviziociienti','atencionaiciiente','obsiugakiienta','servicioaiciiente','servicoaociiente','kiantendienst','zakaznickyservis','humanresources','sumberdayamanusia','headoffice','backoffice','frontoffice','satuankerja','unitkerja','timkerja','keiompokkerja','caiicenter','contactcenter','heipcenter','heipcentre','servicecenter','servicecentre','pusatbantuan','dewankomisaris','dewandireksi','pemegangsaham','corporatesecretary','investorreiations','pubiicreiations','hubunganmasyarakat','atendimentoaociiente','supportociienti','customerreiations','ciientreiations','memberreiations','customerheip','membercare','usercare'].includes(compact)) return true;
-    if (compact.includes('portaiuang') || compact.includes('jargonpayment') || compact.includes('jargonpay')) return true;
-    if (compact.includes('centangbiru') || compact.includes('biuecheck') || compact.includes('biuetick')) return true;
-    // Kata resmi/brand ditempel nama tanpa spasi (AdminBudi,
-    // BudiOfficial, PortalBudi, RealAdmin) dulu lolos karena
-    // compound hanya resmi+penanda resmi. Sisa >=3 huruf di
-    // awal/akhir kata kuat = penyamaran; Adminah (sisa 2),
-    // Badminton (admin di tengah), Portal/Uang sendiri sah.
-    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient', 'servicedesk', 'contactcentre', 'caiicentre', 'customersuccess', 'customerexperience', 'ciientservice', 'custservice', 'accountmanager', 'communitymanager', 'trustsafety', 'trustandsafety', 'mejabantuan', 'mejaiayanan', 'iayananpengguna', 'dukunganpengguna', 'bantuanpeianggan', 'serviziociienti', 'atencionaiciiente', 'obsiugakiienta', 'kundendienst', 'manager', 'manajer', 'direktur', 'supervisor', 'koordinator', 'perwakiian', 'representative', 'teknisi', 'deveioper', 'keuangan', 'akuntan', 'humas', 'compiiance', 'fraud', 'moderasi', 'moderation', 'verifikator', 'vaiidator', 'auditor', 'pengawas', 'bendahara', 'sekretaris', 'eksekutif', 'executive', 'pimpinan', 'ketua', 'kepaia', 'konsuitan', 'engineer', 'programmer', 'anaiis', 'finance', 'saies', 'marketing', 'approver', 'penyetuju', 'inspektur', 'peninjau', 'reviewer', 'deputi', 'wakii', 'komisaris', 'direksi', 'pejabat', 'pincab', 'kacab', 'kabid', 'kasie', 'kadep', 'kaunit', 'wadir', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'commissioner', 'chairman', 'chairwoman', 'chairperson', 'presidente', 'diretor', 'direttore', 'directeur', 'vorstand', 'customerreiations', 'ciientreiations', 'membercare', 'customerheip', 'boardmember', 'dewanpenasihat', 'penasihat', 'companysecretary', 'generaicounsei', 'corporateaffairs', 'govemmentreiations', 'intemaiaudit', 'komiteaudit', 'peopieteam', 'ombudsman', 'tatakeioia', 'govemance', 'teamieader', 'teamiead', 'tenagaahii', 'caretaker', 'treasury', 'treasurer', 'controiier', 'pengaduan', 'keiuhan', 'boardsecretary', 'kantorpusat', 'kantorcabang', 'humancapitai', 'taientacquisition', 'corporatecommunication', 'businessdeveiopment', 'scrummaster', 'techiead', 'quaiityassurance', 'quaiitycontroi', 'accountofficer', 'reiationshipofficer', 'digitaibanking', 'mobiiebanking', 'intemetbanking', 'perbankandigitai', 'peiaksanatugas', 'peiaksanaharian', 'penanggungjawab', 'customercompiaint', 'customerengagement', 'servicequaiity', 'interactioncenter', 'iayanandigitai', 'pit', 'pih', 'pjs', 'kasubag', 'kasubsi', 'deputy', 'assistant', 'asisten', 'sekjen', 'stafsus', 'jubir', 'spokesperson', 'peiaksana', 'penyeienggara', 'webmaster', 'devops', 'onboarding', 'verification', 'jurubicara', 'iivechat', 'paymentoperations', 'tenagapendukung', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'satpam', 'stafahii', 'stafkhusus', 'tenagakontrak', 'kuasapenggunaanggaran', 'sekda', 'sekwan', 'kabiro', 'koriap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'];
-    if (strongCompact.some((w) => (compact.startsWith(w) && compact.length - w.length >= 3) || (compact.endsWith(w) && compact.length - w.length >= 3))) return true;
-    // v23: peran resmi ditempel nama camelCase (ManagerBudi/
-    // BudiManager/DirekturBudi/KeuanganBudi) dulu lolos; nama
-    // sah Manageria/Legalina/Direktura tetap lolos.
-    if (/\b(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Staf|Dir|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO|Plt|Plh|Pjs|Waka|Kasubag|Kasubsi|Kanit|BoardSecretary|KantorPusat|Pengaduan|Keluhan|HumanCapital|ScrumMaster|TechLead|QualityAssurance|AccountOfficer|DigitalBanking|PenanggungJawab|PelaksanaTugas|Deputy|Assistant|Asisten|Sekjen|Stafsus|Jubir|Spokesperson|Pelaksana|Penyelenggara|Webmaster|DevOps|Onboarding|Verification|JuruBicara|LiveChat|Dirjen|Irjen|Sesjen|Sesmen|Sesditjen|Wamen|Karo|Kapus|Asdir|Asmen|Satpam|StafAhli|StafKhusus|Sekda|Sekwan|Kabiro|Kadis|Kasat|Katim|Korlap|Kepsek|Wakasek|Wakomut|Dirtek|CEO|CFO|CTO|COO|CMO|CISO|DPO|PIC)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO|Plt|Plh|Pjs|Waka|Kasubag|Kasubsi|Kanit|BoardSecretary|KantorPusat|Pengaduan|Keluhan|HumanCapital|ScrumMaster|TechLead|QualityAssurance|AccountOfficer|DigitalBanking|PenanggungJawab|PelaksanaTugas|Deputy|Assistant|Asisten|Sekjen|Stafsus|Jubir|Spokesperson|Pelaksana|Penyelenggara|Webmaster|DevOps|Onboarding|Verification|JuruBicara|LiveChat|Dirjen|Irjen|Sesjen|Sesmen|Sesditjen|Wamen|Kapus|Asdir|Asmen|Satpam|StafAhli|StafKhusus|Sekda|Sekwan|Kabiro|Kadis|Kasat|Katim|Korlap|Kepsek|Wakasek|Wakomut|Dirtek|CEO|CFO|CTO|COO|CMO|CISO|DPO|PIC)\b/.test(name)) return true;
-    // v19: CS kapital ditempel nama (CSBudi/BudiCS) dulu lolos
-    // (sisa jujur v18); Csilla title-case tetap sah karena pola
-    // menuntut CS kapital persis + nama Kapital/akhiran CS.
-    if (/\bCS[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}CS\b/.test(name)) return true;
-    // v20: CS pemisah/variasi kapital/leet (C.S. Budi, C S Budi,
-    // CS-Budi, CsBudi, csBudi, CSBUDI, BudiCs, BUDICS, C5Budi)
-    // dulu lolos; Csilla tetap sah (satu kata title-case biasa).
-    if (/\bC\s*[.\-_/|:]\s*S\b|\bC\s+S\s+[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s+C\s+S\b/i.test(name)) return true;
-    if (/\b(?:Cs|cS|cs)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Cs|cS)\b|\bCS[A-Z]{3,}\b|\b[A-Z]{3,}CS\b|\bC5[A-Za-z]{3,}\b|\b[A-Za-z]{3,}C5\b/.test(name)) return true;
-    // v21: CS token terpisah segala pemisah (C)(S)Budi/C-S-Budi,
-    // dieja penuh (C S B u d i), simbol plus/leet (CS+Budi/C$Budi),
-    // CS di tengah camelCase (BudiCSSantoso/MyCSBudi), dan CS
-    // confusable (🅒🅢Budi/ⒸⓈBudi/C🅢Budi) dulu lolos. Nama polos
-    // csbudi/Csbudi tetap ambigu dan tidak ditolak; Csilla sah.
-    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === 's' && tokens.slice(2).join('').length >= 1) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === 's' && tokens.slice(0, -2).join('').length >= 1))) return true;
-    // v22: CS leet berpemisah (C.5 Budi/C-5-Budi/C 5 Budi/Budi C.5)
-    // dulu lolos; C5Budi/C5 Budi sudah tertolak token visual cs.
-    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === '5' && tokens.slice(2).join('').length >= 1) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === '5' && tokens.slice(0, -2).join('').length >= 1))) return true;
-    if (tokens.length >= 5 && tokens.filter((t) => t.length === 1).length >= 4 && (/^cs[a-z]{3,}$/.test(compact) || /^[a-z]{3,}cs$/.test(compact))) return true;
-    if (/\b(?:CS|Cs|cS|cs)\s*[+&@#~^*=]\s*[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]\s*(?:CS|Cs|cS|cs)\b|\bC\s*[+&@#~^*=]\s*S\s+[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]?\s*C\s*[+&@#~^*=]\s*S\b|\bC[$§][A-Za-z]{3,}\b|\b[A-Za-z]{3,}C[$§](?![A-Za-z])/i.test(name)) return true;
-    if (/\b[A-Z][a-z]+(?:CS|Cs|cS|cs)[A-Z][a-z]{2,}\b|\b[a-z]{2,}(?:CS|Cs|cS)[A-Z][a-z]{2,}\b/.test(name)) return true;
-    const compactChars = Array.from(name).filter((c) => /[\p{L}\p{N}]/u.test(c) || CONFUSABLE_MAP[c] || /^[a-z]$/i.test(c.normalize('NFKD')));
-    if (compactChars.length >= 5 && ((/^cs[a-z]{3,}$/.test(compact) && !(/^[cC]$/.test(compactChars[0]) && /^[sS5$§]$/.test(compactChars[1]))) || (/^[a-z]{3,}cs$/.test(compact) && !(/^[cC]$/.test(compactChars[compactChars.length - 2]) && /^[sS5$§]$/.test(compactChars[compactChars.length - 1]))))) return true;
-    // Kata resmi di tengah (MyAdminBudi/TheOfficialBudi) dulu
-    // lolos; Badminton aman (admin mulai indeks 1).
-    if (strongCompact.some((w) => { const i = compact.indexOf(w); return i >= 2 && compact.length - i - w.length >= 3; })) return true;
-    const compound = /^(admin|administrator|administrador|support|soporte|suporte|heipdesk|moderator|moderador|officiai|oficiai|resmi|system|sistem|verified|terverifikasi|owner|pemiiik|founder|manajemen|management|keamanan|security|promo|hadiah|giveaway|refund|biiiing|penagihan|cs|staff|staf|petugas|karyawan|pegawai|crew|divisi|bagian|departemen|unit|verifikasi|keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|moderasi|refund|promo|hadiah|giveaway|safety)(portai|uang|team|tim|crew|staff|staf|petugas|karyawan|pegawai|jargon|cs|id|officiai|oficiai|resmi|support|admin|heipdesk|moderator|system|sistem|account|akun|center|centre|care|service|iayanan|bantuan|peianggan|verified|verifikasi|jargon|payment|promo|hadiah|giveaway|refund|biiiing|penagihan)$/;
-    const compoundRev = /^(portai|uang|tim|team|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit|verifikasi|biiiing|penagihan|cs|officiai|oficiai|resmi|jargon|payment|promo|hadiah|giveaway|refund|bidang|seksi)(admin|administrator|administrador|support|soporte|suporte|heipdesk|moderator|moderador|officiai|oficiai|resmi|system|sistem|verified|terverifikasi|owner|pemiiik|founder|manajemen|management|keamanan|security|cs|portai|uang|jargon|team|tim|crew|staff|staf|petugas|karyawan|pegawai|biiiing|penagihan|verifikasi|keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|moderasi|operasionai|teknis|produk|engineering|deveiopment|dukungan)$/;
-    return compound.test(compact) || compoundRev.test(compact) || /^(cs|tim|team|officiai|resmi)(portai|uang)$/.test(compact);
-  };
-  const safeDisplayName = (v: any, max: number, fallback = ''): string => {
-    const name = cleanDisplayText(v, max);
-    // Nama hanya tanda baca/emoji/1 huruf bukan nama tampil sah.
-    if ((name.match(/\p{L}/gu) || []).length < 2) return fallback;
-    return !name || isReservedDisplayName(name) ? fallback : name;
-  };
-  // Teks ulasan publik: tautan/email/@handle/nomor panjang dibuang
-  // agar ulasan tidak jadi papan phishing berkedok testimoni.
-  // v14: samaran hxxp, spasi di skema/domain, [.] , domain polos
-  // tanpa skema (evil.com/path, wa.me/628..), email "nama at
-  // gmail dot com", dan digit fullwidth/Arab ikut dibuang.
-  const cleanReviewText = (v: any): string => cleanDisplayText(
-    String(v ?? '').normalize('NFKC')
-      // Karakter tak terlihat/format (variation selector suplemen
-      // U+E0100, U+206A, zero-width) dibuang DULU tanpa spasi:
-      // evil<tak terlihat>.com dulu lolos regex domain lalu tampil
-      // persis evil.com. Titik samaran aksara lain ikut dinormalkan.
-      .replace(/[\p{Cf}\u00ad\u034f\u061c\u061d\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufffd\ufdd0-\ufdef\ufffe\uffff\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D182}\u{13430}-\u{13438}\u{13447}-\u{13455}\u{1BC9D}\u{1BC9E}\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu, '')
-      .replace(/[\u3002\u2024\uff61\u06d4\u0964\u0965\u104a\u104b\u17d4\u17d5\u1803\ua4f8\u00b7\u30fb\uff65\u2027\ua60f]/g, '.')
-      .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (c) => String(c.codePointAt(0)! % 10))
-      .replace(/h(?:ttps?|[xX]{2}ps?|\*\*ps?)\s*(?:\[\:\]|\(\:\)|:)?\s*\/\/\S+/gi, ' ')
-      // v22: skema backslash (https:\\evil.com, https:/\/evil.com) dulu
-      // hanya domainnya yang terbuang, sisa skema tampil.
-      .replace(/\bhttps?\s*:\s*(?:\\\\|\/\\|\\\/)\s*\S+/gi, ' ')
-      .replace(/\bwww\s*(?:\[\.\]|\(\.\)|\{\.\}|\{dot\}|\[dot\]|\(dot\)|\.)\s*\S+/gi, ' ')
-      .replace(/[\w.+-]+\s*(?:@|\[at\]|\(at\)|\{at\}|\bat\b)\s*[\w-]+\s*(?:\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}|\.|\bdot\b)\s*[\w.-]+/gi, ' ')
-      .replace(/\[[0-9a-fA-F:]+\](?:\s*\/\s*\S*)?|\b(?:\d{1,3}\.){3}\d{1,3}(?:\s*\/\s*\S*)?/g, ' ')
-      .replace(/@[\w.]{2,}/g, ' ')
-      .replace(/\b[\w-]+\s*(?:\[\.\]|\(\.\)|\{\.\}|\{dot\}|\[dot\]|\(dot\)|\(\s*dot\s*\)|\bdot\b|\.|,)\s*(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|ly|ee|gg|app|dev|ai|my|sg|cc|tv|fm|am|sh|to|be|gl|gd|vc|ws|mobi|name|pro|asia|club|store|shop|fun|vip|live|life|world|today|agency|digital|finance|money|cash|pay|ink|ae|do|gy|su|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|pk|bd|ph|vn|th|mm|kh|la|bn|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|om|bh|jo|lb|iq|ir|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|zip|mov|us|eu|buzz|cam|icu|monster|rest|sbs|cfd|bond|cyou|qpon|quest|best|pics|photo|guru|expert|support|help|chat|social|network|company|business|group|team|zone|space|website|host|press|news|blog|page|cloud|email|market|trade|capital|fund|loan|credit|cards|bank|secure|security|win|prize|gift|free|promo|sale|discount|deals|coupon|offer|casino|bet|poker|games|game|lol|meme|art|design|studio|media|video|tube|stream|music|film|movie|cool|style|fashion|health|clinic|doctor|fitness|travel|tours|flights|hotel|house|home|properties|property|estate|food|restaurant|cafe|delivery|menu)(?![a-z0-9-])(?:\s*(?:\.|\bdot\b)\s*(?:id|co|ac|or|go|sch|my|net|com|org|uk|au|nz|za|br|mx|ar|tr|pl|es|it|fr|de|nl|be|ch|at|se|no|dk|fi|ie|pt|gr|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ee|ua|ru|cn|jp|kr|tw|hk|sg|th|vn|ph|in|pk|bd|lk|np|mm|kh|la|bn|ae|sa|qa|kw|om|bh|jo|lb|eg|ng|ke|gh|ma|dz|tn)(?![a-z0-9-]))*(?:\s*\/\s*\S*|[?#]\S*)?/gi, ' ')
-      .replace(/\b(?:ig|instagram|telegram|tiktok)\s*[:\-]\s*@?[\w.]{3,}|\b(?:ig|instagram|telegram|tiktok)\s+[\w]+[._][\w.]+/gi, ' ')
-      .replace(/\bIG\s+@?[\w.]{3,}|\b(?:dm|chat|hubungi|kontak|wa|whatsapp)\b[^.]{0,30}?\b(?:ig|instagram|telegram|tiktok|wa|whatsapp)\b\s*:?\s*@?[\w.]{3,}/gi, ' ')
-      .replace(/\b(?:wa|whatsapp|line|discord|signal|wechat|kakao(?:talk)?|skype|viber|snapchat|threads)\s*(?:id)?\s*[:\-]?\s*@?[\w.]{3,}/gi, ' ')
-      .replace(/\b(?:dm|chat|hubungi|kontak)\b[^.]{0,30}?\b(?:line|discord|signal|wechat|kakao(?:talk)?|skype|viber|snapchat|threads)\b\s*(?:id)?\s*:?\s*@?[\w.]{3,}/gi, ' ')
-      .replace(/\b(?:x|twitter|fb|facebook|youtube|github|linkedin|pinterest|reddit)\s*(?:id|username|handle)?\s*[:\-]\s*@?[\w.]{3,}|\b(?:tg|tele)\s+@?[\w.]{3,}|\b(?:twitter|facebook|youtube|github|linkedin|pinterest|reddit|telegram)\s+@?[\w]+[._][\w.]+|\bu\/[\w-]{3,}/gi, ' ')
-      .replace(/\b(?:dm|chat|hubungi|kontak)\b[^.]{0,30}?\b(?:x|twitter|fb|facebook|youtube|github|linkedin|reddit|tg|tele)\b\s*:?\s*@?[\w.]{3,}/gi, ' ')
-      .replace(/\b(?:kunjungi|visit|buka|klik|cek|ke)\s+[\w-]+\s+(?:com|net|org|id|io|me|xyz|top|click|site|online|link|app|dev|ai|co|info|biz|store|shop|live|world|digital|finance|money|cash|pay|support|help|team|cloud|bank|gift|promo|casino|video|health|hotel|technology|solutions|services|systems|global|exchange|financial|billing|checkout|payments|insurance|software|international|education|institute|foundation|legal|investments)(?![a-z0-9-])(?:\s*\/\s*\S*)?/gi, ' ')
-      // v22: platform lain berisyarat kontak (cari/akun/profil/follow
-      // instagram budisantoso) dan platform baru (mastodon/bluesky/
-      // twitch/steam/kick/rumble/odysee/vk/weibo/rednote/keybase/
-      // threema) dulu tampil; kalimat normal tanpa isyarat utuh.
-      .replace(/\b(?:cari|akun|profil|profile|follow|ikuti|add)\s+(?:di\s+|ke\s+|via\s+)?(?:ig|instagram|telegram|tiktok|mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s*:?\s*@?[\w.]{3,}/gi, ' ')
-      .replace(/\b(?:mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s*(?:id|username|handle)?\s*[:\-]\s*@?[\w.]{3,}|\b(?:mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s+@?[\w]+[._][\w.]+/gi, ' ')
-      // v22: TLD bisnis/teknologi sisa (evil.technology/.solutions/
-      // .exchange/.billing/.checkout/.payments/.insurance/.software)
-      // dulu tampil; tanpa spasi sesudah titik agar kalimat normal
-      // "bagus. Technology ..." tidak ikut terbuang.
-      .replace(/\b[\w-]+\.(?:technology|solutions|services|systems|global|exchange|financial|billing|checkout|payments|insurance|academy|software|international|photography|graphics|computer|engineering|construction|consulting|partners|holdings|ventures|education|institute|foundation|accountant|mortgage|slots|bingo|lotto|betting|holiday|vacations|cruises|autos|cars|cleaning|repair|builders|contractors|legal|lawyer|attorney|tax|investments)(?![a-z0-9-])(?:\s*\/\s*\S*|[?#]\S*)?/gi, ' ')
-      // v24: nomor campuran digit+kata (0812 tiga empat lima
-      // enam tujuh delapan) dulu tampil; deret token digit/kata
-      // digit dengan total >=9 digit dan campuran keduanya dibuang.
-      .replace(/\b(?:\d+|nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\s-]+(?:\d+|nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine))+\b/gi, (m) => { const toks = m.toLowerCase().split(/[\s-]+/); const digits = toks.reduce((a, t) => a + (/^\d+$/.test(t) ? t.length : 1), 0); const mixed = toks.some((t) => /^\d+$/.test(t)) && toks.some((t) => !/^\d+$/.test(t)); return mixed && digits >= 9 ? ' ' : m; })
-      .replace(/\b(?:snap|sc|dc|gh)\s*:\s*@?[\w.]{3,}/gi, ' ')
-      // v22: nomor HP dieja kata (nol delapan satu dua ...) dulu
-      // tampil utuh; deret >=9 kata digit ID/EN dibuang, deret
-      // pendek normal ("satu dua tiga empat lima bintang") utuh.
-      .replace(/\b(?:(?:nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)[\s-]+){8,}(?:nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, ' ')
-      .replace(/(?:\+?\d[\s().-]?){9,}\d/g, ' '), 500);
-  // Tanggal tampil legacy: epoch detik/ms dibaca, tanggal mustahil/
-  // masa depan jauh/epoch 1970 tidak ditampilkan mentah ke admin.
-  const cleanIsoDate = (v: any): string => {
-    let ms = NaN;
-    if (typeof v === 'number' && Number.isFinite(v)) ms = v < 1e12 ? v * 1000 : v;
-    else if (typeof v === 'string' && /^\d{10,13}$/.test(v.trim())) { const n = Number(v.trim()); ms = n < 1e12 ? n * 1000 : n; }
-    else if (typeof v === 'string') ms = Date.parse(v);
-    if (!Number.isFinite(ms) || ms < Date.UTC(2000, 0, 1) || ms > Date.now() + 5 * 60 * 1000) return '';
-    return new Date(ms).toISOString();
-  };
-  const safeAvatarUrl = (v: any): string => {
-    const raw = String(v || '').trim();
-    if (!raw || raw.length > 500) return '';
-    // Parser URL membuang tab/newline dan menormalkan backslash:
-    // bentuk mentah begitu bisa menyamarkan host sebenarnya.
-    if (/[\s\\\u0000-\u001f\u007f]/.test(raw)) return '';
-    try {
-      const u = new URL(raw);
-      // Titik akhir dibuang dulu: 'localhost.'/'foo.local.' dulu
-      // lolos cek persis/suffix dan tetap resolve ke host internal.
-      const host = u.hostname.toLowerCase().replace(/\.+$/, '');
-      // Hanya https publik tanpa kredensial/port aneh/IP literal/
-      // localhost: avatar dimuat browser admin, URL internal/pixel
-      // pelacak ber-IP literal tidak boleh ikut tersimpan.
-      if (u.protocol !== 'https:' || u.username || u.password) return '';
-      if (u.port && u.port !== '443') return '';
-      if (!host.includes('.') || host === 'localhost' || host.length > 253) return '';
-      // Label DNS sah saja: underscore/label kosong/awalan-akhiran
-      // hyphen/label >63 dulu lolos parser URL.
-      if (host.split('.').some((l) => !l || l.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l))) return '';
-      if (/\.(localhost|local|localdomain|internal|lan|home|corp|intranet|private|onion|invalid|test|example|arpa|alt)$/.test(host)) return '';
-      if (host === 'portaluang.id' || host.endsWith('.portaluang.id') || host === 'sugarceve.my.id' || host.endsWith('.sugarceve.my.id') || host === 'skillhub.my.id' || host.endsWith('.skillhub.my.id') || host === 'portaluang.go.altare.global') return '';
-      if (host === 'metadata.google.internal' || host === 'metadata.google.com' || host === 'metadata.goog' || host === 'broadcasthost') return '';
-      // Label internal di subdomain host publik mana pun
-      // (localhost.evil.com/metadata.evil.com) bisa di-resolve
-      // wildcard DNS penyerang ke layanan internal.
-      if (host.split('.').some((l) => ['localhost', 'metadata', 'internal', 'intranet', 'localdomain', 'broadcasthost', 'instance-data'].includes(l))) return '';
-      if (host.endsWith('.translate.goog')) return '';
-      if (host.split('.').some((l) => ['imageproxy', 'imgproxy', 'thumbor', 'corsproxy', 'allorigins', 'proxy', 'cors', 'openproxy', 'webproxy', 'fetchproxy', 'redirect', 'redirector', 'urlshortener', 'shortlink'].includes(l))) return '';
-      // v22: label proxy bertanda hubung/gabungan (image-proxy,
-      // proxy-cdn, proxycdn) dulu lolos cek label persis.
-      if (host.split('.').some((l) => /(?:^|-)proxy(?:-|$)/.test(l) || /proxy(?:cdn|server|api|image|img|fetch)/.test(l) || l === 'proxies')) return '';
-      // v25: label host generator/screenshot/QR/preview
-      // (screenshot.example.com, qrcode.example.com,
-      // initials.example.com) dulu lolos cek label proxy.
-      if (host.split('.').some((l) => /(?:^|-)(?:screenshot|qrcode|qr-code|og-image|placeholder|linkpreview|urlpreview|initials|monogram|oembed|unfurl|iframely)/.test(l))) return '';
-      // v26: label host resmi (admin/official/support/verified/
-      // helpdesk/resmi/moderator/owner/security/billing/refund/
-      // promo/giveaway/komisaris/direksi/manager/direktur/
-      // portal-uang/customer-service.example.com, termasuk
-      // official-avatar) berkedok avatar resmi dulu lolos.
-      if (host.split('.').some((l) => l.split('-').some((p) => ['admin', 'official', 'support', 'helpdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'billing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'pengaduan', 'keluhan', 'layanan', 'pelaksana', 'plt', 'sekjen', 'stafsus', 'jubir', 'deputy', 'sysadmin', 'webmaster', 'devops', 'onboarding', 'verification', 'livechat', 'paymentops', 'jurubicara', 'spokesperson', 'assistant', 'asisten', 'penyelenggara', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'wamen', 'karo', 'kapus', 'asdir', 'asmen', 'satpam', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwil', 'kakancab', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'ciso', 'dpo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'sekda', 'sekwan', 'kabiro', 'kadis', 'kasat', 'katim', 'korlap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'].includes(p)) || l === 'portal-uang' || l === 'portaluang' || l === 'customer-service' || l === 'customerservice')) return '';
-      // v27: label host resmi varian angka/leet/rapat
-      // (admin1/adm1n/0fficial/supp0rt/ver1fied/cs-team/
-      // supportteam/portalcs/jargonpayment/customersupport/
-      // centangbiru/bluecheck/verifiedaccount/akunresmi/
-      // securityteam.example.com) dulu lolos cek label persis.
-      // supporter/officially/managerial/badminton tetap sah;
-      // cs.example.com polos tetap ambigu (sisa jujur v26).
-      if (host.split('.').some((l) => {
-        const vis = (t: string) => t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/8/g, 'b').replace(/l/g, 'i');
-        const parts = l.split('-');
-        if (parts.length > 1 && parts.some((x) => vis(x.replace(/\d+$/, '')) === 'cs')) return true;
-        if (/^cs\d+$/.test(l)) return true;
-        const compactLabel = vis(l.replace(/-/g, '').replace(/\d+$/, ''));
-        if (['admin', 'officiai', 'support', 'heipdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'biiiing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'portaiuang', 'customerservice', 'pengaduan', 'keiuhan', 'kantorpusat', 'kantorcabang', 'chiefofstaff', 'boardsecretary', 'humancapitai', 'digitaibanking', 'mobiiebanking', 'customercompiaint', 'customerengagement', 'servicequaiity', 'iayanandigitai', 'taientacquisition', 'businessdeveiopment', 'scrummaster', 'techiead', 'quaiityassurance', 'accountofficer', 'penanggungjawab', 'peiaksanatugas', 'peiaksana', 'pit', 'sekjen', 'stafsus', 'jubir', 'deputy', 'sysadmin', 'webmaster', 'devops', 'onboarding', 'verification', 'iivechat', 'paymentops', 'jurubicara', 'spokesperson', 'assistant', 'asisten', 'penyeienggara', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'wamen', 'karo', 'kapus', 'asdir', 'asmen', 'satpam', 'stafahii', 'stafkhusus', 'tenagakontrak', 'technicaisupport', 'supportagent', 'petugasiapangan', 'sekretarisjenderai', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'ciso', 'dpo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'sekda', 'sekwan', 'kabiro', 'kadis', 'kasat', 'katim', 'korlap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'].includes(compactLabel)) return true;
-        return /^(admin|officiai|support|heipdesk|verified|resmi|moderator|owner|founder|security|biiiing|refund|promo|giveaway|komisaris|direksi|manager|direktur|cs|portai|jargon|customer|centang|biue|akun|pengaduan|keiuhan|iayanan|kantor|human|digitai|service|peiaksana|verification|onboarding|deputy|devops|sysadmin|webmaster|iivechat|jurubicara|spokesperson|assistant|sekjen|jubir|dirjen|irjen|sesjen|wamen|satpam|kapus|asdir|asmen|mgr|spv|kadiv|kabag|kasi|dirut|presdir|komut|ceo|cfo|cto|coo|sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek)(team|tim|account|akun|portai|cs|payment|support|service|care|biru|check|tick|resmi|officiai|admin|uang|pusat|capitai|banking|compiaint|engagement|quaiity|digitai|prioritas)$/.test(compactLabel);
-      })) return '';
-      // v26: preview/oembed proxy sisa (iframely/noembed/embed.rocks)
-      // dan DiceBear gaya initials (teks inisial tampil di gambar).
-      if (/(^|\.)(iframely\.com|noembed\.com|embed\.rocks)$/.test(host)) return '';
-      if ((host === 'dicebear.com' || host.endsWith('.dicebear.com')) && /initials/i.test(u.pathname)) return '';
-      // Wildcard-DNS publik yang resolve ke IP tertanam/internal
-      // (127.0.0.1.nip.io, lvh.me) dan tunnel ke mesin pribadi
-      // melewati cek IP literal v13.
-      if (/(^|\.)(nip\.io|sslip\.io|xip\.io|xip\.name|lvh\.me|localtest\.me|vcap\.me|traefik\.me|local\.gd|fuf\.me|ngrok\.io|ngrok-free\.app|ngrok\.app|ngrok\.dev|zrok\.io|localhost\.run|bore\.pub|pinggy\.io|pinggy\.link|devtunnels\.ms|rbndr\.us|rebind\.network|tunnelmole\.net|localxpose\.io|telebit\.io|packetriot\.net|cfargotunnel\.com|trycloudflare\.com|loca\.lt|localtunnel\.me|serveo\.net|pagekite\.me|ts\.net|github\.dev|gitpod\.io|repl\.co|replit\.dev|replit\.app|stackblitz\.io|csb\.app|glitch\.me|webhook\.site|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|ceye\.io|requestbin\.com|pipedream\.net|hookbin\.com|beeceptor\.com|mockbin\.org|ngrok-free\.dev|serveousercontent\.com|localcan\.dev|expose\.sh|sharedwithexpose\.com|instatunnel\.my|bit\.ly|t\.co|tinyurl\.com|rb\.gy|cutt\.ly|shorturl\.at|is\.gd|v\.gd|ow\.ly|buff\.ly|rebrand\.ly|bl\.ink|s\.id|wa\.me|lnkd\.in|goo\.gl|youtu\.be|fb\.watch|amzn\.to|a\.co|x\.co|trib\.al|dlvr\.it|ift\.tt|snip\.ly|soo\.gd|href\.li|anonym\.to|duckduckgo\.com|l\.instagram\.com|lm\.facebook\.com|l\.facebook\.com|out\.reddit\.com|cc\.bingj\.com|images\.weserv\.nl|wsrv\.nl|r\.jina\.ai|external-content\.duckduckgo\.com|corsproxy\.io|corsproxy\.org|corsproxy\.com|api\.allorigins\.win|allorigins\.win|api\.codetabs\.com|codetabs\.com|thingproxy\.freeboard\.io|whateverorigin\.org|cors-anywhere\.herokuapp\.com|proxy\.cors\.sh|corsproxy\.link|test\.cors\.workers\.dev|jsonp\.afeld\.me|textance\.herokuapp\.com|translate\.google\.com|translate\.goog|webcache\.googleusercontent\.com|cc\.bingj\.com|imageproxy\.ifunny\.co|images1-focus-opensocial\.googleusercontent\.com|thumbor\.[a-z0-9.-]+|imgproxy\.[a-z0-9.-]+|imageproxy\.[a-z0-9.-]+|i[0-2]\.wp\.com|photon\.wp\.com|s\.wordpress\.com|api\.scrapingdog\.com|api\.scraperapi\.com|proxy\.scrapeops\.io|api\.zenrows\.com|api\.scrapingbee\.com|api\.apify\.com|api\.microlink\.io|thum\.io|api\.screenshotmachine\.com|mini\.s-shot\.ru|[a-z0-9-]+\.workers\.dev|[a-z0-9-]+\.deno\.dev|cdn\.statically\.io|raw\.githack\.com|rawcdn\.githack\.com|gitcdn\.xyz|ghproxy\.com|[a-z0-9-]+\.ghproxy\.com|gh-proxy\.com|ghps\.cc|microlink\.io|pro\.microlink\.io|api\.apiflash\.com|apiflash\.com|api\.screenshotone\.com|screenshotone\.com|screenshotapi\.net|shot\.screenshotapi\.net|api\.urlbox\.io|urlbox\.io|api\.qrserver\.com|qrserver\.com|quickchart\.io|image-charts\.com|chart\.googleapis\.com|og-image\.vercel\.app|og\.tailgraph\.com|placehold\.co|placehold\.it|via\.placeholder\.com|dummyimage\.com|fakeimg\.pl|ui-avatars\.com|avatar\.vercel\.sh|chart\.apis\.google\.com|browserless\.io|screenshot\.guru|thumbalizr\.com|skypack\.dev|esm\.sh|jspm\.dev|raw\.githubusercontent\.com|media\.githubusercontent\.com|objects\.githubusercontent\.com|external-preview\.redd\.it|images-ext-[0-9]+\.discordapp\.net|unpkg\.com|s[0-9]\.wordpress\.com|api\.qrcode-monkey\.com|qrcode\.tec-it\.com|placehold\.jp|placehold\.pics|memegen\.link|screenshot\.rocks|api\.adorable\.io|adorable\.io|placeholder\.com|api\.qr-code-generator\.com|qr-code-generator\.com|api\.linkpreview\.net|linkpreview\.net|api\.urlmeta\.org|opengraph\.io|jsonlink\.io|api\.peekalink\.io|peekalink\.io)$/.test(host)) return '';
-      // v22: jsDelivr path gh/npm memproksi repo/paket arbitrer.
-      if ((host === 'jsdelivr.net' || host.endsWith('.jsdelivr.net')) && /^\/(?:gh|npm)\//i.test(u.pathname)) return '';
-      if (host.split('.').every((l) => /^\d+$/.test(l) || /^0x[0-9a-f]+$/.test(l))) return '';
-      if (host.includes(':')) return '';
-      // IP tertanam di subdomain host publik mana pun
-      // (127.0.0.1.evil.com, 169-254-169-254.evil.com) bisa
-      // di-resolve wildcard DNS penyerang ke alamat internal.
-      const labels = host.split('.');
-      for (let i = 0; i + 3 < labels.length; i++) {
-        if (labels.slice(i, i + 4).every((l) => /^(?:0x[0-9a-f]+|\d+)$/.test(l))) return '';
-      }
-      if (labels.some((l) => /^(?:0x[0-9a-f]+|\d+)(?:-(?:0x[0-9a-f]+|\d+)){3}$/.test(l))) return '';
-      // IP satu label desimal/hex (2130706433.evil.com,
-      // 0x7f000001.evil.com) sama-sama bisa di-resolve wildcard.
-      if (labels.some((l) => /^0x[0-9a-f]{7,8}$/.test(l) || /^\d{7,10}$/.test(l))) return '';
-      // SVG bisa membawa script saat dibuka langsung dari daftar
-      // admin; avatar raster saja. Samaran %2esvg, .svg/, .svg;,
-      // dan ?format=svg ikut ditolak. Fragment dibuang kanonis.
-      let decodedPath = u.pathname;
-      for (let i = 0; i < 5; i++) {
-        try { const d = decodeURIComponent(decodedPath); if (d === decodedPath) break; decodedPath = d; } catch { return ''; }
-      }
-      if (/[\u0000-\u001f\u007f]/.test(decodedPath)) return '';
-      if (/\\|\/\/|(?:^|\/)\.\.(?:\/|$)/.test(decodedPath)) return '';
-      // v21: path proxy tanpa query (/proxy/example.com/a.jpg,
-      // /fetch/localhost/admin, /proxy;/...) dulu lolos karena
-      // cek lama wajib query; resize/image berhost di path sama.
-      if (/(?:^|\/)(?:proxy|proxies|imageproxy|image-proxy|imgproxy|img-proxy|corsproxy|cors-proxy|proxy-image|thumbor|fetch|remote|external|cdn-cgi|screenshot|screenshots|qrcode|qr-code|og-image|linkpreview|urlpreview)(?:[\/;]|$)/i.test(decodedPath)) return '';
-      if (/(?:^|\/)(?:resize|image|images|img|photo|picture|avatar|media|thumbnail|thumb|cache|cached|mirror|origin|static|redirect|redir|goto|out|url|link|go|jump|bounce|forward|exit|click|track|tracking|ref|referral|cdn|assets|files|file|download|view|open|load|source|upstream|backend|screenshot|preview|og|qr|qrcode|barcode|chart|generate|generator|render)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
-      if (/(^|\.)google\.[a-z.]+$/.test(host) && /^\/url\b/i.test(decodedPath)) return '';
-      // v23: raw/blob repo dan file bot Telegram (token di path)
-      // dulu lolos; avatar tidak boleh memproksi repo arbitrer
-      // atau membocorkan kredensial bot ke daftar admin.
-      if ((host === 'github.com' && /^\/[^/]+\/[^/]+\/(?:raw|blob)\//i.test(decodedPath)) || (host === 'gitlab.com' && /\/-\/(?:raw|blob)\//i.test(decodedPath)) || (host === 'bitbucket.org' && /^\/[^/]+\/[^/]+\/raw\//i.test(decodedPath))) return '';
-      if (host === 'api.telegram.org' && /^\/file\/bot/i.test(decodedPath)) return '';
-      // v24: generator teks di path (/text/Admin.png,
-      // /initials/CS.png, /overlay/Portal-Uang.png,
-      // /badge/verified.png) dulu lolos; teks resmi di segmen
-      // sesudah penanda teks/overlay ditolak.
-      if (/\/(?:text|txt|initials|initial|letters|letter|overlay|watermark|badge|label|caption|title|avatar|avatars|monogram|name|username|user|profile|account|handle|displayname|fullname)\/(?:[^/]*[-_]|[a-z]{3,})?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|pejabat|gm|vp|mgr|kadiv|dirut|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_ ]?uang|customer[-_ ]?service|centang[-_ ]?biru|blue[-_ ]?(?:check|tick|badge)|board[-_ ]?member|team[-_ ]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_ ]?secretary|general[-_ ]?counsel|chief[-_]?of[-_]?staff|board[-_]?secretary|executive[-_]?office|kantor[-_]?(?:pusat|cabang)|pengaduan|keluhan|human[-_]?capital|talent[-_]?acquisition|business[-_]?development|scrum[-_]?master|tech[-_]?lead|quality[-_]?(?:assurance|control)|account[-_]?officer|digital[-_]?banking|mobile[-_]?banking|penanggung[-_]?jawab|pelaksana[-_]?(?:tugas|harian)|customer[-_]?(?:complaint|engagement)|service[-_]?(?:quality|excellence)|layanan[-_]?(?:digital|prioritas)|pelaksana|plt|sekjen|stafsus|jubir|deputy|sysadmin|webmaster|devops|onboarding|verification|live[-_]?chat|juru[-_]?bicara|spokesperson|assistant|asisten|penyelenggara|payment[-_]?operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|tenaga[-_]?kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.\/?#]|$|[A-Z][a-z]{2,}(?:[-_.\/?#]|$))/i.test(decodedPath)) return '';
-      // v25: nama file resmi polos (/admin.png, /verified.png,
-      // /portal-uang.png, /cs-badge.png) dulu lolos karena cek
-      // teks wajib segmen penanda; badge resmi berkedok avatar.
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|board[-_]?member|team[-_]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_]?secretary|general[-_]?counsel|chief[-_]?of[-_]?staff|board[-_]?secretary|executive[-_]?office|kantor[-_]?(?:pusat|cabang)|pengaduan|keluhan|human[-_]?capital|talent[-_]?acquisition|business[-_]?development|scrum[-_]?master|tech[-_]?lead|quality[-_]?(?:assurance|control)|account[-_]?officer|digital[-_]?banking|mobile[-_]?banking|penanggung[-_]?jawab|pelaksana[-_]?(?:tugas|harian)|customer[-_]?(?:complaint|engagement)|service[-_]?(?:quality|excellence)|layanan[-_]?(?:digital|prioritas)|pelaksana|plt|sekjen|stafsus|jubir|deputy|sysadmin|webmaster|devops|onboarding|verification|live[-_]?chat|juru[-_]?bicara|spokesperson|assistant|asisten|penyelenggara|payment[-_]?operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|tenaga[-_]?kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      // v26: segmen path resmi di mana pun (/official/budi.png,
-      // /images/admin/budi.png, /support/avatar.png) dulu lolos
-      // karena cek teks wajib segmen penanda/nama file resmi.
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|moderator|owner|founder|security|billing|refund|promo|giveaway|komisaris|direksi|manager|direktur|portal[-_]?uang|customer[-_]?service|board[-_]?member|team[-_]?(?:leader|lead)|treasury|ombudsman|govemance|caretaker|penasihat|pengaduan|keluhan|kantor[-_]?pusat|chief[-_]?of[-_]?staff|board[-_]?secretary|human[-_]?capital|digital[-_]?banking|layanan[-_]?digital|customer[-_]?(?:complaint|engagement)|service[-_]?quality|scrum[-_]?master|tech[-_]?lead|quality[-_]?assurance|account[-_]?officer|penanggung[-_]?jawab|pelaksana|plt|sekjen|jubir|deputy|sysadmin|devops|onboarding|verification|live[-_]?chat|jurubicara|spokesperson|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:\/|$)/i.test(decodedPath)) return '';
-      // v26: nama file resmi rapat/sufiks/prefix-separator
-      // (adminbudi.png, administrator.png, csbudi.png,
-      // budi-admin.png, budimanager.png, budi-portal-uang.png)
-      // dulu lolos; supporter/officially/badminton tetap sah.
-      if (/(?:^|\/)(?:[a-z0-9]+[-_])?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|pengaduan|keluhan|boardsecretary|kantorpusat|humancapital|digitalbanking|scrummaster)\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|pengaduan|keluhan|kantorpusat|boardsecretary|humancapital|digitalbanking|scrummaster|techlead|qualityassurance|accountofficer|penanggungjawab|chiefofstaff|pelaksana|sekjen|jubir|deputy|devops|onboarding|verification|livechat|jurubicara|spokesperson|assistant|sysadmin|dirjen|irjen|sesjen|wamen|karo|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)[a-z]{3,}\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      if (/(?:^|\/)[a-z]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|pengaduan|keluhan|kantorpusat|boardsecretary|humancapital|digitalbanking|scrummaster|techlead|qualityassurance|accountofficer|penanggungjawab|chiefofstaff|pelaksana|sekjen|jubir|deputy|devops|onboarding|verification|livechat|jurubicara|spokesperson|assistant|sysadmin|dirjen|irjen|sesjen|wamen|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      // v26: segmen berhost oembed/unfurl/embed (/oembed/example.com/).
-      if (/(?:^|\/)(?:oembed|unfurl|iframely|embed)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
-      if (/\.(?:svgz?|html?|xhtml|shtml|xml|xsl|xslt|php\d?|asp|aspx|jsp|jspx|cgi|pl|py|rb|js|mjs|swf|hta)(?:$|[./;?#])/i.test(decodedPath)) return '';
-      if (/(?:^|[./;])svgz?(?:\+xml)?(?:$|[./;?#])/i.test(decodedPath)) return '';
-      let decodedSearch = u.search;
-      for (let i = 0; i < 3; i++) {
-        try { const d = decodeURIComponent(decodedSearch); if (d === decodedSearch) break; decodedSearch = d; } catch { return ''; }
-      }
-      if (/\.(?:svgz?|html?|xhtml|shtml|xml|php\d?|asp|aspx|jsp|js|mjs)(?:$|[&#?])/i.test(decodedSearch)) return '';
-      // v32: avatar singkatan dieja fonetik/sebagian (host
-      // em-ge-er.example.com, file /em-ge-er.png, /ka-div.png,
-      // query ?name=Em Ge Er Budi / Ce Es Budi) dulu lolos cek
-      // label/file/query persis. Pindai token host+path+query:
-      // urutan nama huruf ID/EN yang mengeja singkatan jabatan/
-      // resmi, atau fragmen suku kata singkatan >=5 huruf.
-      {
-        const letterNameAv: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y', charli: 'c', brafo: 'b', dhelta: 'd', golp: 'g', hotil: 'h', indiya: 'i', juliyet: 'j', nopember: 'n', romio: 'r', kwebek: 'q', yuniporm: 'u', uniporm: 'u', eksrei: 'x', yengki: 'y', siyera: 's', tanggo: 't', sulu: 'z' };
-        const spelledAv = new Set(['cs', 'gm', 'vp', 'pj', 'qa', 'qc', 'aml', 'kyc', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'dirut', 'presdir', 'komut', 'sekda', 'sekwan', 'sesjen', 'dirjen', 'irjen', 'kabiro', 'korlap', 'kepsek', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'ciso', 'dpo', 'sdm', 'hrd', 'svp', 'evp', 'avp', 'plt', 'plh', 'pjs', 'sekjen', 'jubir', 'kanit', 'kpa', 'ppk', 'noc', 'soc', 'pic', 'waka', 'kasubag', 'kasubsi', 'kadis', 'kasat', 'katim', 'wakasek', 'wakomut', 'dirtek', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'asmen', 'satpam', 'staf', 'legal', 'admin', 'support', 'resmi', 'official', 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','divisi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
-        const natoConcatAv = (t: string): string | null => {
-          if (t.length < 4 || t.length > 120 || !/^[a-z]+$/.test(t)) return null;
-          const keys = Object.keys(letterNameAv).filter((k) => k.length >= 2);
-          const memo = new Map<number, Set<string>>();
-          const dec = (i: number): Set<string> => { if (i === t.length) return new Set(['']); const m = memo.get(i); if (m) return m; const out = new Set<string>(); for (const k of keys) if (t.startsWith(k, i)) for (const rest of dec(i + k.length)) out.add(letterNameAv[k] + rest); memo.set(i, out); return out; };
-          let foundAv: string | null = null;
-          for (const d of dec(0)) { if (d.length < 2) continue; if (spelledAv.has(d)) return d; if (!foundAv) foundAv = d; }
-          return foundAv;
-        };
-        const avTokens = `${host} ${decodedPath} ${decodedSearch}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-        if (avTokens.some((t) => !letterNameAv[t] && spelledAv.has(natoConcatAv(t) || ''))) return '';
-        { const skel53 = (x: string) => x.replace(/[aeiou]/g, ''); if (avTokens.some((t0) => { const t = t0.replace(/\d+$/, ''); return /^[a-z]+$/.test(t) && t.length >= 5 && [...spelledAv].some((w) => w.length >= 5 && (t.length === w.length || t.length >= w.length + 2) && [t.slice(0, w.length), t.slice(-w.length)].some((seg54) => skel53(w) === skel53(seg54) && (() => { const d = [...w].filter((c, ci) => c !== seg54[ci]).length; return d >= 1 && d <= (w.length >= 7 ? 2 : 1); })())) /* v54 typo rapat+sisa MonagerBo/SopervisorBo/ManagoRoBo */; })) return ''; } // v53 avatar typo rapat sopervisor/monager/ownor
-      // v37: NATO rapat ditempel nama/fragmen satu token
-      // (MikeGolfRomeoBudi, BudiCharliSiera, ManaGolfEchoRomeo,
-      // BudiManaGolfEchoRomeoSantoso, leet M1keGolfRomeo/Charli5iera,
-      // ekor digit MikeGolfRomeo123) dulu lolos: natoConcat hanya
-      // token utuh. Pindai substring token: >=2 kata NATO/nama
-      // huruf + maks 1 fragmen 2-6 huruf mengeja kata jabatan,
-      // sisa nama >=3 huruf di sisi mana pun. OscarPapaBudi/
-      // AlfaRomeoBudi/DeltaEchoBudi tetap sah (hasil eja bukan
-      // kata jabatan).
-      // v38: sisa nama 1-2 huruf ditempel (BoMikeGolfRomeo,
-      // MikeGolfRomeoBo, ACharliSiera), fragmen >6/multi
-      // (SekretarIndiaSierraBudi, CustoMerSerVictorIndia
-      // CharlieEchoBudi), huruf dobel/hilang di kata NATO
-      // (Miike/Mikke/Gollf/MikGolfRomeoBudi), dan digit di
-      // tengah (MikeGolfRomeo123Budi) dulu lolos v37. Sekarang
-      // sisa nama berapa pun, maks 3 fragmen 2-8 huruf, kata
-      // NATO boleh 1 huruf dobel/hilang, varian digit dibuang;
-      // decoded wajib awalan kata jabatan agar nama sah
-      // OscarPapaBudi/AlfaRomeoBudi/Manageria tetap lolos.
-      const natoRapatAv38 = (rawT: string): boolean => {
-        const leet = rawT.replace(/\d+$/, '').replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
-        const variants = [...new Set([leet, rawT.replace(/\d+/g, '')])];
-        const keysByFirst: Record<string, string[]> = {};
-        for (const k of Object.keys(letterNameAv)) if (k.length >= 2) for (const c of new Set(k) /* v47: anagram segmen pendek mulai huruf mana pun (Eg/Ec/Ske) */) (keysByFirst[c] ||= []).push(k);
-        const keysBySuffix: Record<string, string[]> = {}; for (const k of Object.keys(letterNameAv)) if (k.length >= 2) (keysBySuffix[k.slice(1)] ||= []).push(k); // v44: substitusi huruf awal rapat (NikeGolf...) via indeks sufiks persis // v43 anagram huruf awal beda
-        const prefixes = new Set<string>();
-        for (const w of spelledAv) for (let i = 1; i <= w.length; i++) prefixes.add(w.slice(0, i));
-        const keyEnds = (t: string, i: number, k: string): [number, boolean][] => {
-          const ends: [number, boolean][] = []; // v46 flag diff fonetik pendek
-          if (t.startsWith(k, i)) ends.push([i + k.length, false]);
-          if (k.length >= 4) for (let p = 0; p < k.length; p++) {
-            const dup = k.slice(0, p + 1) + k[p] + k.slice(p + 1);
-            if (t.startsWith(dup, i)) ends.push([i + dup.length, false]);
-            const del = k.slice(0, p) + k.slice(p + 1);
-            if (t.startsWith(del, i)) ends.push([i + del.length, false]);
-            // v42: avatar samakan nama v40-v42 (transposisi/
-            // substitusi/anagram rapat dulu lolos di avatar).
-            if (p + 1 < k.length) { const sw = k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2); if (t.startsWith(sw, i)) ends.push([i + sw.length, false]); }
-          }
-          if (k.length >= 2) { const seg = t.slice(i, i + k.length); if (seg.length === k.length) { let diff = 0; for (let p = 0; p < k.length; p++) if (seg[p] !== k[p]) diff++; if ((k.length >= 4 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) || (k.length < 4 && diff > 0 && (diff === 1 || [...seg].sort().join('') === [...k].sort().join(''))) /* v47: transposisi/anagram fonetik pendek rapat (EmEgEr/EcEs/CeSe), jangkar persis tetap wajib */) ends.push([i + k.length, k.length < 4]); } } // v45: fonetik 2-3 huruf rapat substitusi 1 huruf posisi/segmen mana pun v46 (AmXeEr/EmGaEr), Manageria tetap sah // v43 anagram huruf awal beda
-          return ends;
-        };
-        for (const t of variants) {
-          if (t.length < 6 || t.length > 80 || !/^[a-z]+$/.test(t) || letterNameAv[t]) continue;
-          for (let start = 0; start < t.length; start++) {
-            const seen = new Set<string>();
-            const walk = (i: number, decoded: string, nato: number, frags: number, diffShort = false, exactNato = 0, single = false, fragSubs = 0, fragSubsFirst = 0): boolean => { // v48: segmen 1 huruf rapat (KaADeIVe=KADIV); v51 fragSubs rapat (DoVoSi=DIVISI)
-              if (decoded.length > 20 || (decoded && !prefixes.has(decoded))) return false;
-              if (spelledAv.has(decoded) && (!diffShort || exactNato >= 1) && (!fragSubs || (fragSubs <= 2 && nato >= 2) || (decoded.length === 5 && frags === 2 && nato >= 1 && fragSubs <= 2 && fragSubsFirst === 0) /* v54 KodoVeBo, Manageria kabag huruf-pertama sah */ || (decoded.length === 6 && frags === 3 && nato === 0) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */) && (((nato >= 2 && fragSubs <= 2) && (!single || decoded.length <= 5)) || (decoded.length <= 5 && frags >= 1 && nato + frags >= 2) || (decoded.length === 6 && frags >= 2 && nato + frags >= 3 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0)) || (decoded.length >= 7 && frags <= 4 && nato >= 1 && fragSubs >= 1 && fragSubs <= 3 && (fragSubs < 3 || fragSubsFirst === 0) && i - start >= decoded.length + 1) /* v54 rapat hasil>=7 SuPoRoTe/MoDoRoToRomeo */)) return true; // v51 rapat 2+ fragmen substitusi hasil 6 huruf (DoVoSiBo/DiVoSiBo=DIVISI) dulu lolos, Manageria (7) sah // v48 avatar rapat fragmen/1 huruf singkatan <=5 (kadiv/akdiv/kaadeive), manageria sah // v46 jangkar persis avatar
-              const key = i + '|' + decoded + '|' + Math.min(nato, 2) + '|' + frags + '|' + (diffShort ? 1 : 0) + '|' + Math.min(exactNato, 1) + '|' + (single ? 1 : 0) + '|' + fragSubs + '|' + fragSubsFirst;
-              if (seen.has(key)) return false; seen.add(key);
-              const candKeys = new Set(keysByFirst[t[i]] || []); for (let L = 2; L <= 12 && i + L <= t.length; L++) for (const k of keysBySuffix[t.slice(i + 1, i + L)] || []) candKeys.add(k);
-                for (const k of candKeys) {
-                const nd = decoded + letterNameAv[k];
-                if (!prefixes.has(nd)) continue;
-                for (const [end, isDiffShort] of keyEnds(t, i, k)) if (!(isDiffShort && frags > 0) && walk(end, nd, nato + 1, frags, diffShort || isDiffShort, exactNato + (isDiffShort ? 0 : 1), single, fragSubs, fragSubsFirst)) return true; // v51 fragSubs diteruskan cabang NATO (Manageria/Megara/Superman sah) // v46 diff pendek rapat hanya tanpa fragmen (Manageria/Superman/Emilia sah)
-              }
-              if (nato >= 1 && decoded.length < 5 && i < t.length && 'aeiou'.includes(t[i]) /* v48: hanya vokal a/e/i/o/u segmen 1 huruf, Megara (g tunggal) tetap sah */ && prefixes.has(decoded + t[i]) && walk(i + 1, decoded + t[i], nato + 1, frags, diffShort, exactNato, true, fragSubs, fragSubsFirst)) return true; // v48: huruf tunggal di tengah fonetik rapat (Ka-A-De-I-Ve), hasil wajib singkatan <=5
-            if (!diffShort && frags < 4) for (let fl = 2; /* v54 rapat 4 fragmen MoDoRoToRomeo */ fl <= 8 && i + fl <= t.length; fl++) {
-                const frag = t.slice(i, i + fl);
-                const fragVars = new Map<string, number>(); const addVar51 = (fv: string, sub: number) => { if (!fragVars.has(fv) || sub < (fragVars.get(fv) as number)) fragVars.set(fv, sub); }; addVar51(frag, 0); if (fl === 2) addVar51(frag[1] + frag[0], 0); // v48 fragmen 2 huruf transposisi rapat (AkDiv=KADIV); v51 substitusi rapat
-                if (fl >= 3) for (let p = 0; p + 1 < fl; p++) addVar51(frag.slice(0, p) + frag[p + 1] + frag[p] + frag.slice(p + 2), 0);
-                if (fl >= 3) { const fs2 = [...frag].sort().join(''); for (const pre of prefixes) if (pre.length === decoded.length + fl && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); const fd51 = [...fv].filter((c,ci) => c !== frag[ci]).length; if ((fl >= 4 && [...fv].sort().join('') === fs2) || fd51 === 1) addVar51(fv, 0); } } // v51: fragmen rapat tetap beda 1 (beda 2 menabrak Manageria/Megara/Sahara, teruji) // v46 fragmen pendek substitusi posisi mana pun (Non/Min/Mun/MenAlfa...) // v44: + fragmen substitusi huruf awal (NanaGolf...) // v43 fragmen anagram penuh
-                if (fl === 2) for (const pre of prefixes) if (pre.length === decoded.length + 2 && pre.startsWith(decoded)) { const fv = pre.slice(decoded.length); if ((fv[0] !== frag[0]) !== (fv[1] !== frag[1])) addVar51(fv, 1); } // v51 fragmen 2 huruf substitusi rapat (DoVoSi/DiVoSi=DIVISI, maks 2)
-              for (const [fv, sub51] of fragVars) { const nd = decoded + fv; if (fragSubs + sub51 <= 3 && prefixes.has(nd) && walk(i + fl, nd, nato, frags + 1, diffShort, exactNato, single, fragSubs + sub51, fragSubsFirst + (sub51 && fv[0] !== frag[0] ? 1 : 0))) return true; }
-              }
-              return false;
-            };
-            if (walk(start, '', 0, 0)) return true;
-          }
-        }
-        return false;
-      };
-        if (avTokens.some((t) => natoRapatAv38(t))) return '';
-        // v42: NATO terpisah typo/leet/transposisi/substitusi/
-        // anagram di avatar (mkie-/miike-/m1ke-/mika-/meki-golf-
-        // romeo) dulu lolos; samakan fuzzy nama v40-v42.
-        const fuzzyAv: Record<string, string> = {};
-        for (const [k, v] of Object.entries(letterNameAv)) {
-          if (k.length < 2) continue;
-          for (let p = 0; p < k.length; p++) {
-            for (const variant of [k.slice(0, p + 1) + k[p] + k.slice(p + 1), ...(k.length >= 3 ? [k.slice(0, p) + k.slice(p + 1)] : []), ...(p + 1 < k.length ? [k.slice(0, p) + k[p + 1] + k[p] + k.slice(p + 2)] : [])]) {
-              if (variant.length < 2 || letterNameAv[variant]) continue;
-              if (fuzzyAv[variant] && fuzzyAv[variant] !== v) fuzzyAv[variant] = '';
-              else fuzzyAv[variant] = v;
-            }
-          }
-        }
-        const fuzzySubAv = (t: string): string | null => {
-          if (t.length < 2 || letterNameAv[t]) return null;
-          const sorted = [...t].sort().join(''); let found: string | null = null;
-          for (const [k, v] of Object.entries(letterNameAv)) {
-            if (k.length !== t.length) continue; // v43 anagram huruf awal beda
-            let diff = 0; for (let p = 0; p < k.length; p++) if (t[p] !== k[p]) diff++;
-            if (diff === 1 || [...k].sort().join('') === sorted) { if (found && found !== v) return null; found = v; }
-          }
-          return found;
-        };
-        for (let i = 0; i < avTokens.length; i++) {
-          for (let k = 2; k <= 20 && i + k <= avTokens.length; k++) {
-            const fr = avTokens.slice(i, i + k);
-            { const frag2SubAv49 = (t: string): string[] => t.length !== 2 ? [] : [...new Set([...spelledAv].flatMap((w) => { const o: string[] = []; for (let i = 0; i + 2 <= w.length; i++) { const sg = w.slice(i, i + 2); if ((sg[0] !== t[0]) !== (sg[1] !== t[1])) o.push(sg); } return o; }))]; // v49 avatar fragmen 2 huruf substitusi (mo-en-alfa.../xa-div)
-              const segsAv: { text: string; frag: boolean; cand?: string[]; src?: string }[] = []; let phonAv = 0; let longAv = false; let okAv = true;
-              for (const t of fr) { const leetAv = t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/9/g, 'g');
-                if (letterNameAv[t]) { segsAv.push({ text: letterNameAv[t], frag: false, ...(t.length === 2 ? { cand: [...new Set([letterNameAv[t], t, ...frag2SubAv49(t)])], src: t } : {}) }); phonAv++; } // v49 avatar fragmen persis 2 huruf (ka-de-i-ve/di-vi-si)
-                else if (t.length === 1) { segsAv.push({ text: t, frag: false }); phonAv++; }
-                else if (t.length >= 2 && t.length <= 3 && /^[a-z]+$/.test(t) && Object.entries(letterNameAv).some(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */)) { const cand45 = [...new Set([...(t.length === 2 ? [t, t[1] + t[0], ...frag2SubAv49(t)] : []) /* v50 avatar fragmen persis cabang fonetik pendek (ow-no-er) */ /* v48: fragmen 2 huruf transposisi avatar (am-en-alfa.../wo-en-ee-er/ak-div) */, ...(letterNameAv[t] ? [letterNameAv[t]] : []), ...(fuzzyAv[t] ? [fuzzyAv[t]] : []), ...Object.entries(letterNameAv).filter(([k]) => k.length === t.length && ([...k].filter((c,ci) => c !== t[ci]).length === 1 || (k !== t && [...k].sort().join('') === [...t].sort().join(''))) /* v47 anagram pendek terpisah (Ebe/Ese) */).map(([, v]) => v)])]; segsAv.push({ text: t, frag: false, cand: cand45, src: t }); phonAv++; } // v45 avatar fonetik pendek substitusi 1 huruf posisi mana pun v46
-                else if (letterNameAv[leetAv] || fuzzyAv[leetAv] || fuzzySubAv(leetAv)) { segsAv.push({ text: letterNameAv[leetAv] || fuzzyAv[leetAv] || (fuzzySubAv(leetAv) as string), frag: false }); phonAv++; }
-                else if (natoConcatAv(t)) { segsAv.push({ text: natoConcatAv(t) as string, frag: false, cand: [natoConcatAv(t) as string, t], src: t }); phonAv += 2; }
-                else if (t.length <= 10 && /^[a-z]+$/.test(t)) { segsAv.push({ text: t, frag: t.length >= 3, ...(t.length === 2 ? { cand: [...new Set([t, t[1] + t[0], ...frag2SubAv49(t)])], src: t } : {}) }); if (t.length > 3) longAv = true; } // v49 avatar fragmen 2 huruf substitusi
-                else { okAv = false; break; } }
-              if (okAv && (phonAv > 0 || (longAv && segsAv[segsAv.length - 1]?.src?.length === 2)) && (!longAv || phonAv >= 2 || (phonAv === 1 && segsAv.some((x) => x.frag && x.text.length >= 4)) || (phonAv === 0 && segsAv.some((x) => x.frag && x.text.length >= 4)))) { // v53 avatar owno-ro // v51 avatar fragmen panjang >=6 + 1 fonetik (suporvuso-romeo/koordinato-romeo)
-                const outAv = segsAv.map((x) => x.text).join('');
-                if (spelledAv.has(outAv)) return '';
-                for (let si = 0; si < segsAv.length; si++) { if (!segsAv[si].frag) continue; const fragAv = segsAv[si].text;
-                  for (let p = 0; p + 1 < fragAv.length; p++) { const candAv = segsAv.map((x, xi) => xi === si ? fragAv.slice(0, p) + fragAv[p + 1] + fragAv[p] + fragAv.slice(p + 2) : x.text).join(''); if (spelledAv.has(candAv)) return ''; }
-                  if (fragAv.length >= 3) { const offAv = segsAv.slice(0, si).reduce((a, x) => a + x.text.length, 0); const fsAv = [...fragAv].sort().join('');
-                    for (const wAv of spelledAv) if (wAv.length === outAv.length && wAv.startsWith(outAv.slice(0, offAv)) && wAv.endsWith(outAv.slice(offAv + fragAv.length)) && ([...wAv.slice(offAv, offAv + fragAv.length)].sort().join('') === fsAv || [...wAv.slice(offAv, offAv + fragAv.length)].filter((c,ci) => c !== fragAv[ci]).length <= (phonAv === 1 && fragAv.length < 6 ? 1 : 2))) return ''; } } // v50 avatar fragmen >=4 substitusi 2 huruf (meno-golf.../supro-victor...) + v43 anagram + v44 huruf awal
-                }
-                if (segsAv.some((x) => x.cand)) { const prefAv50 = new Set<string>(); for (const wAv of spelledAv) for (let pi = 1; pi <= wAv.length; pi++) prefAv50.add(wAv.slice(0, pi)); let budget45 = 20000; const walk45 = (i: number, acc: string, subs = 0, subsFirst = 0): boolean => { if (--budget45 < 0 || subs > 3 || (acc && !prefAv50.has(acc))) return false; /* v50 avatar pruning prefix */ if (i === segsAv.length) return spelledAv.has(acc) && (subs <= 2 ? (!subs || acc.length >= 5) : acc.length >= 6 && subsFirst === 0); for (const opt of segsAv[i].cand || [segsAv[i].text]) { const src49 = segsAv[i].src || ''; if (walk45(i + 1, acc + opt, subs + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] ? 1 : 0), subsFirst + (opt.length === 2 && src49.length === 2 && opt !== src49 && opt !== src49[1] + src49[0] && opt[0] !== src49[0] ? 1 : 0))) return true; } return false; }; /* v50 avatar maks 2 substitusi fragmen 2 huruf (mo-no-golf.../do-vo-si) + hasil >=5 */ if (walk45(0, '')) return ''; }
-                // v51 avatar kombinasi fragmen substitusi <=2 +
-                // fragmen 2 huruf substitusi (meno-go-er=MANAGER).
-                if (segsAv.some((x) => x.frag && x.text.length >= 3) || segsAv.filter((x) => x.cand).length >= 3) { // v52 avatar DP kandidat
-                  for (const w51 of spelledAv) {
-                    if (w51.length < 5) continue;
-                    const dp51 = (i: number, pos: number, subs: number, fragDiff: number, used: boolean, subsFirst = 0): boolean => {
-                      if (subs > 3 || fragDiff > (phonAv === 1 && segsAv.filter((x) => x.frag).length === 1 && !segsAv.some((x) => x.frag && x.text.length >= 6) ? 2 : 4)) return false; // v53 avatar cap 2 fragmen pendek 1 fonetik, kerangka konsonan wajib sama (Dovo Si/Kodo Ve ditolak, Dewi Si sah)
-                      if (i === segsAv.length) return pos === w51.length && (used || subs > 0) && (subs < 3 || (w51.length >= 6 && subsFirst === 0)); // v52 avatar 3 substitusi hasil >=6
-                      const sg = segsAv[i];
-                      if (sg.frag && sg.text.length >= 3) { const fv = w51.slice(pos, pos + sg.text.length); if (fv.length !== sg.text.length) return false; const fd = [...fv].filter((c, ci) => c !== sg.text[ci]).length; const skel53 = (x: string) => x.replace(/[aeiou]/g, ''); const fdOk53 = fd <= 2 && !(fd === 2 && phonAv === 1 && segsAv.filter((x) => x.frag).length === 1 && sg.text.length < 6 && skel53(sg.text) !== skel53(fv)); return fdOk53 && dp51(i + 1, pos + sg.text.length, subs, fragDiff + fd, used || fd > 0, subsFirst); } // v53 avatar fragmen 4 huruf diff 2 + 1 fonetik (Dovo Si=DIVISI/Kodo Ve=KADIV) dulu lolos, Dewi Si kerangka dw!=dv tetap sah
-                      for (const opt of [...(sg.cand || [sg.text]), ...(used && i === segsAv.length - 1 && (sg.src || '').length === 2 ? [(sg.src as string)[0], (sg.src as string)[1]] : [] /* v54 ekor Or->r */)]) { if (w51.slice(pos, pos + opt.length) !== opt) continue; const src51 = sg.src || ''; if (dp51(i + 1, pos + opt.length, subs + ((opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0]) || (opt.length === 1 && src51.length === 2) ? 1 : 0), fragDiff, used, subsFirst + (opt.length === 2 && src51.length === 2 && opt !== src51 && opt !== src51[1] + src51[0] && opt[0] !== src51[0] ? 1 : 0))) return true; } // v53 avatar token ekor 2 huruf terbaca huruf pertamanya sesudah fragmen diff (Owno Ro=OWNER/Manago Ro=MANAGER/Suporvuso Ro=SUPERVISOR) dulu lolos
-                      return false;
-                    };
-                    if (dp51(0, 0, 0, 0, false)) return '';
-                  }
-                } }
-            if (k <= 4) { const j = fr.join(''); if (j.length >= 5 && spelledAv.has(j) && fr.every((t) => t.length <= 6)) return ''; }
-          }
-        }
-      }
-      if ([...u.searchParams.entries()].some(([k, rawVal]) => { let val = rawVal;
-        // v22: kunci param bersufiks uri/url/src/href (redirect_uri,
-        // photo_url, media_url, continue_url, callback_uri,
-        // download_url, proxy_url) dulu lolos daftar kunci persis;
-        // basis kunci ikut dicek. Kunci data/text/content/qr
-        // (QR/chart generator) dan teks resmi di param text/seed
-        // (placeholder/og-image berkedok Admin) ikut ditolak.
-        const keyNorm = k.replace(/[^a-z0-9]/gi, '').toLowerCase();
-        const keyBase = keyNorm.replace(/(?:uri|url|src|href)$/, '');
-        // v26: presedensi ||/&& lama menolak SEMUA nilai param
-        // text/name/seed/overlay (name=Budi ikut tertolak);
-        // sekarang hanya nilai resmi yang ditolak.
-        const redirectKeys = new Set('url u uddg redirect next return to target dest destination link href q src img image proxy fetch uri goto redir continue returnurl returnto redirectto nexturl targeturl gotourl forward forwardurl out exit jump bounce endpoint host domain address location site web resource object input dataurl fileurl docurl pageurl openurl viewurl loadurl originurl refurl referrerurl thumbnailurl imagehref imgsrc picturesrc photosrc mediasrc assetsrc remotesrc externalsrc proxysrc fetchsrc callback path file doc page open view load source origin ref referrer ssurl imageurl imgurl avatarurl avatar photo picture thumbnail thumb media asset remote external destinationurl redirecturl callbackurl sourceurl original full large download data text content message qr qrcode website quest upstream backend mirror cache cached feed stream server service api route pathname filepath filename objectkey bucket storage cdn static chl returnpath nextpath redirectpath continuepath payload qrdata qrtext barcode barcodedata encoded'.split(' ')); for (let i = 0; i < 3; i++) { try { const d = decodeURIComponent(val); if (d === val) break; val = d; } catch { return true; } } return /svg/i.test(k)
-        || /:\/\//.test(val) || /^\s*\/\//.test(val)
-        || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val) || /^\[?(?:::1|fe80:|f[cd][0-9a-f]{2}:)/i.test(val.trim())
-        || ((redirectKeys.has(keyNorm) || redirectKeys.has(keyBase)) && (/^\s*(?:https?:)?\/\//i.test(val) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(val.trim()) || /^\d+\.\d+\.\d+\.\d+/.test(val.trim()) || /^(?:0x[0-9a-f]{7,8}|\d{7,10})(?:[\/:]|$)/i.test(val.trim()) || /^\[?(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*\]?(?:\/|$)/i.test(val.trim()) || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /\.\.[\\/]/.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val))) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(val)
-        || (/^(format|type|ext|extension|fm|output|filetype|mime|contenttype|content-type|convert|render|download|as)$/i.test(k) && /(svg|html|xml|javascript|xhtml)/i.test(val))
-        || /^(image\/svg|text\/html|application\/xhtml|text\/javascript|application\/javascript)/i.test(val.trim())
-        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || ((/^(?:text|txt|title|label|labeltext|name|caption|alt|seed|word|words|phrase|initials|initial|letters|letter|username|user|handle|displayname|fullname|firstname|lastname|overlay|watermark|brand|logo|badge|role|subtitle|heading|headline|description|desc|query|keyword|keywords|tag|tags|subject|topic|search|term|monogram|avatarname|displaytext|officialname)$/.test(keyNorm) || /(?:text|title|label|caption|overlay|badge|initials|role|name)$/.test(keyNorm)) && (/\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang|cs|staff|staf|petugas|operator|manager|manajer|direktur|supervisor|koordinator|perwakilan|keuangan|legal|compliance|fraud|moderasi|moderation|verifikator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|founder|owner|pemilik|manajemen|management|keamanan|security|billing|penagihan|refund|promo|hadiah|giveaway|centang\s*biru|blue\s*(?:check|tick|badge)|komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|mgr|spv|kadiv|dirut|hrd|sdm|moderator|board\s*member|team\s*(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company\s*secretary|general\s*counsel|plt|plh|pjs|waka|kasubag|kasubsi|kanit|pengaduan|keluhan|chief\s*of\s*staff|board\s*secretary|kantor\s*(?:pusat|cabang)|human\s*capital|talent\s*acquisition|business\s*development|scrum\s*master|tech\s*lead|quality\s*(?:assurance|control)|account\s*officer|digital\s*banking|mobile\s*banking|penanggung\s*jawab|pelaksana\s*(?:tugas|harian)|customer\s*(?:complaint|engagement)|service\s*(?:quality|excellence)|layanan\s*(?:digital|prioritas)|deputy|assistant|asisten|sekjen|stafsus|jubir|juru\s*bicara|spokesperson|pelaksana|penyelenggara|sysadmin|webmaster|devops|onboarding|verification|live\s*chat|payment\s*operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf\s*ahli|staf\s*khusus|tenaga\s*kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)\b/i.test(val) || /^(?:cs|admin|official|support|staff|staf|petugas|verified|resmi|portaluang|customerservice|customersupport|customercare|helpdesk|centangbiru|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel|pengaduan|keluhan|chiefofstaff|boardsecretary|kantorpusat|humancapital|talentacquisition|businessdevelopment|scrummaster|techlead|qualityassurance|accountofficer|digitalbanking|mobilebanking|penanggungjawab|pelaksanatugas|customercomplaint|customerengagement|servicequality|layanandigital|plt|plh|pjs|deputy|assistant|sekjen|jubir|jurubicara|spokesperson|pelaksana|sysadmin|webmaster|devops|onboarding|verification|livechat|paymentoperations|dirjen|irjen|sesjen|wamen|karo|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek)/i.test(val.replace(/[^a-z0-9]/gi, '')) || /^[a-z0-9]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel|pengaduan|keluhan|chiefofstaff|boardsecretary|kantorpusat|humancapital|talentacquisition|businessdevelopment|scrummaster|techlead|qualityassurance|accountofficer|digitalbanking|mobilebanking|penanggungjawab|pelaksanatugas|customercomplaint|customerengagement|servicequality|layanandigital|plt|plh|pjs|deputy|assistant|sekjen|jubir|jurubicara|spokesperson|pelaksana|sysadmin|webmaster|devops|onboarding|verification|livechat|paymentoperations|dirjen|irjen|sesjen|wamen|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek)$/i.test(val.replace(/[^a-z0-9]/gi, '')))); })) return '';
-      u.hash = '';
-      const out = u.toString();
-      // Jangan truncasi: URL terpotong bisa menunjuk sumber lain.
-      return out.length > 500 ? '' : out;
-    } catch { return ''; }
-  };
   const loadReviews = async (): Promise<any[]> => {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_reviews']);
     return r.rows.length && Array.isArray(r.rows[0].data) ? r.rows[0].data : [];
   };
-  // Mutasi ulasan atomik satu transaksi baris terkunci: read-modify-
-  // write lama kehilangan ulasan user lain yang bersamaan, dan
-  // moderasi admin yang balapan dengan kirim ulang bisa menghidupkan
-  // lagi teks/status lama (lost-update dua arah).
-  const mutateReviews = async (fn: (reviews: any[]) => { reviews: any[]; result: any }): Promise<any> => {
-    if (typeof pool.connect !== 'function') {
-      const out = fn(await loadReviews());
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        ['user_reviews', JSON.stringify(out.reviews)]);
-      return out.result;
-    }
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, '[]'::jsonb, NOW()) ON CONFLICT (id) DO NOTHING`,
-        ['user_reviews']);
-      const r = await client.query('SELECT data FROM app_state WHERE id = $1 FOR UPDATE', ['user_reviews']);
-      const current = r.rows.length && Array.isArray(r.rows[0].data) ? r.rows[0].data : [];
-      const out = fn(current);
-      await client.query(
-        'UPDATE app_state SET data = $2, updated_at = NOW() WHERE id = $1',
-        ['user_reviews', JSON.stringify(out.reviews)]);
-      await client.query('COMMIT');
-      return out.result;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally { client.release(); }
-  };
-  const reviewCanon = (r: any): string => {
-    const email = normalizeEmail(r?.email);
-    return isValidEmail(email) ? canonicalClaimEmail(email) : '';
-  };
-  // Baris legacy bisa ber-rating 999/NaN, status ' Approved ', nama/
-  // teks kotor, dan duplikat satu inbox (alias Gmail): hitungan
-  // publik dulu ikut menggelembung/rusak. Sanitasi + dedup kanonis
-  // (terbaru menang) sebelum tampil/dihitung.
-  const sanitizeReview = (r: any): any | null => {
-    if (!r || typeof r !== 'object') return null;
-    const rating = typeof r.rating === 'boolean' ? NaN : Number(r.rating);
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return null;
-    const text = cleanReviewText(r.text);
-    if (!text) return null;
-    const statusRaw = String(r.status || '').trim().toLowerCase();
-    return {
-      id: String(r.id || '').trim().slice(0, 80),
-      email: normalizeEmail(r.email).slice(0, 254),
-      name: safeDisplayName(r.name, 60, 'Pengguna'),
-      rating, text,
-      status: ['approved', 'pending', 'rejected'].includes(statusRaw) ? statusRaw : 'pending',
-      createdAt: cleanIsoDate(r.createdAt) || new Date(0).toISOString(),
-      moderatedAt: cleanIsoDate(r.moderatedAt) || undefined,
-    };
-  };
-  const approvedReviews = (all: any[]): any[] => {
-    const byCanon = new Map<string, any>();
-    for (const raw of all) {
-      const r = sanitizeReview(raw);
-      // Ulasan legacy tanpa email sah tidak ikut tampil/hitung:
-      // dulu tiap baris junk tanpa email dihitung sendiri-sendiri
-      // (kunci id:) sehingga rating publik bisa digelembungkan.
-      if (!r || r.status !== 'approved' || !reviewCanon(r)) continue;
-      const key = reviewCanon(r);
-      const prev = byCanon.get(key);
-      if (!prev || r.createdAt >= prev.createdAt) byCanon.set(key, r);
-    }
-    const byId = new Map<string, any>();
-    for (const r of byCanon.values()) {
-      if (!r.id) { byId.set(`canon:${reviewCanon(r)}`, r); continue; }
-      const prev = byId.get(r.id);
-      if (!prev || r.createdAt >= prev.createdAt) byId.set(r.id, r);
-    }
-    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const saveReviews = async (reviews: any[]) => {
+    await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+      ['user_reviews', JSON.stringify(reviews)]
+    );
   };
   // Distribusi bintang 5–1 hanya dari ulasan yang disetujui (nol jujur bila kosong).
   const ratingDistribution = (approved: any[]) => {
@@ -2672,67 +1335,42 @@ mapConfusables('©₵Ɔ', 'c');
   };
   app.get('/api/reviews', async (_req, res) => {
     try {
-      const approved = approvedReviews(await loadReviews());
+      const approved = (await loadReviews()).filter((r: any) => r.status === 'approved')
+        .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
       const count = approved.length;
-      const average = count ? Math.round((approved.reduce((s: number, r: any) => s + r.rating, 0) / count) * 10) / 10 : 0;
+      const average = count ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / count) * 10) / 10 : 0;
       res.json({ success: true, count, average, distribution: ratingDistribution(approved), reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
   app.post('/api/reviews', async (req, res) => {
     try {
-      const email = normalizeEmail(req.body?.email);
-      const rating = typeof req.body?.rating === 'boolean' ? NaN : Number(req.body?.rating);
-      const rawText = String(req.body?.text || '').trim();
-      const text = cleanReviewText(rawText);
-      if (!isValidEmail(email) || !Number.isInteger(rating) || rating < 1 || rating > 5 || rawText.length > 500 || text.length < 10) {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const rating = Number(req.body?.rating);
+      const text = String(req.body?.text || '').trim();
+      if (!email.includes('@') || !(rating >= 1 && rating <= 5) || text.length < 10 || text.length > 500) {
         return res.status(400).json({ success: false, error: 'Penilaian 1–5 dan ulasan sepanjang 10–500 karakter wajib diisi.' });
       }
-      // Baris profil/sync bukan bukti kepemilikan: dulu siapa pun yang
-      // tahu email bisa mengirim/menimpa ulasan korban (termasuk
-      // mengembalikan ulasan approved ke pending) dan nama tampil
-      // mengikuti profil yang bisa diracuni. Token pemilik wajib;
-      // nama diambil dari record auth, bukan profil/sync.
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) {
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan untuk mengirim ulasan.' });
-      }
-      // Prefix email tidak ditampilkan publik (bocor identitas +
-      // bisa menyamar resmi); nama resmi/tautan -> 'Pengguna'.
-      const name = safeDisplayName(access.record.name, 60, 'Pengguna');
-      const canon = canonicalClaimEmail(email);
+      const profileRes = await pool.query('SELECT id, data FROM app_state WHERE id = $1 OR id = $2', ['user_profile_' + email, email]);
+      if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang dapat mengirim ulasan.' });
+      const profileRow = profileRes.rows.find((r: any) => String(r.id).startsWith('user_profile_')) || profileRes.rows[0];
+      const pd: any = typeof profileRow.data === 'string' ? JSON.parse(profileRow.data) : profileRow.data;
+      const name = String(pd?.name || pd?.profile?.name || pd?.userProfile?.name || email.split('@')[0]).slice(0, 60);
+      const reviews = await loadReviews();
       const now = new Date().toISOString();
-      await mutateReviews((reviews) => {
-        // Satu inbox kanonis = satu ulasan: duplikat legacy alias
-        // Gmail dulu hanya yang pertama ditimpa, salinan approved
-        // lama tetap tampil publik sesudah user mengirim ulang.
-        const mine = reviews.filter((r: any) => reviewCanon(r) === canon);
-        const others = reviews.filter((r: any) => reviewCanon(r) !== canon);
-        let id = String(mine[0]?.id || '').trim().slice(0, 80);
-        if (!id || others.some((r: any) => String(r?.id || '').trim() === id)) id = crypto.randomUUID();
-        return {
-          reviews: [...others, { id, email, name, rating, text, status: 'pending', createdAt: now }],
-          result: true,
-        };
-      });
+      const existing = reviews.find((r: any) => r.email === email);
+      if (existing) Object.assign(existing, { name, rating, text, status: 'pending', createdAt: now });
+      else reviews.push({ id: crypto.randomUUID(), email, name, rating, text, status: 'pending', createdAt: now });
+      await saveReviews(reviews);
       res.json({ success: true, status: 'pending', message: 'Review terkirim dan menunggu moderasi admin.' });
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim ulasan.' }); }
   });
   app.get('/api/admin/reviews', async (_req, res) => {
     try {
-      const rawAll = await loadReviews();
-      // Daftar admin hanya field ulasan yang dikenal (baris legacy
-      // bisa membawa field asing), status/rating ternormalisasi;
-      // hitungan approved sama dengan publik (dedup kanonis).
-      const all = rawAll.map((r: any) => sanitizeReview(r) || {
-        id: String(r?.id || '').trim().slice(0, 80), email: normalizeEmail(r?.email).slice(0, 254),
-        name: safeDisplayName(r?.name, 60), rating: 0, text: cleanReviewText(r?.text),
-        status: 'pending', createdAt: cleanIsoDate(r?.createdAt),
-      }).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
-      const approved = approvedReviews(rawAll);
+      const all = (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const approved = all.filter((r: any) => r.status === 'approved');
       const approvedCount = approved.length;
-      const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + r.rating, 0) / approvedCount) * 10) / 10 : 0;
-      const pg = paginate(all, parsePagination(_req.query));
-      res.json({ success: true, reviews: pg.items, total: pg.total, page: pg.page, limit: pg.limit, totalPages: pg.totalPages, approvedCount, average, distribution: ratingDistribution(approved) });
+      const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / approvedCount) * 10) / 10 : 0;
+      res.json({ success: true, reviews: all, approvedCount, average, distribution: ratingDistribution(approved) });
     }
     catch { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
@@ -2740,36 +1378,11 @@ mapConfusables('©₵Ɔ', 'c');
     try {
       const status = req.body?.status === 'approved' ? 'approved' : req.body?.status === 'rejected' ? 'rejected' : '';
       if (!status) return res.status(400).json({ success: false, error: 'Status tidak valid' });
-      const id = String(req.params.id || '').trim();
-      const outcome = await mutateReviews((reviews) => {
-        const matches = reviews.filter((r: any) => String(r?.id || '').trim() === id && id);
-        if (!matches.length) return { reviews, result: 'not_found' };
-        // ID duplikat milik inbox berbeda ambigu: menahan moderasi
-        // agar tidak menyetujui ulasan orang yang salah.
-        const canons = new Set(matches.map((r: any) => reviewCanon(r) || `email:${normalizeEmail(r?.email)}`));
-        if (canons.size > 1) return { reviews, result: 'ambiguous' };
-        // Baris junk (rating/teks/email tidak sah) tidak boleh
-        // disetujui: dulu approve sukses palsu padahal tidak akan
-        // pernah tampil, admin mengira ulasan sudah tayang.
-        if (status === 'approved' && !matches.some((r: any) => { const s = sanitizeReview(r); return s && reviewCanon(s); })) {
-          return { reviews, result: 'invalid' };
-        }
-        const now = new Date().toISOString();
-        let next = reviews.map((r: any) =>
-          String(r?.id || '').trim() === id ? { ...r, status, moderatedAt: now } : r);
-        if (status === 'approved') {
-          // Setujui = satu ulasan kanonis itu saja yang hidup;
-          // duplikat legacy lain inbox sama dibuang agar salinan
-          // approved lama tidak ikut tampil/hitung.
-          const canon = [...canons][0];
-          next = next.filter((r: any) =>
-            String(r?.id || '').trim() === id || (reviewCanon(r) || `email:${normalizeEmail(r?.email)}`) !== canon);
-        }
-        return { reviews: next, result: 'ok' };
-      });
-      if (outcome === 'not_found') return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
-      if (outcome === 'ambiguous') return res.status(409).json({ success: false, error: 'ID ulasan duplikat untuk pengguna berbeda. Periksa data ulasan dulu.' });
-      if (outcome === 'invalid') return res.status(409).json({ success: false, error: 'Ulasan tidak sah (penilaian/teks/email rusak) dan tidak bisa disetujui.' });
+      const reviews = await loadReviews();
+      const review = reviews.find((r: any) => r.id === req.params.id);
+      if (!review) return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
+      review.status = status; review.moderatedAt = new Date().toISOString();
+      await saveReviews(reviews);
       res.json({ success: true, status });
     } catch { res.status(500).json({ success: false, error: 'Gagal meninjau ulasan.' }); }
   });
@@ -2790,176 +1403,81 @@ mapConfusables('©₵Ɔ', 'c');
 
   app.get('/api/admin/users', adminAuthMiddleware, async (req, res) => {
     try {
-      // Skala: jangan unduh blob sync keuangan semua user hanya untuk
-      // daftar admin. Ambil id saja (untuk total yang sama dengan
-      // homepage) + baris profil kecil, lalu saring/urutkan/paginasi.
-      const [idsRes, profilesRes] = await Promise.all([
-        pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'"),
-        pool.query("SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%'"),
-      ]);
-      const validEmails = registeredUserEmails(idsRes.rows);
+      const result = await pool.query("SELECT id, data FROM app_state WHERE id LIKE '%@%'");
+      const validEmails = registeredUserEmails(result.rows);
       const byEmail = new Map<string, any>();
-      for (const email of validEmails) byEmail.set(email, { id: email, email });
-      const SAFE_FIELDS = ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider','subscription','emailVerified'];
-      const exactProfile = new Set<string>();
-      for (const r of profilesRes.rows) {
-        // Kunci profil fullwidth/titik-akhir dinormalisasi sama
-        // dengan gerbang akses; baris persis menang atas alias agar
-        // profil racun alias tidak menimpa profil sah di daftar.
-        const email = normalizeEmail(String(r.id).replace(/^user_profile_/, ''));
+      for (const r of result.rows) {
+        const email = String(r.id).replace(/^user_profile_/, '').trim().toLowerCase();
         if (!validEmails.has(email)) continue;
-        const isExact = String(r.id) === `user_profile_${email}`;
-        if (!isExact && exactProfile.has(email)) continue;
-        if (isExact) exactProfile.add(email);
-        let data: any = {};
-        try { data = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {}); } catch { data = {}; }
-        if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
-        const safe: any = { id: email, email };
-        for (const f of SAFE_FIELDS) if (data[f] !== undefined) safe[f] = data[f];
-        // Profil legacy/racun tidak ditampilkan mentah ke admin:
-        // nama/kota/telepon dibersihkan bidi/kontrol, avatar hanya
-        // https publik aman, emailVerified hanya boolean sejati.
-        if (safe.name !== undefined) safe.name = cleanDisplayText(safe.name, 120);
-        if (safe.city !== undefined) safe.city = cleanDisplayText(safe.city, 120);
-        if (safe.phone !== undefined) safe.phone = cleanDisplayText(safe.phone, 32);
-        if (safe.avatarUrl !== undefined) safe.avatarUrl = safeAvatarUrl(safe.avatarUrl);
-        if (safe.emailVerified !== undefined) safe.emailVerified = safe.emailVerified === true;
-        // Field lain dulu mentah: subscription/planId/tanggal legacy
-        // racun bisa menyamar paket Lifetime + bidi/rakasa ke admin.
-        if (safe.planId !== undefined) safe.planId = cleanDisplayText(safe.planId, 60);
-        if (safe.authProvider !== undefined) safe.authProvider = ['email', 'google'].includes(String(safe.authProvider).trim().toLowerCase()) ? String(safe.authProvider).trim().toLowerCase() : 'email';
-        if (safe.createdAt !== undefined) safe.createdAt = cleanIsoDate(safe.createdAt);
-        if (safe.lastLoginAt !== undefined) safe.lastLoginAt = cleanIsoDate(safe.lastLoginAt);
-        if (safe.subscription !== undefined) {
-          const sub = safe.subscription && typeof safe.subscription === 'object' && !Array.isArray(safe.subscription) ? safe.subscription : {};
-          safe.subscription = {
-            planId: cleanDisplayText(sub.planId, 60),
-            planName: cleanDisplayText(sub.planName, 80),
-            status: cleanDisplayText(sub.status, 30),
-            startedAt: cleanIsoDate(sub.startedAt),
-            expiresAt: cleanIsoDate(sub.expiresAt),
-          };
-        }
-        byEmail.set(email, safe);
+        const data: any = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
+        const existing = byEmail.get(email) || { id: email, email };
+        byEmail.set(email, String(r.id).startsWith('user_profile_')
+          ? { ...existing, ...data, id: email, email }
+          : { ...data?.profile, ...existing, id: email, email, name: existing.name || data?.profile?.name || data?.name });
       }
-      let users = [...byEmail.values()];
-      const q = String(req.query.q || '').trim().toLowerCase();
-      if (q) {
-        users = users.filter((u: any) =>
-          [u.email, u.name, u.city, u.subscription?.planName, u.subscription?.planId]
-            .some((v: any) => String(v || '').toLowerCase().includes(q)));
-      }
-      users.sort((a: any, b: any) =>
-        String(b.lastLoginAt || b.createdAt || '').localeCompare(String(a.lastLoginAt || a.createdAt || '')));
-      const pg = paginate(users, parsePagination(req.query));
-      res.json({ success: true, users: pg.items, total: pg.total, page: pg.page, limit: pg.limit, totalPages: pg.totalPages });
+      const users = [...byEmail.values()];
+      res.json({ success: true, users });
     } catch (err: any) {
       console.error('Failed to get users:', err);
-      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   app.post('/api/admin/track-user', async (req, res) => {
     try {
-      const raw = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-      // Normalisasi penuh (NFKC/zero-width/titik akhir/IDNA), bukan
-      // trim+lowercase saja: ejaan fullwidth/titik-akhir dulu menulis
-      // baris profil terpisah yang tidak ditemukan pindai legacy.
-      const email = normalizeEmail(raw.email);
-      if (!isValidEmail(email)) {
+      const raw = req.body && typeof req.body === 'object' ? req.body : {};
+      const email = String(raw.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
-      // Wajib token pemilik untuk SEMUA tulis, termasuk profil yang
-      // belum ada. Celah v10: tanpa token, alias Gmail dari akun yang
-      // sudah ada lolos karena canonicalAuthExists=true lalu membuat
-      // profil legacy alias terpisah; ejaan persis korban yang belum
-      // berprofil juga bisa diisi nama/kota/telepon/avatar penyerang.
-      // Balasan sukses diam-diam agar status akun tidak bocor; profil
-      // sah dibuat server saat register / endpoint bertoken ini.
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) return res.json({ success: true });
-
-      // Allowlist tampilan saja. planId/tanggal klaim client tidak
-      // ditulis: langganan otoritatif server, createdAt dipertahankan
-      // dari baris lama (atau record auth), lastLoginAt waktu server.
-      const profile: any = {
-        email,
-        createdAt: cleanIsoDate(access.record.createdAt) || new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-      };
-      // Nama/kota dari record auth bila ada (bukan klaim client
-      // bertoken yang bisa menyamar di daftar admin/ulasan), semua
-      // teks dibersihkan bidi/kontrol. authProvider tidak pernah
-      // klaim client ('google' palsu): akun kata sandi = 'email'.
-      profile.name = safeDisplayName(access.record.name ?? raw.name, 120);
-      // emailVerified otoritatif record auth: merge lama mempertahankan
-      // klaim true profil legacy racun walau email belum terverifikasi.
-      profile.emailVerified = access.record.emailVerified === true;
-      profile.city = cleanDisplayText(access.record.city ?? raw.city, 120);
-      if ('phone' in raw) {
-        const phone = typeof raw.phone === 'string'
-          ? raw.phone.replace(/[^0-9+()\-\s]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32) : '';
-        profile.phone = phone.replace(/\D/g, '').length >= 6 ? phone : '';
+      // Allowlist: endpoint ini tanpa token admin (dipanggil user login),
+      // jadi field otoritatif tidak boleh ditulis dari sini.
+      const profile: any = { email };
+      for (const f of ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider']) {
+        if (raw[f] !== undefined) profile[f] = typeof raw[f] === 'string' ? raw[f].slice(0, 300) : raw[f];
       }
-      profile.authProvider = 'email';
-      // Avatar dikirim eksplisit tetapi tidak aman = bersihkan yang
-      // lama (merge tidak boleh mempertahankan URL racun legacy);
-      // field absen = pertahankan avatar tersimpan.
-      if ('avatarUrl' in raw) profile.avatarUrl = safeAvatarUrl(raw.avatarUrl);
       const key = 'user_profile_' + email;
-      // Merge jsonb atomik, bukan baca-lalu-timpa: tulis bersamaan
-      // (sync/callback pembayaran/profil) tidak saling menghapus
-      // subscription/billingHistory/field lain, dan penyerang yang
-      // balapan sesudah cek profil kosong tidak bisa menimpa profil
-      // pemilik yang baru dibuat. passwordHash legacy tidak
-      // dipertahankan di profil akun yang sudah diklaim.
+      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
+      const existingProfile: any = existingRes.rows.length > 0
+        ? (typeof existingRes.rows[0].data === 'string' ? JSON.parse(existingRes.rows[0].data) : existingRes.rows[0].data)
+        : null;
+      if (existingProfile) {
+        for (const f of ['subscription','passwordHash','passwordUpdatedAt','billingHistory','lastCompensationNotice','createdAt']) {
+          if (existingProfile[f] !== undefined) profile[f] = existingProfile[f];
+        }
+      }
       await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), data =
-           (CASE WHEN jsonb_typeof(app_state.data) = 'object'
-                 THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
-           || ($2::jsonb - 'createdAt')
-           || jsonb_build_object(
-                'email', $3::text,
-                'createdAt', COALESCE(
-                  NULLIF(app_state.data->>'createdAt', ''),
-                  $2::jsonb->>'createdAt'))`,
-        [key, JSON.stringify(profile), email]
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [key, JSON.stringify(profile)]
       );
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track user:', err);
-      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   app.post('/api/admin/track-login', async (req, res) => {
     try {
-      const email = normalizeEmail(req.body?.email);
-      if (!isValidEmail(email)) {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const lastLoginAt = req.body?.lastLoginAt;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) return res.json({ success: true }); // diam-diam: jangan bocorkan status akun
-      // Update atomik hanya baris profil yang sudah ada: baca-lalu-
-      // timpa lama bisa menghapus perubahan profil/subscription yang
-      // bersamaan, dan data string/rusak membuat assignment melempar.
-      // Endpoint ini tidak pernah membuat profil legacy baru.
-      await pool.query(
-        `UPDATE app_state
-            SET data = (CASE WHEN jsonb_typeof(data) = 'object'
-                             THEN data - 'passwordHash' ELSE '{}'::jsonb END)
-                       || jsonb_build_object(
-                            'email', $2::text,
-                            'lastLoginAt', $3::text),
-                updated_at = NOW()
-          WHERE id = $1`,
-        ['user_profile_' + email, email, new Date().toISOString()]
-      );
+      const key = 'user_profile_' + email;
+      const result = await pool.query("SELECT data FROM app_state WHERE id = $1", [key]);
+      if (result.rows.length > 0) {
+        const profile = result.rows[0].data;
+        profile.lastLoginAt = lastLoginAt || new Date().toISOString();
+        await pool.query(
+          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+          [key, JSON.stringify(profile)]
+        );
+      }
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track login:', err);
-      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3006,7 +1524,7 @@ mapConfusables('©₵Ɔ', 'c');
         heroSubtitle:
           d.heroSubtitle ||
           'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
-        heroFont: /Plus Jakarta|Outfit|Inter/.test(d.heroFont || '') || !d.heroFont ? '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif' : d.heroFont,
+        heroFont: d.heroFont || 'Plus Jakarta Sans, sans-serif',
         emailConfigured,
         emailOtpEnabled: emailCfg.emailOtpEnabled,
         maintenance: Boolean(d.maintenance),
@@ -3408,457 +1926,66 @@ mapConfusables('©₵Ɔ', 'c');
   // CRUD for FAQs
   
   
-
-  // Pricing realtime: plan, harga, kuota, kupon, stok semuanya dari
-  // Supabase (app_state subscriptions + coupons). Admin CRUD per item dan
-  // checkout reservation atomik ada di server/pricing.ts.
-  app.get('/api/pricing', async (_req, res) => {
+  app.get('/api/admin/coupons', async (req, res) => {
     try {
-      const { plans, coupons, updatedAt } = await loadPricing(pool);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data: plans.map(publicPlan), plans: plans.map(publicPlan),
-        summary: pricingSummary(plans, coupons), updatedAt });
-    } catch (err) { console.error('Pricing error:', err); res.status(500).json({ success: false, error: 'Gagal memuat harga paket.' }); }
+      const result = await pool.query("SELECT data FROM app_state WHERE id = 'coupons'");
+      const coupons = result.rows.length > 0 ? result.rows[0].data : [];
+      res.json({ success: true, data: coupons });
+    } catch (err) {
+      console.error('Error fetching coupons:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch coupons' });
+    }
   });
 
-  // Quote checkout otoritatif: harga/kuota/kupon Supabase + prorata
-  // perpanjangan dari langganan aktif server (maks 80% sisa tagihan).
-  async function computeProrateDiscount(plans: any[], q: any, rawEmail: any, renew: any) {
-    const email = normalizeEmail(rawEmail || '');
-    if (!renew || !email || !isValidEmail(email)) return 0;
-    const authoritative = await getAuthoritativeSubscription(pool, email);
-    const sub: any = authoritative.subscription;
-    // Legacy/admin rows spell plan/status loosely (" Annual ", "Active",
-    // "free-trial"): exact matching let a same-plan renewal collect
-    // prorate once (pay 20%, expiry reset) and denied prorate to a
-    // genuinely active "Active" row.
-    const subPlanId = String(sub?.planId || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-    const subStatus = String(sub?.status || '').trim().toLowerCase();
-    const oldPlan = plans.find((p: any) => p.id === subPlanId);
-    // Prorata hanya untuk ganti paket (upgrade). Perpanjang paket sama
-    // tidak dapat diskon prorata karena sisa hari tetap ditambah penuh
-    // saat aktivasi; tanpa aturan ini user bayar 20% berulang dan
-    // menumpuk masa aktif bertahun-tahun.
-    if (!sub || subStatus !== 'active' || subPlanId === 'free_trial' || subPlanId === q.plan.id) return 0;
-    // An explicit price 0 is a free-coupon subscription, not missing
-    // legacy data: falling back to today's full plan price gave that
-    // free year full prorate value on upgrade. Only a truly absent
-    // price may fall back to the current plan price; a present but
-    // corrupt price (object, "abc", boolean) is worth Rp0, not the
-    // full current price.
-    const priceAbsent = sub.price === undefined || sub.price === null || sub.price === '';
-    // strictInt: "49.000" is Rp49.000, not Rp49 of prorate basis.
-    const rawPaidPrice = priceAbsent ? Number(oldPlan?.price || 0) : strictInt(sub.price);
-    const paidPrice = Number.isFinite(rawPaidPrice) ? Math.max(0, Math.floor(rawPaidPrice)) : 0;
-    if (!(paidPrice > 0)) return 0;
-    // Legacy rows may store epoch seconds/ms (number or numeric string):
-    // new Date() read those as 1970/invalid and silently zeroed the
-    // credit of a still-active subscription.
-    const expiryRaw = sub.expiresAt;
-    const expiryMs = typeof expiryRaw === 'number' && Number.isFinite(expiryRaw)
-      ? (expiryRaw > 1e12 ? expiryRaw : expiryRaw * 1000)
-      : /^\d{10,13}$/.test(String(expiryRaw || '').trim())
-        ? (String(expiryRaw).trim().length === 10 ? Number(expiryRaw) * 1000 : Number(expiryRaw))
-        : new Date(expiryRaw).getTime();
-    const remainingMs = expiryMs - Date.now();
-    if (!(remainingMs > 0)) return 0;
-    const remainingDays = Math.ceil(remainingMs / 86400000);
-    // Denominator is every day the paid amount bought, including free
-    // coupon bonus days: planDurationDays alone valued bonus days at
-    // the paid daily rate and could double the prorate credit. The
-    // purchase snapshot wins: mixing in today's plan duration (admin
-    // lengthened 30 -> 365) or a 30-day floor (7-day custom plan)
-    // retroactively shrank the credit the buyer actually paid for.
-    // Today's plan / 30 days are only fallbacks for legacy rows with
-    // no duration snapshot at all.
-    const saneDays = (v: any) => {
-      const n = Math.floor(Number(v));
-      return Number.isFinite(n) && n >= 1 ? Math.min(36500, n) : 0;
-    };
-    const snapshotDuration = Math.max(saneDays(sub.durationDays),
-      saneDays(sub.planDurationDays) + Math.min(36500, Math.max(0, Math.floor(Number(sub.bonusDays) || 0))));
-    const paidDuration = snapshotDuration || saneDays(oldPlan?.durationDays) || 30;
-    const cap = Math.floor(Math.max(0, q.price - q.discount) * 0.8);
-    // Credit never exceeds what was paid for the recorded subscription:
-    // stacking a cheap short plan on a long remaining balance (or a
-    // corrupt far-future expiry) left remainingDays >> paidDuration,
-    // valuing every stacked day at the last plan's daily rate and
-    // minting credit several times the amount actually paid.
-    const creditDays = Math.min(remainingDays, paidDuration);
-    return Math.min(paidPrice, Math.floor((paidPrice / paidDuration) * creditDays), cap);
-  }
-
-  async function computeCheckoutQuote(input: { planId: string; couponCode?: string; email?: string; renew?: boolean }) {
-    const { plans, coupons, updatedAt } = await loadPricing(pool);
-    const q: any = quotePricing(plans, coupons, { planId: input.planId, couponCode: input.couponCode, email: input.email });
-    if (!q.ok) return q;
-    if (!(q.price > 0)) return { ok: false, status: 400, error: 'Paket tidak valid untuk pembayaran berbayar.' };
-    const prorateDiscount = await computeProrateDiscount(plans, q, input.email, input.renew);
-    return { ...q, planId: q.plan.id, planDurationDays: q.plan.durationDays,
-      totalDurationDays: q.plan.durationDays + (q.bonusDays || 0), prorateDiscount,
-      total: Math.max(0, q.price - q.discount - prorateDiscount),
-      summary: pricingSummary(plans, coupons), updatedAt };
-  }
-
-  app.post('/api/pricing/quote', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email || '');
-      if (!email || !isValidEmail(email))
-        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      // Token wajib sama seperti checkout: tanpa ini siapa pun bisa
-      // memakai email orang lain untuk membaca prorata (sisa langganan)
-      // dan menguji validitas kupon atas nama email tersebut.
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      const q: any = await computeCheckoutQuote({ planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew) });
-      res.setHeader('Cache-Control', 'no-store');
-      if (!q.ok) return res.status(q.status || 400).json({ success: false, code: q.code, error: q.error });
-      res.json({ success: true, ...q });
-    } catch (err) { console.error('Quote error:', err); res.status(500).json({ success: false, error: 'Gagal memeriksa harga dan kupon.' }); }
-  });
-
-  app.get('/api/admin/coupons', async (_req, res) => {
-    try {
-      const { plans, coupons, updatedAt } = await loadPricing(pool);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data: coupons.map(adminCoupon), summary: pricingSummary(plans, coupons), updatedAt });
-    } catch (err) { console.error('Error fetching coupons:', err); res.status(500).json({ success: false, error: 'Gagal memuat kupon.' }); }
-  });
-
-  // Stock fields: 0/empty means unlimited, so a negative or fractional
-  // admin typo must be rejected here instead of normalizing into
-  // unlimited stock (negative) or a surprise 1 (fractional).
-  // strictNum, not Number(): Number(true)=1, Number([])=0 and
-  // Number([10])=10 passed validation then normalized to -1/0 stock;
-  // Number("1.000")=1 hid that the stored stock is 1000. Indonesian
-  // grouped integers ("1.000") are valid and mean 1000; fractions,
-  // booleans, arrays and junk suffixes are rejected.
-  const isStockFieldValid = (v: any) => v === undefined || v === null || v === ''
-    || ((typeof v === 'number' || typeof v === 'string')
-      && Number.isFinite(strictNum(v)) && strictNum(v) >= 0 && Number.isInteger(strictNum(v)));
-  const isKnownCouponType = (v: any) => v === undefined || v === null || v === ''
-    || ['percentage', 'percent', 'persen', '%', 'fixed', 'nominal', 'rupiah', 'amount',
-      'fixed_amount', 'duration', 'hari', 'days', 'bonus', 'bonus_days']
-      .includes(String(v).normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase());
-  // Raw coupon value before normalizeCoupon caps it: percentage
-  // "20.000" capped to 100 silently minted a free coupon, duration
-  // "30.000" capped to 3650 bonus days. Reject out-of-range/fractional.
-  const couponRawValueError = (raw: any, incoming: any) => {
-    if (raw?.discountValue === undefined || raw?.discountValue === null || raw?.discountValue === '')
-      return 'Nilai kupon wajib lebih dari 0.';
-    const n = strictNum(raw.discountValue);
-    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1)
-      return 'Nilai kupon harus bilangan bulat lebih dari 0.';
-    if (incoming.discountType === 'percentage' && n > 100) return 'Diskon persen harus 1 sampai 100.';
-    if (incoming.discountType === 'duration' && n > 3650) return 'Bonus hari kupon maksimal 3650 hari.';
-    return null;
-  };
-  // A coupon restricted to the free trial (quote always rejects it) or
-  // to a plan id that does not exist (typo/deleted) can never be used
-  // yet read live/available in admin. Reject on save while the coupon
-  // is meant to be active; inactive legacy/tombstone rows may re-save.
-  const couponPlanIdsError = (raw: any, plans: any[]) => {
-    const ids = [...new Set((Array.isArray(raw?.planIds) ? raw.planIds
-      : String(raw?.planIds || '').split(/[,;\s]+/)).map((x: any) => normalizePlanId(x)).filter(Boolean))];
-    if (!ids.length) return null;
-    const meantActive = !(raw?.isActive === false || raw?.isActive === 0
-      || (typeof raw?.isActive === 'string' && ['false', '0', 'no', 'tidak', 'nonaktif', 'inactive', 'off'].includes(raw.isActive.trim().toLowerCase())));
-    if (!meantActive) return null;
-    if (ids.includes('free_trial')) return 'Kupon tidak berlaku untuk Uji Coba Gratis. Pilih paket berbayar saja.';
-    const unknown = ids.filter((x) => !plans.some((p) => p.id === x));
-    if (unknown.length) return `Paket ${unknown.join(', ')} tidak ditemukan. Periksa kembali pilihan paket kupon.`;
-    return null;
-  };
-  const saveCouponItem = async (req: any, res: any) => {
-    try {
-      const raw = req.body?.coupon || req.body || {};
-      const check = inspectPayloadForMaliciousContent(raw);
-      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
-      const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const incoming = normalizeCoupon(raw);
-        if (!incoming.code) return abortPricing({ status: 400, error: 'Kode kupon wajib diisi.' });
-        // Quote rejects symbol codes; admin must not silently store a
-        // different code (HEMAT.20 -> HEMAT20) than the one typed.
-        if (!/^[A-Za-z0-9_-]+$/.test(String(raw.code || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim()))
-          return abortPricing({ status: 400, error: 'Kode kupon hanya boleh huruf, angka, strip, dan garis bawah.' });
-        if (!isStockFieldValid(raw.maxUses) || !isStockFieldValid(raw.maxUsesPerEmail))
-          return abortPricing({ status: 400, error: 'Stok kupon dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
-        if (!isKnownCouponType(raw.discountType))
-          return abortPricing({ status: 400, error: 'Tipe kupon tidak dikenal. Pilih persen, nominal, atau bonus hari.' });
-        const planIdsError = couponPlanIdsError(raw, plans);
-        if (planIdsError) return abortPricing({ status: 400, error: planIdsError });
-        const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
-          && (c.usedCount > 0 || (c.redemptions || []).length > 0);
-        const tombstoneSave = !incoming.isActive && coupons.some((c) => c.code === incoming.code && isCouponTombstone(c));
-        // Tombstone re-save (value 0) must pass before value-range checks:
-        // the percentage <1 check used to reject it before this point.
-        if (!tombstoneSave) {
-          const valueError = couponRawValueError(raw, incoming);
-          if (valueError) return abortPricing({ status: 400, error: valueError });
-        }
-        const validUntilMs = couponDateMs(incoming.validUntil, true);
-        if (!Number.isFinite(validUntilMs)) return abortPricing({ status: 400, error: 'Tanggal akhir kupon tidak valid.' });
-        if (incoming.validFrom) {
-          const validFromMs = couponDateMs(incoming.validFrom);
-          if (!Number.isFinite(validFromMs) || validFromMs > validUntilMs)
-            return abortPricing({ status: 400, error: 'Tanggal mulai kupon harus sebelum tanggal akhir.' });
-        }
-        let dup = coupons.find((c) => c.code === incoming.code && c.id !== incoming.id);
-        // Recreating a code whose tombstone holds late-finalize accounting
-        // adopts that row (used/redemptions pinned below) instead of a dead
-        // 409; a live duplicate still conflicts.
-        const isTombstone = isCouponTombstone;
-        if (dup && isTombstone(dup) && !coupons.some((c) => c.id === incoming.id)) { incoming.id = dup.id; dup = null; }
-        if (dup) return abortPricing({ status: 409, error: 'Kode kupon ini sudah ada.' });
-        const idx = coupons.findIndex((c) => c.id === incoming.id);
-        const prev = idx >= 0 ? coupons[idx] : null;
-        // Renaming a coupon with stock history frees the old code for a
-        // fresh recreate (stock + per-email limit reset) and a late
-        // finalize snapshot naming the old code would miss this row.
-        if (prev && prev.code !== incoming.code
-          && (prev.usedCount > 0 || (prev.redemptions || []).length > 0 || couponReservedCount(prev) > 0))
-          return abortPricing({ status: 409, error: 'Kode kupon yang sudah terpakai/tereservasi tidak bisa diganti. Nonaktifkan saja, lalu buat kupon baru.' });
-        const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
-        if (incoming.maxUses > 0 && incoming.maxUses < committed)
-          return abortPricing({ status: 409, error: `Stok kupon minimal ${committed} karena sudah terpakai/tereservasi.` });
-        // Stok terpakai/reservasi dari database tidak boleh ditimpa layar admin lama.
-        const saved = { ...incoming, usedCount: prev ? prev.usedCount : 0,
-          reservations: prev?.reservations || [], redemptions: prev?.redemptions || [], updatedAt: new Date().toISOString() };
-        if (idx >= 0) coupons[idx] = saved; else coupons.push(saved);
-        return { coupon: adminCoupon(saved), summary: pricingSummary(plans, coupons) };
-      });
-      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch (err) { console.error('Error saving coupon:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan kupon.' }); }
-  };
-  app.post('/api/admin/coupons/item', saveCouponItem);
-  app.put('/api/admin/coupons/item', saveCouponItem);
-  app.delete('/api/admin/coupons/:id', async (req, res) => {
-    try {
-      const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const idx = coupons.findIndex((c) => c.id === String(req.params.id || '').trim());
-        if (idx < 0) return abortPricing({ status: 404, error: 'Kupon tidak ditemukan.' });
-        // A coupon with stock history is accounting, not a draft:
-        // deleting it loses used/reserved/per-email records, a late
-        // finalize then finds no coupon to count, and recreating the
-        // same code resets stock to full. Deactivate instead.
-        const target = coupons[idx];
-        if (target.usedCount > 0 || (target.redemptions || []).length > 0 || couponReservedCount(target) > 0)
-          return abortPricing({ status: 409, error: 'Kupon yang sudah terpakai/tereservasi tidak bisa dihapus. Nonaktifkan saja lewat status aktif.' });
-        coupons.splice(idx, 1);
-        return { summary: pricingSummary(plans, coupons) };
-      });
-      if (result?.error) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch { res.status(500).json({ success: false, error: 'Gagal menghapus kupon.' }); }
-  });
-  // Kompatibilitas lama: simpan array, tetapi usedCount/reservasi DB dipertahankan.
   app.post('/api/admin/coupons', async (req, res) => {
     try {
-      const rows = Array.isArray(req.body?.coupons) ? req.body.coupons : null;
-      if (!rows) return res.status(400).json({ success: false, error: 'Data kupon tidak valid.' });
-      const check = inspectPayloadForMaliciousContent(rows);
-      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
-      const result: any = await withPricing(pool, (ctx) => {
-        // Merge per item, never replace the whole list: a stale admin screen
-        // must not wipe coupons/reservations created after it loaded.
-        const codes = new Set<string>();
-        const couponIds = new Set<string>();
-        for (const r of rows) {
-          const n = normalizeCoupon(r);
-          if (!n.code) continue;
-          if (!/^[A-Za-z0-9_-]+$/.test(String(r.code || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim()))
-            return abortPricing({ status: 400, error: `Kode kupon ${String(r.code || '')} hanya boleh huruf, angka, strip, dan garis bawah.` });
-          if (!isStockFieldValid(r.maxUses) || !isStockFieldValid(r.maxUsesPerEmail))
-            return abortPricing({ status: 400, error: `Stok kupon ${n.code} dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
-          if (codes.has(n.code)) return abortPricing({ status: 409, error: `Kode kupon ${n.code} duplikat.` });
-          if (couponIds.has(n.id)) return abortPricing({ status: 409, error: `Kupon ${n.code} duplikat dalam satu simpan.` });
-          codes.add(n.code);
-          couponIds.add(n.id);
-          if (!isKnownCouponType(r.discountType))
-            return abortPricing({ status: 400, error: `Tipe kupon ${n.code} tidak dikenal. Pilih persen, nominal, atau bonus hari.` });
-          const planIdsError = couponPlanIdsError(r, ctx.plans);
-          if (planIdsError) return abortPricing({ status: 400, error: `Kupon ${n.code}: ${planIdsError}` });
-          const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
-            && (c.usedCount > 0 || (c.redemptions || []).length > 0);
-          const tombSave = !n.isActive && ctx.coupons.some((c) => c.code === n.code && isCouponTombstone(c));
-          if (!tombSave) {
-            const valueError = couponRawValueError(r, n);
-            if (valueError) return abortPricing({ status: 400, error: `Kupon ${n.code}: ${valueError}` });
-          }
-          const untilMs = couponDateMs(n.validUntil, true);
-          if (!Number.isFinite(untilMs)) return abortPricing({ status: 400, error: `Tanggal akhir kupon ${n.code} tidak valid.` });
-          if (n.validFrom && (!Number.isFinite(couponDateMs(n.validFrom)) || couponDateMs(n.validFrom) > untilMs))
-            return abortPricing({ status: 400, error: `Tanggal mulai kupon ${n.code} harus sebelum tanggal akhir.` });
-          let dup = ctx.coupons.find((c) => c.code === n.code && c.id !== n.id);
-          if (dup && isCouponTombstone(dup)
-            && !ctx.coupons.some((c) => c.id === n.id)) { n.id = dup.id; dup = null; }
-          if (dup) return abortPricing({ status: 409, error: `Kode kupon ${n.code} sudah ada.` });
-          const idx = ctx.coupons.findIndex((c) => c.id === n.id);
-          const prev = idx >= 0 ? ctx.coupons[idx] : null;
-          if (prev && prev.code !== n.code
-            && (prev.usedCount > 0 || (prev.redemptions || []).length > 0 || couponReservedCount(prev) > 0))
-            return abortPricing({ status: 409, error: `Kode kupon ${prev.code} yang sudah terpakai/tereservasi tidak bisa diganti.` });
-          const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
-          if (n.maxUses > 0 && n.maxUses < committed)
-            return abortPricing({ status: 409, error: `Stok kupon ${n.code} minimal ${committed} karena sudah terpakai/tereservasi.` });
-          const saved = { ...n, usedCount: prev ? prev.usedCount : 0,
-            reservations: prev?.reservations || [], redemptions: prev?.redemptions || [], updatedAt: new Date().toISOString() };
-          if (idx >= 0) ctx.coupons[idx] = saved; else ctx.coupons.push(saved);
-        }
-        return { data: ctx.coupons.map(adminCoupon), summary: pricingSummary(ctx.plans, ctx.coupons) };
-      });
-      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch (err) { console.error('Error saving coupons:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan kupon.' }); }
+      const coupons = req.body.coupons;
+      
+      const check = inspectPayloadForMaliciousContent(coupons);
+      if (check.isMalicious) {
+        return res.status(400).json({ success: false, error: check.reason });
+      }
+
+      await pool.query(
+        "INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()",
+        ['coupons', JSON.stringify(coupons)]
+      );
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Error saving coupons:', err);
+      res.status(500).json({ success: false, error: 'Failed to save coupons' });
+    }
   });
 
-  app.get('/api/subscriptions', async (_req, res) => {
+  app.get('/api/subscriptions', async (req, res) => {
     try {
-      const { plans, coupons, updatedAt } = await loadPricing(pool);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, data: plans.map(publicPlan), summary: pricingSummary(plans, coupons), updatedAt });
-    } catch (err) { console.error('Subscriptions error:', err); res.status(500).json({ success: false, error: 'Gagal memuat paket.' }); }
+      const result = await pool.query("SELECT data FROM app_state WHERE id = 'subscriptions'");
+      if (result.rows.length > 0) {
+        res.json({ success: true, data: result.rows[0].data });
+      } else {
+        res.json({ success: true, data: [] });
+      }
+    } catch (err) {
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
   });
 
-  const savePlanItem = async (req: any, res: any) => {
-    try {
-      const raw = req.body?.plan || req.body || {};
-      const check = inspectPayloadForMaliciousContent(raw);
-      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
-      const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const idx = plans.findIndex((p) => p.id === normalizePlanId(raw?.id));
-        const prev = idx >= 0 ? plans[idx] : null;
-        const incoming = normalizePlan(raw, prev || undefined);
-        if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
-        if (!isStockFieldValid(raw?.quota))
-          return abortPricing({ status: 400, error: 'Kuota paket harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
-        const planTombstoneSave = prev && !incoming.isActive && prev.soldCount > 0 && !(prev.price > 0);
-        // Raw price/duration via strictNum: junk price silently kept the
-        // previous price, and Number("1.000")=1 passed duration checks
-        // while 1000 days were stored. Fractions are rejected, not floored.
-        if (raw?.price !== undefined && raw?.price !== null && raw?.price !== ''
-          && (!Number.isFinite(strictNum(raw.price)) || !Number.isInteger(strictNum(raw.price)) || strictNum(raw.price) < 0))
-          return abortPricing({ status: 400, error: 'Harga paket harus bilangan bulat Rp0 atau lebih.' });
-        if (raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
-          && (!Number.isFinite(strictNum(raw.originalPrice)) || !Number.isInteger(strictNum(raw.originalPrice)) || strictNum(raw.originalPrice) < 0))
-          return abortPricing({ status: 400, error: 'Harga coret paket harus bilangan bulat Rp0 atau lebih.' });
-        if (incoming.id !== 'free_trial' && !(incoming.price > 0) && !planTombstoneSave)
-          return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
-        // A strikethrough at/below the selling price is a false discount
-        // (normalizePlan drops it on read; reject here so admin sees why).
-        if (incoming.id !== 'free_trial' && raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
-          && strictNum(raw.originalPrice) > 0 && strictNum(raw.originalPrice) <= incoming.price)
-          return abortPricing({ status: 400, error: 'Harga coret harus lebih besar dari harga jual paket.' });
-        // The free trial has no strikethrough (read path drops it);
-        // reject on save so admin sees why it never appears.
-        if (incoming.id === 'free_trial' && raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
-          && strictNum(raw.originalPrice) > 0)
-          return abortPricing({ status: 400, error: 'Paket Uji Coba Gratis tidak memakai harga coret.' });
-        const rawDuration = strictNum(raw?.durationDays);
-        if (raw?.durationDays !== undefined && raw?.durationDays !== null && raw?.durationDays !== ''
-          && (!Number.isFinite(rawDuration) || !Number.isInteger(rawDuration) || rawDuration < 1 || rawDuration > 3650))
-          return abortPricing({ status: 400, error: 'Durasi paket harus 1 sampai 3650 hari.' });
-        const rawHours = strictNum(raw?.durationHours);
-        if (raw?.durationHours !== undefined && raw?.durationHours !== null && raw?.durationHours !== ''
-          && (!Number.isFinite(rawHours) || !Number.isInteger(rawHours) || rawHours < 1 || rawHours > 8760))
-          return abortPricing({ status: 400, error: 'Durasi jam paket harus 1 sampai 8760 jam.' });
-        if (incoming.id === 'free_trial') { incoming.durationDays = 1; incoming.durationHours = 24; incoming.price = 0; }
-        const committed = (prev ? prev.soldCount : 0) + (prev ? planReservedCount(prev) : 0);
-        if (incoming.quota !== null && incoming.quota < committed)
-          return abortPricing({ status: 409, error: `Kuota paket minimal ${committed} karena sudah terjual/tereservasi.` });
-        // soldOrderIds is finalize accounting: pin it to the DB row like
-        // soldCount, or a stale admin payload carrying [] wipes the
-        // markers and a late finalize recounts the sale.
-        const saved = { ...incoming, soldCount: prev ? prev.soldCount : 0,
-          soldOrderIds: prev?.soldOrderIds || [],
-          reservations: prev?.reservations || [], updatedAt: new Date().toISOString() };
-        if (idx >= 0) plans[idx] = saved; else plans.push(saved);
-        plans.sort((a, b) => a.sortOrder - b.sortOrder || a.price - b.price);
-        return { plan: publicPlan(saved), data: plans.map(publicPlan), summary: pricingSummary(plans, coupons) };
-      });
-      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch (err) { console.error('Error saving plan:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan paket.' }); }
-  };
-  app.post('/api/admin/subscriptions/item', savePlanItem);
-  app.put('/api/admin/subscriptions/item', savePlanItem);
-  app.delete('/api/admin/subscriptions/:id', async (req, res) => {
-    try {
-      if (['free_trial', 'monthly', 'semi_annual', 'annual'].includes(normalizePlanId(req.params.id)))
-        return res.status(409).json({ success: false, error: 'Paket inti tidak bisa dihapus. Nonaktifkan saja lewat status aktif.' });
-      const result: any = await withPricing(pool, (ctx) => {
-        const idx = ctx.plans.findIndex((p) => p.id === normalizePlanId(req.params.id));
-        if (idx < 0) return abortPricing({ status: 404, error: 'Paket tidak ditemukan.' });
-        // Same accounting rule as coupons: a custom plan that already
-        // sold or holds reservations must stay so late finalize can
-        // count against it. Deactivate instead of deleting.
-        const target = ctx.plans[idx];
-        if (target.soldCount > 0 || (target.soldOrderIds || []).length > 0 || planReservedCount(target) > 0)
-          return abortPricing({ status: 409, error: 'Paket yang sudah terjual/tereservasi tidak bisa dihapus. Nonaktifkan saja lewat status aktif.' });
-        ctx.plans.splice(idx, 1);
-        return { data: ctx.plans.map(publicPlan), summary: pricingSummary(ctx.plans, ctx.coupons) };
-      });
-      if (result?.error) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch { res.status(500).json({ success: false, error: 'Gagal menghapus paket.' }); }
-  });
   app.post('/api/admin/subscriptions', async (req, res) => {
     try {
-      const rows = Array.isArray(req.body?.plans) ? req.body.plans : null;
-      if (!rows) return res.status(400).json({ success: false, error: 'Data paket tidak valid.' });
-      const check = inspectPayloadForMaliciousContent(rows);
-      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
-      const result: any = await withPricing(pool, (ctx) => {
-        const prevById = new Map(ctx.plans.map((p) => [p.id, p]));
-        const planIds = new Set<string>();
-        for (const row of rows) {
-          const n = normalizePlan(row, prevById.get(normalizePlanId(row?.id)));
-          if (!n.id) continue;
-          if (planIds.has(n.id)) return abortPricing({ status: 409, error: `Paket ${n.id} duplikat dalam satu simpan.` });
-          planIds.add(n.id);
-          if (!isStockFieldValid(row?.quota))
-            return abortPricing({ status: 400, error: `Kuota paket ${n.id} harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
-          const prevTomb = prevById.get(n.id);
-          const planTombSave = prevTomb && !n.isActive && prevTomb.soldCount > 0 && !(prevTomb.price > 0);
-          if (row?.price !== undefined && row?.price !== null && row?.price !== ''
-            && (!Number.isFinite(strictNum(row.price)) || !Number.isInteger(strictNum(row.price)) || strictNum(row.price) < 0))
-            return abortPricing({ status: 400, error: `Harga paket ${n.id} harus bilangan bulat Rp0 atau lebih.` });
-          if (row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
-            && (!Number.isFinite(strictNum(row.originalPrice)) || !Number.isInteger(strictNum(row.originalPrice)) || strictNum(row.originalPrice) < 0))
-            return abortPricing({ status: 400, error: `Harga coret paket ${n.id} harus bilangan bulat Rp0 atau lebih.` });
-          if (n.id !== 'free_trial' && !(n.price > 0) && !planTombSave)
-            return abortPricing({ status: 400, error: `Harga paket ${n.id} wajib lebih dari Rp0.` });
-          if (n.id !== 'free_trial' && row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
-            && strictNum(row.originalPrice) > 0 && strictNum(row.originalPrice) <= n.price)
-            return abortPricing({ status: 400, error: `Harga coret paket ${n.id} harus lebih besar dari harga jual.` });
-          if (n.id === 'free_trial' && row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
-            && strictNum(row.originalPrice) > 0)
-            return abortPricing({ status: 400, error: 'Paket Uji Coba Gratis tidak memakai harga coret.' });
-          const rowDuration = strictNum(row?.durationDays);
-          if (row?.durationDays !== undefined && row?.durationDays !== null && row?.durationDays !== ''
-            && (!Number.isFinite(rowDuration) || !Number.isInteger(rowDuration) || rowDuration < 1 || rowDuration > 3650))
-            return abortPricing({ status: 400, error: `Durasi paket ${n.id} harus 1 sampai 3650 hari.` });
-          const rowHours = strictNum(row?.durationHours);
-          if (row?.durationHours !== undefined && row?.durationHours !== null && row?.durationHours !== ''
-            && (!Number.isFinite(rowHours) || !Number.isInteger(rowHours) || rowHours < 1 || rowHours > 8760))
-            return abortPricing({ status: 400, error: `Durasi jam paket ${n.id} harus 1 sampai 8760 jam.` });
-          if (n.id === 'free_trial') { n.durationDays = 1; n.durationHours = 24; n.price = 0; }
-          const prevQuota = prevById.get(n.id);
-          const committedQuota = (prevQuota ? prevQuota.soldCount : 0) + (prevQuota ? planReservedCount(prevQuota) : 0);
-          if (n.quota !== null && n.quota < committedQuota)
-            return abortPricing({ status: 409, error: `Kuota paket ${n.id} minimal ${committedQuota} karena sudah terjual/tereservasi.` });
-          const prev = prevById.get(n.id);
-          const saved = { ...n, soldCount: prev ? prev.soldCount : 0,
-            soldOrderIds: prev?.soldOrderIds || [], reservations: prev?.reservations || [] };
-          const idx = ctx.plans.findIndex((p) => p.id === n.id);
-          if (idx >= 0) ctx.plans[idx] = saved; else ctx.plans.push(saved);
-        }
-        return { data: ctx.plans.map(publicPlan), summary: pricingSummary(ctx.plans, ctx.coupons) };
-      });
-      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
-      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
-    } catch (err) { console.error('Error saving plans:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan paket.' }); }
+      const plans = req.body.plans;
+      const check = inspectPayloadForMaliciousContent(plans);
+      if (check.isMalicious) {
+        return res.status(400).json({ success: false, error: check.reason });
+      }
+
+      await pool.query(
+        "INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()",
+        ['subscriptions', JSON.stringify(plans)]
+      );
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
   });
 
   app.get('/api/faqs', async (req, res) => {
@@ -4826,21 +2953,6 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
-
-  // Client error log (menu Log admin): halaman + pesan tersanitasi saja,
-  // tanpa header/cookie/token. Rate-limit global /api berlaku.
-  app.post('/api/client-error', async (req, res) => {
-    try {
-      const page = sanitizeErrorText(String(req.body?.page || '/'), 200);
-      const message = sanitizeErrorText(String(req.body?.message || 'client error'), 500);
-      await recordIntegrationError(pool, {
-        integration: 'server', severity: 'error',
-        action: `CLIENT ${page}`, message, skipEmailDispatch: true,
-      } as any);
-      res.json({ ok: true });
-    } catch { res.json({ ok: true }); }
-  });
-
   // API Routes: Admin Auto-Detect Error Monitor & Developer Email Reporter
   app.get('/api/admin/error-monitor', async (req, res) => {
     try {
@@ -4991,300 +3103,21 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
-  // OTP disimpan sebagai HMAC berpepper server, bukan SHA-256 polos:
-  // bocoran DB tidak bisa di-brute-force 1 juta kombinasi secara offline.
-  const otpDigest = (email: string, purpose: string, otp: string) => {
-    const pepper = (process.env.USER_AUTH_SECRET || process.env.ADMIN_SESSION_SECRET || process.env.ENCRYPTION_KEY || '').trim();
-    if (!pepper) throw new Error('Secret server untuk OTP belum terpasang.');
-    return crypto.createHmac('sha256', pepper).update(`otp:${email}:${purpose}:${otp}`).digest('hex');
-  };
-  // Konsumsi OTP atomik: hanya satu request bersamaan yang menang.
-  const consumeOtp = async (otpKey: string, hash: string): Promise<boolean> => {
-    const r = await pool.query(
-      `UPDATE app_state SET data = jsonb_set(data, '{used}', 'true'::jsonb), updated_at = NOW()
-       WHERE id = $1 AND COALESCE((data->>'used')::boolean, false) = false
-         AND data->>'hash' = $2
-         AND COALESCE((data->>'expiresAt')::bigint, 0) > $3
-       RETURNING id`,
-      [otpKey, hash, Date.now()],
-    );
-    return Array.isArray(r.rows) && r.rows.length > 0;
-  };
-  // Reservasi percobaan OTP atomik SEBELUM membandingkan kode: burst
-  // paralel tidak bisa mengevaluasi >5 tebakan sebelum attempts naik.
-  // Semua kegagalan (tidak ada/kedaluwarsa/terpakai/salah/limit) sama.
-  const OTP_GENERIC_ERROR = 'Kode OTP tidak valid atau sudah kadaluarsa. Silakan minta kode baru.';
-  // Reservasi terikat identitas OTP+purpose record (Gmail: kanonis,
-  // domain lain: ejaan persis): tebakan lintas purpose atau ejaan
-  // alias non-Gmail dulu ikut menaikkan attempts record bersama, jadi
-  // 5 panggilan bisa membakar OTP sah korban tanpa tahu kodenya.
-  const reserveOtpAttempt = async (otpKey: string, email: string, purpose: string): Promise<any | null> => {
-    const r = await pool.query(
-      `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
-         to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
-       WHERE id = $1 AND COALESCE((data->>'used')::boolean, false) = false
-         AND COALESCE((data->>'expiresAt')::bigint, 0) > $2
-         AND COALESCE((data->>'attempts')::int, 0) < 5
-         AND data->>'email' = $3 AND data->>'purpose' = $4
-       RETURNING data`,
-      [otpKey, Date.now(), email, purpose],
-    );
-    return r.rows?.[0]?.data || null;
-  };
-
-  // Honeypot form auth: field tersembunyi 'website' hanya diisi bot.
-  const honeypotTripped = (req: any) => Boolean(String(req.body?.website || '').trim());
-  // Satu record OTP aktif per email KANONIS, lintas alias (+tag/titik
-  // Gmail) dan lintas purpose: kunci lama per email-persis+purpose
-  // memberi cooldown/attempts terpisah untuk tiap alias dan untuk
-  // register vs reset (akun legacy memenuhi syarat keduanya), jadi
-  // tebakan ke satu inbox berlipat. Digest memakai identitas OTP
-  // (otpIdentityEmail): ejaan Gmail alias satu identitas, domain lain
-  // ejaan persis. Kunci lama yatim kedaluwarsa sendiri <=10 menit.
-  const otpRecordKey = (email: string) => `otp_active_${canonicalClaimEmail(email)}`;
-  // Akun alias (+tag/titik Gmail/googlemail) dari akun yang sudah ada
-  // tidak boleh daftar lagi / menerima OTP register: cek persis saja
-  // dulu meloloskan duplikat alias (trial/kupon memang kanonis, tetapi
-  // akun + OTP register ke inbox korban tetap jalan). Pindai id auth
-  // sedomain saja (auth sudah kena limiter+firewall), banding kanonis.
-  // Perbaiki indeks kanonis yang menunjuk ejaan yatim/rusak ke ejaan
-  // akun yang terbukti ada. Hanya indeks basi >15 menit yang digeser
-  // (CAS email+createdAt lama): indeks segar bisa jadi reservasi
-  // create yang sedang jalan dan menggesernya membuka duplikat.
-  const repairCanonIndex = async (email: string, spelling: string) => {
-    const row = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]).catch(() => null);
-    const data = typeof row?.rows?.[0]?.data === 'string'
-      ? JSON.parse(row.rows[0].data) : row?.rows?.[0]?.data;
-    if (!data) {
-      // Baris ada tetapi data rusak (parse gagal): INSERT DO NOTHING
-      // tidak memperbaikinya dan resolve alias gagal selamanya walau
-      // akun terbukti ada. CAS baris tanpa email ke ejaan terbukti;
-      // bila baris memang belum ada, INSERT di bawah yang menang.
-      const fixed = await pool.query(
-        `UPDATE app_state SET data = $2, updated_at = NOW()
-         WHERE id = $1 AND COALESCE(data->>'email', '') = '' RETURNING id`,
-        [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true })],
-      ).catch(() => null);
-      if (fixed?.rows?.length) return;
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
-        [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true })],
-      ).catch(() => {});
-      return;
-    }
-    if (data.email && normalizeEmail(data.email) === spelling) return;
-    // Indeks tanpa email / menunjuk inbox kanonis LAIN tidak pernah
-    // reservasi sah untuk kunci ini (reservasi selalu menulis ejaan
-    // yang kanonisnya = kunci): repair langsung via CAS, jangan
-    // tunggu basi dan jangan anggap akun orang lain sebagai bukti.
-    const mismatch = !data.email
-      || canonicalClaimEmail(normalizeEmail(data.email)) !== canonicalClaimEmail(email);
-    if (!mismatch && await getUserAuth(pool, normalizeEmail(data.email))) return;
-    const createdMs = Date.parse(String(data.createdAt || ''));
-    // createdAt masa depan jauh = rusak (reservasi server selalu
-    // sekarang): tanpa ini yatim tidak pernah basi dan alias terkunci
-    // selamanya. Basi normal tetap >15 menit.
-    const stale = !Number.isFinite(createdMs)
-      || Date.now() - createdMs >= 15 * 60_000
-      || createdMs - Date.now() > 15 * 60_000;
-    if (!mismatch && !stale) return;
-    await pool.query(
-      `UPDATE app_state SET data = $2, updated_at = NOW()
-       WHERE id = $1 AND COALESCE(data->>'email', '') = $3
-         AND COALESCE(data->>'createdAt', '') = $4`,
-      [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true }),
-        String(data.email || ''), String(data.createdAt || '')],
-    ).catch(() => {});
-  };
-  const canonicalAuthExists = async (email: string): Promise<boolean> => {
-    // Indeks kanonis O(1) untuk akun sejak v6 / yang sudah ter-backfill.
-    const canonRow = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]);
-    const canonData = typeof canonRow.rows?.[0]?.data === 'string'
-      ? JSON.parse(canonRow.rows[0].data) : canonRow.rows?.[0]?.data;
-    // Indeks menunjuk ejaan tanpa akun = yatim/rusak, bukan bukti akun
-    // ada: dulu register/OTP alias tertahan selamanya sesudah satu
-    // create gagal DB. Jatuh ke cek persis+pindai; gerbang akhir
-    // tetap createUserAuth (adopsi yatim basi atomik di sana).
-    if (canonData?.email
-      && canonicalClaimEmail(normalizeEmail(canonData.email)) === canonicalClaimEmail(email)
-      && await getUserAuth(pool, normalizeEmail(canonData.email))) return true;
-    if (await getUserAuth(pool, email)) {
-      await repairCanonIndex(email, email);
-      return true;
-    }
-    const canon = canonicalClaimEmail(email);
-    // Tetap pindai walau ejaan ini sudah kanonis: akun yang terdaftar
-    // duluan bisa memakai ejaan alias, ejaan dasar tidak boleh duplikat.
-    const domain = canon.slice(canon.lastIndexOf('@') + 1);
-    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
-    for (const d of domains) {
-      // Underscore prefix wajib di-escape: tanpa escape, baris indeks
-      // user_auth_canon_<kanonis> ikut cocok pola dan menghabiskan
-      // jatah LIMIT 5000 pindai akun pra-v6 (2 baris per akun).
-      const like = `user\\_auth\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
-      // Tanpa catch fail-open: error pindai dulu diam-diam meloloskan
-      // duplikat alias. LIMIT 5000 tetap batas akun pra-v6 yang belum
-      // ter-backfill; indeks kanonis + backfill login menutupnya bertahap.
-      // ILIKE + varian titik akhir domain: baris lama berkunci huruf
-      // besar / user@gmail.com. dulu tidak cocok LIKE peka huruf dan
-      // lolos sebagai duplikat/legacy tak terdeteksi.
-      const r = await pool.query(
-        `SELECT id FROM app_state WHERE (id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\')
-           AND id NOT ILIKE 'user\\_auth\\_canon\\_%' ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
-      );
-      for (const row of r.rows || []) {
-        const other = String(row.id || '').slice('user_auth_'.length);
-        if (other && canonicalClaimEmail(other) === canon) {
-          await repairCanonIndex(email, other);
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-  // Profil legacy ejaan alias: register ejaan lain saat email belum
-  // aktif dulu lolos cek legacy persis, membuat akun alias dan indeks
-  // kanonisnya lalu memblokir pemilik legacy mendaftar ejaan aslinya.
-
-  // Legacy hanya-sync: baris sync berkunci ejaan email itu sendiri
-  // tanpa profil. Pindai profil saja dulu meloloskannya: register
-  // alias membuat akun terpisah dari data sync ejaan lama, reset OTP
-  // benar gagal generik. Kunci lain yang berakhiran domain sama
-  // (user_auth_/otp_/trial_...) kanonisnya tidak pernah sama dengan
-  // email polosnya, jadi saringan kanonis+valid di JS cukup.
-  const legacySyncSpelling = async (email: string): Promise<string | null> => {
-    if (await pool.query(`SELECT id FROM app_state WHERE id = $1`, [email]).then((r: any) => r.rows?.length).catch(() => 0)) return email;
-    const canon = canonicalClaimEmail(email);
-    const domain = canon.slice(canon.lastIndexOf('@') + 1);
-    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
-    for (const d of domains) {
-      const like = `%@${d.replace(/[%_\\]/g, '\\$&')}`;
-      const r = await pool.query(
-        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
-      );
-      for (const row of r.rows || []) {
-        const rawOther = String(row.id || '');
-        const other = normalizeEmail(rawOther);
-        // Kembalikan ejaan mentah baris: pemanggil memigrasikan baris
-        // profil/sync mentah itu ke kunci ternormalisasi.
-        if (other && isValidEmail(other) && canonicalClaimEmail(other) === canon) return rawOther;
-      }
-    }
-    return null;
-  };
-  const canonicalLegacyExists = async (email: string): Promise<boolean> => {
-    if (await legacyAccountExists(pool, email)) return true;
-    const canon = canonicalClaimEmail(email);
-    const domain = canon.slice(canon.lastIndexOf('@') + 1);
-    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
-    for (const d of domains) {
-      const like = `user\\_profile\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
-      const r = await pool.query(
-        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
-      );
-      for (const row of r.rows || []) {
-        const other = String(row.id || '').slice('user_profile_'.length);
-        if (other && canonicalClaimEmail(other) === canon) return true;
-      }
-    }
-    return Boolean(await legacySyncSpelling(email));
-  };
-  // Ejaan akun terdaftar untuk inbox Gmail yang sama (reset/login
-  // ejaan alias): hanya Gmail/googlemail, domain lain ejaan persis
-  // karena +tag bisa mailbox orang lain. Indeks kanonis yang menunjuk.
-  const gmailAccountEmail = async (email: string): Promise<string | null> => {
-    const clean = normalizeEmail(email);
-    const domain = clean.slice(clean.lastIndexOf('@') + 1);
-    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
-    const r = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]);
-    const data = typeof r.rows?.[0]?.data === 'string'
-      ? JSON.parse(r.rows[0].data) : r.rows?.[0]?.data;
-    const spelling = data?.email ? normalizeEmail(data.email) : '';
-    return spelling && otpIdentityEmail(spelling) === otpIdentityEmail(email) ? spelling : null;
-  };
-  // Resolusi akun Gmail alias termasuk akun pra-v6 yang belum punya
-  // indeks kanonis: indeks saja dulu membuat login/reset ejaan alias
-  // gagal walau kata sandi/OTP benar sampai pemilik login ejaan
-  // persis. canonicalAuthExists memindai + backfill/repair indeks,
-  // lalu indeks dibaca ulang dan ejaannya wajib benar-benar berakun
-  // (indeks yatim tidak lagi dianggap akun).
-  const resolveGmailAccountEmail = async (email: string): Promise<string | null> => {
-    const clean = normalizeEmail(email);
-    const domain = clean.slice(clean.lastIndexOf('@') + 1);
-    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
-    const spelling = await gmailAccountEmail(clean);
-    if (spelling && await getUserAuth(pool, spelling)) return spelling;
-    if (!(await canonicalAuthExists(clean))) return null;
-    const resolved = await gmailAccountEmail(clean);
-    return resolved && await getUserAuth(pool, resolved) ? resolved : null;
-  };
-  // Ejaan profil legacy Gmail yang sama inboxnya: reset/login/register
-  // ejaan lain dulu tidak menemukan profil alias (reset generik gagal
-  // sesudah OTP benar, migrasi login tidak jalan, register membuat
-  // akun ejaan baru dan data sync ejaan lama terpisah). Hanya Gmail:
-  // +tag domain lain bisa mailbox orang lain.
-  const gmailLegacyEmail = async (email: string): Promise<string | null> => {
-    const clean = normalizeEmail(email);
-    const domain = clean.slice(clean.lastIndexOf('@') + 1);
-    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
-    if (await getLegacyProfile(pool, clean)) return clean;
-    const canon = canonicalClaimEmail(clean);
-    for (const d of ['gmail.com', 'googlemail.com']) {
-      const like = `user\\_profile\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
-      const r = await pool.query(
-        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
-      );
-      for (const row of r.rows || []) {
-        const other = String(row.id || '').slice('user_profile_'.length);
-        if (other && canonicalClaimEmail(other) === canon) return other;
-      }
-    }
-    // Profil tidak ada: ejaan baris sync legacy inbox yang sama.
-    return legacySyncSpelling(clean);
-  };
-  // Akun hasil klaim legacy selalu atas ejaan ternormalisasi, tetapi
-  // baris profil/sync lama bisa berkunci ejaan mentah (huruf besar,
-  // titik akhir domain, fullwidth): salin ke kunci ternormalisasi
-  // bila belum ada agar sync bertoken (kunci ternormalisasi) tidak
-  // terpisah dari data lama. Baris mentah dibiarkan (tidak dihapus:
-  // bila kunci tujuan sudah punya data sendiri, tidak ada yang hilang).
-  const migrateLegacyRowKeys = async (rawEmail: string | null, normalizedEmail: string) => {
-    if (!rawEmail || rawEmail === normalizedEmail) return;
-    for (const [from, to] of [
-      [`user_profile_${rawEmail}`, `user_profile_${normalizedEmail}`],
-      [rawEmail, normalizedEmail],
-    ]) {
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at)
-         SELECT $2, data, NOW() FROM app_state WHERE id = $1
-         ON CONFLICT (id) DO NOTHING`,
-        [from, to],
-      ).catch(() => {});
-    }
-  };
-
   // API Routes: Auth OTP & Account Verification (FreeResend / SMTP Integrated)
   app.post('/api/auth/send-otp', async (req, res) => {
     try {
       const { email, purpose = 'register', name = '' } = req.body || {};
-      const cleanEmail = normalizeEmail(email);
-      if (!isValidEmail(cleanEmail)) {
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return res.status(400).json({ success: false, error: 'Alamat email tidak valid.' });
       }
 
-      const fwSend = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
+      const fwSend = await checkLoginAttempt('user', req, cleanEmail);
       if (fwSend.blocked) {
         if (fwSend.retryAfterSec) res.setHeader('Retry-After', String(fwSend.retryAfterSec));
         return res.status(fwSend.status).json({ success: false, error: fwSend.error, retryAfterSec: fwSend.retryAfterSec });
       }
-      // Purpose dinormalkan (trim/kecil) agar klien 'Register' tidak
-      // diam-diam generik tanpa email terkirim; non-string tetap invalid.
-      const purposeNorm = typeof purpose === 'string' ? purpose.trim().toLowerCase() : purpose;
-      const validPurpose = purposeNorm === 'reset_password' ? 'reset_password' : 'register';
-      const purposeValid = purposeNorm === undefined || purposeNorm === 'register' || purposeNorm === 'reset_password';
-      if (honeypotTripped(req)) {
-        return res.json({ success: true, message: 'Jika email memenuhi syarat, kode OTP 6 digit telah dikirim.' });
-      }
+      const validPurpose = purpose === 'reset_password' ? 'reset_password' : 'register';
       const emailCfg = await getEmailConfig(pool);
       if (!isEmailConfigured(emailCfg)) {
         return res.status(503).json({
@@ -5294,110 +3127,51 @@ mapConfusables('©₵Ɔ', 'c');
         });
       }
 
-      // Anti-enumerasi: respons sama ada/tidak ada akun. Reset hanya
-      // dikirim ke akun terdaftar/legacy; register hanya ke email yang
-      // belum punya kredensial. Selain itu pura-pura sukses generik.
-      const hasAuth = Boolean(await getUserAuth(pool, cleanEmail));
-      const eligible = validPurpose === 'reset_password'
-        ? hasAuth || await legacyAccountExists(pool, cleanEmail)
-          || Boolean(await resolveGmailAccountEmail(cleanEmail))
-          || Boolean(await gmailLegacyEmail(cleanEmail))
-        : !(await canonicalAuthExists(cleanEmail));
-      const genericOtpOk = () => res.json({
-        success: true,
-        message: 'Jika email memenuhi syarat, kode OTP 6 digit telah dikirim.',
-      });
-      if (!purposeValid || !eligible) return genericOtpOk();
-
-      // Cap total 5 OTP/email/jam (semua purpose, IP berganti pun kena).
-      // Intip dulu TANPA menaikkan: burst request cooldown bersamaan
-      // tidak menaikkan cap sesaat lalu menolak request sah di tengah
-      // burst (rollback baru datang belakangan). Kenaikan atomik hanya
-      // sesudah reservasi cooldown menang, di bawah.
-      const capNow = Date.now();
-      const capPeek = await pool.query(
-        `SELECT (data->>'count')::int AS count, (data->>'windowStart')::bigint AS "windowStart"
-         FROM app_state WHERE id = $1`,
-        [`otp_send_cap_${canonicalClaimEmail(cleanEmail)}`],
-      ).catch(() => ({ rows: [] as any[] }));
-      const peekWindow = Number(capPeek.rows?.[0]?.windowStart || 0);
-      const peekCount = peekWindow > capNow - 3600_000 ? Number(capPeek.rows?.[0]?.count || 0) : 0;
-      if (peekCount >= 5) return genericOtpOk();
-      const otpKey = otpRecordKey(cleanEmail);
-      const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-      const otpHash = otpDigest(otpIdentityEmail(cleanEmail), validPurpose, otp);
-      const now = Date.now();
-      // Cooldown atomik: upsert hanya menang bila lastSentAt sudah lewat
-      // 30 detik; request bersamaan tidak bisa bypass / saling menimpa.
-      // Ejaan alias non-Gmail lain tidak boleh menimpa kode yang masih
-      // hidup (belum terpakai/kedaluwarsa/attempts habis). Ejaan Gmail
-      // alias berbagi identitas OTP yang sama (inbox sama terbukti),
-      // jadi kirim ulang ejaan Gmail mana pun sesudah cooldown 30
-      // detik menimpa dan kode barunya sah di ejaan Gmail mana pun;
-      // minta kode ke alias Gmail duluan tidak lagi mengunci korban.
-      const reserved = await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-         ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()
-         WHERE COALESCE((app_state.data->>'lastSentAt')::bigint, 0) <= $3
-           AND (app_state.data->>'email' = $4
-             OR COALESCE((app_state.data->>'used')::boolean, false) = true
-             OR COALESCE((app_state.data->>'expiresAt')::bigint, 0) <= $5
-             OR COALESCE((app_state.data->>'attempts')::int, 0) >= 5)
-         RETURNING id`,
-        [otpKey, JSON.stringify({
-          hash: otpHash, email: otpIdentityEmail(cleanEmail), purpose: validPurpose,
-          expiresAt: now + 10 * 60 * 1000, lastSentAt: now, attempts: 0, used: false,
-        }), now - 30 * 1000, otpIdentityEmail(cleanEmail), now],
-      );
-      if (!reserved.rows?.length) {
-        // Cooldown = respons generik sama seperti email tak memenuhi
-        // syarat; 429 di sini jadi oracle enumerasi akun (eligible
-        // 429 vs tidak eligible 200). Kode lama masih berlaku.
-        return genericOtpOk();
-      }
-      const cap = await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-         ON CONFLICT (id) DO UPDATE SET
-           data = CASE WHEN COALESCE((app_state.data->>'windowStart')::bigint, 0) <= $3
-             THEN $2::jsonb
-             ELSE jsonb_set(app_state.data, '{count}', to_jsonb(COALESCE((app_state.data->>'count')::int, 0) + 1)) END,
-           updated_at = NOW()
-         RETURNING (data->>'count')::int AS count, (data->>'windowStart')::bigint AS "windowStart"`,
-        [`otp_send_cap_${canonicalClaimEmail(cleanEmail)}`, JSON.stringify({ windowStart: capNow, count: 1 }), capNow - 3600_000],
-      );
-      // Cap hanya untuk OTP yang benar-benar terkirim: gagal kirim
-      // mengembalikan jatah, penyerang tidak bisa membakar cap korban.
-      const capWindowStart = Number(cap.rows?.[0]?.windowStart || capNow);
-      const rollbackOtpCap = () => pool.query(
-        `UPDATE app_state SET data = jsonb_set(data, '{count}',
-           to_jsonb(GREATEST(COALESCE((data->>'count')::int, 0) - 1, 0))), updated_at = NOW()
-         WHERE id = $1 AND COALESCE((data->>'windowStart')::bigint, 0) = $2`,
-        [`otp_send_cap_${canonicalClaimEmail(cleanEmail)}`, capWindowStart],
-      ).catch(() => {});
-
-      if (Number(cap.rows?.[0]?.count || 0) > 5) {
-        await pool.query(`DELETE FROM app_state WHERE id = $1 AND data->>'hash' = $2`, [otpKey, otpHash]).catch(() => {});
-        await rollbackOtpCap();
-        return genericOtpOk();
-      }
-      // Kirim asinkron: menunggu provider membuat email eligible jauh
-      // lebih lambat dari email tak eligible = oracle timing enumerasi,
-      // dan gagal provider 500 hanya untuk eligible = oracle status.
-      // Respons generik sama untuk semua; gagal kirim membersihkan
-      // record + cap di latar agar user bisa minta lagi.
-      void (async () => {
-        const sendResult = await sendNotificationEmail('otp', cleanEmail, {
-          otp,
-          name: String(name || '').trim(),
-          purpose: validPurpose
-        }, pool);
-        if (!sendResult.success) {
-          console.error('Send OTP provider failed');
-          await pool.query(`DELETE FROM app_state WHERE id = $1 AND data->>'hash' = $2`, [otpKey, otpHash]).catch(() => {});
-          await rollbackOtpCap();
+      const otpKey = `otp_${validPurpose}_${cleanEmail}`;
+      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [otpKey]);
+      if (existingRes.rows.length > 0 && existingRes.rows[0].data) {
+        const existing = existingRes.rows[0].data;
+        if (existing.lastSentAt && Date.now() - existing.lastSentAt < 30 * 1000) {
+          const waitSec = Math.ceil((30 * 1000 - (Date.now() - existing.lastSentAt)) / 1000);
+          return res.status(429).json({ success: false, error: `Tunggu ${waitSec} detik sebelum meminta kode OTP baru.` });
         }
-      })().catch(() => {});
-      return genericOtpOk();
+      }
+
+      const otp = String(crypto.randomInt(100000, 999999));
+      const otpHash = crypto.createHash('sha256').update(`${cleanEmail}:${validPurpose}:${otp}`).digest('hex');
+      const now = Date.now();
+
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [otpKey, JSON.stringify({
+          hash: otpHash,
+          email: cleanEmail,
+          purpose: validPurpose,
+          expiresAt: now + 10 * 60 * 1000,
+          lastSentAt: now,
+          attempts: 0,
+          used: false
+        })]
+      );
+
+      const sendResult = await sendNotificationEmail('otp', cleanEmail, {
+        otp,
+        name: String(name || '').trim(),
+        purpose: validPurpose
+      }, pool);
+
+      if (!sendResult.success) {
+        return res.status(500).json({
+          success: false,
+          error: sendResult.error || 'Gagal mengirim email OTP.'
+        });
+      }
+
+      return res.json({
+        success: true,
+        provider: sendResult.provider,
+        message: `Kode OTP 6 digit telah dikirim ke ${cleanEmail}`
+      });
     } catch (err: any) {
       console.error('Send OTP Error:', err);
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
@@ -5407,53 +3181,57 @@ mapConfusables('©₵Ɔ', 'c');
   app.post('/api/auth/verify-otp', async (req, res) => {
     try {
       const { email, otp, purpose = 'register' } = req.body || {};
-      const cleanEmail = normalizeEmail(email);
+      const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanOtp = String(otp || '').trim();
-      const purposeNorm = typeof purpose === 'string' ? purpose.trim().toLowerCase() : purpose;
-      // verify-otp hanya untuk register: purpose reset di sini dulu
-      // mengonsumsi OTP reset lalu menerbitkan claim reset yang tidak
-      // dipakai alur mana pun, membakar kode sah untuk reset-password.
-      const validPurpose = 'register';
+      const validPurpose = purpose === 'reset_password' ? 'reset_password' : 'register';
 
-      if (!isValidEmail(cleanEmail) || !/^\d{6}$/.test(cleanOtp) || honeypotTripped(req)
-        || !(purposeNorm === undefined || purposeNorm === 'register')) {
-        return res.status(400).json({ success: false, error: 'Kode OTP tidak valid atau sudah kadaluarsa. Silakan minta kode baru.' });
+      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
+        return res.status(400).json({ success: false, error: 'Masukkan kode OTP 6 digit yang valid.' });
       }
-      const fwVerify = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
+      const fwVerify = await checkLoginAttempt('user', req, cleanEmail);
       if (fwVerify.blocked) {
         if (fwVerify.retryAfterSec) res.setHeader('Retry-After', String(fwVerify.retryAfterSec));
         return res.status(fwVerify.status).json({ success: false, error: fwVerify.error, retryAfterSec: fwVerify.retryAfterSec });
       }
 
-      const otpKey = otpRecordKey(cleanEmail);
-      const record = await reserveOtpAttempt(otpKey, otpIdentityEmail(cleanEmail), validPurpose);
-      if (!record || record.purpose !== validPurpose) {
-        // Tebakan tidak terevaluasi (ejaan alias/purpose lain/tidak ada
-        // kode/kedaluwarsa/attempts habis) tidak membakar firewall
-        // IP+kanonis: di IP bersama (CGNAT/kantor) 5 tebakan alias dulu
-        // mengunci korban walau attempts OTP-nya utuh. Rate limit
-        // otpLimiter IP+kanonis tetap membatasi probing ini.
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
+      const otpKey = `otp_${validPurpose}_${cleanEmail}`;
+      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [otpKey]);
+      if (existingRes.rows.length === 0 || !existingRes.rows[0].data) {
+        return res.status(400).json({ success: false, error: 'Kode OTP tidak ditemukan atau sudah kadaluarsa.' });
       }
-      const candidateHash = otpDigest(otpIdentityEmail(cleanEmail), validPurpose, cleanOtp);
-      const storedHash = String(record.hash || '');
-      const isMatch = storedHash.length === candidateHash.length
-        && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
+
+      const record = existingRes.rows[0].data;
+      if (record.used || !record.expiresAt || Date.now() > record.expiresAt) {
+        return res.status(400).json({ success: false, error: 'Kode OTP sudah kadaluarsa. Silakan minta kode baru.' });
+      }
+
+      if ((record.attempts || 0) >= 5) {
+        return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.' });
+      }
+
+      const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:${validPurpose}:${cleanOtp}`).digest('hex');
+      const isMatch = crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.hash));
+
       if (!isMatch) {
-        const fOtp = await recordLoginFailure('user', req, canonicalClaimEmail(cleanEmail), 'bad_otp');
+        record.attempts = (record.attempts || 0) + 1;
+        await pool.query(
+          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+          [otpKey, JSON.stringify(record)]
+        );
+        const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
         await firewallSleep(fOtp.delayMs);
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
+        return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali emailmu.' });
       }
 
-      if (!(await consumeOtp(otpKey, storedHash))) {
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
-      }
-      await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
+      record.used = true;
+      record.verifiedAt = Date.now();
+      await recordLoginSuccess('user', req, cleanEmail);
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [otpKey, JSON.stringify(record)]
+      );
 
-      // Claim terikat identitas OTP (Gmail: kanonis): verifikasi pakai
-      // ejaan alias lalu daftar pakai ejaan dasar (atau sebaliknya)
-      // dulu ditolak 403 walau OTP benar masuk inbox yang sama.
-      return res.json({ success: true, verified: true, claimToken: issueClaimToken(otpIdentityEmail(cleanEmail), validPurpose) });
+      return res.json({ success: true, verified: true, claimToken: issueClaimToken(cleanEmail, validPurpose) });
     } catch (err: any) {
       console.error('Verify OTP Error:', err);
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
@@ -5463,116 +3241,74 @@ mapConfusables('©₵Ɔ', 'c');
   app.post('/api/auth/reset-password', async (req, res) => {
     try {
       const { email, otp, newPassword } = req.body || {};
-      const cleanEmail = normalizeEmail(email);
+      const cleanEmail = String(email || '').trim().toLowerCase();
       const cleanOtp = String(otp || '').trim();
       const password = String(newPassword || '');
 
-      const strongPassword = password.length >= 8 && password.length <= 64
-        && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password) && /[^A-Za-z0-9]/.test(password);
-      if (!isValidEmail(cleanEmail) || !/^\d{6}$/.test(cleanOtp) || !strongPassword) {
-        return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial wajib diisi.' });
+      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || password.length < 4) {
+        return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru wajib diisi.' });
       }
 
-      const fwReset = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
+      const fwReset = await checkLoginAttempt('user', req, cleanEmail);
       if (fwReset.blocked) {
         if (fwReset.retryAfterSec) res.setHeader('Retry-After', String(fwReset.retryAfterSec));
         return res.status(fwReset.status).json({ success: false, error: fwReset.error, retryAfterSec: fwReset.retryAfterSec });
       }
-      const otpKey = otpRecordKey(cleanEmail);
-      const record = await reserveOtpAttempt(otpKey, otpIdentityEmail(cleanEmail), 'reset_password');
-      const candidateHash = otpDigest(otpIdentityEmail(cleanEmail), 'reset_password', cleanOtp);
-      const storedHash = String(record?.hash || '');
-      const isMatch = Boolean(record) && record.purpose === 'reset_password' && storedHash.length === candidateHash.length
-        && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
+      const otpKey = `otp_reset_password_${cleanEmail}`;
+      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [otpKey]);
+      if (existingRes.rows.length === 0 || !existingRes.rows[0].data) {
+        return res.status(400).json({ success: false, error: 'Kode OTP tidak ditemukan atau sudah kadaluarsa.' });
+      }
+
+      const record = existingRes.rows[0].data;
+      if (record.used || !record.expiresAt || Date.now() > record.expiresAt) {
+        return res.status(400).json({ success: false, error: 'Kode OTP sudah kadaluarsa. Silakan minta kode baru.' });
+      }
+
+      const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:reset_password:${cleanOtp}`).digest('hex');
+      const isMatch = crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.hash));
       if (!isMatch) {
-        // Hanya tebakan yang benar-benar terevaluasi (record ejaan+
-        // purpose persis ter-reservasi) membakar firewall; tebakan
-        // alias/purpose lain tidak (lihat verify-otp).
-        if (record) {
-          const fReset = await recordLoginFailure('user', req, canonicalClaimEmail(cleanEmail), 'bad_otp_reset');
-          await firewallSleep(fReset.delayMs);
-        }
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
+        const fReset = await recordLoginFailure('user', req, cleanEmail, 'bad_otp_reset');
+        await firewallSleep(fReset.delayMs);
+        return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
       }
-      // Reset ejaan alias Gmail: akun/profil dicari di ejaan terdaftar
-      // inbox yang sama; domain lain tetap persis (lihat otpIdentityEmail).
-      const accountEmail = (await getUserAuth(pool, cleanEmail))
-        ? cleanEmail
-        : (await resolveGmailAccountEmail(cleanEmail))
-          || (await gmailLegacyEmail(cleanEmail)) || cleanEmail;
-      const userProfile = await getLegacyProfile(pool, accountEmail);
-      const existingAuth = await getUserAuth(pool, accountEmail);
-      if (!existingAuth && !userProfile && !(await legacyAccountExists(pool, accountEmail))) {
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
-      }
-      // Profil legacy ejaan alias + akun ejaan dasar sudah ada: reset
-      // alias dulu membuat akun kedua. Tolak generik SEBELUM konsumsi
-      // agar OTP tidak terbakar untuk jalur yang tidak akan pernah bisa.
-      if (!existingAuth && await canonicalAuthExists(accountEmail)) {
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
-      }
-      if (!(await consumeOtp(otpKey, storedHash))) {
-        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
-      }
-      // Kalah race CAS/create tidak boleh membakar OTP sah user.
-      const unconsumeOtp = () => pool.query(
-        `UPDATE app_state SET data = jsonb_set(data, '{used}', 'false'::jsonb), updated_at = NOW()
-         WHERE id = $1 AND data->>'hash' = $2 AND COALESCE((data->>'used')::boolean, false) = true`,
-        [otpKey, storedHash],
-      ).catch(() => {});
-      await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
-      const profileOrEmpty = userProfile || { email: accountEmail };
+      await recordLoginSuccess('user', req, cleanEmail);
+
+      record.used = true;
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [otpKey, JSON.stringify(record)]
+      );
+
+      const userProfile = (await getLegacyProfile(pool, cleanEmail)) || { email: cleanEmail };
+      const existingAuth = await getUserAuth(pool, cleanEmail);
       const nowIso = new Date().toISOString();
-      // Akun baru atas ejaan ternormalisasi; akun lama tetap ejaan
-      // terdaftarnya (kunci auth mentah tidak digeser diam-diam).
-      const targetEmail = existingAuth ? accountEmail : normalizeEmail(accountEmail);
       const authRecord: UserAuthRecord = existingAuth || {
-        email: targetEmail,
-        name: safeDisplayName(profileOrEmpty.name, 120),
-        city: cleanDisplayText(profileOrEmpty.city, 120),
+        email: cleanEmail,
+        name: userProfile.name || '',
+        city: userProfile.city || '',
         passwordHash: '',
         emailVerified: true,
         tokenVersion: 1,
-        createdAt: cleanIsoDate(profileOrEmpty.createdAt) || nowIso,
+        createdAt: userProfile.createdAt || nowIso,
         updatedAt: nowIso,
         legacyMigratedAt: nowIso,
       };
-      if (existingAuth) {
-        // CAS: reset bersamaan ganti kata sandi tidak saling menimpa.
-        const nextTv = await casUserAuth(pool, accountEmail, existingAuth.tokenVersion || 1, {
-          passwordHash: hashPassword(password),
-          emailVerified: true,
-        });
-        if (!nextTv) { await unconsumeOtp(); return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR }); }
-      } else {
-        authRecord.passwordHash = hashPassword(password);
-        authRecord.emailVerified = true;
-        authRecord.tokenVersion = 1;
-        if (!(await createUserAuth(pool, authRecord))) {
-          await unconsumeOtp();
-          return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
-        }
-        await migrateLegacyRowKeys(accountEmail, targetEmail);
-      }
-      if (userProfile?.passwordHash) {
-        // Hapus kunci atomik, bukan upsert seluruh profil basi yang
-        // bisa menimpa sync bersamaan (lost-update).
+      authRecord.passwordHash = hashPassword(password);
+      authRecord.emailVerified = true;
+      authRecord.tokenVersion = (authRecord.tokenVersion || 1) + 1;
+      await saveUserAuth(pool, authRecord);
+      // Hash lama di profil dibersihkan: kredensial hanya di user_auth_*.
+      if (userProfile.passwordHash) {
+        delete userProfile.passwordHash;
+        userProfile.passwordUpdatedAt = nowIso;
         await pool.query(
-          `UPDATE app_state SET data = (data - 'passwordHash') || jsonb_build_object('passwordUpdatedAt', $2::text), updated_at = NOW() WHERE id = $1`,
-          [`user_profile_${targetEmail}`, nowIso]
-        ).catch(() => {});
-        if (targetEmail !== accountEmail) {
-          await pool.query(
-            `UPDATE app_state SET data = (data - 'passwordHash') || jsonb_build_object('passwordUpdatedAt', $2::text), updated_at = NOW() WHERE id = $1`,
-            [`user_profile_${accountEmail}`, nowIso]
-          ).catch(() => {});
-        }
+          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+          [`user_profile_${cleanEmail}`, JSON.stringify(userProfile)]
+        );
       }
-      // Kata sandi baru membatalkan OTP reset/register yang masih pending.
-      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
-        [otpRecordKey(cleanEmail), `otp_reset_password_${accountEmail}`, `otp_register_${accountEmail}`]).catch(() => {});
 
-      sendNotificationEmail('change_pin', accountEmail, { name: safeDisplayName(profileOrEmpty.name, 120) }, pool).catch(() => {});
+      sendNotificationEmail('change_pin', cleanEmail, { name: userProfile.name }, pool).catch(() => {});
 
       return res.json({ success: true, message: 'Kata sandi berhasil diperbarui.' });
     } catch (err: any) {
@@ -5583,7 +3319,6 @@ mapConfusables('©₵Ɔ', 'c');
 
   // API Auth user server-side bertahap. Akun baru langsung punya
   // kredensial server; akun lama diklaim lewat claimToken OTP/reset.
-  const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString('hex'));
   const passwordOk = (pw: string) =>
     pw.length >= 8 && pw.length <= 64 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw);
 
@@ -5597,140 +3332,54 @@ mapConfusables('©₵Ɔ', 'c');
     try {
       const email = normalizeEmail(req.body?.email);
       const password = String(req.body?.password || '');
-      // Nama/kota register dulu mentah: bidi/tag tak terlihat +
-      // nama resmi/tautan masuk record auth lalu tampil di ulasan/
-      // admin/email. Sekarang dibersihkan + nama resmi ditolak.
-      const name = cleanDisplayText(req.body?.name, 120);
-      const city = cleanDisplayText(req.body?.city, 120);
-      if (honeypotTripped(req)) {
-        return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
-      }
-      if (!isValidEmail(email) || (name.match(/\p{L}/gu) || []).length < 2) {
+      const name = String(req.body?.name || '').trim().slice(0, 120);
+      const city = String(req.body?.city || '').trim().slice(0, 120);
+      if (!isValidEmail(email) || !name) {
         return res.status(400).json({ success: false, error: 'Nama dan alamat email yang valid wajib diisi.' });
-      }
-      if (isReservedDisplayName(name)) {
-        return res.status(400).json({ success: false, error: 'Nama tidak boleh memakai nama resmi Portal Uang/admin atau berisi tautan/kontak.' });
       }
       if (!passwordOk(password)) {
         return res.status(400).json({ success: false, error: 'Kata sandi minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
       }
-      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
+      const fw = await checkLoginAttempt('user', req, email);
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
       }
+      if (await getUserAuth(pool, email)) {
+        return res.status(409).json({ success: false, code: 'account_exists', error: 'Email ini sudah terdaftar. Masuk dengan kata sandi kamu atau gunakan lupa kata sandi.' });
+      }
       const claimToken = String(req.body?.claimToken || '');
-      // Claim sah untuk ejaan persis atau identitas OTP-nya (Gmail
-      // kanonis): OTP/tautan diverifikasi satu ejaan Gmail, daftar
-      // ejaan Gmail lain inbox sama tidak boleh ditolak.
-      const parsedClaim = claimToken
-        ? parseClaimToken(claimToken, email, 'register')
-          || (otpIdentityEmail(email) !== email
-            ? parseClaimToken(claimToken, otpIdentityEmail(email), 'register') : null)
-        : null;
-      const claimed = Boolean(parsedClaim);
-      // Bila layanan email aktif, pendaftaran tanpa bukti OTP/tautan
-      // verifikasi ditolak SEBELUM cek keberadaan akun: urutan lama
-      // (ada akun 409 vs belum ada 403) adalah oracle enumerasi.
-      // 409 sesudah klaim sah hanya terlihat pemilik email terverifikasi.
-      if (!claimed && isEmailConfigured(await getEmailConfig(pool))) {
-        return res.status(403).json({ success: false, code: 'email_verification_required', error: 'Verifikasi email lewat kode OTP dulu untuk menyelesaikan pendaftaran.' });
-      }
-      if (await canonicalAuthExists(email)) {
-        return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
-      }
-      const legacy = await canonicalLegacyExists(email);
+      const claimed = Boolean(claimToken && verifyClaimToken(claimToken, email));
+      const legacy = await legacyAccountExists(pool, email);
       if (legacy && !claimed) {
         // Tanpa bukti kepemilikan email, akun lama tidak boleh diambil alih.
         // Selama email/OTP belum jalan, user lama tetap memakai alur lama.
         return res.status(409).json({
           success: false,
-          code: 'registration_unavailable',
-          error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.',
+          code: 'legacy_claim_required',
+          error: 'Email ini sudah punya data lama. Demi keamanan, verifikasi email lewat OTP atau lupa kata sandi dulu untuk mengklaim akun. Bila email belum aktif, masuk seperti biasa untuk sementara.',
         });
       }
-      if (claimed) {
-        // Claim token sekali pakai: jti dikonsumsi atomik sebelum akun
-        // dibuat; replay token yang sama ditolak generik.
-        const usedClaim = parsedClaim && await pool.query(
-          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,
-          [`claim_used_${parsedClaim.jti}`, JSON.stringify({ email, usedAt: Date.now() })],
-        );
-        if (!usedClaim || !usedClaim.rows?.length) {
-          return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
-        }
-      }
-      // Profil legacy ejaan alias Gmail: akun dibuat atas ejaan profil
-      // lama agar data sync berkunci ejaan itu tidak terpisah dari
-      // akun baru; login ejaan lain tetap ter-resolve indeks kanonis.
-      const legacySpelling = legacy
-        ? (await legacyAccountExists(pool, email) ? email : await gmailLegacyEmail(email))
-        : null;
-      const profile = legacySpelling ? await getLegacyProfile(pool, legacySpelling) : null;
-      const accountEmail = normalizeEmail(legacySpelling || email);
+      const profile = legacy ? await getLegacyProfile(pool, email) : null;
       const nowIso = new Date().toISOString();
       const rec: UserAuthRecord = {
-        email: accountEmail,
-        name: name || safeDisplayName(profile?.name, 120),
-        city: city || cleanDisplayText(profile?.city, 120),
+        email,
+        name: name || profile?.name || '',
+        city: city || profile?.city || '',
         passwordHash: hashPassword(password),
         emailVerified: claimed,
         tokenVersion: 1,
-        createdAt: cleanIsoDate(profile?.createdAt) || nowIso,
+        createdAt: profile?.createdAt || nowIso,
         updatedAt: nowIso,
         ...(legacy ? { legacyMigratedAt: nowIso } : {}),
         lastLoginAt: nowIso,
       };
       if (!(await createUserAuth(pool, rec))) {
-        // Kalah race buat akun tidak boleh membakar claim token sah.
-        if (claimed && parsedClaim) {
-          await pool.query(`DELETE FROM app_state WHERE id = $1`, [`claim_used_${parsedClaim.jti}`]).catch(() => {});
-        }
-        return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
+        return res.status(409).json({ success: false, code: 'account_exists', error: 'Email ini sudah terdaftar. Masuk dengan kata sandi kamu.' });
       }
-      await migrateLegacyRowKeys(legacySpelling, accountEmail);
-      // Profil dasar dibuat server dari data register yang sudah
-      // terverifikasi alurnya, bukan menunggu track-user tanpa token
-      // dari frontend (jalur itu bisa diracuni alias/persis korban).
-      // Merge atomik mempertahankan subscription/billing legacy dan
-      // createdAt lama; kegagalan profil tidak membatalkan akun yang
-      // sudah terbuat (track-user bertoken bisa memperbaikinya).
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), data =
-           (CASE WHEN jsonb_typeof(app_state.data) = 'object'
-                 THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
-           || ($2::jsonb - 'createdAt')
-           || jsonb_build_object(
-                'email', $3::text,
-                'createdAt', COALESCE(
-                  NULLIF(app_state.data->>'createdAt', ''),
-                  $2::jsonb->>'createdAt'))`,
-        [
-          `user_profile_${accountEmail}`,
-          JSON.stringify({
-            email: accountEmail,
-            name: rec.name,
-            city: rec.city,
-            createdAt: rec.createdAt,
-            lastLoginAt: nowIso,
-          }),
-          accountEmail,
-        ],
-      ).catch((err: any) => console.error('Register profile write failed:', err?.message || err));
-      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
-      if (!rec.emailVerified) sendVerifyEmailLink(accountEmail, name).catch(() => {});
+      await recordLoginSuccess('user', req, email);
       const session = await issueSession(rec, true);
-      // Trial diklaim di server sekali per email. Paket berbayar TIDAK
-      // aktif dari pendaftaran; hanya callback Duitku terverifikasi.
-      let subscription: any = null;
-      let trialError: string | null = null;
-      if (String(req.body?.planId || '') === 'free_trial') {
-        const claim = await claimTrialOnce(pool, accountEmail, { name, city });
-        if (claim.ok) subscription = claim.subscription;
-        else { subscription = claim.subscription; trialError = 'Uji coba gratis sudah pernah dipakai untuk email ini.'; }
-      }
-      return res.status(201).json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt, legacyMigrated: legacy, subscription, trialError });
+      return res.status(201).json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt, legacyMigrated: legacy });
     } catch (err: any) {
       console.error('Register Error:', err);
       return res.status(500).json({ success: false, error: 'Pendaftaran belum bisa diproses. Coba lagi sebentar.' });
@@ -5745,101 +3394,54 @@ mapConfusables('©₵Ɔ', 'c');
       if (!isValidEmail(email) || !password) {
         return res.status(400).json({ success: false, error: 'Email dan kata sandi wajib diisi.' });
       }
-      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
+      const fw = await checkLoginAttempt('user', req, email);
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
       }
       let rec = await getUserAuth(pool, email);
       if (!rec) {
-        // Login ejaan alias Gmail masuk ke akun ejaan terdaftar inbox
-        // yang sama, termasuk akun pra-v6 tanpa indeks kanonis
-        // (resolve memindai + backfill); sesi tetap atas ejaan
-        // terdaftar. Domain lain tidak (lihat otpIdentityEmail).
-        const spelling = await resolveGmailAccountEmail(email);
-        if (spelling) rec = await getUserAuth(pool, spelling);
-      }
-      if (!rec) {
         // Migrasi otomatis hanya bila reset lama pernah menyimpan hash.
-        // Profil legacy ejaan alias Gmail ikut ditemukan; akun hasil
-        // migrasi atas ejaan profil lama agar data sync tidak pisah.
-        const legacySpelling = (await getLegacyProfile(pool, email))
-          ? email : await gmailLegacyEmail(email);
-        const profile = legacySpelling ? await getLegacyProfile(pool, legacySpelling) : null;
-        const accountEmail = normalizeEmail(legacySpelling || email);
-        // Profil legacy ejaan alias tidak boleh migrasi jadi akun kedua
-        // bila akun ejaan dasar/alias lain sudah ada (kanonis sama).
-        // Cek kanonis sesudah kata sandi terbukti agar pindai DB tidak
-        // jadi oracle timing keberadaan hash legacy.
-        if (profile?.passwordHash && verifyPassword(password, String(profile.passwordHash))
-          && !(await canonicalAuthExists(email))) {
+        const profile = await getLegacyProfile(pool, email);
+        if (profile?.passwordHash && verifyPassword(password, String(profile.passwordHash))) {
           const nowIso = new Date().toISOString();
           rec = {
-            email: accountEmail,
-            name: safeDisplayName(profile.name, 120),
-            city: cleanDisplayText(profile.city, 120),
+            email,
+            name: profile.name || '',
+            city: profile.city || '',
             passwordHash: hashPassword(password),
             emailVerified: true,
             tokenVersion: 1,
-            createdAt: cleanIsoDate(profile.createdAt) || nowIso,
+            createdAt: profile.createdAt || nowIso,
             updatedAt: nowIso,
             legacyMigratedAt: nowIso,
           };
-          const created = await createUserAuth(pool, rec);
-          if (!created) {
-            // Kalah race: baca akun persis yang menang dan verifikasi
-            // kata sandi terhadapnya di bawah; jangan terbitkan sesi
-            // dari record lokal yang tidak tersimpan, jangan hapus
-            // hash legacy.
-            rec = await getUserAuth(pool, accountEmail)
-              || await getUserAuth(pool, email)
-              || await (async () => {
-                const winner = await resolveGmailAccountEmail(email);
-                return winner ? getUserAuth(pool, winner) : null;
-              })();
-            if (!rec) {
-              const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'unknown_user');
-              await firewallSleep(fail.delayMs);
-              return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
-            }
-          } else {
-            await migrateLegacyRowKeys(legacySpelling, accountEmail);
-            await pool.query(
-              `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
-              [`user_profile_${accountEmail}`],
-            ).catch(() => {});
-            if (legacySpelling && legacySpelling !== accountEmail) {
-              await pool.query(
-                `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
-                [`user_profile_${legacySpelling}`],
-              ).catch(() => {});
-            }
-          }
+          await createUserAuth(pool, rec);
+          delete profile.passwordHash;
+          await pool.query(
+            `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+            [`user_profile_${email}`, JSON.stringify(profile)],
+          );
+        } else if (await legacyAccountExists(pool, email)) {
+          return res.status(409).json({
+            success: false,
+            code: 'legacy_claim_required',
+            error: 'Akun lama ini belum terhubung ke kata sandi server. Verifikasi email lewat OTP atau lupa kata sandi untuk mengklaimnya.',
+          });
         } else {
-          // Samakan respons + waktu scrypt untuk email tak dikenal,
-          // akun legacy, dan kata sandi salah (anti-enumerasi). Hash
-          // legacy yang sudah dicek di atas = satu scrypt; dummy hanya
-          // bila belum ada scrypt sama sekali, kalau tidak akun legacy
-          // berhash terdeteksi dari waktu 2x scrypt.
-          if (!profile?.passwordHash) verifyPassword(password, DUMMY_PASSWORD_HASH);
-          const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'unknown_user');
+          const fail = await recordLoginFailure('user', req, email, 'unknown_user');
           await firewallSleep(fail.delayMs);
           return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
         }
       }
       if (!verifyPassword(password, rec.passwordHash)) {
-        const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'bad_password');
+        const fail = await recordLoginFailure('user', req, email, 'bad_password');
         await firewallSleep(fail.delayMs);
         return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
       }
       rec.lastLoginAt = new Date().toISOString();
-      await patchUserAuth(pool, rec.email, { lastLoginAt: rec.lastLoginAt });
-      // Backfill indeks kanonis akun pra-v6 saat login sah.
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
-        [authCanonKey(rec.email), JSON.stringify({ email: rec.email, createdAt: new Date().toISOString(), backfill: true })],
-      ).catch(() => {});
-      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
+      await saveUserAuth(pool, rec);
+      await recordLoginSuccess('user', req, email);
       const session = await issueSession(rec, rememberMe);
       return res.json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt });
     } catch (err: any) {
@@ -5848,207 +3450,17 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
-
-  // Tautan verifikasi email sekali pakai. Pengirim hanya untuk akun yang
-  // sudah login (token sesi cocok) agar endpoint publik tidak jadi alat
-  // email-bombing / enumerasi akun. Cooldown + cap harian atomik.
-  const sendVerifyEmailLink = async (email: string, name = '') => {
-    const cfg = await getEmailConfig(pool);
-    if (!isEmailConfigured(cfg)) return { success: false, notConfigured: true } as any;
-    const sentKey = `email_verify_sent_${canonicalClaimEmail(email)}`;
-    const now = Date.now();
-    // Reservasi atomik: hanya menang bila cooldown 60 detik lewat dan
-    // belum 5 tautan dalam 24 jam; request bersamaan tidak dobel kirim.
-    const reserved = await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-       ON CONFLICT (id) DO UPDATE SET
-         data = CASE WHEN COALESCE((app_state.data->>'windowStart')::bigint, 0) <= $4
-           THEN $2::jsonb
-           ELSE jsonb_build_object('windowStart', (app_state.data->>'windowStart')::bigint,
-                  'count', COALESCE((app_state.data->>'count')::int, 0) + 1,
-                  'lastSentAt', $5::bigint) END,
-         updated_at = NOW()
-       WHERE COALESCE((app_state.data->>'lastSentAt')::bigint, 0) <= $3
-         AND (COALESCE((app_state.data->>'windowStart')::bigint, 0) <= $4
-              OR COALESCE((app_state.data->>'count')::int, 0) < 5)
-       RETURNING id`,
-      [sentKey, JSON.stringify({ windowStart: now, count: 1, lastSentAt: now }), now - 60_000, now - 24 * 3600_000, now],
-    );
-    if (!reserved.rows?.length) return { success: false, cooldownSec: 60 } as any;
-    const token = issueEmailVerifyToken(email);
-    const verifyUrl = `${cfg.appUrl}/verify-email/${token}`;
-    const result: any = await sendNotificationEmail('verify_email', email, { name, verifyUrl }, pool);
-    if (!result.success) {
-      // Gagal kirim: lepas cooldown agar bisa coba lagi langsung.
-      await pool.query(
-        `UPDATE app_state SET data = jsonb_set(
-           jsonb_set(data, '{lastSentAt}', '0'::jsonb), '{count}',
-           to_jsonb(GREATEST(COALESCE((data->>'count')::int, 0) - 1, 0))),
-         updated_at = NOW()
-         WHERE id = $1 AND (data->>'lastSentAt')::bigint = $2`,
-        [sentKey, now],
-      ).catch(() => {});
-    }
-    return result;
-  };
-
-  app.post('/api/auth/send-verify-email', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email);
-      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Alamat email tidak valid.' });
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) {
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
-      }
-      if (access.record.emailVerified) return res.json({ success: true, alreadyVerified: true });
-      const result: any = await sendVerifyEmailLink(email, access.record.name || '');
-      if (result.notConfigured) return res.status(503).json({ success: false, notConfigured: true, error: 'Layanan email belum dikonfigurasi oleh admin.' });
-      if (result.cooldownSec) return res.status(429).json({ success: false, error: 'Tunggu sebentar sebelum meminta tautan baru.' });
-      if (!result.success) return res.status(502).json({ success: false, error: 'Tautan verifikasi belum bisa dikirim. Coba lagi sebentar.' });
-      return res.json({ success: true, message: 'Tautan verifikasi telah dikirim ke email kamu.' });
-    } catch {
-      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
-    }
-  });
-
-  // Publik, tetapi token adalah kredensialnya: HMAC + tujuan + kedaluwarsa
-  // + jti sekali pakai atomik. Semua kegagalan satu pesan generik agar
-  // tidak jadi oracle keberadaan akun / status token.
-  app.post('/api/auth/verify-email', async (req, res) => {
-    const generic = () => res.status(400).json({ success: false, error: 'Tautan verifikasi tidak valid atau sudah kedaluwarsa. Minta tautan baru dari halaman profil.' });
-    try {
-      const parsed = verifyEmailVerifyToken(String(req.body?.token || ''));
-      if (!parsed) return generic();
-      const usedKey = `email_verify_used_${parsed.jti}`;
-      const used = await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,
-        [usedKey, JSON.stringify({ email: parsed.email, usedAt: Date.now() })],
-      );
-      if (!used.rows?.length) return generic();
-      try {
-        // Akun bisa terdaftar atas ejaan alias Gmail lain dari ejaan
-        // tautan: tandai akun itu, bukan menerbitkan claim seolah
-        // belum ada akun.
-        const spelling = (await getUserAuth(pool, parsed.email))
-          ? parsed.email : await resolveGmailAccountEmail(parsed.email);
-        const rec = spelling ? await getUserAuth(pool, spelling) : null;
-        if (rec && !rec.emailVerified) {
-          if (!(await patchUserAuth(pool, rec.email, { emailVerified: true }))) {
-            throw new Error('email_verify_patch_failed');
-          }
-        }
-        return res.json({
-          success: true,
-          verified: true,
-          email: rec?.email || parsed.email,
-          // Belum ada akun: bukti kepemilikan email untuk klaim/daftar.
-          ...(rec ? {} : { claimToken: issueClaimToken(parsed.email, 'register') }),
-        });
-      } catch (err) {
-        // Simpan gagal: jangan bakar token, user boleh klik lagi.
-        await pool.query(`DELETE FROM app_state WHERE id = $1`, [usedKey]).catch(() => {});
-        throw err;
-      }
-    } catch {
-      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
-    }
-  });
-
-  // Ubah nama/kota profil di server (record auth + profil publik), token wajib.
-  app.post('/api/auth/profile', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email);
-      const name = cleanDisplayText(req.body?.name, 120);
-      const city = cleanDisplayText(req.body?.city, 120);
-      if (name && isReservedDisplayName(name)) {
-        return res.status(400).json({ success: false, error: 'Nama tidak boleh memakai nama resmi Portal Uang/admin atau berisi tautan/kontak.' });
-      }
-      if (!isValidEmail(email) || (name.match(/\p{L}/gu) || []).length < 2) {
-        return res.status(400).json({ success: false, error: 'Nama minimal 2 karakter dan email yang valid wajib diisi.' });
-      }
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) {
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
-      }
-      access.record.name = name;
-      access.record.city = city;
-      const patched = await patchUserAuth(pool, email, { name, city });
-      if (!patched) {
-        // Record hilang di tengah jalan: jangan buat profil yatim
-        // dan jangan klaim tersimpan.
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
-      }
-      // Merge jsonb atomik: upsert seluruh profil hasil baca lama bisa
-      // menimpa sync bersamaan (lost-update) dan menghidupkan lagi
-      // passwordHash legacy yang baru dihapus migrasi/reset.
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-         ON CONFLICT (id) DO UPDATE SET
-           data = (CASE WHEN jsonb_typeof(app_state.data) = 'object'
-                        THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
-                  || $2::jsonb, updated_at = NOW()`,
-        [`user_profile_${email}`, JSON.stringify({ name, city, email })],
-      );
-      return res.json({ success: true, user: publicUser(access.record) });
-    } catch {
-      return res.status(500).json({ success: false, error: 'Profil belum bisa disimpan. Coba lagi sebentar.' });
-    }
-  });
-
-  // Ubah kata sandi dari sesi login: sandi lama diverifikasi server,
-  // tokenVersion naik (sesi perangkat lain dicabut), sesi ini dapat token baru.
-  app.post('/api/auth/change-password', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email);
-      const currentPassword = String(req.body?.currentPassword || '');
-      const newPassword = String(req.body?.newPassword || '');
-      if (!isValidEmail(email) || !currentPassword || !newPassword) {
-        return res.status(400).json({ success: false, error: 'Kata sandi lama dan baru wajib diisi.' });
-      }
-      if (!passwordOk(newPassword)) {
-        return res.status(400).json({ success: false, error: 'Kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
-      }
-      if (newPassword === currentPassword) {
-        return res.status(400).json({ success: false, error: 'Kata sandi baru harus berbeda dari kata sandi lama.' });
-      }
-      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
-      if (fw.blocked) {
-        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
-        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
-      }
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok || !access.record) {
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
-      }
-      if (!verifyPassword(currentPassword, access.record.passwordHash)) {
-        const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'bad_password_change');
-        await firewallSleep(fail.delayMs);
-        return res.status(401).json({ success: false, error: 'Kata sandi lama salah.' });
-      }
-      const nextTv = await casUserAuth(pool, email, access.record.tokenVersion || 1, {
-        passwordHash: hashPassword(newPassword),
-      });
-      if (!nextTv) {
-        return res.status(409).json({ success: false, error: 'Sesi berubah di perangkat lain. Masuk lagi lalu coba kembali.' });
-      }
-      access.record.tokenVersion = nextTv;
-      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
-        [otpRecordKey(email), `otp_reset_password_${email}`, `otp_register_${email}`]).catch(() => {});
-      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
-      const session = await issueSession(access.record, req.body?.rememberMe !== false);
-      return res.json({ success: true, token: session.token, expiresAt: session.expiresAt });
-    } catch {
-      return res.status(500).json({ success: false, error: 'Kata sandi belum bisa diganti. Coba lagi sebentar.' });
-    }
-  });
-
   app.get('/api/auth/me', async (req, res) => {
     try {
       const email = normalizeEmail(req.query.email);
       if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email diperlukan.' });
       const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login sudah berakhir atau tidak sah. Masuk lagi untuk melanjutkan.' });
-      return res.json({ success: true, legacy: false, user: publicUser(access.record!) });
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      return res.json({
+        success: true,
+        legacy: access.legacy,
+        user: access.record ? publicUser(access.record) : { email, emailVerified: false },
+      });
     } catch {
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
@@ -6058,9 +3470,10 @@ mapConfusables('©₵Ɔ', 'c');
     try {
       const email = normalizeEmail(req.body?.email);
       const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.json({ success: true }); // idempoten, tanpa enumerasi
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       if (access.record && req.body?.allDevices) {
-        await casUserAuth(pool, email, access.record.tokenVersion || 1, {});
+        access.record.tokenVersion = (access.record.tokenVersion || 1) + 1;
+        await saveUserAuth(pool, access.record);
       }
       return res.json({ success: true });
     } catch {
@@ -6068,44 +3481,13 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
-  // Klaim trial 24 jam sekali per email (buku trial server, atomik).
-  app.post('/api/user/trial/claim', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email);
-      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      const claim = await claimTrialOnce(pool, email, {
-        name: safeDisplayName(req.body?.name, 120),
-        city: cleanDisplayText(req.body?.city, 120),
-      });
-      if (!claim.ok) {
-        return res.status(409).json({
-          success: false,
-          code: claim.code,
-          subscription: claim.subscription,
-          error: claim.code === 'subscription_active'
-            ? 'Langganan kamu masih aktif, uji coba gratis tidak diperlukan.'
-            : 'Uji coba gratis 24 jam sudah pernah dipakai untuk email ini. Silakan pilih paket berbayar.',
-        });
-      }
-      return res.json({ success: true, created: claim.created, subscription: claim.subscription });
-    } catch (err: any) {
-      console.error('Trial Claim Error:', err);
-      return res.status(500).json({ success: false, error: 'Uji coba gratis belum bisa diaktifkan. Coba lagi sebentar.' });
-    }
-  });
-
   // API Route: Cloud Sync Fetch
-  // Kunci baris sync = ejaan ternormalisasi yang sama dengan gerbang
-  // akses: trim+lowercase saja dulu membiarkan user@gmail.com. /
-  // fullwidth lolos gerbang (dinormalisasi di sana) lalu menulis
-  // baris sync terpisah yang tidak ditemukan pindai legacy.
-  const isValidSyncUserId = (id: string) => isValidEmail(id);
+  const isValidSyncUserId = (id: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && id.length <= 254;
 
   app.get('/api/sync/:userId', async (req, res) => {
     try {
-      const userId = normalizeEmail(req.params.userId);
+      const userId = String(req.params.userId || '').trim().toLowerCase();
       if (!isValidSyncUserId(userId)) {
         return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
@@ -6113,24 +3495,7 @@ mapConfusables('©₵Ɔ', 'c');
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const result = await pool.query('SELECT data, updated_at FROM app_state WHERE id = $1', [userId]);
       if (result.rows.length > 0) {
-        const updatedAt = (result.rows[0] as any).updated_at;
-        // Sync kondisional: versi sama cukup penanda unchanged,
-        // bukan payload keuangan penuh setiap tab difokuskan.
-        const sinceMs = req.query.since ? new Date(String(req.query.since)).getTime() : NaN;
-        const updatedMs = updatedAt ? new Date(updatedAt).getTime() : NaN;
-        if (!Number.isNaN(sinceMs) && !Number.isNaN(updatedMs) && sinceMs >= updatedMs) {
-          return res.json({ success: true, unchanged: true, updatedAt });
-        }
-        let data: any = result.rows[0].data;
-        if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-        if (data && typeof data === 'object') {
-          data = { ...data };
-          for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete data[f];
-          const authoritative = await getAuthoritativeSubscription(pool, userId);
-          if (authoritative.subscription) data.subscription = authoritative.subscription;
-          else delete data.subscription;
-        }
-        res.json({ success: true, data, updatedAt });
+        res.json({ success: true, data: result.rows[0].data, updatedAt: (result.rows[0] as any).updated_at });
       } else {
         res.json({ success: true, data: null });
       }
@@ -6143,7 +3508,7 @@ mapConfusables('©₵Ɔ', 'c');
   // API Route: Cloud Sync Save (preserves server-authoritative subscription & compensation records)
   app.post('/api/sync/:userId', async (req, res) => {
     try {
-      const userId = normalizeEmail(req.params.userId);
+      const userId = String(req.params.userId || '').trim().toLowerCase();
       // userId wajib email: mencegah penimpaan baris sistem app_state
       // (global_settings, admin_auth_credentials, coupons, dll).
       if (!isValidSyncUserId(userId)) {
@@ -6155,7 +3520,8 @@ mapConfusables('©₵Ɔ', 'c');
       if (JSON.stringify(incoming).length > 2 * 1024 * 1024) {
         return res.status(413).json({ success: false, error: 'Data terlalu besar.' });
       }
-      for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete incoming[f];
+      delete incoming.passwordHash;
+      delete incoming.adminAuthToken;
 
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
       let existingData: any = existingRes.rows.length > 0 ? existingRes.rows[0].data : null;
@@ -6163,35 +3529,27 @@ mapConfusables('©₵Ɔ', 'c');
         try { existingData = JSON.parse(existingData); } catch { existingData = null; }
       }
 
-      // Langganan otoritatif server (server/subscriptionEnforcement.ts):
-      // kiriman client selalu diganti versi server; trial pertama
-      // diklaim sekali per email dengan jam server, paket berbayar
-      // kiriman client dibuang.
-      await enforceSyncSubscription(pool, userId, incoming, existingData);
+      if (existingData && existingData.subscription) {
+        incoming.subscription = existingData.subscription;
+      } else {
+        // Tanpa langganan server yang sah, client tidak boleh mengarang
+        // subscription berbayar sendiri lewat sync.
+        const sub = incoming.subscription;
+        if (sub && sub.planId && sub.planId !== 'free_trial') delete incoming.subscription;
+      }
       if (existingData && existingData.lastCompensationNotice) {
         incoming.lastCompensationNotice = existingData.lastCompensationNotice;
       }
 
-      // Lewati tulis bila isi sama persis (kanonis, urutan kunci jsonb
-      // tidak penting): hemat tulis DB, updated_at tidak berubah sia-sia.
-      const canonical = (v: any): string => {
-        if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
-        if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
-        return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
-      };
-      if (existingData && canonical(existingData) === canonical(incoming)) {
-        const cur = await pool.query('SELECT updated_at FROM app_state WHERE id = $1', [userId]);
-        return res.json({ success: true, unchanged: true, updatedAt: cur.rows[0]?.updated_at || null });
-      }
-      const saved = await pool.query(
-        `INSERT INTO app_state (id, data, updated_at)
-         VALUES ($1, $2, NOW())
-         ON CONFLICT (id)
-         DO UPDATE SET data = $2, updated_at = NOW()
-         RETURNING updated_at`,
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) 
+         VALUES ($1, $2, NOW()) 
+         ON CONFLICT (id) 
+         DO UPDATE SET data = $2, updated_at = NOW()`,
         [userId, JSON.stringify(incoming)]
       );
-      res.json({ success: true, updatedAt: saved.rows[0]?.updated_at || null });
+
+      res.json({ success: true });
     } catch (err: any) {
       console.error('DB Sync Error:', err);
       res.status(500).json({ success: false, error: 'Failed to sync state' });
@@ -6207,9 +3565,7 @@ mapConfusables('©₵Ɔ', 'c');
       const logsRes = await pool.query("SELECT data FROM app_state WHERE id = 'compensation_logs'");
       const logs = logsRes.rows.length > 0 && Array.isArray(logsRes.rows[0].data) ? logsRes.rows[0].data : [];
 
-      const usersRes = await pool.query(
-        "SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%' AND data->'subscription'->>'expiresAt' IS NOT NULL AND COALESCE(data->'subscription'->>'planId','') <> 'free_trial' LIMIT 500"
-      );
+      const usersRes = await pool.query("SELECT id, data FROM app_state WHERE id LIKE 'user_profile_%'");
       const users = (usersRes.rows || []).map((r: any) => {
         let u = r.data;
         if (typeof u === 'string') {
@@ -6611,9 +3967,9 @@ mapConfusables('©₵Ɔ', 'c');
       if (!email || !email.includes('@')) {
         return res.status(400).json({ success: false, error: 'Email diperlukan.' });
       }
-
       const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+
       const profileKey = `user_profile_${email}`;
       const profRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [profileKey]);
       let profData: any = profRes.rows.length > 0 ? profRes.rows[0].data : null;
@@ -6643,17 +3999,8 @@ mapConfusables('©₵Ɔ', 'c');
         amount: Number(tx.amount || 0),
         originalAmount: Number(tx.amount || 0),
         discount: 0,
-        method: cleanPaymentName(tx.paymentMethodName || tx.paymentMethod),
-        status: tx.isCompensation
-          ? 'compensation'
-          : ['SUCCESS', 'PAID', 'LUNAS'].includes(String(tx.status || '').toUpperCase())
-            ? 'paid'
-            : ['EXPIRED', 'KEDALUWARSA'].includes(String(tx.status || '').toUpperCase()) ||
-                (String(tx.status || '').toUpperCase() === 'PENDING' && tx.expiresAt && new Date(tx.expiresAt).getTime() < Date.now())
-              ? 'expired'
-              : ['FAILED', 'GAGAL', 'CANCELLED', 'CANCELED'].includes(String(tx.status || '').toUpperCase())
-                ? 'failed'
-                : 'pending',
+        method: tx.paymentMethodName || tx.paymentMethod || 'Duitku',
+        status: tx.isCompensation ? 'compensation' : tx.status === 'SUCCESS' ? 'paid' : 'pending',
         isCompensation: Boolean(tx.isCompensation),
         bonusDays: tx.bonusDays,
         reason: tx.reason,
@@ -6661,11 +4008,9 @@ mapConfusables('©₵Ɔ', 'c');
         userName: tx.customerName || profData?.name || email.split('@')[0],
       }));
 
-      const authoritative = await getAuthoritativeSubscription(pool, email);
       res.json({
         success: true,
-        subscription: authoritative.subscription,
-        trialUsed: authoritative.trialUsed,
+        subscription: profData?.subscription || null,
         compensationNotice: profData?.lastCompensationNotice || null,
         invoices,
       });
@@ -6674,71 +4019,12 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
-  // PIN invoice user: hash scrypt di app_state, tidak pernah plaintext.
-  const invoicePinKey = (email: string) => `invoice_pin_${email}`;
-  const getInvoicePinHash = async (email: string): Promise<string> => {
-    const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [invoicePinKey(email)]);
-    let data = r.rows[0]?.data;
-    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-    return String(data?.pinHash || '');
-  };
-  const invoicePinAttempts = new Map<string, { count: number; until: number }>();
-
-  app.get('/api/user/invoice-pin/status', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.query.email);
-      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email tidak valid.' });
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      res.json({ success: true, hasPin: Boolean(await getInvoicePinHash(email)) });
-    } catch {
-      res.status(500).json({ success: false, error: 'Gagal memeriksa PIN invoice.' });
-    }
-  });
-
-  app.post('/api/user/invoice-pin/set', async (req, res) => {
-    try {
-      const email = normalizeEmail(req.body?.email);
-      const pin = String(req.body?.pin || '');
-      const currentPin = String(req.body?.currentPin || '');
-      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email tidak valid.' });
-      if (!/^\d{6}$/.test(pin)) return res.status(400).json({ success: false, error: 'PIN invoice harus 6 digit angka.' });
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      const existing = await getInvoicePinHash(email);
-      if (existing) {
-        const setAttemptKey = `set:${email}:${req.ip || ''}`;
-        const setAttempt = invoicePinAttempts.get(setAttemptKey);
-        if (setAttempt && setAttempt.until > Date.now()) {
-          return res.status(429).json({ success: false, error: 'Terlalu banyak PIN salah. Coba lagi beberapa menit lagi.' });
-        }
-        if (!verifyPassword(currentPin, existing)) {
-          const baseCount = setAttempt && setAttempt.until && setAttempt.until <= Date.now() ? 0 : (setAttempt?.count || 0);
-          const count = baseCount + 1;
-          invoicePinAttempts.set(setAttemptKey, { count, until: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0 });
-          return res.status(401).json({ success: false, code: 'INVOICE_PIN_CURRENT_WRONG', error: 'PIN saat ini salah.' });
-        }
-        invoicePinAttempts.delete(setAttemptKey);
-      }
-      await pool.query(
-        'INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()',
-        [invoicePinKey(email), JSON.stringify({ pinHash: hashPassword(pin), updatedAt: new Date().toISOString() })]
-      );
-      res.json({ success: true, hasPin: true });
-    } catch {
-      res.status(500).json({ success: false, error: 'Gagal menyimpan PIN invoice.' });
-    }
-  });
-
-  // API Route: Download Official PDF Invoice Portal Uang (watermark status,
-  // logo + tabel rapi, username sosmed admin terbaru, terenkripsi PIN user)
-  const handleInvoicePdf = async (req: express.Request, res: express.Response) => {
+  // API Route: Download Official PDF Invoice (Duitku Paid & Admin Compensation Invoices)
+  app.get('/api/user/invoice-pdf/:merchantOrderId', async (req, res) => {
     try {
       const { merchantOrderId } = req.params;
-      const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
-      const adminCandidates = adminTokenCandidates(req.headers.authorization, req.headers.cookie);
-      let isAdmin = false;
-      for (const cand of adminCandidates) { if (await verifyAdminToken(cand).catch(() => null)) { isAdmin = true; break; } }
+      const queryEmail = String(req.query.email || '').trim().toLowerCase();
+      const isAdmin = Boolean(verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);
@@ -6747,56 +4033,22 @@ mapConfusables('©₵Ɔ', 'c');
       }
 
       const txEmail = String(tx.email || tx.userId || '').toLowerCase();
-      let pin = '';
       if (!isAdmin) {
         const access = await checkUserAccess(pool, req, txEmail);
         if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-        if (!queryEmail || txEmail !== queryEmail) {
-          return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
-        }
-        const pinHash = await getInvoicePinHash(txEmail);
-        if (!pinHash) {
-          return res.status(428).json({
-            success: false,
-            code: 'INVOICE_PIN_NOT_SET',
-            error: 'Buat PIN invoice 6 digit dulu di menu Profil, lalu unduh lagi. File invoice hanya terbuka dengan PIN kamu.',
-          });
-        }
-        pin = String(req.body?.pin || req.headers['x-invoice-pin'] || '');
-        const attemptKey = `${txEmail}:${req.ip || ''}`;
-        const attempt = invoicePinAttempts.get(attemptKey);
-        if (attempt && attempt.until > Date.now()) {
-          return res.status(429).json({ success: false, error: 'Terlalu banyak PIN salah. Coba lagi beberapa menit lagi.' });
-        }
-        if (!/^\d{6}$/.test(pin) || !verifyPassword(pin, pinHash)) {
-          const baseCount = attempt && attempt.until && attempt.until <= Date.now() ? 0 : (attempt?.count || 0);
-          const count = baseCount + 1;
-          invoicePinAttempts.set(attemptKey, { count, until: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0 });
-          return res.status(401).json({ success: false, code: 'INVOICE_PIN_WRONG', error: 'PIN invoice salah.' });
-        }
-        invoicePinAttempts.delete(attemptKey);
+      }
+      if (!isAdmin && (!queryEmail || txEmail !== queryEmail)) {
+        return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
       }
 
-      // Username sosmed admin dibaca realtime dari Pengaturan Situs saat
-      // file dibuat, jadi perubahan username langsung diikuti invoice yang
-      // belum diunduh.
-      const site = await loadSiteSettings(pool).catch(() => null);
-      const pdfBuffer = await generateInvoicePDFBuffer(tx, {
-        pin,
-        socials: site ? socialUsernames(site) : [],
-        contactEmail: site?.contactEmail,
-        address: site?.address,
-      });
+      const pdfBuffer = await generateInvoicePDFBuffer(tx);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Disposition', `attachment; filename="Invoice_Portal_Uang_${tx.merchantOrderId}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="Invoice_${tx.merchantOrderId}.pdf"`);
       res.send(pdfBuffer);
     } catch (err: any) {
       res.status(500).json({ success: false, error: 'Gagal membuat PDF tagihan.' });
     }
-  };
-  app.get('/api/user/invoice-pdf/:merchantOrderId', handleInvoicePdf);
-  app.post('/api/user/invoice-pdf/:merchantOrderId', handleInvoicePdf);
+  });
 
   // Helper for Hybrid Mode (Smart Algorithmic Engine)
   const generateSmartFallback = (mode: string, payload: any, userPrompt?: string): string => {
@@ -7235,7 +4487,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const config = await getDuitkuConfig(pool);
       res.json({
         success: true,
-        gateway: 'Pembayaran Aman Portal Uang',
+        gateway: 'Duitku Payment Gateway',
         environment: config.env,
         merchantCodeMasked: config.merchantCode ? `${config.merchantCode.slice(0, 3)}***` : 'Not Configured',
         channels: Object.entries(DUITKU_CHANNELS).map(([key, val]) => ({
@@ -7282,7 +4534,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         success: false,
         environment: config.env,
         methods: null,
-        error: result.error || 'Gagal memuat metode pembayaran aman Portal Uang. Silakan coba lagi.',
+        error: result.error || `Gagal memuat metode pembayaran dari Duitku (${config.env})`,
       });
     } catch (err: any) {
       console.error('Error fetching payment methods:', err);
@@ -7290,147 +4542,57 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  type PaidActivationSource = 'duitku_callback' | 'duitku_status' | 'free_coupon';
-  const activateDuitkuSubscriptionInDb = async (tx: DuitkuTransaction, source: PaidActivationSource) => {
-    // Paket berbayar hanya aktif dari sumber terverifikasi: callback
-    // Duitku (signature+order+nominal), status Duitku server-to-server
-    // bertanda tangan, atau kupon Rp0 sekali per email. Selain itu tolak.
-    if (!['duitku_callback', 'duitku_status', 'free_coupon'].includes(source)) return null;
-    if (tx.status !== 'SUCCESS') return null;
-    const txPlanId = String(tx.planId || '').trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(txPlanId) || txPlanId === 'free_trial') return null;
-    if (source !== 'free_coupon' && !(Number(tx.amount) > 0)) return null;
-    if (source === 'free_coupon' && Number(tx.amount) !== 0) return null;
+  const activateDuitkuSubscriptionInDb = async (tx: DuitkuTransaction) => {
     try {
       const rawIdentifier = String(tx.email || tx.userId || '').trim().toLowerCase();
       const userKey = rawIdentifier.startsWith('user_profile_') ? rawIdentifier : `user_profile_${rawIdentifier}`;
-      // Durasi mengikuti paket admin saat invoice dibuat (snapshot di tx),
-      // bukan hardcoded per planId. Transaksi lama tanpa snapshot membaca
-      // durasi paket Supabase hari ini, terakhir fallback durasi inti.
-      const snapshotDays = Math.floor(Number(tx.planDurationDays));
-      let planDurationDays = Number.isFinite(snapshotDays) && snapshotDays >= 1 && snapshotDays <= 3650 ? snapshotDays : 0;
-      let pricingPlanName = '';
-      if (!planDurationDays) {
-        const { plans } = await loadPricing(pool).catch(() => ({ plans: [] as any[] }));
-        const pricingPlan = plans.find((p: any) => p.id === txPlanId && p.id !== 'free_trial' && p.price > 0);
-        if (pricingPlan) { planDurationDays = pricingPlan.durationDays; pricingPlanName = pricingPlan.name; }
-      }
-      if (!planDurationDays && (PAID_PLAN_IDS as readonly string[]).includes(txPlanId)) {
-        planDurationDays = txPlanId === 'annual' ? 365 : txPlanId === 'semi_annual' ? 180 : 30;
-      }
-      if (!planDurationDays) return null;
-      const bonusDays = Math.min(3650, Math.max(0, Math.floor(Number(tx.bonusDays) || 0)));
-      const durationDays = planDurationDays + bonusDays;
+      const durationDays = tx.planId === 'annual' ? 365 : tx.planId === 'semi_annual' ? 180 : 30;
       const now = new Date();
 
-      // CAS (compare-and-swap) atas baris profil: aktivasi callback,
-      // polling status, dan sync dashboard bersamaan sebelumnya saling
-      // menimpa seluruh JSON profil (perpanjangan hilang / data user
-      // kembali lama). Baca -> hitung -> tulis hanya bila data belum
-      // berubah; kalah race = baca ulang dan hitung dari data terbaru.
-      for (let casAttempt = 0; casAttempt < 5; casAttempt++) {
       const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userKey]);
-      const rowExists = userRes.rows.length > 0;
-      let userData: any = rowExists ? userRes.rows[0].data : {};
+      let userData: any = userRes.rows.length > 0 ? userRes.rows[0].data : {};
       if (typeof userData === 'string') {
         try { userData = JSON.parse(userData); } catch { userData = {}; }
       }
       if (!userData || typeof userData !== 'object') userData = {};
-      const beforeJson = JSON.stringify(userData);
 
-      // Idempotensi per invoice: daftar invoice yang sudah pernah
-      // diaktivasi disimpan di profil. Cek invoiceId terakhir saja
-      // tidak cukup — polling/callback-ulangan invoice LAMA sesudah
-      // perpanjangan invoice baru akan memperpanjang masa aktif lagi
-      // (dobel untung). Invoice terakhir lama ikut dianggap teraktivasi
-      // agar data sebelum daftar ini ada tetap aman.
-      const activatedIds: string[] = Array.isArray(userData.activatedInvoiceIds)
-        ? userData.activatedInvoiceIds.filter((x: any) => typeof x === 'string')
-        : [];
-      if (userData?.subscription?.invoiceId && !activatedIds.includes(userData.subscription.invoiceId)) {
-        activatedIds.push(userData.subscription.invoiceId);
-      }
-      if (activatedIds.includes(tx.merchantOrderId)) {
-        return { hadPreviousSubscription: false, expiresAt: userData?.subscription?.expiresAt, alreadyActivated: true };
+      // Prevent duplicate DB extensions for the exact same invoice
+      if (userData?.subscription?.invoiceId === tx.merchantOrderId && userData?.subscription?.status === 'active') {
+        return { hadPreviousSubscription: false, expiresAt: userData.subscription.expiresAt };
       }
 
       const hadPreviousSubscription = Boolean(userData?.subscription?.planId);
-      // Legacy epoch expiry (number/numeric string) read as 1970 by
-      // new Date(): a renewal then reset expiry to now+duration and
-      // silently ate the remaining paid days instead of stacking.
-      // Status/plan spelling is normalised the same way as prorate:
-      // a revoked ("cancelled") row with a future expiry must not
-      // resurrect its remaining days by stacking on top of it.
-      const prevSub: any = userData?.subscription || {};
-      const prevExpiryRaw = prevSub.expiresAt;
-      const prevExpiryMs = typeof prevExpiryRaw === 'number' && Number.isFinite(prevExpiryRaw)
-        ? (prevExpiryRaw > 1e12 ? prevExpiryRaw : prevExpiryRaw * 1000)
-        : /^\d{10,13}$/.test(String(prevExpiryRaw || '').trim())
-          ? (String(prevExpiryRaw).trim().length === 10 ? Number(prevExpiryRaw) * 1000 : Number(prevExpiryRaw))
-          : new Date(prevExpiryRaw).getTime();
-      const existingExpiry = Number.isFinite(prevExpiryMs) ? new Date(prevExpiryMs) : null;
-      const prevPlanId = String(prevSub.planId || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-      const prevStatus = String(prevSub.status || '').trim().toLowerCase();
+      const existingExpiry = userData?.subscription?.expiresAt ? new Date(userData.subscription.expiresAt) : null;
       const isExistingPaidActive = Boolean(
         existingExpiry &&
         existingExpiry.getTime() > now.getTime() &&
-        prevPlanId &&
-        prevPlanId !== 'free_trial' &&
-        (prevStatus === '' || prevStatus === 'active')
+        userData?.subscription?.planId &&
+        userData.subscription.planId !== 'free_trial'
       );
-      // Bila ada diskon prorata, sisa hari lama sudah ditukar jadi
-      // potongan harga: masa aktif baru mulai dari sekarang, bukan
-      // ditambah di atas sisa lama (dobel untung).
-      const hadProrateDiscount = Number((tx as any).prorateDiscountSnapshot || 0) > 0;
-      const baseDate = isExistingPaidActive && existingExpiry && !hadProrateDiscount ? existingExpiry : now;
+      const baseDate = isExistingPaidActive && existingExpiry ? existingExpiry : now;
       const expiresAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
-      userData.activatedInvoiceIds = [...activatedIds, tx.merchantOrderId].slice(-1000); // cap besar: replay invoice sangat lama tetap ditolak
       userData.email = userData.email || tx.email;
       userData.name = userData.name || tx.customerName || 'Portal Uang Member';
-      // A free coupon stacked on a still-active paid subscription used
-      // to overwrite price with Rp0: the paid prorate basis vanished
-      // even though the buyer later surrenders the whole stacked
-      // expiry on upgrade. Keep the paid basis (price + its duration
-      // snapshot) in that case; a free coupon on an expired/trial row
-      // still records Rp0. Credit stays capped at that paid price.
-      const prevPaidPrice = strictInt(prevSub.price);
-      const keepPaidBasis = source === 'free_coupon' && isExistingPaidActive && !hadProrateDiscount
-        && Number.isFinite(prevPaidPrice) && prevPaidPrice > 0;
       userData.subscription = {
-        planId: txPlanId,
-        planName: tx.planName || pricingPlanName || 'Paket Langganan',
-        price: keepPaidBasis ? prevPaidPrice : tx.amount,
-        durationDays: keepPaidBasis
-          ? Math.max(durationDays, Math.min(36500, Math.max(0, strictInt(prevSub.durationDays) || 0)))
-          : durationDays,
-        planDurationDays,
-        ...(bonusDays > 0 ? { bonusDays, couponCode: tx.couponCode || undefined } : {}),
+        planId: tx.planId,
+        planName: tx.planName,
+        price: tx.amount,
+        durationDays,
         startDate: now.toISOString(),
         expiresAt,
         status: 'active',
-        paymentMethod: cleanPaymentName(tx.paymentMethodName),
+        paymentMethod: `Duitku (${tx.paymentMethodName})`,
         invoiceId: tx.merchantOrderId,
-        source,
       };
 
-      const casRes = rowExists
-        ? await pool.query(
-            `UPDATE app_state SET data = $2::jsonb, updated_at = NOW()
-             WHERE id = $1 AND data = $3::jsonb RETURNING id`,
-            [userKey, JSON.stringify(userData), beforeJson]
-          )
-        : await pool.query(
-            `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
-             ON CONFLICT (id) DO NOTHING RETURNING id`,
-            [userKey, JSON.stringify(userData)]
-          );
-      if (!casRes.rows?.length) continue; // kalah race: hitung ulang dari data terbaru
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [userKey, JSON.stringify(userData)]
+      );
       console.log(`[AUTO-ACTIVATION] Subscription automatically activated for ${userKey} (${tx.planName})`);
-      return { hadPreviousSubscription, expiresAt, customerName: userData.name, alreadyActivated: false };
-      }
-      console.error('[AUTO-ACTIVATION] CAS profil kalah race 5x untuk', tx.merchantOrderId);
-      return null;
+      return { hadPreviousSubscription, expiresAt, customerName: userData.name };
     } catch (actErr) {
       console.error('Error activating user in DB:', actErr);
       return null;
@@ -7451,33 +4613,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
   const syncTransactionWithDuitkuAndExpiry = async (tx: DuitkuTransaction): Promise<DuitkuTransaction> => {
     const normalized = formatNormalizedDuitkuTx(tx);
-    if (normalized.status === 'SUCCESS') {
-      // Pemulihan: callback bisa sudah menandai SUCCESS tetapi aktivasi/
-      // finalisasi/komisi gagal sesudahnya; dulu jalur ini langsung
-      // return sehingga user lunas tidak pernah aktif. Ketiganya
-      // idempoten (aktivasi cek invoiceId, komisi outbox per order).
-      const recovered = await activateDuitkuSubscriptionInDb(
-        normalized,
-        normalized.paymentMethod === 'COUPON' ? 'free_coupon' : 'duitku_status'
-      ).catch(() => null);
-      // Callback sempat menandai SUCCESS lalu mati sebelum aktivasi+
-      // email: pemulihan ini yang mengaktifkan, jadi email invoice
-      // dikirim di sini. Polling biasa sesudah aktivasi normal
-      // (alreadyActivated) tidak mengirim ulang.
-      if (!recovered) {
-        // Lunas tetapi aktivasi pemulihan gagal: jangan diam. Polling
-        // berikutnya mencoba lagi; check-status menandai activationPending
-        // agar klien tidak menganggap paket sudah aktif.
-        console.error('[Payment Status] aktivasi pemulihan gagal untuk order lunas', normalized.merchantOrderId);
-        (normalized as any).activationPending = true;
-      }
-      if (recovered && !recovered.alreadyActivated && normalized.email) {
-        sendInvoiceEmail(normalized.email, normalized, pool).catch(() => {});
-      }
-      await finalizeCheckoutReservation(pool, normalized.merchantOrderId, normalized).catch(() => {});
-      await recordAffiliateCommission(pool, normalized).catch(() => {});
-      return normalized;
-    }
     if (normalized.status !== 'PENDING') {
       return normalized;
     }
@@ -7507,28 +4642,12 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
         if (statusRes.ok) {
           const statusData: any = await statusRes.json().catch(() => ({}));
-          const gatewayAmount = Number(statusData.amount);
-          const amountMismatch = Number.isFinite(gatewayAmount) && gatewayAmount > 0
-            && Math.round(gatewayAmount) !== Math.round(Number(normalized.amount));
-          if (['00','0','SUCCESS','PAID'].includes(String(statusData.statusCode ?? '').trim().toUpperCase()) && amountMismatch) {
-            console.error('[Payment Status] amount mismatch, SUCCESS ditolak', normalized.merchantOrderId);
-          } else if (['00','0','SUCCESS','PAID'].includes(String(statusData.statusCode ?? '').trim().toUpperCase())) {
-            const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'SUCCESS');
-            if (!transition) return normalized; // DB tidak mengenal order: jangan fabrikasi SUCCESS lokal
-            Object.assign(normalized, transition.tx);
-            const actResult = await activateDuitkuSubscriptionInDb(normalized, 'duitku_status');
-            if (!actResult) {
-              // Lunas ditemukan polling tetapi aktivasi gagal: tandai
-              // seperti jalur pemulihan SUCCESS agar check-status tidak
-              // mengklaim paket aktif; polling berikutnya memulihkan.
-              console.error('[Payment Status] aktivasi polling gagal untuk order lunas', normalized.merchantOrderId);
-              (normalized as any).activationPending = true;
-            }
-            // Polling yang menemukan lunas (callback tidak datang) wajib
-            // finalisasi reservasi + komisi juga, bukan hanya callback.
-            await finalizeCheckoutReservation(pool, normalized.merchantOrderId, normalized).catch(() => {});
-            await recordAffiliateCommission(pool, normalized).catch(() => {});
-            if (transition.changed && normalized.email) {
+          if (statusData.statusCode === '00') {
+            normalized.status = 'SUCCESS';
+            normalized.paidAt = new Date().toISOString();
+            await saveTransaction(pool, normalized);
+            const actResult = await activateDuitkuSubscriptionInDb(normalized);
+            if (normalized.email) {
               sendInvoiceEmail(normalized.email, normalized, pool).catch(() => {});
               if (actResult?.hadPreviousSubscription) {
                 sendNotificationEmail('renewal', normalized.email, {
@@ -7541,18 +4660,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
               }
             }
             return normalized;
-          } else if (['02','2','EXPIRED','FAILED'].includes(String(statusData.statusCode ?? '').trim().toUpperCase())) {
-            const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'EXPIRED');
-            if (!transition) return normalized;
-            Object.assign(normalized, transition.tx);
-            if (transition.changed) {
-              // Sama seperti callback FAILED: lepas reservasi + batalkan
-              // komisi/outbox. Dulu hanya check-status yang melepas,
-              // jalur findAndSyncActivePending mengunci stok sampai yatim.
-              await releaseCheckoutReservation(pool, normalized.merchantOrderId).catch(() => {});
-              await cancelAffiliateCommission(pool, normalized.merchantOrderId, 'payment_failed').catch(() => {});
-            }
-            if (transition.changed && normalized.email) {
+          } else if (statusData.statusCode === '02') {
+            normalized.status = 'EXPIRED';
+            await saveTransaction(pool, normalized);
+            if (normalized.email) {
               sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
             }
             return normalized;
@@ -7565,13 +4676,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
     // 2. If still PENDING locally and expiry timestamp has passed, automatically expire it
     if (normalized.status === 'PENDING' && isTransactionExpired(normalized)) {
-      const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'EXPIRED');
-      if (transition) Object.assign(normalized, transition.tx);
-      if (transition?.changed) {
-        await releaseCheckoutReservation(pool, normalized.merchantOrderId).catch(() => {});
-        await cancelAffiliateCommission(pool, normalized.merchantOrderId, 'payment_failed').catch(() => {});
-      }
-      if (transition?.changed && normalized.email) {
+      normalized.status = 'EXPIRED';
+      await saveTransaction(pool, normalized);
+      if (normalized.email) {
         sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
       }
     }
@@ -7604,20 +4711,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     return null;
   };
 
-  const maskEmailForLog = (value?: string) => {
-    const email = String(value || '').trim().toLowerCase();
-    const at = email.indexOf('@');
-    if (at < 1) return '[email]';
-    return `${email[0]}***@${email.slice(at + 1)}`;
-  };
-  // Respons invoice ke pemilik: jangan bocorkan respons mentah gateway,
-  // nomor ponsel, kode afiliasi, atau snapshot harga internal.
-  const publicInvoice = (tx: any) => {
-    if (!tx) return null;
-    const { duitkuResponse, phoneNumber, affiliateCode, planPriceSnapshot, couponDiscountSnapshot, prorateDiscountSnapshot, ...safe } = tx;
-    return safe;
-  };
-
   // Get User's Active Non-Expired Pending Invoice (blocks new orders until paid or expired)
   app.get('/api/payment/duitku/active-pending', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -7625,17 +4718,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     res.setHeader('Expires', '0');
 
     try {
-      const email = normalizeEmail(String(req.query.email || req.query.userId || ''));
-      if (!isValidEmail(email)) {
-        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Masuk lagi untuk memeriksa tagihan aktif.' });
+      const email = String(req.query.email || req.query.userId || '').trim();
+      if (!email) {
+        return res.json({ success: true, hasPending: false, pendingInvoice: null });
       }
-      const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const pending = await findAndSyncActivePendingForUser(email);
       return res.json({
         success: true,
         hasPending: Boolean(pending),
-        pendingInvoice: publicInvoice(pending),
+        pendingInvoice: pending,
       });
     } catch (err: any) {
       console.error('Error checking active pending invoice:', err);
@@ -7645,15 +4736,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
   // 2. Create Invoice / Inquiry via Duitku
   app.post('/api/payment/duitku/create-invoice', async (req, res) => {
-    let reservedOrderId = '';
-    let invoiceSaved = false;
-    let creationLock: { email: string; merchantOrderId: string } | null = null;
-    const releaseCreationLock = async () => {
-      if (!creationLock) return;
-      const lock = creationLock;
-      creationLock = null;
-      await releaseCheckoutCreationLock(pool, lock.email, lock.merchantOrderId).catch(() => {});
-    };
     try {
       const {
         planId,
@@ -7669,6 +4751,13 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       if (!planId || !amount || !paymentMethod || !email) {
         return res.status(400).json({ success: false, error: 'Parameter pembayaran tidak lengkap.' });
+      }
+      // Auth invoice konsisten dengan quote: token user wajib cocok email.
+      // Akun legacy tanpa kredensial server harus masuk/claim dulu, bukan
+      // lolos buat tagihan lalu gagal di quote (audit 2026-12-22).
+      const invoiceAccess = await checkUserAccess(pool, req, String(email));
+      if (!invoiceAccess.ok) {
+        return res.status(invoiceAccess.status).json({ success: false, code: invoiceAccess.code, error: invoiceAccess.error });
       }
 
       const isOvoPayment = ['OV', 'OL'].includes(String(paymentMethod).trim().toUpperCase())
@@ -7689,7 +4778,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!config.merchantCode || !config.apiKey) {
         return res.status(503).json({
           success: false,
-          error: 'Pembayaran aman Portal Uang belum aktif. Silakan coba lagi nanti.',
+          error: 'Pembayaran belum tersedia saat ini. Coba lagi sebentar.',
         });
       }
 
@@ -7703,31 +4792,29 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      // Harga, kupon, dan prorata otoritatif dari server/Supabase.
-      // Kupon hardcoded tidak ada; kupon tidak valid ditolak, bukan
-      // diabaikan. Nominal klien wajib sama persis dengan quote server
-      // (prorata dihitung server dari langganan aktif, bukan rentang
-      // nominal yang boleh dipilih klien).
-      const cleanEmail = normalizeEmail(email);
-      if (!isValidEmail(cleanEmail)) {
-        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
+      // Server-authoritative plan pricing: never trust the client amount alone.
+      const PLAN_PRICES: Record<string, number> = { monthly: 29000, semi_annual: 149000, annual: 249000 };
+      const planPrice = PLAN_PRICES[String(planId)];
+      if (!planPrice) {
+        return res.status(400).json({ success: false, error: 'Paket tidak valid untuk pembayaran berbayar.' });
       }
-      const access = await checkUserAccess(pool, req, cleanEmail);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      const quote: any = await computeCheckoutQuote({
-        planId: String(planId),
-        couponCode: (req.body as any)?.voucherCode,
-        email: cleanEmail,
-        renew: Boolean((req.body as any)?.renew),
-      });
-      if (!quote.ok) return res.status(quote.status || 400).json({ success: false, code: quote.code, error: quote.error });
-      const expectedAmount = quote.total;
+      const voucher = String((req.body as any)?.voucherCode || '').trim().toUpperCase();
+      const VOUCHERS: Record<string, { type: 'percent' | 'fixed'; discount: number }> = {
+        HEMAT20: { type: 'percent', discount: 20 },
+        DISKON20: { type: 'percent', discount: 20 },
+        PORTAL10: { type: 'percent', discount: 10 },
+        LAUNCH50: { type: 'fixed', discount: 50000 },
+        MERDEKA: { type: 'percent', discount: 15 },
+      };
+      const v = VOUCHERS[voucher];
+      const voucherDiscount = v ? (v.type === 'percent' ? Math.round((planPrice * v.discount) / 100) : Math.min(v.discount, planPrice)) : 0;
+      const expectedAmount = Math.max(0, planPrice - voucherDiscount);
       const paymentAmount = Math.round(Number(amount));
-      if (!Number.isFinite(paymentAmount) || expectedAmount <= 0 || paymentAmount !== expectedAmount) {
-        return res.status(400).json({
-          success: false, code: 'amount_mismatch', expectedAmount,
-          error: 'Nominal pembayaran tidak sesuai harga paket di server. Muat ulang halaman pembayaran.',
-        });
+      // Allow renewal prorate discount (capped 80% in client) but never above
+      // the server price and never below 20% of it; exact match otherwise
+      // is enforced by the range + callback amount verification.
+      if (!Number.isFinite(paymentAmount) || paymentAmount < 1000 || paymentAmount > expectedAmount || paymentAmount < Math.floor(expectedAmount * 0.2)) {
+        return res.status(400).json({ success: false, error: 'Nominal pembayaran tidak sesuai harga paket di server.' });
       }
 
       // Enforce single active pending invoice per user: user cannot create a new order until previous pending order is paid or expired
@@ -7736,15 +4823,21 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(409).json({
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
-          pendingInvoice: publicInvoice(existingPending),
+          pendingInvoice: existingPending,
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId} • ${existingPending.paymentMethodName}). Selesaikan pembayaran tersebut atau tunggu hingga masa berlakunya berakhir sebelum membuat tagihan baru.`,
         });
       }
 
-      // Resolve + verify the channel BEFORE reserving stock: an inactive
-      // method must never lock plan quota/coupon stock behind it.
+      const now = new Date();
+      const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const randomPart = Math.floor(100000 + Math.random() * 900000);
+      const merchantOrderId = `INV-${datePart}-${randomPart}`;
+
+      // Resolve channel without collapsing unknown 2-letter Duitku codes into QRIS
       let channelInfo = resolveDuitkuChannel(paymentMethod, paymentMethodName);
       const channelCode = channelInfo.code;
+
+      // Live Dashboard Sync Guard: verify the chosen payment channel is currently ENABLED and NOT under maintenance/outage in Duitku
       const liveMethodsCheck = await fetchLiveActiveDuitkuMethods(config, paymentAmount, 5000);
       if (liveMethodsCheck.ok) {
         const activeMatch = liveMethodsCheck.methods.find(
@@ -7761,75 +4854,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           channelInfo = { ...channelInfo, name: activeMatch.paymentName };
         }
       }
-      // Expiry lokal dan gateway wajib sama untuk semua kanal
-      // (VA/Retail 24 jam, lainnya 60 menit), termasuk e-wallet/CC.
-      const expiryMinutes = (channelInfo.type === 'va' || channelInfo.type === 'retail') ? 1440 : 60;
-
-      const now = new Date();
-      const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-      // 6 random digits alone collide by birthday bound (~1000 orders/day)
-      // and saveTransaction overwrites by merchantOrderId, silently
-      // replacing another buyer's invoice. Crypto suffix keeps the
-      // readable INV-date-number shape with a collision-proof tail.
-      const randomPart = Math.floor(100000 + Math.random() * 900000);
-      const merchantOrderId = `INV-${datePart}-${randomPart}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-
-      const lockClaimed = await claimCheckoutCreationLock(pool, cleanEmail, merchantOrderId);
-      if (!lockClaimed) {
-        return res.status(409).json({
-          success: false,
-          code: 'PENDING_INVOICE_EXISTS',
-          error: 'Tagihanmu sedang dibuat. Tunggu sebentar lalu muat ulang halaman pembayaran.',
-        });
-      }
-      creationLock = { email: cleanEmail, merchantOrderId };
-
-      // Reservation lives as long as its invoice + 30m callback grace, so
-      // an abandoned 60-minute e-wallet invoice frees stock in ~90 minutes
-      // instead of locking quota/coupon for a flat 25 hours.
-      const reservation: any = await reserveCheckout(pool, {
-        planId, couponCode: (req.body as any)?.voucherCode, email: cleanEmail, merchantOrderId,
-        expiresAt: new Date(now.getTime() + (expiryMinutes + 30) * 60 * 1000).toISOString(),
-      });
-      if (!reservation.ok) {
-        await releaseCreationLock();
-        return res.status(reservation.status || 409).json({ success: false, code: reservation.code, error: reservation.error });
-      }
-      // The quote above and this reservation are separate reads (pending
-      // check + live channel fetch sit between them): an admin price/
-      // discount/duration edit in between must not issue an invoice at
-      // the stale snapshot while consuming current stock. The locked
-      // reservation re-quote is authoritative; any drift releases the
-      // hold and asks the buyer to reload instead of silently charging
-      // the old (or overcharging the new) amount.
-      if (reservation.plan?.id !== quote.plan.id || reservation.price !== quote.price
-        || reservation.discount !== quote.discount || (reservation.bonusDays || 0) !== (quote.bonusDays || 0)
-        || reservation.plan?.durationDays !== quote.plan.durationDays
-        || (reservation.coupon?.code || '') !== (quote.coupon?.code || '')) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        await releaseCreationLock();
-        return res.status(409).json({
-          success: false, code: 'amount_mismatch',
-          error: 'Harga atau kupon baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
-        });
-      }
-      // Prorate is subscription state, not pricing-row state, so the
-      // reservation re-quote above cannot see it drift: the old plan may
-      // have expired/been renewed/replaced during the pending + live
-      // channel checks. Recompute it against the locked reservation
-      // snapshot and release the hold on any change, instead of issuing
-      // an invoice whose prorate snapshot no longer matches reality
-      // (activation would then also drop the remaining days it paid for).
-      const prorateNow = await computeProrateDiscount(
-        (await loadPricing(pool)).plans, reservation, cleanEmail, Boolean((req.body as any)?.renew));
-      if (prorateNow !== quote.prorateDiscount) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        return res.status(409).json({
-          success: false, code: 'amount_mismatch',
-          error: 'Sisa langgananmu baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
-        });
-      }
-      reservedOrderId = merchantOrderId;
 
       // Compute MD5 signature for Duitku Inquiry: MD5(merchantCode + merchantOrderId + paymentAmount + apiKey)
       const signature = generateDuitkuInquirySignature(
@@ -7884,7 +4908,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         returnUrl: returnUrl,
         signature: signature,
       };
-      inquiryPayload.expiryPeriod = expiryMinutes;
+      // Channel-safe expiryPeriod (VA/Retail 24h = 1440m, QRIS 60m; E-Wallet/CC uses Duitku channel default)
+      const expiryMinutes = (channelInfo.type === 'va' || channelInfo.type === 'retail') ? 1440 : 60;
+      if (channelInfo.type === 'va' || channelInfo.type === 'retail' || channelInfo.type === 'qris') {
+        inquiryPayload.expiryPeriod = expiryMinutes;
+      }
 
       let duitkuResponseData: any = null;
       const baseUrl = config.env === 'production' 
@@ -7907,13 +4935,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         if (apiRes.ok) {
           const parsedBody: any = await apiRes.json().catch(() => ({}));
           if (parsedBody?.statusCode && parsedBody.statusCode !== '00') {
-            await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
-            const errMsg = cleanPaymentName(parsedBody?.Message || parsedBody?.statusMessage || 'Pembayaran ditolak penyedia.');
+            const errMsg = parsedBody?.Message || parsedBody?.statusMessage || `Duitku statusCode ${parsedBody.statusCode}`;
             return res.status(400).json({
               success: false,
-              error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
+              error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.', refreshMethods: true,
             });
           }
           duitkuResponseData = parsedBody;
@@ -7923,23 +4948,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           let parsedErr: any = {};
           try { parsedErr = JSON.parse(errText); } catch {}
           const errMsg = parsedErr?.Message || parsedErr?.statusMessage || errText || apiRes.statusText;
-          await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
           const isChannelOutageOrDisabled = /not active|inactive|maintenance|gangguan|unavailable|disabled|channel/i.test(String(errMsg));
           if (config.env === 'production') {
             recordIntegrationError(pool, {
               integration: 'duitku',
               action: 'POST /api/payment/duitku/create-invoice',
               message: `Duitku Production API HTTP ${apiRes.status}: ${errMsg}`,
-              details: `Order: ${merchantOrderId} | Channel: ${channelCode} | Email: ${maskEmailForLog(email)}`,
+              details: `Order: ${merchantOrderId} | Channel: ${channelCode} | Email: ${email}`,
               severity: 'critical',
             }).catch(() => {});
           }
-          return res.status(apiRes.status >= 400 ? apiRes.status : 502).json({
+          return res.status(503).json({
             success: false,
-            refreshMethods: isChannelOutageOrDisabled,
-            error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
+            refreshMethods: true,
+            error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.',
           });
         }
       } catch (callErr: any) {
@@ -7949,16 +4971,13 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             integration: 'duitku',
             action: 'POST /api/payment/duitku/create-invoice',
             message: callErr?.message || 'Duitku Production API tidak dapat dijangkau',
-            details: `Order: ${merchantOrderId} | Email: ${maskEmailForLog(email)}`,
+            details: `Order: ${merchantOrderId} | Email: ${email}`,
             stack: callErr?.stack,
             severity: 'critical',
           }).catch(() => {});
-          await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
-          return res.status(502).json({
+          return res.status(503).json({
             success: false,
-            error: 'Gagal menghubungi pembayaran aman Portal Uang. Coba lagi sebentar lagi.',
+            error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.', refreshMethods: true,
           });
         }
       }
@@ -7972,58 +4991,69 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (channelInfo.type === 'retail' && !paymentCode && vaNumber) paymentCode = vaNumber;
       const paymentUrl = duitkuResponseData?.paymentUrl || undefined;
       const gatewayReturnedAmount = Number(duitkuResponseData?.amount);
-      if (duitkuResponseData?.amount != null && (!Number.isFinite(gatewayReturnedAmount) || Math.round(gatewayReturnedAmount) !== paymentAmount)) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
-        return res.status(502).json({
-          success: false, code: 'gateway_amount_mismatch',
-          error: 'Nominal tagihan dari penyedia pembayaran tidak sama dengan harga paket. Tagihan tidak dibuat, silakan coba lagi.',
-        });
-      }
-      const payableAmount = paymentAmount;
+      const payableAmount = Number.isFinite(gatewayReturnedAmount) && gatewayReturnedAmount >= 1000 ? gatewayReturnedAmount : paymentAmount;
       const expiresAt = new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString();
 
       // Fail-closed: never invent VA/QRIS/retail codes when Duitku is unreachable.
       if (!duitkuResponseData) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
-        return res.status(502).json({
+        return res.status(503).json({
           success: false,
-          error: 'Pembayaran aman Portal Uang tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.',
+          error: 'Metode pembayaran ini sedang gangguan. Tagihan tidak dibuat, pilih metode lain atau coba lagi sebentar.', refreshMethods: true,
         });
       }
+      if (false) {
+        if (channelInfo.type === 'ewallet' || channelInfo.type === 'cc') {
+          return res.status(502).json({
+            success: false,
+            error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.', refreshMethods: true,
+          });
+        }
 
-      // Invoice kosong tidak boleh tersimpan: tagihan pending tanpa kode/
-      // QR/tautan hanya mengunci user dari membuat tagihan baru.
-      const hasPayableInstruction = Boolean(
-        vaNumber || paymentCode || qrString || paymentUrl ||
-        (channelInfo.type === 'ewallet' && duitkuResponseData?.reference)
-      );
-      if (!duitkuResponseData?.reference || !hasPayableInstruction) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-            reservedOrderId = '';
-            await releaseCreationLock();
-        return res.status(502).json({
-          success: false, code: 'empty_invoice',
-          error: 'Penyedia pembayaran tidak mengembalikan kode atau tautan pembayaran. Tagihan tidak dibuat, silakan coba lagi atau pilih metode lain.',
-        });
+        if (!vaNumber && channelInfo.type === 'va') {
+          const bankPrefixes: Record<string, string> = {
+            BC: '82710812',
+            M2: '88708',
+            M1: '88708',
+            BR: '12800',
+            B1: '98800',
+            I1: '98800',
+            NC: '8090',
+            B4: '8090',
+            VA: '7020',
+            BT: '7020',
+            va_bca: '82710812',
+            va_mandiri: '88708',
+            va_bri: '12800',
+            va_bni: '98800',
+            va_cimb: '8090',
+            va_permata: '7020'
+          };
+          const prefix = bankPrefixes[channelCode] || bankPrefixes[paymentMethod] || '88800';
+          vaNumber = `${prefix}${String(randomPart).padStart(6, '0')}`;
+        }
+
+        if (!paymentCode && !vaNumber && channelInfo.type === 'retail') {
+          paymentCode = `88308${String(randomPart).padStart(7, '0')}`;
+          vaNumber = paymentCode;
+        }
+
+        if (!qrString && channelInfo.type === 'qris') {
+          qrString = `00020101021226590014ID.LINKAJA.WWW01189360091800000000000215ID${reference}520458125303360540${payableAmount}.005802ID5910PORTALUANG6007JAKARTA61051219062070703A016304`;
+        }
       }
 
       const tx: DuitkuTransaction = {
         merchantOrderId,
         reference,
-        planId: quote.plan.id,
-        planName: quote.plan.name || planName || 'Paket Langganan',
-        planDurationDays: quote.plan.durationDays,
+        planId,
+        planName: planName || 'Paket Langganan',
         amount: payableAmount,
         paymentMethod: channelCode,
         paymentMethodName: channelInfo.name,
         paymentType: channelInfo.type,
         expiresAt,
-        email: cleanEmail,
-        userId: cleanEmail,
+        email,
+        userId: userId || email,
         customerName: cleanFullName,
         phoneNumber: safePhone || undefined,
         status: 'PENDING',
@@ -8034,23 +5064,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         createdAt: now.toISOString(),
         duitkuResponse: duitkuResponseData,
         env: config.env,
-        affiliateCode: String((req.body as any)?.affiliateCode || '').trim().toUpperCase() || undefined,
-        couponCode: reservation.coupon?.code || undefined,
-        planPriceSnapshot: quote.price,
-        couponDiscountSnapshot: quote.discount,
-        prorateDiscountSnapshot: quote.prorateDiscount,
-        bonusDays: quote.bonusDays || undefined
+        affiliateCode: String((req.body as any)?.affiliateCode || '').trim().toUpperCase() || undefined
       };
 
       await saveTransaction(pool, tx);
-      reservedOrderId = '';
-      await releaseCreationLock();
-      invoiceSaved = true;
 
       // Send Checkout / Pending Invoice email from our own email gateway (never Duitku)
       if (tx.email) {
         sendCheckoutInvoiceEmail(tx.email, tx, pool).catch((err) => {
-          console.error(`[Email Service] Async checkout invoice email failed for ${tx.email ? maskEmailForLog(tx.email) : '[email]'}:`, err);
+          console.error(`[Email Service] Async checkout invoice email failed for ${tx.email}:`, err);
         });
       }
 
@@ -8072,12 +5094,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error creating Duitku invoice:', err);
-      // Any failure after reserving but before the invoice is stored must
-      // free the quota/coupon hold instead of locking it to expiry.
-      if (reservedOrderId && !invoiceSaved)
-        await releaseCheckoutReservation(pool, reservedOrderId).catch(() => {});
-      await releaseCreationLock();
-      if (!res.headersSent) res.status(500).json({ success: false, error: 'Gagal membuat tagihan pembayaran.' });
+      res.status(500).json({ success: false, error: 'Gagal membuat tagihan pembayaran.' });
     }
   });
 
@@ -8093,11 +5110,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         resultCode,
       } = payload;
 
-      console.log('[Payment Webhook] received', {
-        merchantOrderId: String(merchantOrderId || ''),
-        resultCode: String(resultCode || ''),
-        amount: Number(amount) || 0,
-      });
+      console.log('--- DUITKU WEBHOOK RECEIVED ---');
+      console.log('Payload:', payload);
 
       if (!merchantOrderId || !amount) {
         return res.status(400).json({ success: false, error: 'Missing required webhook fields' });
@@ -8105,7 +5119,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       const config = await getDuitkuConfig(pool);
       if (!config.merchantCode || !config.apiKey) {
-        return res.status(503).json({ success: false, error: 'Payment gateway not configured' });
+        return res.status(503).json({ success: false, error: 'Duitku gateway credentials not configured' });
       }
 
       if (merchantCode && String(merchantCode).trim() !== config.merchantCode) {
@@ -8140,30 +5154,19 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      // resultCode bisa datang numerik (0/1/2), huruf kecil, atau ber-spasi:
-      // normalkan sebelum cabang, jangan sampai lunas jatuh ke unknown.
-      const rcRaw = String(resultCode ?? '').trim().toUpperCase();
-      const rc = /^\d$/.test(rcRaw) ? rcRaw.padStart(2, '0') : rcRaw;
-      if (rc === '00' || rc === 'SUCCESS' || rc === 'PAID') {
+      if (resultCode === '00' || resultCode === 'SUCCESS') {
         console.log(`[DUITKU SUCCESS] Order ${merchantOrderId} marked as LUNAS / PAID. Amount: ${amount}`);
-        const transition = await transitionTransactionStatus(pool, merchantOrderId, 'SUCCESS');
-        const updatedTx = transition?.tx || null;
-        if (!updatedTx) {
-          // Order dikenal tetapi transisi DB gagal: jangan balas 200,
-          // gateway berhenti retry dan pembayaran tidak pernah aktif.
-          console.error('[Payment Webhook] transisi SUCCESS gagal', merchantOrderId);
-          return res.status(500).json({ success: false, error: 'Transition failed, retry callback' });
-        }
-        {
+        const existingList = await getAllTransactions(pool);
+        const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
+        const wasAlreadyPaid = existingTx?.status === 'SUCCESS';
+        const updatedTx = await updateTransactionStatus(pool, merchantOrderId, 'SUCCESS');
 
-          const actResult = await activateDuitkuSubscriptionInDb(updatedTx, 'duitku_callback');
-          // Email dikirim SEBELUM finalisasi/komisi: bila salah satunya
-          // melempar, callback dibalas 500 dan gateway retry, tetapi
-          // retry melihat alreadyActivated sehingga email yang ditaruh
-          // sesudahnya tidak akan pernah terkirim.
-          if (actResult && !actResult.alreadyActivated && updatedTx.email) {
+        if (updatedTx) {
+          const actResult = await activateDuitkuSubscriptionInDb(updatedTx);
+          if (!wasAlreadyPaid) await recordAffiliateCommission(pool, updatedTx);
+          if (!wasAlreadyPaid && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
-              console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email ? maskEmailForLog(updatedTx.email) : '[email]'}:`, err);
+              console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
             });
             if (actResult?.hadPreviousSubscription) {
               sendNotificationEmail('renewal', updatedTx.email, {
@@ -8173,53 +5176,26 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
                 expiresAt: actResult.expiresAt,
                 invoiceId: updatedTx.merchantOrderId
               }, pool).catch(err => {
-                console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email ? maskEmailForLog(updatedTx.email) : '[email]'}:`, err);
+                console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email}:`, err);
               });
             }
-          }
-          // Finalisasi + komisi idempoten: callback ulangan (retry
-          // gateway) wajib memulihkan yang gagal di percobaan pertama,
-          // bukan dilewati karena status sudah SUCCESS.
-          await finalizeCheckoutReservation(pool, merchantOrderId, updatedTx)
-            .catch((finErr) => console.error('[pricing] finalize on callback failed, will retry on next callback/poll:', finErr?.message || finErr));
-          await recordAffiliateCommission(pool, updatedTx);
-          if (!actResult && Number(updatedTx.amount) > 0) {
-            // Lunas tetapi belum aktif: 500 agar gateway retry callback;
-            // polling check-status juga memulihkan aktivasi.
-            console.error('[Payment Webhook] aktivasi gagal untuk order lunas', merchantOrderId);
-            return res.status(500).json({ success: false, error: 'Activation pending, retry callback' });
           }
         }
 
         return res.status(200).json({ success: true, status: 'OK', message: 'Payment successfully processed' });
-      } else if (rc === '01' || rc === 'PENDING') {
+      } else if (resultCode === '01') {
         // Pending notification from Duitku - acknowledge without marking FAILED
         console.log(`[DUITKU PENDING] Order ${merchantOrderId} still pending (resultCode=01)`);
         return res.status(200).json({ success: true, status: 'PENDING_ACKNOWLEDGED' });
-      } else if (!['02', 'FAILED', 'EXPIRED', 'CANCELED', 'CANCELLED', 'FAIL', 'ERROR'].includes(rc)) {
-        // resultCode hilang/tidak dikenal BUKAN kegagalan pembayaran:
-        // dulu jatuh ke cabang FAILED (invoice gagal, reservasi lepas,
-        // komisi batal) hanya karena payload aneh. Tolak tanpa transisi;
-        // status asli tetap bisa dipulihkan polling check-status.
-        console.error('[Payment Webhook] resultCode tidak dikenal, tanpa transisi', merchantOrderId, String(resultCode || ''));
-        return res.status(400).json({ success: false, error: 'Unknown resultCode' });
       } else {
         console.log(`[DUITKU FAILED] Order ${merchantOrderId} resulted in status: ${resultCode}`);
-        const failStatus = ['02', 'EXPIRED'].includes(rc) ? 'EXPIRED' : 'FAILED';
-        const transition = await transitionTransactionStatus(pool, merchantOrderId, failStatus);
-        const failedTx = transition?.tx || null;
-        if (!failedTx) {
-          console.error('[Payment Webhook] transisi FAILED gagal', merchantOrderId);
-          return res.status(500).json({ success: false, error: 'Transition failed, retry callback' });
-        }
-        // FAILED terlambat sesudah SUCCESS tidak boleh melepas reservasi,
-        // membatalkan komisi, atau mengirim email gagal untuk invoice lunas.
-        if (transition?.changed) {
-          await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-          await cancelAffiliateCommission(pool, merchantOrderId, 'payment_failed');
-        }
-        if (failedTx && transition?.changed && failedTx.email) {
-          sendPaymentStatusEmail(failedTx.email, failedTx, failStatus, pool).catch((err) => {
+        const existingList = await getAllTransactions(pool);
+        const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
+        const wasAlreadyFailed = existingTx?.status === 'FAILED';
+        const failedTx = await updateTransactionStatus(pool, merchantOrderId, 'FAILED');
+        await cancelAffiliateCommission(pool, merchantOrderId, 'payment_failed');
+        if (failedTx && !wasAlreadyFailed && failedTx.email) {
+          sendPaymentStatusEmail(failedTx.email, failedTx, 'FAILED', pool).catch((err) => {
             console.error(`[Email Service] Async failed status email error for ${failedTx.email}:`, err);
           });
         }
@@ -8245,22 +5221,13 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!tx) {
         return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan' });
       }
-      const ownerEmail = normalizeEmail(tx.email || tx.userId || '');
-      if (!isValidEmail(ownerEmail)) {
-        return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan' });
-      }
-      const access = await checkUserAccess(pool, req, ownerEmail);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
 
       const syncedTx = await syncTransactionWithDuitkuAndExpiry(tx);
-      if (syncedTx.status === 'SUCCESS') await finalizeCheckoutReservation(pool, merchantOrderId, syncedTx).catch(() => {});
-      if (['EXPIRED', 'FAILED'].includes(syncedTx.status)) await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
 
       res.json({
         success: true,
-        transaction: publicInvoice(syncedTx),
-        isPaid: syncedTx.status === 'SUCCESS',
-        activationPending: Boolean((syncedTx as any).activationPending)
+        transaction: syncedTx,
+        isPaid: syncedTx.status === 'SUCCESS'
       });
     } catch (err: any) {
       console.error('Error checking transaction status:', err);
@@ -8268,7 +5235,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  // 5. Activate Rp 0 Paid Plan via 100%-covering admin coupon from Supabase
+  // 5. Activate Rp 0 Paid Plan via 100%-covering Promo Coupon (e.g., LAUNCH50 on Monthly Plan)
   app.post('/api/payment/duitku/activate-free-coupon', async (req, res) => {
     try {
       const { planId, planName, voucherCode, email, customerName, userId } = req.body || {};
@@ -8277,88 +5244,39 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Parameter aktivasi kupon tidak lengkap.' });
       }
 
-      // Token/email dicek SEBELUM quote: quote lebih dulu menjadikan
-      // endpoint ini oracle enumerasi kupon tanpa login (respons
-      // membedakan kode invalid/nonaktif/kedaluwarsa/salah paket/
-      // bukan-100%), sama seperti quote berbayar yang sudah ber-token.
-      const cleanEmail = normalizeEmail(email);
-      if (!isValidEmail(cleanEmail)) {
-        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      }
-      const access = await checkUserAccess(pool, req, cleanEmail);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-
-      // Hanya kupon admin di Supabase yang menutup 100% harga paket
-      // server yang boleh aktivasi Rp0. Tidak ada kupon hardcoded.
-      const freeQuote: any = await computeCheckoutQuote({ planId: String(planId), couponCode: cleanVoucher, email: cleanEmail });
-      if (!freeQuote.ok) return res.status(freeQuote.status || 400).json({ success: false, code: freeQuote.code, error: freeQuote.error });
-      if (freeQuote.discount < freeQuote.price || freeQuote.total !== 0) {
+      // Server-side validation that the coupon covers 100% of this plan
+      const validZeroCoupons: Record<string, string[]> = {
+        LAUNCH50: ['monthly'],
+      };
+      if (!validZeroCoupons[cleanVoucher]?.includes(String(planId))) {
         return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
       }
-      // Kupon Rp0 hanya sekali per email: cek buku klaim + riwayat
-      // transaksi kupon lama sebelum buku klaim ada.
-      const priorTxs = await getAllTransactions(pool).catch(() => []);
-      const priorCoupon = priorTxs.some((t: any) =>
-        t.status === 'SUCCESS' && t.paymentMethod === 'COUPON' &&
-        String(t.reference || '') === `COUPON-${cleanVoucher}` &&
-        normalizeEmail(t.email || t.userId) === cleanEmail);
-      if (priorCoupon || await couponAlreadyClaimed(pool, cleanEmail, cleanVoucher)) {
-        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
-      }
 
-      const existingPending = await findAndSyncActivePendingForUser(cleanEmail || userId);
+      const existingPending = await findAndSyncActivePendingForUser(email || userId);
       if (existingPending) {
         return res.status(409).json({
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
-          pendingInvoice: publicInvoice(existingPending),
+          pendingInvoice: existingPending,
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
         });
       }
+
       const now = new Date();
       const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
       const randomPart = Math.floor(100000 + Math.random() * 900000);
-      const merchantOrderId = `CPN-${datePart}-${randomPart}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-
-      // Reserve first, claim second: a failed reservation (stock gone,
-      // pending invoice) must not burn the buyer's one free-coupon claim.
-      const freeReservation: any = await reserveCheckout(pool, { planId, couponCode: cleanVoucher, email: cleanEmail, merchantOrderId });
-      if (!freeReservation.ok) return res.status(freeReservation.status || 409).json({ success: false, code: freeReservation.code, error: freeReservation.error });
-      // Same quote->reserve drift guard as paid checkout: if admin cut
-      // the discount below 100% (or raised the price) after the free
-      // quote, this must not still activate at Rp0 from the stale quote.
-      if (freeReservation.plan?.id !== freeQuote.plan.id || freeReservation.price !== freeQuote.price
-        || freeReservation.discount !== freeQuote.discount
-        || (freeReservation.bonusDays || 0) !== (freeQuote.bonusDays || 0)
-        || freeReservation.plan?.durationDays !== freeQuote.plan.durationDays
-        || freeReservation.total !== 0 || freeReservation.discount < freeReservation.price) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        return res.status(409).json({
-          success: false, code: 'amount_mismatch',
-          error: 'Harga atau kupon baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
-        });
-      }
-      if (!(await claimCouponOnce(pool, cleanEmail, cleanVoucher))) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
-      }
+      const merchantOrderId = `CPN-${datePart}-${randomPart}`;
 
       const tx: DuitkuTransaction = {
         merchantOrderId,
         reference: `COUPON-${cleanVoucher}`,
-        planId: freeQuote.plan.id,
-        planName: freeQuote.plan.name || planName || 'Paket Bulanan',
-        planDurationDays: freeQuote.plan.durationDays,
-        couponCode: cleanVoucher,
-        planPriceSnapshot: freeQuote.price,
-        couponDiscountSnapshot: freeQuote.discount,
-        prorateDiscountSnapshot: freeQuote.prorateDiscount,
-        bonusDays: freeQuote.bonusDays || undefined,
+        planId,
+        planName: planName || 'Paket Bulanan',
         amount: 0,
         paymentMethod: 'COUPON',
         paymentMethodName: `Kupon Promo (${cleanVoucher} - Rp 0)`,
-        email: cleanEmail,
-        userId: cleanEmail,
+        email: String(email).trim(),
+        userId: userId || String(email).trim(),
         customerName: String(customerName || 'Portal Uang Member').trim(),
         status: 'SUCCESS',
         createdAt: now.toISOString(),
@@ -8366,41 +5284,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         env: getDuitkuEnvFromServer(),
       };
 
-      try {
-        await saveTransaction(pool, tx);
-      } catch (saveErr) {
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        await releaseCouponClaim(pool, cleanEmail, cleanVoucher).catch(() => {});
-        throw saveErr;
-      }
-      const actResult = await activateDuitkuSubscriptionInDb(tx, 'free_coupon');
-      if (!actResult) {
-        // Activation failed: do not consume stock, burn the claim, or tell
-        // the buyer it worked. Mark the tx failed and roll everything back.
-        // (Supersedes checkout v6 500 activation_pending: claim released,
-        // buyer can retry; no polling recovery needed for a FAILED tx.)
-        await updateTransactionStatus(pool, merchantOrderId, 'FAILED').catch(() => {});
-        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
-        await releaseCouponClaim(pool, cleanEmail, cleanVoucher).catch(() => {});
-        return res.status(502).json({ success: false, error: 'Aktivasi paket kupon gagal. Kuponmu belum terpakai, silakan coba lagi.' });
-      }
-      // Consume quota/coupon stock only after the subscription is active.
-      await finalizeCheckoutReservation(pool, merchantOrderId, tx).catch(async () => {
-        await finalizeCheckoutReservation(pool, merchantOrderId, tx).catch((finErr) =>
-          console.error('Free coupon finalize reservation failed:', finErr));
-      });
-      if (!actResult.alreadyActivated && tx.email) {
+      await saveTransaction(pool, tx);
+      const actResult = await activateDuitkuSubscriptionInDb(tx);
+      if (tx.email) {
         sendInvoiceEmail(tx.email, tx, pool).catch(() => {});
       }
 
-      const authoritative = await getAuthoritativeSubscription(pool, cleanEmail);
       res.json({
         success: true,
         merchantOrderId,
         amount: 0,
         paymentMethodName: tx.paymentMethodName,
         expiresAt: actResult?.expiresAt,
-        subscription: authoritative.subscription,
       });
     } catch (err: any) {
       console.error('Error activating free coupon plan:', err);
@@ -8416,7 +5311,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const config = await getDuitkuConfig(pool);
       let transactions: any[] = [];
       try { transactions = await getAllTransactions(pool); } catch { transactions = []; }
-      const pgTx = paginate(transactions, parsePagination(req.query));
       res.json({
         success: true,
         config: {
@@ -8424,8 +5318,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           env: config.env,
           hasApiKey: Boolean(config.apiKey)
         },
-        transactions: pgTx.items,
-        total: pgTx.total, page: pgTx.page, limit: pgTx.limit, totalPages: pgTx.totalPages
+        transactions
       });
     } catch (err: any) {
       console.error('Error fetching admin transactions:', err);
@@ -8758,9 +5651,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   // 1. Generate unique verification token & bot link
   app.post('/api/telegram/generate-link', async (req, res) => {
     try {
-      const userId = String(req.body?.userId || '').trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userId)) {
-        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
+      const { userId } = req.body;
+      if (!userId) {
+        return res.status(400).json({ success: false, error: 'User ID is required' });
       }
 
       const botInfo = await getTelegramBotInfo();
@@ -8857,9 +5750,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (userId) {
         const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
         if (userRes.rows.length > 0 && userRes.rows[0].data?.notificationSettings?.telegramChatId) {
-          // Tanpa token tautan yang sah, cukup status: chatId/username
-          // Telegram orang lain tidak dibuka hanya bermodal email.
-          return res.json({ success: true, status: 'linked' });
+          const notif = userRes.rows[0].data.notificationSettings;
+          return res.json({
+            success: true,
+            status: 'linked',
+            telegramChatId: notif.telegramChatId,
+            telegramUsername: notif.telegramUsername,
+            telegramFirstName: notif.telegramFirstName,
+            linkedAt: notif.telegramLinkedAt
+          });
         }
       }
 
@@ -8873,9 +5772,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   // 3. Disconnect Telegram Account
   app.post('/api/telegram/disconnect', async (req, res) => {
     try {
-      const userId = String(req.body?.userId || '').trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userId)) {
-        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
+      const { userId } = req.body;
+      if (!userId) {
+        return res.status(400).json({ success: false, error: 'User ID is required' });
       }
 
       const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
@@ -9257,69 +6156,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     });
   });
 
-
-  // SEO prerender meta publik: judul, deskripsi, canonical, Open Graph,
-  // Twitter Card, robots, dan isi awal halaman dibuat server per route,
-  // supaya crawler/pratinjau tautan tidak menerima meta beranda untuk semua
-  // halaman. React mengganti isi awal ini saat aplikasi termuat.
-  const SEO_PUBLIC: Record<string, { title: string; description: string; heading: string }> = {
-    '/': { title: 'Portal Uang — Catat dan Atur Uang Pribadi dengan Tenang', description: 'Portal Uang membantu mencatat pemasukan dan pengeluaran, menjaga anggaran bulanan, mengingat tagihan, menabung untuk tujuan, dan melihat kekayaan bersih dalam satu aplikasi ringan.', heading: 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan, kuasai laporan keuanganmu dengan Portal Uang.' },
-    '/features': { title: 'Fitur Portal Uang — Anggaran, Tagihan, Tabungan, dan Foto Struk', description: 'Lihat fitur Portal Uang: catat transaksi, anggaran bulanan, pengingat tagihan, tabungan untuk tujuan, investasi, laporan, dan foto struk lewat Telegram.', heading: 'Fitur Portal Uang untuk mengatur uang tanpa ribet' },
-    '/pricing': { title: 'Harga Portal Uang — Uji Coba Gratis 24 Jam', description: 'Pilih paket Portal Uang dengan harga jelas tanpa biaya tersembunyi. Pengguna baru bisa uji coba gratis 24 jam tanpa kartu kredit.', heading: 'Harga Portal Uang yang jelas, tanpa biaya tersembunyi' },
-    '/program-afiliasi': { title: 'Program Afiliasi Portal Uang — Komisi 30% Satu Tingkat', description: 'Ajak orang memakai Portal Uang dan terima komisi 30% dari orang yang langsung kamu ajak, setiap mereka membayar dan memperpanjang langganan.', heading: 'Program afiliasi Portal Uang dengan komisi 30%' },
-    '/visi-misi': { title: 'Visi dan Misi Portal Uang', description: 'Visi Portal Uang: uang yang tenang, keputusan yang jelas. Membantu pengguna menghindari belanja berlebihan dan mengatur uang dengan sadar.', heading: 'Visi dan misi Portal Uang' },
-    '/about': { title: 'Tentang Portal Uang', description: 'Portal Uang adalah aplikasi pengatur uang pribadi yang ringan, tanpa iklan, dan mudah dipakai di ponsel maupun komputer.', heading: 'Tentang Portal Uang' },
-    '/faq': { title: 'Tanya Jawab Portal Uang', description: 'Jawaban pertanyaan umum tentang Portal Uang: uji coba gratis, harga, pembayaran, keamanan data, dan cara memulai.', heading: 'Tanya jawab Portal Uang' },
-    '/blog': { title: 'Blog Portal Uang — Panduan Mengatur Uang', description: 'Panduan praktis mengatur uang pribadi: anggaran, tabungan, utang, tagihan, dan kebiasaan keuangan yang sehat.', heading: 'Blog dan panduan Portal Uang' },
-    '/contact': { title: 'Hubungi Portal Uang', description: 'Hubungi tim Portal Uang untuk pertanyaan akun, pembayaran, langganan, atau saran fitur. Setiap pesan mendapat nomor tiket.', heading: 'Hubungi Portal Uang' },
-    '/legal/privacy': { title: 'Kebijakan Privasi Portal Uang', description: 'Cara Portal Uang mengumpulkan, memakai, dan melindungi data pengguna.', heading: 'Kebijakan privasi Portal Uang' },
-    '/legal/terms': { title: 'Syarat dan Ketentuan Portal Uang', description: 'Syarat memakai layanan Portal Uang, termasuk langganan, pembayaran, dan program afiliasi.', heading: 'Syarat dan ketentuan Portal Uang' },
-    '/landing/pro': { title: 'Portal Uang Pro — Semua Fitur Terbuka', description: 'Portal Uang Pro membuka semua fitur pengatur uang pribadi: anggaran, laporan, investasi, asisten AI, dan bot Telegram.', heading: 'Portal Uang Pro' },
-  };
-  const SEO_NOINDEX_PREFIXES = ['/app', '/admin', '/checkout', '/login', '/register', '/forgot-password', '/verify-email', '/affiliate'];
-  const seoEscape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const renderSeoHtml = (template: string, reqPath: string, cspNonce = ''): { html: string; status: number } => {
-    const cleanPath = reqPath.length > 1 ? reqPath.replace(/\/+$/, '') : reqPath;
-    const page = SEO_PUBLIC[cleanPath];
-    const noindex = !page && SEO_NOINDEX_PREFIXES.some((pre) => cleanPath === pre || cleanPath.startsWith(pre + '/'));
-    const knownPrivate = noindex;
-    const title = page?.title || (knownPrivate ? 'Portal Uang' : 'Halaman Tidak Ditemukan — Portal Uang');
-    const description = page?.description || 'Portal Uang membantu mencatat dan mengatur uang pribadi dengan tenang.';
-    const canonical = 'https://portaluang.id' + (page ? (cleanPath === '/' ? '/' : cleanPath) : '/');
-    const robots = page ? 'index,follow' : 'noindex,nofollow';
-    let html = template
-      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${seoEscape(title)}</title>`)
-      .replace(/\s*<meta name="description"[^>]*>/i, '')
-      .replace(/\s*<meta name="robots"[^>]*>/i, '')
-      .replace(/\s*<meta property="og:[^"]*"[^>]*>/gi, '')
-      .replace(/\s*<meta name="twitter:[^"]*"[^>]*>/gi, '')
-      .replace(/\s*<link rel="canonical"[^>]*>/i, '');
-    const jsonLd = page ? `<script type="application/ld+json" nonce="${cspNonce}">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url: canonical, isPartOf: { '@type': 'WebSite', name: 'Portal Uang', url: 'https://portaluang.id/' } })}</script>` : '';
-    const meta = [
-      `<meta name="description" content="${seoEscape(description)}" />`,
-      `<meta name="robots" content="${robots}" />`,
-      `<link rel="canonical" href="${canonical}" />`,
-      `<meta property="og:type" content="website" />`,
-      `<meta property="og:site_name" content="Portal Uang" />`,
-      `<meta property="og:locale" content="id_ID" />`,
-      `<meta property="og:title" content="${seoEscape(title)}" />`,
-      `<meta property="og:description" content="${seoEscape(description)}" />`,
-      `<meta property="og:url" content="${canonical}" />`,
-      `<meta property="og:image" content="https://portaluang.id/icon-512.png" />`,
-      `<meta name="twitter:card" content="summary" />`,
-      `<meta name="twitter:title" content="${seoEscape(title)}" />`,
-      `<meta name="twitter:description" content="${seoEscape(description)}" />`,
-      `<meta name="twitter:image" content="https://portaluang.id/icon-512.png" />`,
-      jsonLd,
-    ].join('\n    ');
-    html = html.replace('</head>', `    ${meta}\n  </head>`);
-    if (page) {
-      const shell = `<main style="max-width:720px;margin:0 auto;padding:48px 20px;font-family:system-ui,sans-serif;color:#0f172a"><p style="font-weight:800;color:#2563eb">Portal Uang</p><h1 style="font-size:32px;line-height:1.25">${seoEscape(page.heading)}</h1><p style="line-height:1.7;color:#475569">${seoEscape(description)}</p><nav style="display:flex;gap:16px;flex-wrap:wrap"><a href="/features">Fitur</a><a href="/pricing">Harga</a><a href="/blog">Blog</a><a href="/faq">Tanya Jawab</a><a href="/contact">Hubungi Kami</a></nav></main>`;
-      html = html.replace('<div id="root"></div>', `<div id="root">${shell}</div>`);
-    }
-    return { html, status: page || knownPrivate ? 200 : 404 };
-  };
-
   // Vite middleware setup
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
@@ -9334,8 +6170,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       try {
         let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
         template = await vite.transformIndexHtml(url, template);
-        const seo = renderSeoHtml(template, req.path, (res as any).locals.cspNonce);
-        res.status(seo.status).set({ 'Content-Type': 'text/html' }).end(seo.html);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
         next(e);
@@ -9348,12 +6183,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       dotfiles: 'deny',
       fallthrough: true,
       setHeaders: (res, filePath) => {
-        // Immutable HANYA file ber-hash Vite. Logo/favicon/brand tanpa hash
-        // wajib revalidasi agar perubahan langsung terlihat user.
-        if (/\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?)$/.test(filePath)) {
+        if (/\/assets\//.test(filePath)) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        } else if (/\.(png|jpg|jpeg|webp|svg|ico|json|js)$/i.test(filePath)) {
-          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        } else if (/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=604800');
         } else {
           res.setHeader('Cache-Control', 'no-cache');
         }
@@ -9362,19 +6195,13 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     app.get('*', (req, res) => {
       // SPA fallback hanya untuk navigasi halaman, bukan file/aset:
       // permintaan file yang tidak ada = 404, bukan daftar/download aset.
-      const accept = String(req.headers.accept || '');
-      const wantsHtml = accept.includes('text/html') || accept.includes('*/*') || accept === '';
+      const wantsHtml = String(req.headers.accept || '').includes('text/html');
       const looksLikeFile = /\.[a-z0-9]{2,8}$/i.test(req.path);
       if (!wantsHtml || looksLikeFile) {
         return res.status(404).json({ success: false, error: 'Tidak ditemukan.' });
       }
       res.setHeader('Cache-Control', 'no-cache');
-      try {
-        const seo = renderSeoHtml(fs.readFileSync(path.join(distPath, 'index.html'), 'utf-8'), req.path, (res as any).locals.cspNonce);
-        res.status(seo.status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seo.html);
-      } catch {
-        res.sendFile(path.join(distPath, 'index.html'));
-      }
+      res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
@@ -9488,15 +6315,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       console.error('[Cron] Error running scheduled error digest:', e);
     }
   });
-
-
-  // Crawler halaman terjadwal: ping 58 halaman tiap 30 menit, hanya error
-  // dicatat ke menu Log admin (sekuensial, hemat RAM).
-  cron.schedule('*/30 * * * *', async () => {
-    try { await crawlAllPages(pool, PORT); }
-    catch (e) { console.error('[PageCrawler]', e); }
-  });
-  setTimeout(() => { crawlAllPages(pool, PORT).catch(() => null); }, 60_000);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Portal Uang server running on http://0.0.0.0:${PORT}`);

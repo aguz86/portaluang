@@ -270,6 +270,16 @@ const friendlyMethodName = (m: any) => cleanPaymentName(m?.paymentName || m?.nam
 const safeText = (v: any, fallback = ""): string =>
   typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : fallback;
 const safeErrorText = (v: any, fallback: string): string => safeText(v, "") || fallback;
+// Mapping error checkout konsisten: nama gateway/HTTP mentah tidak pernah
+// tampil ke user. 401 = sesi berakhir + CTA masuk lagi; 5xx/channel =
+// metode gangguan, pilih metode lain (bukan "HTTP 502").
+const mapCheckoutError = (status: number, data: any, fallback = "Terjadi kendala pembayaran. Coba lagi."): string => {
+  if (status === 401 || data?.code === "user_auth_required") return "Sesi login sudah berakhir. Masuk lagi untuk melanjutkan pembayaran.";
+  if (status >= 500) return "Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.";
+  const raw = safeErrorText(data?.error || data?.message, fallback)
+    .replace(/duitku/gi, "Portal Uang").replace(/\bHTTP\s*\d{3}\b/gi, "").replace(/\s+/g, " ").trim();
+  return raw || fallback;
+};
 const safePaymentUrl = (v: any): string => {
   const url = safeText(v, "").trim();
   return /^https:\/\//i.test(url) ? url : "";
@@ -587,6 +597,8 @@ export default function Checkout() {
   const [couponError, setCouponError] = useState<string>("");
   const [pendingLockMessage, setPendingLockMessage] = useState<string>("");
   const phoneBoxRef = useRef<HTMLDivElement>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+  const invoiceErrorRef = useRef<HTMLDivElement>(null);
   const createInvoiceLockRef = useRef(false);
   const paidFinalizedRef = useRef<string>("");
 
@@ -752,7 +764,7 @@ export default function Checkout() {
             }
           } else {
             setCheckoutStep("select");
-            setInvoiceError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
+            setInvoiceError(mapCheckoutError(res.status, data));
           }
         } catch {
           if (isMounted) {
@@ -858,6 +870,10 @@ export default function Checkout() {
     };
   }, [isTrial, finalTotal, checkoutStep]);
 
+  useEffect(() => {
+    if (invoiceError) invoiceErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [invoiceError]);
+
   const createInvoiceForMethod = async (methodCode: string) => {
     // Dobel klik / klik dua metode beruntun: satu proses saja, respons
     // lambat metode pertama tidak boleh menimpa invoice metode kedua.
@@ -879,7 +895,7 @@ export default function Checkout() {
       setPaymentMethod(methodCode);
       setPhoneError("Masukkan nomor ponsel Indonesia yang terdaftar di akun OVO milikmu. Nomor contoh atau dummy tidak dapat digunakan.");
       setTimeout(() => {
-        phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); phoneInputRef.current?.focus({ preventScroll: true });
       }, 60);
       createInvoiceLockRef.current = false;
       return;
@@ -939,7 +955,7 @@ export default function Checkout() {
         }
         setCheckoutStep("select");
         setInvoiceLoading(false);
-        setInvoiceError(qData?.error || "Paket atau kode kupon tidak lagi berlaku. Periksa kembali total tagihan.");
+        setInvoiceError(mapCheckoutError(qRes.status, qData, "Paket atau kode kupon tidak lagi berlaku. Periksa kembali total tagihan."));
         return;
       }
     } catch {
@@ -1019,7 +1035,7 @@ export default function Checkout() {
         setDuitkuInvoice(null);
         setQrDataUrl("");
         setCheckoutStep("select");
-        setInvoiceError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
+        setInvoiceError(mapCheckoutError(res.status, data));
         if (data.refreshMethods) {
           setPaymentMethod("");
           setMethodsReloadKey((k) => k + 1);
@@ -2047,7 +2063,12 @@ export default function Checkout() {
                       </label>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
+                          ref={phoneInputRef}
                           type="tel"
+                          inputMode="tel"
+                          autoComplete="tel"
+                          aria-invalid={!!phoneError}
+                          aria-describedby={phoneError ? "ovo-phone-error" : undefined}
                           value={ewalletPhone}
                           onChange={(e) => {
                             setEwalletPhone(e.target.value);
@@ -2066,15 +2087,18 @@ export default function Checkout() {
                           <ArrowRight className="w-4 h-4" />
                         </button>
                       </div>
-                      {phoneError && <p className="text-xs text-rose-600 mt-1.5 font-medium">{phoneError}</p>}
+                      {phoneError && <p id="ovo-phone-error" role="alert" className="text-xs text-rose-600 mt-1.5 font-medium">{phoneError}</p>}
                     </div>
                   </div>
                 )}
 
                 {invoiceError && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-rose-700 font-medium">
+                  <div ref={invoiceErrorRef} role="alert" className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-rose-700 font-medium">
                     <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <span>{invoiceError}</span>
+                    <span className="flex-1">{invoiceError}</span>
+                    {/Sesi login sudah berakhir/.test(invoiceError) && (
+                      <button type="button" onClick={() => navigate(`/login?next=${encodeURIComponent(`/checkout?plan=${selectedPlanId}${isRenewMode ? "&mode=renew" : ""}`)}`)} className="shrink-0 min-h-[44px] px-4 rounded-xl bg-[#2563EB] text-white font-bold">Masuk Lagi</button>
+                    )}
                   </div>
                 )}
 
@@ -2181,7 +2205,7 @@ export default function Checkout() {
                           {retailMethods.length > 0 && (
                             <div className="space-y-3">
                               <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-between">
-                                <span>Gerai Retail (Indomaret / Alfamart / POS)</span>
+                                <span>{`Gerai Retail (${Array.from(new Set(retailMethods.map((m: any) => friendlyMethodName(m)))).join(" / ")})`}</span>
                                 <Wallet className="w-3.5 h-3.5 text-slate-400" />
                               </div>
                               <div className="grid grid-cols-2 gap-3">{retailMethods.map(renderMethodButton)}</div>
