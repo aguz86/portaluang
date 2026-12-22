@@ -94,12 +94,21 @@ tidak dikelola CMS dipertahankan saat publish.
 - Ini bukan Payload CMS asli dan tidak kompatibel dengan plugin atau skema
   Payload.
 - Media biner hanya gambar raster kecil di `app_state` (base64, +33% ukuran),
-  bukan penyimpanan objek/CDN: resize otomatis ada di browser, tetapi belum
-  ada pemotongan/crop, video, PDF, atau berkas besar. GIF tidak dibersihkan
-  metadata komentarnya.
-- Editor blok sederhana menyerialkan ke Markdown; drag-and-drop urutan
-  blok memakai HTML5 drag (desktop), di layar sentuh pakai tombol
-  naik/turun. Belum blok kolom/galeri atau pemotongan gambar.
+  bukan penyimpanan objek/CDN: resize dan crop aman ada di browser, tetapi
+  belum ada video, PDF, atau berkas besar. GIF tidak di-crop/di-resize agar
+  animasi tetap jalan dan metadata komentarnya tidak dibersihkan.
+- Editor blok menyerialkan ke Markdown yang sama, termasuk blok kolom
+  (2-3 kolom, menumpuk di HP) dan blok galeri (maks 24 gambar dengan
+  keterangan). Kolom/galeri disimpan sebagai penanda `cms-columns`/
+  `cms-gallery` dan dirender SafeMarkdown dengan layout aman; class lain
+  dari konten tidak diteruskan. Drag-and-drop urutan blok memakai HTML5
+  drag (desktop), di layar sentuh pakai tombol naik/turun.
+- Crop gambar aman di browser sebelum unggah (rasio Bebas/1:1/4:3/16:9/
+  3:4/21:9, zoom, seret untuk menggeser) untuk blok gambar, galeri satu
+  gambar, dan sampul, plus crop ulang gambar yang sudah terunggah. Hasil
+  crop digambar ulang ke canvas sehingga metadata EXIF hilang; server
+  tetap memvalidasi magic byte/dimensi dan membuang metadata. Unggah
+  banyak gambar sekaligus melewati crop dan langsung resize aman.
 - Seluruh entri CMS disimpan dalam satu baris JSON `app_state` dengan kunci
   lease + CAS revisi + konflik versi per entri, jadi edit bersamaan tidak
   lagi saling menimpa diam-diam; admin yang kalah versi harus memuat ulang

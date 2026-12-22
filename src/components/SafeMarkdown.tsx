@@ -112,6 +112,32 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
               {bChildren}
             </blockquote>
           ),
+          // Blok kolom/galeri CMS: class penanda dari editor dipetakan ke
+          // layout aman di sini. Class lain dari konten tidak diteruskan,
+          // jadi konten tidak bisa menyuntikkan gaya sembarang.
+          div: ({ className, children: dChildren }) => {
+            const cls = String(className || '');
+            if (cls.includes('cms-columns-3')) {
+              return <div className="grid grid-cols-1 md:grid-cols-3 gap-4 my-5">{dChildren}</div>;
+            }
+            if (cls.includes('cms-columns')) {
+              return <div className="grid grid-cols-1 md:grid-cols-2 gap-4 my-5">{dChildren}</div>;
+            }
+            if (cls.includes('cms-gallery-item')) {
+              return (
+                <div className={`rounded-2xl border overflow-hidden ${isLight ? 'border-slate-200 bg-white' : 'border-stone-800 bg-stone-900'} [&_img]:my-0 [&_img]:rounded-none [&_img]:border-0 [&_img]:w-full [&_img]:h-44 [&_img]:object-cover [&_p]:px-3 [&_p]:py-2 [&_p]:text-[13px] [&_p]:leading-snug`}>
+                  {dChildren}
+                </div>
+              );
+            }
+            if (cls.includes('cms-gallery')) {
+              return <div className="grid grid-cols-2 md:grid-cols-3 gap-3 my-5">{dChildren}</div>;
+            }
+            if (cls.includes('cms-col')) {
+              return <div className={`rounded-2xl border p-4 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-stone-800 bg-stone-900/60'} [&>*:first-child]:mt-0 [&>*:last-child]:mb-0`}>{dChildren}</div>;
+            }
+            return <div>{dChildren}</div>;
+          },
           iframe: () => null,
           script: () => null,
           object: () => null,

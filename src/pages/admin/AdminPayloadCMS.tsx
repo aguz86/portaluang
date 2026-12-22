@@ -5,6 +5,7 @@ import {
   Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText, Upload,
   HelpCircle, LayoutTemplate, GalleryHorizontal, Image as ImageIcon,
   ArrowUp, ArrowDown, Copy, Heading2, Quote, List, Minus, Type, Code2, GripVertical,
+  Columns2, LayoutGrid, Crop, X,
 } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
 
@@ -70,16 +71,20 @@ const blankEntry = (collection: Collection): CmsEntry => ({
 // Editor blok sederhana: blok adalah tampilan edit saja. Sumber kebenaran
 // tetap Markdown di field content, jadi pratinjau SafeMarkdown, validasi
 // server, riwayat versi, dan publish tidak berubah formatnya.
-type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code';
-interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string }
+type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code' | 'columns' | 'gallery';
+interface GalleryItem { url: string; alt: string; caption: string }
+interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string; columns?: string[]; images?: GalleryItem[] }
 
 const BLOCK_LABELS: Record<BlockType, string> = {
   paragraph: 'Paragraf', heading: 'Judul', subheading: 'Subjudul', quote: 'Kutipan',
   list: 'Daftar', image: 'Gambar', divider: 'Garis pemisah', code: 'Kode',
+  columns: 'Kolom', gallery: 'Galeri',
 };
 const newBlock = (type: BlockType = 'paragraph', text = ''): CmsBlock => ({
   id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
   type, text, alt: '', url: '',
+  columns: type === 'columns' ? ['### Kolom pertama\nTulis isi kolom pertama...', '### Kolom kedua\nTulis isi kolom kedua...'] : undefined,
+  images: type === 'gallery' ? [] : undefined,
 });
 
 function parseBlocks(content: string): CmsBlock[] {
@@ -95,6 +100,29 @@ function parseBlocks(content: string): CmsBlock[] {
       const buf = [line]; i += 1;
       while (i < lines.length) { buf.push(lines[i]); if (lines[i].trim().startsWith('```')) { i += 1; break; } i += 1; }
       blocks.push(newBlock('code', buf.join('\n')));
+      continue;
+    }
+    const layoutOpen = trimmed.match(/^<div class="cms-(columns|gallery)\b/);
+    if (layoutOpen) {
+      const buf = [line]; let depth = 1; i += 1;
+      while (i < lines.length && depth > 0) {
+        const l = lines[i]; buf.push(l);
+        depth += (l.match(/<div\b/g) || []).length - (l.match(/<\/div>/g) || []).length;
+        i += 1;
+      }
+      const html = buf.join('\n');
+      if (layoutOpen[1] === 'columns') {
+        const cols = [...html.matchAll(/<div class="cms-col">([\s\S]*?)<\/div>/g)].map((m) => m[1].trim());
+        blocks.push({ ...newBlock('columns'), columns: cols.length >= 2 ? cols.slice(0, 3) : [html, ''] });
+      } else {
+        const items = [...html.matchAll(/<div class="cms-gallery-item">([\s\S]*?)<\/div>/g)].map((m) => {
+          const inner = m[1].trim();
+          const img = inner.match(/!\[([^\]]*)\]\(([^)\s]+)\)/);
+          const caption = inner.replace(/!\[[^\]]*\]\([^)]+\)/, '').trim();
+          return { url: img ? img[2] : '', alt: img ? img[1] : '', caption };
+        }).filter((item) => item.url);
+        blocks.push({ ...newBlock('gallery'), images: items });
+      }
       continue;
     }
     const heading = trimmed.match(/^(#{1,3})\s+(.*)$/);
@@ -133,6 +161,23 @@ function serializeBlocks(blocks: CmsBlock[]): string {
         const url = String(block.url || '').trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
         const alt = String(block.alt || '').replace(/[\[\]]/g, '').trim();
         return url ? `![${alt}](${url})` : '';
+      }
+      case 'columns': {
+        const cols = (block.columns || []).map((col) => col.trim()).filter(Boolean).slice(0, 3);
+        if (cols.length < 2) return cols[0] || '';
+        const inner = cols.map((col) => `<div class="cms-col">\n\n${col}\n\n</div>`).join('\n\n');
+        return `<div class="cms-columns cms-columns-${cols.length}">\n\n${inner}\n\n</div>`;
+      }
+      case 'gallery': {
+        const items = (block.images || []).filter((item) => item.url.trim()).slice(0, 24);
+        if (!items.length) return '';
+        const inner = items.map((item) => {
+          const url = item.url.trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
+          const alt = String(item.alt || '').replace(/[\[\]]/g, '').trim();
+          const caption = String(item.caption || '').replace(/\s*\n\s*/g, ' ').trim();
+          return `<div class="cms-gallery-item">\n\n![${alt}](${url})${caption ? `\n\n${caption}` : ''}\n\n</div>`;
+        }).join('\n\n');
+        return `<div class="cms-gallery">\n\n${inner}\n\n</div>`;
       }
       case 'divider': return '---';
       case 'code': return text ? (text.startsWith('```') ? text : `\`\`\`\n${text}\n\`\`\``) : '';
@@ -243,6 +288,142 @@ const BlockImagePreview: React.FC<{ url: string; alt: string }> = ({ url, alt })
   return <img src={src} alt={alt || 'Pratinjau blok gambar'} className="md:col-span-2 max-h-52 w-auto rounded-xl border border-stone-800 object-contain bg-stone-900" />;
 };
 
+
+// Crop gambar aman di browser sebelum unggah: pilih rasio, zoom, seret untuk
+// menggeser area crop. Hasil digambar ulang ke canvas sehingga metadata
+// EXIF asal hilang; server tetap memvalidasi magic byte/dimensi dan
+// membuang metadata. GIF tidak di-crop agar animasi tetap jalan.
+const CROP_ASPECTS: Array<{ label: string; value: number }> = [
+  { label: 'Bebas', value: 0 }, { label: '1:1', value: 1 }, { label: '4:3', value: 4 / 3 },
+  { label: '16:9', value: 16 / 9 }, { label: '3:4', value: 3 / 4 }, { label: '21:9', value: 21 / 9 },
+];
+
+const ImageCropModal: React.FC<{ file: File; onDone: (file: File | null) => void }> = ({ file, onDone }) => {
+  const [src, setSrc] = useState('');
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [aspect, setAspect] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [center, setCenter] = useState({ x: 0.5, y: 0.5 });
+  const [error, setError] = useState('');
+  const dragRef = React.useRef<{ px: number; py: number; cx: number; cy: number } | null>(null);
+  const boxRef = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { setSize({ w: img.naturalWidth, h: img.naturalHeight }); setSrc(url); };
+    img.onerror = () => setError('Gambar tidak bisa dibaca browser untuk di-crop.');
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const ratio = size ? (aspect > 0 ? aspect : size.w / size.h) : 1;
+  const baseW = size ? Math.min(size.w, size.h * ratio) : 0;
+  const cropW = size ? baseW / zoom : 0;
+  const cropH = size ? cropW / ratio : 0;
+  const cropX = size ? Math.min(Math.max(center.x * size.w - cropW / 2, 0), size.w - cropW) : 0;
+  const cropY = size ? Math.min(Math.max(center.y * size.h - cropH / 2, 0), size.h - cropH) : 0;
+
+  const apply = async () => {
+    if (!size || !src) return;
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Gambar gagal dibaca ulang untuk crop.'));
+        el.src = src;
+      });
+      const scale = Math.min(1, CMS_UPLOAD_MAX_DIMENSION / Math.max(cropW, cropH));
+      const outW = Math.max(1, Math.round(cropW * scale));
+      const outH = Math.max(1, Math.round(cropH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Browser tidak mendukung crop gambar.');
+      context.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+      let blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.88));
+      if (!blob || blob.type !== 'image/webp') {
+        context.fillStyle = '#ffffff';
+        context.globalCompositeOperation = 'destination-over';
+        context.fillRect(0, 0, outW, outH);
+        context.globalCompositeOperation = 'source-over';
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+      }
+      if (!blob) throw new Error('Hasil crop gagal dibuat.');
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      const name = `${file.name.replace(/\.[^.]+$/, '') || 'media'}-crop.${ext}`;
+      onDone(new File([blob], name, { type: blob.type }));
+    } catch (err: any) {
+      setError(err.message || 'Crop gagal.');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/70 p-3" role="dialog" aria-modal="true" aria-label="Crop gambar">
+      <div className="w-full max-w-lg rounded-2xl border border-stone-700 bg-stone-950 p-4 space-y-3 max-h-[92dvh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-black text-stone-100 inline-flex items-center gap-2"><Crop className="w-4 h-4 text-amber-300" /> Crop Gambar Aman</h3>
+          <button type="button" onClick={() => onDone(null)} className="p-2 rounded-lg border border-stone-700 text-stone-300" aria-label="Batal crop"><X className="w-4 h-4" /></button>
+        </div>
+        <p className="text-xs text-stone-400 leading-relaxed">Pilih rasio, atur zoom, lalu seret gambar untuk menggeser area crop. Hasil crop digambar ulang sehingga metadata EXIF hilang, lalu tetap divalidasi server sebelum tersimpan di Supabase.</p>
+        <div className="flex flex-wrap gap-1.5">
+          {CROP_ASPECTS.map((item) => (
+            <button key={item.label} type="button" onClick={() => { setAspect(item.value); setCenter({ x: 0.5, y: 0.5 }); }}
+              className={`px-3 py-2 rounded-lg text-xs font-bold border ${aspect === item.value ? 'bg-amber-500 text-stone-950 border-amber-500' : 'border-stone-700 text-stone-200'}`}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        {error ? <p className="text-sm text-rose-300">{error}</p> : !size ? (
+          <p className="text-sm text-stone-400 inline-flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Memuat gambar...</p>
+        ) : (
+          <>
+            <div
+              ref={boxRef}
+              className="relative w-full overflow-hidden rounded-xl border border-stone-700 bg-stone-900 cursor-grab active:cursor-grabbing touch-none select-none"
+              style={{ aspectRatio: String(ratio) }}
+              onPointerDown={(e) => { dragRef.current = { px: e.clientX, py: e.clientY, cx: center.x, cy: center.y }; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); }}
+              onPointerMove={(e) => {
+                const drag = dragRef.current;
+                const box = boxRef.current;
+                if (!drag || !box || !size) return;
+                const rect = box.getBoundingClientRect();
+                setCenter({
+                  x: Math.min(1, Math.max(0, drag.cx - ((e.clientX - drag.px) * (cropW / rect.width)) / size.w)),
+                  y: Math.min(1, Math.max(0, drag.cy - ((e.clientY - drag.py) * (cropH / rect.height)) / size.h)),
+                });
+              }}
+              onPointerUp={() => { dragRef.current = null; }}
+              onPointerCancel={() => { dragRef.current = null; }}
+            >
+              <img
+                src={src}
+                alt="Pratinjau crop"
+                draggable={false}
+                className="absolute max-w-none pointer-events-none"
+                style={{
+                  width: `${(size.w / cropW) * 100}%`,
+                  left: `${-(cropX / cropW) * 100}%`,
+                  top: `${-(cropY / cropH) * 100}%`,
+                }}
+              />
+            </div>
+            <label className="block text-xs font-bold text-stone-300">
+              Zoom {zoom.toFixed(1)}x · hasil {Math.round(cropW)}x{Math.round(cropH)}px dari {size.w}x{size.h}px
+              <input type="range" min={1} max={3} step={0.1} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-full mt-1.5 accent-amber-500" />
+            </label>
+          </>
+        )}
+        <div className="flex gap-2">
+          <button type="button" onClick={() => onDone(null)} className="flex-1 px-4 py-2.5 rounded-xl border border-stone-700 text-stone-200 text-sm font-bold">Batal</button>
+          <button type="button" disabled={!size || !!error} onClick={apply} className="flex-1 px-4 py-2.5 rounded-xl bg-amber-500 text-stone-950 text-sm font-black disabled:opacity-40">Pakai Hasil Crop</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const AdminPayloadCMS: React.FC = () => {
   const [entries, setEntries] = useState<CmsEntry[]>([]);
   const [collection, setCollection] = useState<Collection>('article');
@@ -258,6 +439,11 @@ export const AdminPayloadCMS: React.FC = () => {
   const [previewSrc, setPreviewSrc] = useState('');
   const [editorMode, setEditorMode] = useState<'blocks' | 'markdown'>('blocks');
   const [blocks, setBlocks] = useState<CmsBlock[]>([newBlock('paragraph')]);
+  const [cropJob, setCropJob] = useState<{ file: File; resolve: (file: File | null) => void } | null>(null);
+  // Crop sebelum unggah (GIF dilewati agar animasi tetap jalan).
+  const requestCrop = (file: File): Promise<File | null> => (
+    file.type === 'image/gif' ? Promise.resolve(file) : new Promise((resolve) => setCropJob({ file, resolve }))
+  );
   const [dragBlockId, setDragBlockId] = useState('');
   const [dropHint, setDropHint] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
   const [fileDropBlockId, setFileDropBlockId] = useState('');
@@ -382,11 +568,13 @@ export const AdminPayloadCMS: React.FC = () => {
 
   // Unggah satu gambar ke Supabase lewat endpoint yang sama dengan kolom
   // media/sampul. Mengembalikan URL blok; pemanggil yang menaruhnya.
-  const uploadImageFile = async (file: File) => {
+  const uploadImageFile = async (file: File, withCrop = true) => {
     if (!isImageFile(file)) {
       throw new Error('Format tidak didukung. Unggah gambar PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.');
     }
-    const prepared = await prepareCmsImage(file);
+    const toUpload = withCrop ? await requestCrop(file) : file;
+    if (!toUpload) throw new Error('Crop dibatalkan, gambar tidak diunggah.');
+    const prepared = await prepareCmsImage(toUpload);
     const dataBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
@@ -434,6 +622,91 @@ export const AdminPayloadCMS: React.FC = () => {
     }
   };
 
+  // Ambil gambar yang sudah terunggah sebagai File untuk di-crop ulang.
+  // Berkas draf diambil lewat rute admin terautentikasi; URL https manual
+  // dicoba langsung dan bisa gagal bila server asal memblokir CORS.
+  const fetchImageAsFile = async (url: string): Promise<File> => {
+    const blobMatch = String(url || '').match(/^\/api\/cms\/media\/([0-9a-f-]{36})\/file$/i);
+    const authToken = localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+    const res = blobMatch
+      ? await fetch(`/api/admin/cms/studio/media/${blobMatch[1]}/file`, { headers: { Authorization: `Bearer ${authToken}` } })
+      : await fetch(url);
+    if (!res.ok) throw new Error('Gambar asal tidak bisa diambil untuk di-crop ulang.');
+    const blob = await res.blob();
+    if (!isImageFile(new File([blob], 'x', { type: blob.type }))) throw new Error('Format gambar asal tidak didukung untuk crop.');
+    const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : blob.type === 'image/gif' ? 'gif' : 'jpg';
+    return new File([blob], `media.${ext}`, { type: blob.type });
+  };
+
+  const recropBlockImage = async (blockId: string, url: string) => {
+    setBusy(`upload-block-${blockId}`);
+    setMessage(null);
+    try {
+      const source = await fetchImageAsFile(url);
+      const uploaded = await uploadImageFile(source);
+      setBlocks((prev) => {
+        const next = prev.map((block) => (block.id === blockId ? { ...block, url: uploaded.url } : block));
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${uploaded.message}${uploaded.note} Hasil crop menggantikan gambar blok. Simpan draf untuk menyimpannya.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal crop ulang gambar blok.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const recropGalleryItem = async (blockId: string, itemIndex: number, url: string) => {
+    setBusy(`upload-gallery-${blockId}`);
+    setMessage(null);
+    try {
+      const source = await fetchImageAsFile(url);
+      const uploaded = await uploadImageFile(source);
+      setBlocks((prev) => {
+        const next = prev.map((block) => (block.id === blockId
+          ? { ...block, images: (block.images || []).map((item, idx) => (idx === itemIndex ? { ...item, url: uploaded.url } : item)) }
+          : block));
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${uploaded.message}${uploaded.note} Hasil crop menggantikan gambar galeri. Simpan draf untuk menyimpannya.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal crop ulang gambar galeri.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const uploadGalleryImages = async (blockId: string, files: File[]) => {
+    const images = files.filter(isImageFile);
+    if (!images.length) {
+      setMessage({ type: 'error', text: 'Tidak ada gambar yang didukung. Unggah PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.' });
+      return;
+    }
+    setBusy(`upload-gallery-${blockId}`);
+    setMessage(null);
+    try {
+      const created: GalleryItem[] = [];
+      for (const file of images.slice(0, 24)) {
+        const uploaded = await uploadImageFile(file, images.length === 1);
+        created.push({ url: uploaded.url, alt: altFromFileName(uploaded.fileName), caption: '' });
+      }
+      setBlocks((prev) => {
+        const next = prev.map((block) => (block.id === blockId
+          ? { ...block, type: 'gallery' as BlockType, images: [...(block.images || []), ...created].slice(0, 24) }
+          : block));
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${created.length} gambar masuk ke galeri. Isi keterangan bila perlu, lalu simpan draf.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke galeri.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
   // Jatuhkan/unggah beberapa gambar sekaligus: tiap gambar jadi blok gambar
   // baru sesudah blok tujuan (atau di akhir editor bila tanpa tujuan).
   const insertImageBlocks = async (files: File[], afterBlockId?: string) => {
@@ -447,7 +720,7 @@ export const AdminPayloadCMS: React.FC = () => {
     try {
       const created: CmsBlock[] = [];
       for (const file of images) {
-        const uploaded = await uploadImageFile(file);
+        const uploaded = await uploadImageFile(file, images.length === 1);
         created.push({ ...newBlock('image'), url: uploaded.url, alt: altFromFileName(uploaded.fileName) });
       }
       setBlocks((prev) => {
@@ -475,7 +748,9 @@ export const AdminPayloadCMS: React.FC = () => {
     setBusy('upload');
     setMessage(null);
     try {
-      const prepared = await prepareCmsImage(file);
+      const toUpload = await requestCrop(file);
+      if (!toUpload) throw new Error('Crop dibatalkan, gambar tidak diunggah.');
+      const prepared = await prepareCmsImage(toUpload);
       const dataBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
@@ -527,6 +802,7 @@ export const AdminPayloadCMS: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {cropJob && <ImageCropModal file={cropJob.file} onDone={(file) => { cropJob.resolve(file); setCropJob(null); }} />}
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
@@ -689,6 +965,11 @@ export const AdminPayloadCMS: React.FC = () => {
                       {mediaUsage ? ` Terpakai ${mediaUsage.count}/${mediaUsage.maxFiles} berkas, ${(mediaUsage.totalBytes / 1024 / 1024).toFixed(1)}/${mediaUsage.maxTotalBytes / 1024 / 1024} MB.` : ''}
                     </p>
                     {previewSrc && <img src={previewSrc} alt={selected.altText || selected.title || 'Pratinjau media'} className="mt-2 max-h-44 w-auto rounded-xl border border-stone-800 object-contain bg-stone-950" />}
+                    {selected.mediaUrl && (
+                      <button type="button" disabled={busy !== ''} onClick={async () => { try { await uploadImage(await fetchImageAsFile(selected.mediaUrl)); } catch (err: any) { setMessage({ type: 'error', text: err.message || 'Gagal crop ulang gambar sampul.' }); } }} className="mt-2 ml-2 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-40">
+                        <Crop className="w-3.5 h-3.5" /> Crop ulang sampul
+                      </button>
+                    )}
                   </div>
                 )}
                 {(collection === 'media' || collection === 'article' || collection === 'page') && (
@@ -821,7 +1102,7 @@ export const AdminPayloadCMS: React.FC = () => {
                             <div className="ml-auto flex gap-1">
                               <button type="button" title="Naikkan blok" disabled={index === 0} onClick={() => moveBlock(index, -1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                               <button type="button" title="Turunkan blok" disabled={index === blocks.length - 1} onClick={() => moveBlock(index, 1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                              <button type="button" title="Duplikat blok" onClick={() => updateBlocks([...blocks.slice(0, index + 1), { ...block, id: newBlock(block.type).id }, ...blocks.slice(index + 1)])} className="p-2 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-4 h-4" /></button>
+                              <button type="button" title="Duplikat blok" onClick={() => updateBlocks([...blocks.slice(0, index + 1), { ...block, id: newBlock(block.type).id, columns: block.columns ? [...block.columns] : undefined, images: block.images ? block.images.map((item) => ({ ...item })) : undefined }, ...blocks.slice(index + 1)])} className="p-2 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-4 h-4" /></button>
                               <button type="button" title="Hapus blok" onClick={() => updateBlocks(blocks.length > 1 ? blocks.filter((item) => item.id !== block.id) : [newBlock('paragraph')])} className="p-2 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-4 h-4" /></button>
                             </div>
                           </div>
@@ -838,7 +1119,65 @@ export const AdminPayloadCMS: React.FC = () => {
                               <input value={block.url || ''} onChange={(e) => patchBlock(block.id, { url: e.target.value })} className={inputCls} placeholder="URL gambar /api/cms/media/... atau https://..." />
                               <input value={block.alt || ''} onChange={(e) => patchBlock(block.id, { alt: e.target.value })} className={inputCls} placeholder="Teks alternatif gambar" />
                               {block.url ? <BlockImagePreview url={block.url} alt={block.alt || ''} /> : null}
+                              {block.url ? (
+                                <button type="button" disabled={busy !== ''} onClick={() => recropBlockImage(block.id, block.url || '')} className="md:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-40">
+                                  <Crop className="w-3.5 h-3.5" /> Crop ulang gambar ini
+                                </button>
+                              ) : null}
                               <p className="md:col-span-2 text-xs text-stone-500">Gambar unggahan tersimpan di Supabase dan hanya tampil publik sesudah konten diterbitkan. URL manual hanya tautan internal atau https yang tampil aman.</p>
+                            </div>
+                          ) : block.type === 'columns' ? (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold text-stone-300">Jumlah kolom</span>
+                                {[2, 3].map((count) => (
+                                  <button key={count} type="button"
+                                    onClick={() => {
+                                      const cols = [...(block.columns || ['', ''])];
+                                      while (cols.length < count) cols.push(`### Kolom ${cols.length + 1}\nTulis isi kolom...`);
+                                      patchBlock(block.id, { columns: cols.slice(0, count) });
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${(block.columns || []).length === count ? 'bg-amber-500 text-stone-950 border-amber-500' : 'border-stone-700 text-stone-200'}`}>
+                                    {count} kolom
+                                  </button>
+                                ))}
+                                <span className="text-xs text-stone-500">Di HP kolom menumpuk rapi, di layar lebar berdampingan.</span>
+                              </div>
+                              <div className={`grid grid-cols-1 gap-2 ${(block.columns || []).length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+                                {(block.columns || ['', '']).map((col, colIndex) => (
+                                  <textarea key={colIndex} value={col} rows={6}
+                                    onChange={(e) => patchBlock(block.id, { columns: (block.columns || []).map((item, idx) => (idx === colIndex ? e.target.value : item)) })}
+                                    className={`${inputCls} leading-relaxed`} placeholder={`Isi kolom ${colIndex + 1} (Markdown: ### judul, - daftar, **tebal**)`} />
+                                ))}
+                              </div>
+                            </div>
+                          ) : block.type === 'gallery' ? (
+                            <div className="space-y-2">
+                              <label className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-700 hover:border-amber-500/50 hover:bg-stone-900 px-4 py-5 text-center cursor-pointer transition">
+                                {busy === `upload-gallery-${block.id}` ? <Loader2 className="w-5 h-5 animate-spin text-amber-300" /> : <LayoutGrid className="w-5 h-5 text-amber-300" />}
+                                <span className="text-sm font-bold text-stone-200">{busy === `upload-gallery-${block.id}` ? 'Mengunggah gambar galeri...' : 'Unggah gambar ke galeri'}</span>
+                                <span className="text-xs text-stone-500">Bisa banyak sekaligus (maks 24 gambar). Satu gambar akan dibuka crop aman dulu; banyak gambar langsung resize aman.</span>
+                                <input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadGalleryImages(block.id, Array.from(e.target.files || [])); e.target.value = ''; }} />
+                              </label>
+                              {(block.images || []).length === 0 ? (
+                                <p className="text-xs text-stone-500">Galeri masih kosong. Unggah gambar di atas, lalu isi teks alternatif dan keterangan tiap gambar.</p>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {(block.images || []).map((item, itemIndex) => (
+                                    <div key={`${item.url}-${itemIndex}`} className="rounded-xl border border-stone-800 bg-stone-900 p-2 space-y-2">
+                                      <BlockImagePreview url={item.url} alt={item.alt} />
+                                      <input value={item.alt} onChange={(e) => patchBlock(block.id, { images: (block.images || []).map((it, idx) => (idx === itemIndex ? { ...it, alt: e.target.value } : it)) })} className={inputCls} placeholder="Teks alternatif" />
+                                      <input value={item.caption} onChange={(e) => patchBlock(block.id, { images: (block.images || []).map((it, idx) => (idx === itemIndex ? { ...it, caption: e.target.value } : it)) })} className={inputCls} placeholder="Keterangan gambar (opsional)" />
+                                      <div className="flex gap-1">
+                                        <button type="button" title="Geser ke kiri" disabled={itemIndex === 0} onClick={() => { const imgs = [...(block.images || [])]; [imgs[itemIndex - 1], imgs[itemIndex]] = [imgs[itemIndex], imgs[itemIndex - 1]]; patchBlock(block.id, { images: imgs }); }} className="p-2 rounded-lg border border-stone-700 text-stone-300 disabled:opacity-40"><ArrowUp className="w-4 h-4 -rotate-90" /></button>
+                                        <button type="button" title="Geser ke kanan" disabled={itemIndex === (block.images || []).length - 1} onClick={() => { const imgs = [...(block.images || [])]; [imgs[itemIndex + 1], imgs[itemIndex]] = [imgs[itemIndex], imgs[itemIndex + 1]]; patchBlock(block.id, { images: imgs }); }} className="p-2 rounded-lg border border-stone-700 text-stone-300 disabled:opacity-40"><ArrowDown className="w-4 h-4 -rotate-90" /></button>
+                                        <button type="button" title="Crop ulang gambar ini" disabled={busy !== ''} onClick={() => recropGalleryItem(block.id, itemIndex, item.url)} className="p-2 rounded-lg border border-stone-700 text-stone-300 disabled:opacity-40"><Crop className="w-4 h-4" /></button>
+                                        <button type="button" title="Hapus dari galeri" onClick={() => patchBlock(block.id, { images: (block.images || []).filter((_, idx) => idx !== itemIndex) })} className="ml-auto p-2 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-4 h-4" /></button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           ) : block.type === 'heading' || block.type === 'subheading' ? (
                             <input value={block.text} onChange={(e) => patchBlock(block.id, { text: e.target.value })} className={`${inputCls} font-bold`} placeholder={block.type === 'heading' ? 'Judul bagian' : 'Subjudul bagian'} />
@@ -857,7 +1196,7 @@ export const AdminPayloadCMS: React.FC = () => {
                         {([
                           ['paragraph', Type, 'Paragraf'], ['heading', Heading2, 'Judul'], ['subheading', Heading2, 'Subjudul'],
                           ['quote', Quote, 'Kutipan'], ['list', List, 'Daftar'], ['image', ImageIcon, 'Gambar'],
-                          ['divider', Minus, 'Garis'], ['code', Code2, 'Kode'],
+                          ['divider', Minus, 'Garis'], ['code', Code2, 'Kode'], ['columns', Columns2, 'Kolom'], ['gallery', LayoutGrid, 'Galeri'],
                         ] as Array<[BlockType, any, string]>).map(([type, Icon, label]) => (
                           <button key={type} type="button" onClick={() => updateBlocks([...blocks, newBlock(type, type === 'list' ? '- ' : '')])} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
                             <Plus className="w-3.5 h-3.5" /><Icon className="w-3.5 h-3.5" />{label}
