@@ -10,27 +10,27 @@ export default function Privacy() {
 Dalam menyediakan layanan manajemen keuangan komprehensif, Portal Uang mengumpulkan beberapa jenis informasi:
 
 * **Data Akun & Profil:** Nama, alamat email, dan kredensial login.
-* **Data Finansial (Anggaran Semua Uang Ada Tugasnya):** Saldo rekening, catatan hutang, tagihan rutin, alokasi anggaran, dan target tabungan (tabungan tujuan) yang Anda masukkan.
-* **Data Integrasi & Perangkat:** ID Telegram (jika Anda mengaktifkan bot pengingat tagihan & pencatatan struk), alamat IP, dan data pelacakan analitik untuk mengoptimalkan pengalaman pengguna.
+* **Data Finansial (Anggaran Semua Uang Ada Tugasnya):** Saldo rekening, catatan utang, tagihan rutin, alokasi anggaran, dan target tabungan (tabungan tujuan) yang kamu masukkan.
+* **Data Integrasi & Perangkat:** ID Telegram (jika kamu mengaktifkan bot pengingat tagihan & pencatatan struk), alamat IP, dan data pelacakan analitik untuk mengoptimalkan pengalaman pengguna.
 
 ## **2. Pemrosesan Data & Kecerdasan Buatan (AI)**
 
 Aplikasi kami dilengkapi dengan asisten cerdas **Penasihat Portal Uang (Penasihat Keuangan AI)** serta pemindai struk otomatis:
 
-* Data transaksi, foto struk, dan metrik keuangan Anda dapat diproses melalui layanan API pihak ketiga (Google Gemini API).
-* Data dikirimkan secara aman dan terenkripsi. Data finansial pribadi Anda tidak digunakan untuk melatih model AI publik mereka.
+* Data transaksi, foto struk, dan metrik keuangan kamu dapat diproses melalui layanan API pihak ketiga (Google Gemini API).
+* Data dikirimkan secara aman dan terenkripsi. Data finansial pribadi kamu tidak digunakan untuk melatih model AI publik mereka.
 
 ## **3. Penggunaan Informasi**
 
 Data yang dikumpulkan digunakan semata-mata untuk: 
-(a) Menyediakan fungsionalitas aplikasi seperti kalkulasi *Kekayaan Bersih* dan strategi pelunasan hutang (Lunasi Terkecil Dulu/Lunasi Bunga Terbesar Dulu); 
+(a) Menyediakan fungsionalitas aplikasi seperti kalkulasi *Kekayaan Bersih* dan strategi pelunasan utang (Lunasi Terkecil Dulu/Lunasi Bunga Terbesar Dulu); 
 (b) Mengirimkan notifikasi tagihan & penyimpanan otomatis transaksi struk via Telegram/Email; 
 (c) Memproses pembayaran; dan 
 (d) Menganalisis metrik UI/UX.
 
 ## **4. Keamanan & Pihak Ketiga**
 
-Portal Uang terhubung dengan penyedia data publik (contoh: Yahoo Finance, Antam) untuk pembaruan *Live Market Data*. Kami menggunakan perlindungan enkripsi standar industri dan **tidak menjual data finansial Anda** kepada pialang data pihak ketiga.`);
+Portal Uang terhubung dengan penyedia data publik (contoh: Yahoo Finance, Antam) untuk pembaruan *Live Market Data*. Kami menggunakan perlindungan enkripsi standar industri dan **tidak menjual data finansial kamu** kepada pialang data pihak ketiga.`);
   const [title, setTitle] = useState("Kebijakan Privasi");
   const [loading, setLoading] = useState(true);
 

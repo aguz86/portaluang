@@ -52,7 +52,7 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
               <h2 className="text-xl font-bold text-slate-900">Perencana Gajian</h2>
             </div>
             <p className="text-xs text-slate-500 max-w-2xl">
-              Otomatiskan rutinitas gajian Kamu. Saat gaji cair, eksekusi alokasi untuk membagi dana ke tagihan dan tabungan hanya dalam 1 klik.
+              Otomatiskan rutinitas gajian kamu. Saat gaji cair, eksekusi alokasi untuk membagi dana ke tagihan dan tabungan hanya dalam 1 klik.
             </p>
           </div>
 
@@ -69,7 +69,7 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
         {executedSuccess && (
           <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-semibold flex items-center gap-2 animate-fadeIn">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Transaksi gajian berhasil dicatat ke dalam buku catatan dan rekening Kamu!</span>
+            <span>Transaksi gajian berhasil dicatat ke dalam buku catatan dan rekening kamu!</span>
           </div>
         )}
       </div>

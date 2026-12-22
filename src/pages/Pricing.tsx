@@ -28,7 +28,7 @@ export default function Pricing() {
             Transparan, Fleksibel, Tanpa Biaya Tersembunyi
           </h1>
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto">
-            Pilih paket langganan yang paling tepat untuk Anda. Pengguna baru dapat menguji coba seluruh fitur lengkap dengan Uji Coba Gratis 24 jam.
+            Pilih paket langganan yang paling tepat untuk kamu. Pengguna baru dapat menguji coba seluruh fitur lengkap dengan Uji Coba Gratis 24 jam.
           </p>
         </div>
 
@@ -102,7 +102,7 @@ export default function Pricing() {
                         : "bg-slate-100 hover:bg-slate-200 text-slate-900"
                     }`}
                   >
-                    <span>{isTrial ? "Mulai Free Trial 24 Jam" : `Pilih ${plan.name}`}</span>
+                    <span>{isTrial ? "Mulai uji coba gratis 24 jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </Link>
                   <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">
@@ -122,7 +122,7 @@ export default function Pricing() {
           <h3 className="text-xl font-bold text-slate-900 mb-2">Bagaimana Cara Kerja Masa Aktif Langganan?</h3>
           <p className="text-sm text-slate-600 leading-relaxed md:flex-1">
             Setiap paket memiliki durasi aktif yang dihitung presisi sejak pendaftaran atau perpanjangan. Untuk paket{" "}
-            <strong className="text-slate-900">Uji Coba Gratis 24 Jam</strong>, Anda memiliki waktu 24 jam penuh mencoba seluruh fitur sebelum memutuskan naik paket ke paket Bulanan, 6 Bulan, atau 1 Tahun.
+            <strong className="text-slate-900">Uji Coba Gratis 24 Jam</strong>, kamu memiliki waktu 24 jam penuh mencoba seluruh fitur sebelum memutuskan naik paket ke paket Bulanan, 6 Bulan, atau 1 Tahun.
           </p>
           <Link
             to={planHref(getSavedSelectedPlan() || "monthly")}

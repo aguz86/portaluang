@@ -121,12 +121,12 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
         startPolling(data.token);
       } else {
         setStatus('error');
-        showToast(data.error || 'Gagal membuat tautan pairing');
+        showToast(data.error || 'Gagal membuat tautan penghubungan.');
       }
     } catch (e: any) {
       console.error(e);
       setStatus('error');
-      showToast('Terjadi kesalahan jaringan saat membuat link');
+      showToast('Terjadi kesalahan jaringan saat membuat tautan.');
     } finally {
       setLoading(false);
     }
@@ -278,7 +278,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
           <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
             <Loader2 className="w-10 h-10 text-[#2563EB] animate-spin" />
             <div className="text-sm font-bold text-slate-900">Menghasilkan Kode Unik Pairing...</div>
-            <p className="text-xs text-slate-500 max-w-xs">Menyiapkan token aman dan tautan integrasi bot Telegram untuk akun Kamu.</p>
+            <p className="text-xs text-slate-500 max-w-xs">Menyiapkan token aman dan tautan integrasi bot Telegram untuk akun kamu.</p>
           </div>
         ) : status === 'linked' ? (
           /* SUCCESS STATE */
@@ -289,7 +289,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             <div>
               <h4 className="text-xl font-bold text-slate-900">Telegram Berhasil Terhubung!</h4>
               <p className="text-sm text-slate-600 mt-1">
-                Akun web Kamu kini terhubung dengan Telegram <strong className="text-[#2563EB]">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
+                Akun web kamu kini terhubung dengan Telegram <strong className="text-[#2563EB]">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
               </p>
             </div>
 
@@ -310,7 +310,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
 
             <div className="text-xs text-slate-500 flex items-center gap-1.5 pt-2">
               <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Pesan selamat datang telah dikirimkan ke Telegram Kamu.</span>
+              <span>Pesan selamat datang telah dikirimkan ke Telegram kamu.</span>
             </div>
           </div>
         ) : status === 'expired' ? (
@@ -321,7 +321,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             </div>
             <div>
               <h4 className="text-lg font-bold text-slate-900">Tautan Pairing Kedaluwarsa</h4>
-              <p className="text-xs text-slate-500 mt-1">Kode unik berlaku selama 15 menit demi keamanan akun Kamu.</p>
+              <p className="text-xs text-slate-500 mt-1">Kode unik berlaku selama 15 menit demi keamanan akun kamu.</p>
             </div>
             <button
               onClick={generatePairingLink}
@@ -346,7 +346,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
                 <span className="text-xs font-semibold text-blue-900 truncate">
-                  Menunggu Kamu menekan tombol Start di Telegram...
+                  Menunggu kamu menekan tombol Start di Telegram...
                 </span>
               </div>
               <div className="px-2.5 py-0.5 rounded-lg bg-white border border-blue-200 text-[11px] font-mono font-bold text-[#1D4ED8] tabular-nums shrink-0">
@@ -389,7 +389,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
                   <span>2. Atau Scan QR Code lewat HP</span>
                 </div>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Arahkan kamera smartphone Kamu ke QR code ini untuk langsung membuka aplikasi Telegram secara otomatis.
+                  Arahkan kamera smartphone kamu ke QR code ini untuk langsung membuka aplikasi Telegram secara otomatis.
                 </p>
                 <div className="pt-1 flex flex-wrap gap-2">
                   <button

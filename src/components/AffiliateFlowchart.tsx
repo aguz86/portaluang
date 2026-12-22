@@ -26,24 +26,24 @@ export default function AffiliateFlowchart() {
   return (
     <div className="grid gap-8 md:grid-cols-2">
       <Flow
-        title="Alur Pendaftaran Afiliasi"
+        title="Alur pendaftaran afiliator"
         steps={[
-          'Daftar Portal Uang dulu, email kamu terdaftar di database Portal Uang.',
-          'Validasi email di halaman afiliator.',
-          'Email tervalidasi, tombol Daftar JargonPayment muncul.',
-          'Daftar di jargonpayment.com/register, ambil ID pencairan kamu (J00001 sampai J10000).',
-          'Gabung afiliasi dengan PIN afiliator 6 digit.',
-          'Kamu dapat link dan QR referral untuk dibagikan.',
+          'Daftar Portal Uang terlebih dahulu hingga emailmu terdaftar.',
+          'Verifikasi emailmu di halaman afiliator.',
+          'Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.',
+          'Daftar di jargonpayment.com/register dan dapatkan ID pencairanmu (J00001 sampai J10000).',
+          'Bergabunglah sebagai afiliator dengan membuat PIN afiliator 6 digit.',
+          'Kamu akan mendapatkan tautan dan QR referral untuk dibagikan.',
         ]}
       />
       <Flow
-        title="Alur Pencairan Komisi"
+        title="Alur pencairan komisi"
         steps={[
-          'Downline membayar atau memperpanjang langganan lewat link/QR kamu.',
-          'Komisi 30% recurring masuk, melewati masa tahan 14 hari.',
-          'Setelah masa tahan, komisi masuk saldo tersedia.',
-          'Ajukan pencairan: isi form ID pencairan JargonPayment dan konfirmasi PIN. Minimal Rp20.000.',
-          'Admin memeriksa dan memberi approval.',
+          'Pengguna yang kamu ajak membayar atau memperpanjang langganan melalui tautan atau QR referralmu.',
+          'Komisi berulang 30% masuk, lalu ditahan selama 14 hari.',
+          'Setelah masa tahan berakhir, komisi masuk ke saldo yang siap dicairkan.',
+          'Ajukan pencairan dengan mengisi ID pencairan JargonPayment dan mengonfirmasi PIN. Pencairan minimum Rp20.000.',
+          'Admin memeriksa pengajuan dan memberikan persetujuan.',
           'Komisi masuk ke JargonPayment sebagai saldo e-wallet.',
         ]}
       />

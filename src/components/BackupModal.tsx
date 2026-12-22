@@ -73,7 +73,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     downloadAnchor.click();
     downloadAnchor.remove();
 
-    setSuccessMsg('Full JSON backup berhasil diunduh!');
+    setSuccessMsg('Cadangan JSON lengkap berhasil diunduh!');
     setTimeout(() => setSuccessMsg(null), 3000);
   };
 
@@ -118,10 +118,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               onClose();
             }, 1500);
           } else {
-            setErrorMsg('Struktur file backup tidak valid: accounts dan transactions wajib berupa daftar.');
+            setErrorMsg('Struktur file cadangan tidak valid: data akun dan transaksi harus berupa daftar.');
           }
         } catch {
-          setErrorMsg('Gagal membaca file JSON. Pastikan file backup Portal Uang yang benar.');
+          setErrorMsg('Gagal membaca file JSON. Pastikan file tersebut adalah file cadangan Portal Uang yang benar.');
         }
       };
     }
@@ -208,7 +208,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
         <div className="p-5 sm:p-6 space-y-4">
           <p className="text-xs text-slate-500 leading-relaxed">
-            Portal Uang menyimpan data Kamu secara aman di cloud &amp; browser. Kamu tetap bisa mengunduh cadangan file secara berkala di sini.
+            Portal Uang menyimpan data kamu secara aman di cloud &amp; browser. Kamu tetap bisa mengunduh cadangan file secara berkala di sini.
           </p>
 
           {successMsg && (

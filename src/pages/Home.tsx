@@ -110,15 +110,22 @@ function TypedHeroTitle({ title1, title2Prefix, appName }: { title1: string; tit
 
 export default function Home() {
   const { settings } = useGlobalSettings();
-  const [userCount, setUserCount] = useState<number>(0);
+  const [userCount, setUserCount] = useState<number | null>(() => {
+    const cached = Number(sessionStorage.getItem('pu_user_count'));
+    return Number.isFinite(cached) && cached > 0 ? cached : null;
+  });
   const [reviews, setReviews] = useState<any[]>([]);
   const [reviewAverage, setReviewAverage] = useState<number>(0);
   const [reviewCount, setReviewCount] = useState<number>(0);
 
   useEffect(() => {
     const load = () => {
-      fetch("/api/stats/user-count").then((res) => safeParseJson(res)).then((data) => {
-        if (data?.success) setUserCount(Number(data.count || 0));
+      fetch("/api/stats/user-count", { cache: "no-store" }).then((res) => safeParseJson(res)).then((data) => {
+        const count = Number(data?.count);
+        if (data?.success && Number.isFinite(count) && count >= 0) {
+          setUserCount(count);
+          sessionStorage.setItem('pu_user_count', String(count));
+        }
       }).catch(() => {});
       fetch("/api/reviews").then((res) => safeParseJson(res)).then((data) => {
         if (data?.success) { setReviews(data.reviews || []); setReviewAverage(Number(data.average || 0)); setReviewCount(Number(data.count || 0)); }
@@ -165,28 +172,28 @@ export default function Home() {
 
   const comparisonRows = [
     {
-      feature: "Metode Penganggaran (ZBB)",
-      portalUang: "Zero-Based Budgeting: Setiap rupiah dialokasikan sebelum dibelanjakan",
-      sheets: "Harus rumus manual, rawan formula error #REF!",
-      others: "Hanya mencatat pengeluaran pasif tanpa kontrol anggaran",
+      feature: "Metode penganggaran",
+      portalUang: "Setiap rupiah sudah punya tujuan sebelum dibelanjakan",
+      sheets: "Rumus harus dibuat manual dan mudah salah, misalnya muncul #REF!",
+      others: "Hanya mencatat pengeluaran, tanpa membantu mengendalikan anggaran",
     },
     {
-      feature: "Input Transaksi via Foto Struk",
-      portalUang: "Kirim foto struk di Telegram Bot, AI otomatis mencatat & potong saldo",
-      sheets: "Input manual satu per satu, tidak ramah layar ponsel",
-      others: "Banyak klik form kaku dan iklan mengganggu",
+      feature: "Catat transaksi dari foto struk",
+      portalUang: "Kirim foto struk ke bot Telegram; AI membantu mencatatnya dan saldo langsung berkurang",
+      sheets: "Harus diisi manual satu per satu dan kurang nyaman di layar ponsel",
+      others: "Formulirnya rumit, banyak klik, dan penuh iklan yang mengganggu",
     },
     {
-      feature: "Pengingat Tagihan & Kalender",
-      portalUang: "Kalender jatuh tempo visual + notifikasi Telegram otomatis",
-      sheets: "Tidak ada pengingat otomatis (harus cek manual)",
-      others: "Notifikasi sering tertunda oleh penghemat baterai",
+      feature: "Pengingat dan kalender tagihan",
+      portalUang: "Kalender jatuh tempo yang jelas, lengkap dengan pengingat otomatis lewat Telegram",
+      sheets: "Tidak ada pengingat otomatis, jadi harus diperiksa manual",
+      others: "Notifikasi sering terlambat karena mode hemat baterai",
     },
     {
-      feature: "AI Financial Advisor & Kekayaan",
-      portalUang: "Audit anggaran AI + portofolio investasi & pelacak Net Worth",
-      sheets: "Hanya angka mentah, sinkronisasi harga sering terputus",
-      others: "Fitur aset dan hutang dikunci di paket mahal",
+      feature: "Penasihat AI dan kekayaan bersih",
+      portalUang: "Pemeriksaan anggaran oleh AI, portofolio investasi, dan pemantauan kekayaan bersih",
+      sheets: "Hanya menampilkan angka mentah dan harga sering tidak terbarui",
+      others: "Fitur aset dan utang hanya tersedia di paket mahal",
     },
   ];
 
@@ -195,16 +202,16 @@ export default function Home() {
       num: "01",
       icon: Target,
       accent: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "Zero-Based Budgeting Presisi",
-      desc: "Beri tugas untuk setiap rupiah pendapatan Anda ke pos kebutuhan, tagihan, sinking fund, dan investasi sebelum bulan dimulai.",
+      title: "Anggaran yang terencana sampai rupiah terakhir",
+      desc: "Tentukan tujuan setiap rupiah penghasilanmu untuk kebutuhan, tagihan, tabungan tujuan, dan investasi sebelum bulan dimulai.",
       span: "md:col-span-2",
     },
     {
       num: "02",
       icon: Camera,
       accent: "bg-emerald-50 text-emerald-600 border-emerald-100",
-      title: "Bot Telegram & Scan Struk Otomatis",
-      desc: "Akses seluruh fitur akun langsung di Telegram dan catat transaksi cukup dengan mengirim foto struk belanja atau bukti transfer.",
+      title: "Bot Telegram dan pemindaian struk otomatis",
+      desc: "Akses fitur akunmu langsung dari Telegram. Untuk mencatat transaksi, cukup kirim foto struk belanja atau bukti transfer.",
       span: "md:col-span-2",
     },
     {
@@ -212,15 +219,15 @@ export default function Home() {
       icon: Calendar,
       accent: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Kalender Tagihan Rutin",
-      desc: "Pantau jatuh tempo listrik, internet, dan cicilan lengkap dengan tombol bayar lunas yang memotong saldo rekening otomatis.",
+      desc: "Pantau jatuh tempo listrik, internet, dan cicilan. Saat kamu menandai tagihan lunas, saldo rekeningmu langsung berkurang.",
       span: "md:col-span-1",
     },
     {
       num: "04",
       icon: PieChart,
       accent: "bg-indigo-50 text-indigo-600 border-indigo-100",
-      title: "Payday Planner 50/30/20",
-      desc: "Bagi gaji secara otomatis berdasarkan persentase atau nominal tetap setiap tanggal gajian.",
+      title: "Perencana gajian 50/30/20",
+      desc: "Bagi gajimu secara otomatis berdasarkan persentase atau nominal tetap setiap hari gajian.",
       span: "md:col-span-1",
     },
     {
@@ -228,21 +235,21 @@ export default function Home() {
       icon: TrendingUp,
       accent: "bg-emerald-50 text-emerald-600 border-emerald-100",
       title: "Portofolio & Kekayaan Bersih",
-      desc: "Lacak aset bank, saham, emas, reksadana, dan strategi pelunasan hutang Snowball atau Avalanche.",
+      desc: "Pantau aset di bank, saham, emas, dan reksa dana, serta susun strategi melunasi utang dengan metode saldo terkecil atau bunga terbesar.",
       span: "md:col-span-1",
     },
     {
       num: "06",
       icon: Bot,
       accent: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "AI Financial Advisor 24/7",
-      desc: "Audit pola pengeluaran, temukan kebocoran halus, dan dapatkan rencana penghematan berbasis data nyata Anda.",
+      title: "Penasihat keuangan AI 24/7",
+      desc: "Periksa pola pengeluaranmu, temukan kebocoran kecil, lalu susun rencana hemat berdasarkan data keuanganmu yang sebenarnya.",
       span: "md:col-span-1",
     },
   ];
 
   const heroTitle1 = settings.heroTitle1 || "Tinggalkan Spreadsheet Rumit.";
-  const heroTitle2Prefix = settings.heroTitle2Prefix || "Kuasai Uang Anda dengan ";
+  const heroTitle2Prefix = settings.heroTitle2Prefix || "Kuasai uangmu dengan ";
 
   return (
     <LandingLayout>
@@ -260,10 +267,10 @@ export default function Home() {
                   <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewAverage) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
                 ))}
               </div>
-              <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} review pengguna</span>
-            </>) : <span>Ulasan pengguna asli akan tampil di sini setelah moderasi</span>}
+              <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} ulasan pengguna</span>
+            </>) : <span>Ulasan asli pengguna akan tampil di sini setelah ditinjau admin</span>}
             <span className="text-slate-300">&bull;</span>
-            <span>{userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
+            <span>{userCount === null ? "…" : userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
           </div>
 
           <h1
@@ -277,7 +284,7 @@ export default function Home() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">
-            Hentikan kebocoran anggaran dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi dari <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, dan pantau kekayaan bersih dalam satu halaman ringan.
+            Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
@@ -299,16 +306,16 @@ export default function Home() {
           </div>
 
           <p className="text-xs text-slate-500 font-medium mb-10">
-            Setup 60 detik &bull; Free Trial 24 Jam &bull; Tanpa Kartu Kredit
+            Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa Kartu Kredit
           </p>
 
           {/* 4-Card Trust Bar */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-5xl mx-auto">
             {[
               { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% Bebas Iklan", sub: "Privasi terenkripsi" },
-              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk otomatis masuk" },
-              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Zero-Based Budget", sub: "Alokasi terencana" },
-              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "AI Financial Advisor", sub: "Deteksi kebocoran" },
+              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk tercatat otomatis" },
+              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Anggaran Terencana", sub: "Alokasi terencana" },
+              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "Penasihat Keuangan AI", sub: "Deteksi pengeluaran bocor" },
             ].map((item, idx) => {
               const IconComp = item.icon;
               return (
@@ -343,10 +350,10 @@ export default function Home() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-slate-100">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5 mb-1">
-                  <Calculator className="w-3.5 h-3.5" /> Simulator Finansial Interaktif
+                  <Calculator className="w-3.5 h-3.5" /> Simulasi Keuangan
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                  Hitung Potensi Penghematan &amp; Alokasi Gaji Anda
+                  Hitung potensi hemat dan pembagian gajimu
                 </h2>
               </div>
               <Link
@@ -363,7 +370,7 @@ export default function Home() {
               <div className="lg:col-span-5 bg-slate-50/80 p-4 sm:p-5 rounded-2xl border border-slate-200/80 space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Pemasukan Bulanan Anda
+                    Pemasukan bulananmu
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#2563EB] font-bold text-sm sm:text-base">
@@ -409,7 +416,7 @@ export default function Home() {
 
                 <div>
                   <div className="flex justify-between items-center text-[11px] text-slate-500 mb-1.5">
-                    <span>Slider Cepat</span>
+                    <span>Penggeser cepat</span>
                     <span className="text-[#2563EB] font-semibold">Maks Rp 100 Jt</span>
                   </div>
                   <input
@@ -428,14 +435,14 @@ export default function Home() {
               <div className="lg:col-span-7 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
-                    <div className="text-xs text-emerald-700 font-semibold">Potensi Hemat / Bulan (~18%)</div>
+                    <div className="text-xs text-emerald-700 font-semibold">Potensi hemat per bulan (sekitar 18%)</div>
                     <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
                       + Rp {estimatedSavingsMonth.toLocaleString("id-ID")}
                     </div>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200">
-                    <div className="text-xs text-[#1D4ED8] font-semibold">Tabungan Ekstra / Tahun</div>
+                    <div className="text-xs text-[#1D4ED8] font-semibold">Tabungan tambahan per tahun</div>
                     <div className="text-xl sm:text-2xl font-extrabold text-[#2563EB] tabular-nums mt-1">
                       + Rp {estimatedSavingsYear.toLocaleString("id-ID")}
                     </div>
@@ -446,7 +453,7 @@ export default function Home() {
                   <div className="text-xs font-bold text-slate-800 mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5">
                       <PieChart className="w-4 h-4 text-[#2563EB]" />
-                      Simulasi Alokasi Gajian (Metode 50/30/20)
+                      Simulasi pembagian gaji (metode 50/30/20)
                     </span>
                     <span className="text-[11px] text-slate-500 tabular-nums">
                       Total: Rp {monthlyIncome.toLocaleString("id-ID")}
@@ -486,17 +493,17 @@ export default function Home() {
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
-                Kapabilitas Inti
+                Fitur utama
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                Satu Ekosistem untuk Keuangan Anda
+                Semua kebutuhan keuanganmu dalam satu tempat
               </h2>
             </div>
             <Link
               to="/features"
               className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
             >
-              <span>Lihat Detail Semua Fitur</span>
+              <span>Lihat semua fitur</span>
               <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
@@ -573,7 +580,7 @@ export default function Home() {
               to="/register"
               className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
             >
-              <span>Coba Gratis Sekarang (Trial 24 Jam)</span>
+              <span>Coba gratis sekarang selama 24 jam</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
@@ -586,10 +593,10 @@ export default function Home() {
           <div className="text-center max-w-2xl mx-auto mb-8">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
-            <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli pengguna terdaftar yang sudah dimoderasi admin.</p>
+            <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
           </div>
           {reviews.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada ulasan yang disetujui. Pengguna terdaftar bisa mengirim ulasan dari halaman Profil.</div>
+            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (
@@ -610,10 +617,10 @@ export default function Home() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-8 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight mb-3">
-              Siap Mengambil Kendali Keuangan Anda?
+              Siap memegang kendali atas keuanganmu?
             </h2>
             <p className="text-blue-100 text-sm sm:text-base mb-7 max-w-xl mx-auto">
-              Daftar dalam 60 detik, hubungkan Bot Telegram Anda, dan nikmati pengelolaan anggaran yang rapi dan otomatis.
+              Daftar dalam 60 detik, hubungkan bot Telegram, lalu kelola anggaranmu dengan lebih rapi dan otomatis.
             </p>
 
             <div className="flex justify-center mb-6">
@@ -635,7 +642,7 @@ export default function Home() {
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Tanpa Kartu Kredit
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Unduh File Data Kapan Saja
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Unduh datamu kapan saja
               </span>
             </div>
           </div>

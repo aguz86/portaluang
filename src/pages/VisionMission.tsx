@@ -19,15 +19,15 @@ export default function VisionMission() {
   ] : [
     'Membantu kamu mencatat uang masuk dan keluar dengan cepat, tanpa ribet dan tanpa menghakimi.',
     'Membuat anggaran terasa seperti amplop yang jelas: tiap rupiah punya tugas, sisa harian terlihat sebelum belanja.',
-    'Mengingatkan dengan lembut saat pengeluaran mendekati atau melewati anggaran, supaya lapar mata bisa dijeda dulu.',
+    'Mengingatkan dengan lembut saat pengeluaran mendekati atau melewati anggaran, supaya keinginan belanja impulsif bisa ditahan dulu.',
     'Menjaga target tabungan tetap terlihat, sekecil apa pun progresnya, agar kebiasaan baik terasa nyata.',
     'Menjelaskan keuangan dengan bahasa awam dan data asli milikmu, bukan janji manis atau angka karangan.',
   ];
 
   const values = [
-    { icon: HeartHandshake, title: 'Tidak menghakimi', text: 'Kelewatan anggaran bukan kegagalan. Kami bantu lihat angkanya, lalu pilih langkah berikutnya dengan tenang.' },
+    { icon: HeartHandshake, title: 'Tidak menghakimi', text: 'Melewati anggaran bukan berarti gagal. Kami membantumu melihat angkanya, lalu memilih langkah berikutnya dengan tenang.' },
     { icon: ShieldCheck, title: 'Jujur dan aman', text: 'Data keuanganmu milikmu. Kami tidak menjanjikan hasil investasi dan tidak mengarang statistik.' },
-    { icon: Sparkles, title: 'Sederhana dulu', text: 'Fitur dibuat mempermudah keputusan harian, bukan menambah kebingungan atau layar yang ramai.' },
+    { icon: Sparkles, title: 'Sederhana dulu', text: 'Fitur dirancang untuk mempermudah keputusan harian, bukan menambah kebingungan atau membuat layar terasa ramai.' },
   ];
 
   return (
@@ -42,7 +42,7 @@ export default function VisionMission() {
           </h1>
           <p className="mt-4 text-base leading-relaxed text-slate-600">
             <strong className="text-slate-900">Visi {appName}:</strong> membantu setiap orang Indonesia
-            merasa pegang kendali atas uangnya sendiri, tahu sisa yang aman dibelanjakan hari ini,
+            merasa memegang kendali atas uangnya sendiri, tahu sisa yang aman dibelanjakan hari ini,
             dan tetap bisa menabung tanpa merasa tersiksa.
           </p>
 
@@ -72,12 +72,12 @@ export default function VisionMission() {
           </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {[
-              ['Sisa anggaran harian', 'Sisa bulan ini dibagi hari yang tersisa, jadi kamu tahu batas aman belanja hari ini.'],
-              ['Peringatan lembut', 'Saat pos anggaran terpakai 80% atau sudah melewati batas, dashboard memberi tanda yang jelas.'],
-              ['Jeda pikir', 'Pengeluaran besar diminta konfirmasi sekali lagi: ini kebutuhan, atau keinginan yang bisa menunggu?'],
-              ['Kebutuhan vs keinginan', 'Ringkasan bulan ini memisahkan kebutuhan dan keinginan agar pola lapar mata terlihat tanpa rasa bersalah.'],
-              ['Target terlihat', 'Progres tabungan tampil di dashboard, jadi tujuanmu ikut mengingatkan sebelum checkout.'],
-              ['Catat semudah chat', 'Transaksi dan foto struk dibantu dicatat, lalu kamu yang konfirmasi kategori dan simpan.'],
+              ['Sisa anggaran harian', 'Sisa anggaran bulan ini dibagi jumlah hari yang tersisa, sehingga kamu tahu batas belanja yang aman hari ini.'],
+              ['Peringatan lembut', 'Saat anggaran terpakai 80% atau sudah melewati batas, dashboard menampilkan peringatan yang jelas.'],
+              ['Jeda pikir', 'Sebelum pengeluaran besar tersimpan, kamu diminta berhenti sejenak: apakah ini kebutuhan, atau keinginan yang bisa menunggu?'],
+              ['Kebutuhan vs keinginan', 'Ringkasan bulan ini memisahkan kebutuhan dan keinginan agar pola belanja impulsif terlihat jelas, tanpa membuatmu merasa bersalah.'],
+              ['Target terlihat', 'Kemajuan tabungan tampil di dashboard, sehingga tujuanmu ikut mengingatkanmu sebelum kamu membayar.'],
+              ['Mencatat semudah berkirim pesan', 'Transaksi dan foto struk dibantu dicatat oleh AI, lalu kamu mengonfirmasi kategori sebelum menyimpannya.'],
             ].map(([title, text]) => (
               <article key={title} className="rounded-2xl border border-slate-200 p-4">
                 <h3 className="text-sm font-bold text-slate-900">{title}</h3>
@@ -100,12 +100,12 @@ export default function VisionMission() {
           <p className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
             Catatan jujur: {appName} adalah alat pencatatan dan perencanaan. Kami tidak menjanjikan
             keuntungan investasi, tidak memberi rekomendasi beli atau jual aset, dan keputusan keuangan
-            tetap milikmu. Investasi selalu punya risiko, pelajari dulu sebelum menaruh uang.
+            tetap milikmu. Investasi selalu mengandung risiko, jadi pahami risikonya sebelum berinvestasi.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link to="/register" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#2563EB] px-5 text-sm font-bold text-white hover:bg-[#1D4ED8]">
-              Mulai catat dengan tenang
+              Mulai mencatat dengan tenang
             </Link>
             <Link to="/features" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-slate-100 px-5 text-sm font-bold text-slate-700 hover:bg-slate-200">
               Lihat fitur

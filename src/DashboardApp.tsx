@@ -93,7 +93,7 @@ const ensureUniqueIds = <T extends { id: string }>(items: T[] | undefined, prefi
 const BillingView = () => (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl shadow-sm flex flex-col items-center justify-center text-center">
     <h2 className="text-2xl font-bold text-slate-900 mb-2">Kelola Langganan</h2>
-    <p className="text-slate-500 mb-6 text-sm">Anda saat ini menggunakan paket Free.</p>
+    <p className="text-slate-500 mb-6 text-sm">Kamu saat ini menggunakan paket Free.</p>
     <button
       onClick={() => (window.location.href = '/app/billing/checkout')}
       className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-all shadow-md shadow-blue-600/20"
@@ -106,7 +106,7 @@ const BillingView = () => (
 const BillingCheckoutView = () => (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-lg shadow-slate-900/5">
     <h2 className="text-2xl font-bold text-slate-900 mb-2">Pembayaran Portal Uang Pro</h2>
-    <p className="text-slate-500 text-sm mb-8">Anda akan diarahkan ke sistem pembayaran.</p>
+    <p className="text-slate-500 text-sm mb-8">Kamu akan diarahkan ke sistem pembayaran.</p>
     <div className="bg-slate-50 p-4 rounded-2xl mb-6 w-full text-left border border-slate-200/80">
       <div className="flex justify-between text-slate-600 text-sm mb-2">
         <span>Portal Uang Pro (1 Bulan)</span>
@@ -472,7 +472,7 @@ export default function DashboardApp() {
       
       if (notificationSettings.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         new Notification('Portal Uang: Tagihan Jatuh Tempo', {
-          body: `Ada tagihan yang harus dibayar dalam ${notificationSettings.dueReminderDays || 3} hari ke depan. Cek tab Kalender Tagihan Anda.`
+          body: `Ada tagihan yang harus dibayar dalam ${notificationSettings.dueReminderDays || 3} hari ke depan. Cek tab Kalender Tagihan kamu.`
         });
         sentAny = true;
       }
@@ -484,7 +484,7 @@ export default function DashboardApp() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chatId: notificationSettings.telegramChatId,
-              message: `⚠️ Portal Uang Reminder:\n\nAda tagihan jatuh tempo dalam ${notificationSettings.dueReminderDays || 3} hari ke depan. Segera periksa aplikasi Anda.`
+              message: `⚠️ Portal Uang Reminder:\n\nAda tagihan jatuh tempo dalam ${notificationSettings.dueReminderDays || 3} hari ke depan. Segera periksa aplikasimu.`
             })
           });
         } catch (e) {
@@ -548,13 +548,13 @@ export default function DashboardApp() {
     if (cat.group !== 'Pemasukan') {
       const diff = planned - cat.planned;
       if (diff > 0 && unassignedCash < diff) {
-        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
+        showToast(`Gagal mengubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
         return;
       }
     } else {
       const diff = planned - cat.planned;
       if (diff < 0 && unassignedCash + diff < 0) {
-        showToast(`Gagal merubah: Total dialokasikan tidak boleh melebihi rencana pemasukan.`);
+        showToast(`Gagal mengubah: Total dialokasikan tidak boleh melebihi rencana pemasukan.`);
         return;
       }
     }
@@ -572,7 +572,7 @@ export default function DashboardApp() {
       const isOriginallyPemasukan = cat.group === 'Pemasukan';
       const diff = isOriginallyPemasukan ? planned : (planned - cat.planned);
       if (diff > 0 && unassignedCash < diff) {
-        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
+        showToast(`Gagal mengubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
         return;
       }
     }
@@ -590,7 +590,7 @@ export default function DashboardApp() {
 
   const handleAddCategory = (group: BudgetGroup, name: string, planned: number) => {
     if (group !== 'Pemasukan' && unassignedCash < planned) {
-      showToast(`Gagal menambah: Saldo belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
+      showToast(`Gagal menambah: saldo yang belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
       return;
     }
 
@@ -613,7 +613,7 @@ export default function DashboardApp() {
 
     requestConfirm(
       "Hapus Jenis Anggaran",
-      "Apakah Anda yakin ingin menghapus jenis anggaran ini? Tindakan ini tidak dapat dibatalkan.",
+      "Apakah kamu yakin ingin menghapus jenis anggaran ini? Tindakan ini tidak dapat dibatalkan.",
       () => {
         setBudgetCategories((prev) => prev.filter((c) => c.id !== id));
         showToast("Pos anggaran berhasil dihapus");
@@ -648,7 +648,7 @@ export default function DashboardApp() {
   const handleDeleteTransaction = (id: string) => {
     requestConfirm(
       "Hapus Transaksi",
-      "Apakah Anda yakin ingin menghapus transaksi ini? Saldo rekening tidak akan dikembalikan secara otomatis.",
+      "Apakah kamu yakin ingin menghapus transaksi ini? Saldo rekening tidak akan dikembalikan secara otomatis.",
       () => {
         setTransactions((prev) => prev.filter((t) => t.id !== id));
         showToast("Transaksi berhasil dihapus");
@@ -720,7 +720,7 @@ export default function DashboardApp() {
 
     requestConfirm(
       "Batalkan (Refund) Pembayaran Tagihan",
-      `Apakah Anda yakin ingin membatalkan status lunas tagihan "${targetBill.name}"? Dana sebesar Rp ${formatRupiah(targetBill.amount)} akan dikembalikan ke ${sourceAccName} dan catatan transaksi terkait akan dihapus.`,
+      `Apakah kamu yakin ingin membatalkan status lunas tagihan "${targetBill.name}"? Dana sebesar Rp ${formatRupiah(targetBill.amount)} akan dikembalikan ke ${sourceAccName} dan catatan transaksi terkait akan dihapus.`,
       () => {
         // 1. Kembalikan saldo ke rekening sumber sesuai nominalnya
         setAccounts((prev) =>
@@ -776,7 +776,7 @@ export default function DashboardApp() {
   const handleDeleteBill = (id: string) => {
     requestConfirm(
       "Hapus Tagihan",
-      "Apakah Anda yakin ingin menghapus tagihan ini?",
+      "Apakah kamu yakin ingin menghapus tagihan ini?",
       () => {
         setBills((prev) => prev.filter((b) => b.id !== id));
         showToast("Tagihan berhasil dihapus");
@@ -829,7 +829,7 @@ export default function DashboardApp() {
   const handleDeleteSinkingFund = (id: string) => {
     requestConfirm(
       "Hapus Pos Target",
-      "Apakah Anda yakin ingin menghapus pos target ini?",
+      "Apakah kamu yakin ingin menghapus pos target ini?",
       () => {
         setSinkingFunds((prev) => prev.filter((f) => f.id !== id));
         showToast("Pos target berhasil dihapus");
@@ -861,8 +861,8 @@ export default function DashboardApp() {
     const isLiability = acc.category === 'liability';
     const title = isLiability ? "Hapus Pinjaman/Kewajiban" : "Hapus Rekening";
     const message = isLiability 
-      ? "Apakah Anda yakin ingin menghapus pinjaman/kewajiban ini? Transaksi yang terkait tidak akan ikut terhapus."
-      : "Apakah Anda yakin ingin menghapus rekening ini? Transaksi yang terkait tidak akan ikut terhapus.";
+      ? "Apakah kamu yakin ingin menghapus pinjaman/kewajiban ini? Transaksi yang terkait tidak akan ikut terhapus."
+      : "Apakah kamu yakin ingin menghapus rekening ini? Transaksi yang terkait tidak akan ikut terhapus.";
 
     requestConfirm(
       title,
@@ -886,7 +886,7 @@ export default function DashboardApp() {
   const handleDeleteSnapshot = (id: string) => {
     requestConfirm(
       "Hapus Catatan Kekayaan",
-      "Apakah Anda yakin ingin menghapus riwayat kekayaan bersih ini?",
+      "Apakah kamu yakin ingin menghapus riwayat kekayaan bersih ini?",
       () => {
         setNetWorthSnapshots((prev) => prev.filter((s) => s.id !== id));
         showToast("Catatan kekayaan berhasil dihapus");
@@ -940,7 +940,7 @@ export default function DashboardApp() {
   const handleResetData = () => {
     requestConfirm(
       "Reset Semua Data",
-      "Apakah Anda yakin ingin menghapus semua data dan mengembalikan aplikasi ke kondisi awal yang kosong? Tindakan ini tidak dapat dibatalkan.",
+      "Apakah kamu yakin ingin menghapus semua data dan mengembalikan aplikasi ke kondisi awal yang kosong? Tindakan ini tidak dapat dibatalkan.",
       () => {
         localStorage.removeItem(LOCAL_STORAGE_KEY);
         setAccounts(INITIAL_ACCOUNTS);
@@ -1000,7 +1000,7 @@ export default function DashboardApp() {
                   {isTrial ? "Masa Uji Coba Habis." : "Masa Berlangganan Habis."}
                 </span>{' '}
                 <span className="text-slate-700">
-                  Anda sedang dalam masa tenggang ({7 - daysSinceExpiry} hari tersisa). Mohon perpanjang langganan Anda untuk menghindari penutupan akses.
+                  Kamu sedang dalam masa tenggang ({7 - daysSinceExpiry} hari tersisa). Mohon perpanjang langganan kamu untuk menghindari penutupan akses.
                 </span>
               </div>
             </div>
@@ -1024,7 +1024,7 @@ export default function DashboardApp() {
                 <div>
                   <h2 className="text-2xl font-extrabold text-slate-900 mb-2">Akses Terkunci</h2>
                   <p className="text-sm text-slate-500 leading-relaxed">
-                    Masa tenggang Anda telah habis. Silakan perpanjang langganan untuk kembali mengakses data dan seluruh fitur canggih Portal Uang.
+                    Masa tenggang kamu telah habis. Silakan perpanjang langganan untuk kembali mengakses data dan seluruh fitur canggih Portal Uang.
                   </p>
                 </div>
                 <div className="space-y-3 pt-2">
@@ -1039,13 +1039,13 @@ export default function DashboardApp() {
                       onClick={() => setIsBackupOpen(true)}
                       className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition-colors"
                     >
-                      Backup Data Anda
+                      Backup Data kamu
                     </button>
                   )}
                 </div>
                 {canBackupWhenBlocked && (
                   <p className="text-[11px] text-slate-400 leading-tight">
-                    Anda tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses cadangan jika Anda ingin mengamankan data Anda.
+                    Kamu tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses cadangan jika kamu ingin mengamankan data kamu.
                   </p>
                 )}
               </div>

@@ -7,11 +7,11 @@ import { safeParseJson } from "../utils/safeFetch";
 export default function Terms() {
   const [content, setContent] = useState(`## **1. Penerimaan Syarat & Sifat Layanan**
 
-Dengan mengakses atau menggunakan layanan Portal Uang, Anda memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Anggaran Semua Uang Ada Tugasnya**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
+Dengan mengakses atau menggunakan layanan Portal Uang, kamu memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Anggaran Semua Uang Ada Tugasnya**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
 
 ## **2. Sanggahan (Disclaimer) Asisten AI Penasihat Portal Uang**
 
-Layanan kami mencakup asisten kecerdasan buatan (Penasihat Portal Uang) yang memberikan saran finansial dan ekstraksi struk otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Anda setuju bahwa keputusan finansial tetap menjadi tanggung jawab Anda sepenuhnya, dan Anda diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
+Layanan kami mencakup asisten kecerdasan buatan (Penasihat Portal Uang) yang memberikan saran finansial dan ekstraksi struk otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Kamu setuju bahwa keputusan finansial tetap menjadi tanggung jawab kamu sepenuhnya, dan kamu diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
 
 ## **3. Akurasi Data Pasar (Live Market)**
 
@@ -23,7 +23,7 @@ Akses ke beberapa fitur canggih (contoh: Penasihat Portal Uang AI level pro, Bot
 
 ## **5. Tanggung Jawab Pengguna**
 
-Anda bertanggung jawab penuh untuk menjaga keamanan kata sandi akun Anda serta memasukkan metrik (seperti saldo, hutang, dan tagihan) secara akurat agar proyeksi *budgeting* dan pelunasan (Lunasi Terkecil Dulu/Lunasi Bunga Terbesar Dulu) Anda berjalan lancar.`);
+kamu bertanggung jawab penuh untuk menjaga keamanan kata sandi akun kamu serta memasukkan metrik (seperti saldo, utang, dan tagihan) secara akurat agar proyeksi *budgeting* dan pelunasan (Lunasi Terkecil Dulu/Lunasi Bunga Terbesar Dulu) kamu berjalan lancar.`);
   const [title, setTitle] = useState("Syarat & Ketentuan");
   const [loading, setLoading] = useState(true);
 

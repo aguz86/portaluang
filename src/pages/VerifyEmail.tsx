@@ -32,7 +32,7 @@ export default function VerifyEmail() {
                 <CheckCircle2 className="w-9 h-9" />
               </div>
               <h1 className="text-2xl font-extrabold text-slate-900 mb-2">Email Terverifikasi</h1>
-              <p className="text-slate-500 text-sm mb-6">Akun Anda sekarang telah aktif dan siap digunakan.</p>
+              <p className="text-slate-500 text-sm mb-6">Akun kamu sekarang telah aktif dan siap digunakan.</p>
               <Link
                 to="/login"
                 className="w-full min-h-[44px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-colors flex items-center justify-center text-sm"

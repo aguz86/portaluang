@@ -13,7 +13,7 @@ interface BudgetGuardProps {
   onOpenQuickAdd: () => void;
 }
 
-const NEED_WORDS = ['sewa', 'listrik', 'air', 'makan', 'dapur', 'transport', 'bensin', 'kesehatan', 'pendidikan', 'sekolah', 'tagihan', 'cicilan', 'hutang', 'internet', 'pulsa', 'beras', 'sembako', 'asuransi', 'pajak'];
+const NEED_WORDS = ['sewa', 'listrik', 'air', 'makan', 'dapur', 'transport', 'bensin', 'kesehatan', 'pendidikan', 'sekolah', 'tagihan', 'cicilan', 'utang', 'hutang', 'internet', 'pulsa', 'beras', 'sembako', 'asuransi', 'pajak'];
 const WANT_WORDS = ['kopi', 'hiburan', 'fashion', 'liburan', 'jajan', 'game', 'streaming', 'restoran', 'cafe', 'kafe', 'belanja', 'gadget', 'hobi', 'konser', 'nongkrong'];
 
 const classify = (category: string): 'need' | 'want' | 'other' => {

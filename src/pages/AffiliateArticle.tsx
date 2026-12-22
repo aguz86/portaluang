@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
 
-// Artikel program afiliasi: CTA daftar afiliator + skema komisi 30% recurring.
+// Artikel program afiliasi: CTA daftar afiliator + skema komisi berulang 30%.
 // Contoh hitungan jujur, bukan janji penghasilan.
 const rp = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
@@ -21,50 +21,42 @@ export default function AffiliateArticle() {
           <header className="space-y-3">
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">Program Afiliasi Portal Uang</div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
-              Bantu orang mengelola uang lebih tenang, dapat komisi 30% setiap mereka memperpanjang
+              Bantu orang mengelola uang dengan lebih tenang dan terima komisi 30% setiap kali mereka memperpanjang langganan
             </h1>
             <p className="text-slate-600 leading-relaxed">
               Portal Uang membantu orang mencatat transaksi, menjaga anggaran agar tidak
-              melewati batas, dan menabung untuk tujuan. Kalau kamu membagikan link atau QR
-              referral kamu dan ada yang berlangganan, kamu menerima komisi 30% — bukan
-              hanya sekali, tapi <strong>recurring</strong>: setiap kali downline kamu
-              memperpanjang langganan selama ia masih bersedia berlangganan, komisi 30%
-              masuk lagi ke saldo afiliator kamu.
+              melewati batas, dan menabung untuk tujuan. Jika kamu membagikan tautan atau QR referral dan ada yang berlangganan, kamu menerima komisi 30%. Komisi ini tidak hanya diberikan sekali, tetapi <strong>berulang</strong>: setiap kali pengguna yang kamu ajak memperpanjang langganannya, komisi 30% akan masuk lagi ke saldo afiliatormu.
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
-                Daftar Jadi Afiliator
+                Daftar menjadi afiliator
               </Link>
               <Link to="/register" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-slate-900 text-white font-bold">
-                Coba Portal Uang Dulu
+                Coba Portal Uang terlebih dahulu
               </Link>
             </div>
             <p className="text-xs text-slate-500">
-              Syaratnya: daftar Portal Uang dan validasi email terdaftar dulu, setelah
-              tervalidasi tombol Daftar JargonPayment muncul. Daftar di jargonpayment.com/register
-              untuk mengambil ID pencairan (J00001 sampai J10000), karena komisi dicairkan
-              ke JargonPayment sebagai saldo e-wallet. Login afiliator memakai email member
-              yang sama ditambah PIN afiliator 6 digit.
+              Syaratnya, daftar Portal Uang dan verifikasi emailmu terlebih dahulu. Setelah terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah di jargonpayment.com/register untuk mendapatkan ID pencairan (J00001 sampai J10000), karena komisi dicairkan ke JargonPayment sebagai saldo e-wallet. Untuk masuk sebagai afiliator, gunakan email akun Portal Uang yang sama dan PIN afiliator 6 digit.
             </p>
           </header>
 
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-4">
-            <h2 className="text-xl font-extrabold text-slate-900">Skema komisinya, bahasa awam</h2>
+            <h2 className="text-xl font-extrabold text-slate-900">Skema komisi dalam bahasa sederhana</h2>
             <ul className="space-y-2 text-sm text-slate-700 leading-relaxed list-disc pl-5">
-              <li>Komisi <strong>30%</strong> dari pembayaran langganan yang terverifikasi, di pembayaran pertama <strong>dan setiap perpanjangan</strong> downline kamu.</li>
+              <li>Komisi <strong>30%</strong> dari pembayaran langganan yang terverifikasi, baik pada pembayaran pertama <strong>dan setiap perpanjangan</strong> langganan pengguna yang kamu ajak.</li>
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
-              <li>Satu akun hanya terhubung ke satu afiliator (yang pertama), jadi tidak ada perebutan downline.</li>
-              <li>Komisi melewati masa tahan 14 hari untuk antisipasi pengembalian dana, lalu tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(20000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu (J00001 sampai J10000). Komisi hanya bisa dicairkan ke JargonPayment sebagai saldo e-wallet setelah approval admin. Saat ini tidak ada tujuan pencairan lain.</li>
-              <li>Saldo komisi afiliator terpisah dari saldo dompet member kamu.</li>
+              <li>Setiap akun hanya terhubung dengan satu afiliator, yaitu afiliator pertama yang mengajaknya, sehingga tidak ada perebutan pengguna.</li>
+              <li>Komisi ditahan selama 14 hari untuk mengantisipasi pengembalian dana, kemudian tersedia untuk dicairkan.</li>
+              <li>Minimal pencairan {rp(20000)}, Pencairan diajukan dari dashboard afiliator menggunakan ID pencairan JargonPayment milikmu (J00001 sampai J10000). Komisi hanya dapat dicairkan ke JargonPayment sebagai saldo e-wallet setelah disetujui admin. Saat ini tidak ada tujuan pencairan lain.</li>
+              <li>Saldo komisi afiliator terpisah dari saldo dompet akun Portal Uangmu.</li>
             </ul>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-slate-500 border-b">
-                    <th className="py-2 pr-3">Paket downline</th>
+                    <th className="py-2 pr-3">Paket pengguna yang kamu ajak</th>
                     <th className="py-2 pr-3">Harga</th>
-                    <th className="py-2">Komisi kamu 30%</th>
+                    <th className="py-2">Komisimu (30%)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -72,7 +64,7 @@ export default function AffiliateArticle() {
                     <tr key={p.name} className="border-b last:border-0">
                       <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.name}</td>
                       <td className="py-2.5 pr-3 tabular-nums">{rp(p.price)} <span className="text-slate-400">{p.period}</span></td>
-                      <td className="py-2.5 tabular-nums font-bold text-emerald-700">{rp(Math.floor(p.price * 0.3))} <span className="text-slate-400 font-normal">tiap perpanjangan</span></td>
+                      <td className="py-2.5 tabular-nums font-bold text-emerald-700">{rp(Math.floor(p.price * 0.3))} <span className="text-slate-400 font-normal">setiap perpanjangan</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -83,31 +75,27 @@ export default function AffiliateArticle() {
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-3">
             <h2 className="text-xl font-extrabold text-slate-900">Contoh hitungan jujur</h2>
             <p className="text-sm text-slate-700 leading-relaxed">
-              Misalnya 10 orang berlangganan paket 1 Tahun lewat link kamu dan semuanya
-              memperpanjang tiap tahun. Komisi kamu {rp(74700)} per orang per tahun, total{' '}
-              {rp(747000)} per tahun selama mereka tetap berlangganan. Kalau yang
-              berlangganan paket Bulanan, komisinya {rp(8700)} per orang setiap bulan mereka
-              memperpanjang.
+              Misalnya, 10 orang berlangganan paket 1 Tahun melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(74700)} per orang per tahun, dengan total{' '}
+              {rp(747000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(8700)} per orang setiap bulan mereka memperpanjang langganan.
             </p>
             <p className="text-sm text-slate-500 leading-relaxed">
-              Ini contoh hitungan, bukan janji penghasilan. Hasil nyata tergantung berapa
-              orang yang benar-benar berlangganan dan memperpanjang lewat link kamu.
+              Ini contoh hitungan, bukan janji penghasilan. Hasil sebenarnya bergantung pada jumlah orang yang benar-benar berlangganan dan memperpanjang melalui tautanmu.
             </p>
           </section>
 
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-4">
-            <h2 className="text-xl font-extrabold text-slate-900">Cara mulai, alur pendaftaran</h2>
+            <h2 className="text-xl font-extrabold text-slate-900">Cara memulai dan alur pendaftarannya</h2>
             <ol className="space-y-2 text-sm text-slate-700 leading-relaxed list-decimal pl-5">
-              <li>Daftar Portal Uang dulu. Email kamu harus terdaftar di database Portal Uang.</li>
-              <li>Validasi email terdaftar di halaman afiliator.</li>
-              <li>Email tervalidasi, tombol Daftar JargonPayment muncul.</li>
+              <li>Daftar Portal Uang terlebih dahulu. Emailmu harus sudah terdaftar di Portal Uang.</li>
+              <li>Verifikasi emailmu di halaman afiliator.</li>
+              <li>Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.</li>
               <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com/register</a>.</li>
-              <li>Ambil ID pencairan kamu, format J00001 sampai J10000. Komisi nanti masuk ke sana sebagai saldo e-wallet.</li>
-              <li>Gabung afiliasi dengan PIN afiliator 6 digit.</li>
-              <li>Kamu dapat link dan QR referral untuk dibagikan, plus materi promosi siap salin. Downline bisa juga mengisi kode referral kamu manual di kolom referral saat pendaftaran, kolom itu tidak wajib.</li>
+              <li>Dapatkan ID pencairanmu dengan format J00001 sampai J10000. Komisi akan masuk ke akun tersebut sebagai saldo e-wallet.</li>
+              <li>Bergabunglah sebagai afiliator dengan membuat PIN afiliator 6 digit.</li>
+              <li>Kamu akan mendapatkan tautan dan QR referral untuk dibagikan, serta materi promosi yang siap disalin. Pengguna yang kamu ajak juga dapat memasukkan kode referralmu secara manual saat mendaftar, tetapi kolom tersebut tidak wajib diisi.</li>
             </ol>
             <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
-              Ambil Link dan QR Referral Saya
+              Dapatkan tautan dan QR referral saya
             </Link>
           </section>
 
@@ -118,18 +106,18 @@ export default function AffiliateArticle() {
           <section className="bg-amber-50 border border-amber-200 rounded-3xl p-5 sm:p-8 space-y-3">
             <h2 className="text-xl font-extrabold text-slate-900">Aturan main yang adil</h2>
             <ul className="space-y-2 text-sm text-slate-700 leading-relaxed list-disc pl-5">
-              <li>Dilarang spam, janji keuntungan, atau mengaku-ngaku sebagai Portal Uang.</li>
-              <li>Dilarang memakai kode referral sendiri dan membuat akun palsu. Komisi dari pola seperti itu ditahan dan bisa dibatalkan.</li>
+              <li>Dilarang mengirim spam, menjanjikan keuntungan, atau mengaku sebagai Portal Uang.</li>
+              <li>Dilarang menggunakan kode referral sendiri atau membuat akun palsu. Komisi dari tindakan tersebut akan ditahan dan dapat dibatalkan.</li>
               <li>Pengembalian dana atau pembayaran gagal membatalkan komisi yang belum cair.</li>
-              <li>Ceritakan manfaatnya apa adanya: pencatatan rapi, anggaran terjaga, tabungan tujuan. Itu yang membuat downline betah memperpanjang, dan komisi recurring kamu jalan terus.</li>
+              <li>Ceritakan manfaatnya apa adanya: pencatatan yang rapi, anggaran yang terjaga, dan tabungan untuk tujuan tertentu. Hal itulah yang membuat pengguna betah memperpanjang langganan, sehingga komisi berulangmu terus berjalan.</li>
             </ul>
           </section>
 
           <section className="text-center space-y-3 pb-4">
-            <h2 className="text-2xl font-extrabold text-slate-900">Siap membantu sambil dapat komisi recurring?</h2>
-            <p className="text-sm text-slate-600">Daftar afiliator gratis. Komisi 30% tiap pembayaran dan perpanjangan downline kamu.</p>
+            <h2 className="text-2xl font-extrabold text-slate-900">Siap membantu sambil menerima komisi berulang?</h2>
+            <p className="text-sm text-slate-600">Pendaftaran afiliator gratis. Kamu menerima komisi 30% dari setiap pembayaran dan perpanjangan langganan pengguna yang kamu ajak.</p>
             <Link to="/affiliate" className="min-h-[52px] inline-flex items-center px-6 rounded-xl bg-emerald-600 text-white font-bold text-base">
-              Daftar Jadi Afiliator Sekarang
+              Daftar menjadi afiliator sekarang
             </Link>
           </section>
         </article>

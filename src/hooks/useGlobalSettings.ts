@@ -26,8 +26,8 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   aiTone: "professional_supportive",
   aiSystemPrompt: "",
   heroTitle1: 'Tinggalkan Spreadsheet Rumit.',
-  heroTitle2Prefix: 'Kuasai Uang Anda dengan ',
-  heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
+  heroTitle2Prefix: 'Kuasai uangmu dengan ',
+  heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Terencanaing</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
   heroFont: '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 };
 

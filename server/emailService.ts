@@ -40,9 +40,9 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
       doc.moveDown(0.8);
 
       doc.fontSize(10).font('Helvetica').fillColor('#374151');
-      doc.text(`ID Tagihan / Invoice   : ${invoiceData.merchantOrderId}`);
+      doc.text(`Nomor tagihan   : ${invoiceData.merchantOrderId}`);
       if (invoiceData.reference) {
-        doc.text(`Referensi Gateway      : ${invoiceData.reference}`);
+        doc.text(`Referensi penyedia pembayaran      : ${invoiceData.reference}`);
       }
       doc.text(
         `Tanggal Terbit         : ${new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')}`
@@ -54,11 +54,11 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
       doc.moveDown(0.2);
       doc.font('Helvetica').fillColor('#374151');
       doc.text(`Paket Langganan        : ${invoiceData.planName}`);
-      doc.text(`Metode Pembayaran      : ${invoiceData.paymentMethodName || 'Payment Gateway Portal Uang'}`);
+      doc.text(`Metode Pembayaran      : ${invoiceData.paymentMethodName || 'Penyedia pembayaran Portal Uang'}`);
       if (paymentType === 'retail' && (invoiceData.paymentCode || invoiceData.vaNumber)) {
-        doc.text(`Kode Bayar Gerai       : ${invoiceData.paymentCode || invoiceData.vaNumber}`);
+        doc.text(`Kode pembayaran gerai       : ${invoiceData.paymentCode || invoiceData.vaNumber}`);
       } else if (invoiceData.vaNumber) {
-        doc.text(`Nomor Virtual Account  : ${invoiceData.vaNumber}`);
+        doc.text(`Nomor akun virtual  : ${invoiceData.vaNumber}`);
       }
       if (isComp && invoiceData.bonusDays) {
         doc.text(`Tambahan Masa Aktif    : +${invoiceData.bonusDays} Hari`);
@@ -68,7 +68,7 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
       }
       if (invoiceData.newExpiresAt) {
         doc.text(
-          `Aktif Sampai Dengan    : ${new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', {
+          `Aktif hingga    : ${new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', {
             dateStyle: 'long',
             timeStyle: 'short',
           })}`
@@ -171,13 +171,13 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
     const retailCode = invoiceData.paymentCode || (invoiceData.paymentType === 'retail' ? invoiceData.vaNumber : undefined);
     if (retailCode) {
       instructionParts.push(`Kode Pembayaran Gerai Retail: ${retailCode}`);
-      instructionParts.push(`Tunjukkan kode bayar di atas ke kasir gerai ${invoiceData.paymentMethodName || 'Retail'} terdekat sebelum masa berlaku berakhir.`);
+      instructionParts.push(`Tunjukkan kode pembayaran di atas kepada kasir gerai ${invoiceData.paymentMethodName || 'Retail'} terdekat sebelum masa berlaku berakhir.`);
     } else if (invoiceData.vaNumber) {
-      instructionParts.push(`Nomor Virtual Account: ${invoiceData.vaNumber}`);
+      instructionParts.push(`Nomor akun virtual: ${invoiceData.vaNumber}`);
     } else if (invoiceData.qrString) {
-      instructionParts.push(`Metode QRIS: Scan kode QRIS langsung di halaman pembayaran invoice Anda.`);
+      instructionParts.push(`Metode QRIS: pindai kode QRIS langsung di halaman pembayaranmu.`);
     } else {
-      instructionParts.push(`Silakan selesaikan pembayaran melalui tautan halaman pembayaran invoice di bawah ini.`);
+      instructionParts.push(`Silakan selesaikan pembayaran melalui tautan halaman pembayaran di bawah ini.`);
     }
     const checkoutUrl = `${cfg.appUrl}/checkout?orderId=${encodeURIComponent(invoiceData.merchantOrderId || '')}`;
     instructionParts.push(`Halaman Pembayaran Invoice: ${checkoutUrl}`);
@@ -201,7 +201,7 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
 
     const ctaHtml = `
       <div style="margin-top: 22px;">
-        <a href="${checkoutUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Buka Halaman Pembayaran Invoice</a>
+        <a href="${checkoutUrl}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">Buka halaman pembayaran</a>
       </div>
     `;
 
@@ -307,16 +307,16 @@ export const sendCompensationEmail = async (
     const plainBody = [
       `Halo ${data.customerName || userEmail},`,
       ``,
-      `Sebagai bentuk apresiasi dan kompensasi atas pemeliharaan/pembaruan sistem ${cfg.appName}, kami telah menambahkan durasi masa aktif langganan Anda sebanyak +${data.bonusDays} Hari.`,
+      `Sebagai bentuk apresiasi dan kompensasi atas pemeliharaan/pembaruan sistem ${cfg.appName}, kami telah menambahkan masa aktif langgananmu sebanyak +${data.bonusDays} Hari.`,
       ``,
       `Rincian Kompensasi:`,
       `- Tambahan Durasi: +${data.bonusDays} Hari`,
       `- Keterangan: ${data.reason}`,
       `- Masa Aktif Baru Berakhir Pada: ${expiryFormatted}`,
-      data.invoiceData?.merchantOrderId ? `- Nomor Invoice Kompensasi: ${data.invoiceData.merchantOrderId} (Rp 0 / LUNAS)` : '',
+      data.invoiceData?.merchantOrderId ? `- Nomor tagihan kompensasi: ${data.invoiceData.merchantOrderId} (Rp 0 / LUNAS)` : '',
       ``,
-      `Invoice kompensasi sudah terintegrasi di menu Profil & Langganan pada akun Anda.`,
-      `Terima kasih atas kepercayaan dan kesabaran Anda menggunakan ${cfg.appName}.`,
+      `Tagihan kompensasi sudah tersedia di menu Profil dan Langganan pada akunmu.`,
+      `Terima kasih atas kepercayaan dan kesabaranmu menggunakan ${cfg.appName}.`,
     ]
       .filter(Boolean)
       .join('\n');

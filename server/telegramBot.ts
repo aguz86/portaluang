@@ -388,7 +388,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       `Akun: <code>${escapeHtml(userId)}</code> • Periode: <b>${ym}</b>\n\n` +
       `💎 <b>Kekayaan Bersih:</b> ${formatRp(netWorth)}\n` +
       `• Total Aset Kas/Bank: ${formatRp(totalAssets)}\n` +
-      `• Total Kewajiban/Hutang: ${formatRp(totalLiabilities)}\n` +
+      `• Total kewajiban/utang: ${formatRp(totalLiabilities)}\n` +
       `• Estimasi Portofolio Investasi: ${formatRp(totalInv)}\n` +
       `• Total Pos Tabungan: ${formatRp(totalSf)}\n\n` +
       `💸 <b>Arus Kas Bulan Ini:</b>\n` +
@@ -396,7 +396,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       `• Pengeluaran: <b>${formatRp(monthExpense)}</b>\n` +
       `• Dana Belum Dialokasikan (ZBB): <b>${formatRp(unassignedCash)}</b>\n\n` +
       `🧾 <b>Tagihan Belum Lunas:</b> ${unpaidBills.length} tagihan (${formatRp(unpaidTotal)})\n\n` +
-      `📸 <i>Ingin mencatat pengeluaran baru? Kirim langsung foto struk Anda ke chat ini.</i>`;
+      `📸 <i>Ingin mencatat pengeluaran baru? Kirim foto strukmu langsung ke percakapan ini.</i>`;
 
     return {
       text,
@@ -435,7 +435,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
     text += `\n<b>Kewajiban &amp; Cicilan (${debts.length}):</b> Total ${formatRp(totalDebt)}\n`;
     if (debts.length === 0) {
-      text += `• Bebas hutang! 🎉\n`;
+      text += `• Bebas utang! 🎉\n`;
     } else {
       debts.slice(0, 10).forEach((d: any, idx: number) => {
         const aprInfo = d.apr ? ` • APR ${d.apr}%` : '';
@@ -451,7 +451,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         inline_keyboard: [
           [
             { text: '💎 Snapshot Kekayaan', callback_data: 'menu:kekayaan' },
-            { text: '🤖 Strategi Hutang AI', callback_data: 'ai:debt' },
+            { text: '🤖 Strategi utang dengan AI', callback_data: 'ai:debt' },
           ],
           BACK_TO_MENU_ROW,
         ],
@@ -683,7 +683,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
     let text = `💎 <b>PELACAK KEKAYAAN BERSIH (NET WORTH)</b>\n\n`;
     text += `• Total Aset: <b>${formatRp(totalAssets)}</b>\n`;
-    text += `• Total Hutang: <b>${formatRp(totalDebt)}</b>\n`;
+    text += `• Total utang: <b>${formatRp(totalDebt)}</b>\n`;
     text += `• Kekayaan Bersih Saat Ini: <b>${formatRp(netWorth)}</b>\n\n`;
 
     text += `<b>Riwayat Catatan Terbaru:</b>\n`;
@@ -692,7 +692,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       text += `• Belum ada snapshot bulanan.\n`;
     } else {
       snaps.forEach((s: any) => {
-        text += `• <code>${escapeHtml(s.date)}</code>: <b>${formatRp(s.netWorth)}</b> (Aset ${formatRp(s.totalAssets)} - Hutang ${formatRp(s.totalLiabilities)})\n`;
+        text += `• <code>${escapeHtml(s.date)}</code>: <b>${formatRp(s.netWorth)}</b> (Aset ${formatRp(s.totalAssets)} dikurangi utang ${formatRp(s.totalLiabilities)})\n`;
       });
     }
 
@@ -768,7 +768,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       `• Pengingat Jatuh Tempo Tagihan: <b>H-${ns.dueReminderDays || 3}</b>\n` +
       `• Catatan Checklist:\n<i>"${escapeHtml(note)}"</i>\n` +
       `• Auto Bersihkan Chat 30 Menit: <b>${autoClean ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n\n` +
-      `<i>Untuk mengubah jam kirim atau teks catatan, Anda dapat mengaturnya dari halaman Pengaturan web.</i>`;
+      `<i>Untuk mengubah jam kirim atau teks catatan, kamu dapat mengaturnya melalui halaman Pengaturan di web.</i>`;
 
     return {
       text,
@@ -847,7 +847,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         mode === 'budget_audit'
           ? `Lakukan audit finansial ringkas dan tajam (maks 220 kata) dalam Bahasa Indonesia berdasarkan data:\n${JSON.stringify(payload)}`
           : mode === 'debt_strategy'
-          ? `Analisis kewajiban hutang pengguna (Snowball vs Avalanche) dalam Bahasa Indonesia maks 220 kata berdasarkan data:\n${JSON.stringify(payload)}`
+          ? `Analisis kewajiban utang pengguna dengan membandingkan metode saldo terkecil dan bunga terbesar dalam bahasa Indonesia, maksimal 220 kata, berdasarkan data berikut:\n${JSON.stringify(payload)}`
           : `Pertanyaan pengguna: "${question}"\nJawab ringkas, praktis, dalam Bahasa Indonesia (maks 220 kata) berdasarkan kondisi keuangannya:\n${JSON.stringify(payload)}`;
 
       const aiResponse = await gemini.models.generateContent({
@@ -888,7 +888,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       return;
     }
 
-    await sendReply(token, chatId, `⏳ <i>Memindai foto struk Anda... Mohon tunggu sebentar.</i>`);
+    await sendReply(token, chatId, `⏳ <i>Memindai foto strukmu... Mohon tunggu sebentar.</i>`);
 
     try {
       const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
@@ -1054,7 +1054,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       } else if (/not found|model/.test(msg)) {
         text = `⚠️ <b>Model AI Struk Tidak Tersedia</b>\n\n✅ Foto diterima, tetapi model Gemini yang dikonfigurasi tidak ditemukan.\n👉 Langkah pemilik: periksa GEMINI_MODEL di Altare, redeploy, lalu kirim ulang.`;
       } else {
-        text = `⚠️ Maaf, terjadi kendala saat memproses foto struk Anda. Pastikan foto struk jelas dan coba kirim ulang beberapa saat lagi.`;
+        text = `⚠️ Maaf, terjadi kendala saat memproses foto strukmu. Pastikan foto struk terlihat jelas, lalu coba kirim ulang beberapa saat lagi.`;
       }
       await sendReply(token, chatId, text);
     }
@@ -1085,7 +1085,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             botInfo.token,
             chatId,
             messageId,
-            `⚠️ Akun Telegram Anda belum terhubung. Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
+            `⚠️ Akun Telegram kamu belum terhubung. Silakan buka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.`
           );
           return res.status(200).json({ ok: true });
         }
@@ -1096,7 +1096,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             botInfo.token,
             chatId,
             messageId,
-            `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langganan Anda telah habis. Perpanjangan paket hanya dapat dilakukan melalui website <a href="${appBaseUrl}">Portal Uang</a>.`
+            `🔒 <b>Akses Akun Terkunci</b>\n\nMasa tenggang langgananmu sudah habis. Perpanjangan paket hanya dapat dilakukan melalui situs web <a href="${appBaseUrl}">Portal Uang</a>.`
           );
           return res.status(200).json({ ok: true });
         }
@@ -1296,7 +1296,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               botInfo.token,
               chatId,
               messageId,
-              `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nSilakan langsung ketik pertanyaan keuangan Anda di chat ini (atau gunakan tombol analisis instan di bawah):`,
+              `🤖 <b>AI FINANCIAL ADVISOR</b>\n\nSilakan ketik pertanyaan keuanganmu di percakapan ini, atau gunakan tombol analisis cepat di bawah ini:`,
               {
                 inline_keyboard: [
                   [

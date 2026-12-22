@@ -24,50 +24,50 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
   otp: {
     enabled: true,
     subject: '[{{otp}}] Kode Verifikasi OTP - {{appName}}',
-    title: 'Kode Verifikasi OTP Anda',
-    body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akun Anda:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.'
+    title: 'Kode verifikasi OTP kamu',
+    body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akunmu:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.'
   },
   signup: {
     enabled: true,
     subject: 'Selamat Datang di {{appName}}!',
-    title: 'Akun Anda Telah Terdaftar',
-    body: 'Halo {{name}},\n\nTerima kasih telah bergabung dengan {{appName}}! Akun Anda dengan paket {{planName}} telah aktif dan siap digunakan untuk mengelola arus kas, anggaran Zero-Based Budgeting, dan target keuangan Anda.\n\nSelamat mengatur keuangan dengan lebih tenang!'
+    title: 'Akunmu sudah terdaftar',
+    body: 'Halo {{name}},\n\nTerima kasih telah bergabung dengan {{appName}}! Akunmu dengan paket {{planName}} sudah aktif dan siap digunakan untuk mengelola arus uang, anggaran, dan target keuanganmu.\n\nSelamat mengatur keuangan dengan lebih tenang!'
   },
   checkout_invoice: {
     enabled: true,
     subject: 'Tagihan Pembayaran {{invoiceId}} ({{planName}}) - {{appName}}',
     title: 'Menunggu Pembayaran Invoice',
-    body: 'Halo {{name}},\n\nInvoice pembayaran Anda telah dibuat.\n\nNo. Invoice: {{invoiceId}}\nPaket: {{planName}}\nMetode Pembayaran: {{paymentMethodName}}\nTotal Tagihan: Rp {{amount}}\nStatus: MENUNGGU PEMBAYARAN (Berlaku 24 Jam)\n\n{{paymentInstruction}}\n\nPembayaran diverifikasi otomatis oleh sistem tanpa perlu konfirmasi manual.'
+    body: 'Halo {{name}},\n\nTagihan pembayaranmu sudah dibuat.\n\nNomor tagihan: {{invoiceId}}\nPaket: {{planName}}\nMetode Pembayaran: {{paymentMethodName}}\nTotal Tagihan: Rp {{amount}}\nStatus: MENUNGGU PEMBAYARAN (Berlaku 24 Jam)\n\n{{paymentInstruction}}\n\nPembayaran akan diverifikasi otomatis oleh sistem, tanpa perlu konfirmasi manual.'
   },
   renewal: {
     enabled: true,
     subject: 'Perpanjangan Paket {{planName}} Berhasil - {{appName}}',
     title: 'Langganan Berhasil Diperpanjang',
-    body: 'Halo {{name}},\n\nPembayaran perpanjangan paket langganan Anda telah kami terima.\n\nPaket: {{planName}}\nNominal: Rp {{amount}}\nBerlaku Hingga: {{expiresAt}}\nID Tagihan: {{invoiceId}}\n\nTerima kasih terus mempercayakan pengelolaan keuangan Anda bersama {{appName}}.'
+    body: 'Halo {{name}},\n\nPembayaran perpanjangan paket langgananmu sudah kami terima.\n\nPaket: {{planName}}\nNominal: Rp {{amount}}\nBerlaku Hingga: {{expiresAt}}\nID Tagihan: {{invoiceId}}\n\nTerima kasih sudah mempercayakan pengelolaan keuanganmu kepada {{appName}}.'
   },
   expiry_reminder: {
     enabled: true,
-    subject: 'Pengingat: Paket {{appName}} Anda Berakhir dalam {{daysLeft}} Hari',
+    subject: 'Pengingat: Paket {{appName}} kamu berakhir dalam {{daysLeft}} hari',
     title: 'Masa Aktif Paket Akan Berakhir',
-    body: 'Halo {{name}},\n\nPaket langganan {{planName}} Anda di {{appName}} akan berakhir dalam {{daysLeft}} hari ({{expiresAt}}).\n\nSegera lakukan perpanjangan agar akses AI Advisor, sinkronisasi cloud, dan integrasi Telegram Bot tetap berjalan tanpa jeda.'
+    body: 'Halo {{name}},\n\nPaket langganan {{planName}} kamu di {{appName}} akan berakhir dalam {{daysLeft}} hari ({{expiresAt}}).\n\nSegera perpanjang paketmu agar akses penasihat AI, sinkronisasi data, dan bot Telegram tetap berjalan tanpa jeda.'
   },
   invoice: {
     enabled: true,
-    subject: 'Invoice Pembayaran Lunas ({{invoiceId}}) - {{appName}}',
+    subject: 'Tagihan pembayaran lunas ({{invoiceId}}) - {{appName}}',
     title: 'Pembayaran Berhasil (LUNAS)',
-    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaran Anda untuk {{planName}} ({{invoiceId}}) sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF invoice resmi sebagai bukti pembayaran Anda.'
+    body: 'Halo {{name}},\n\nTerima kasih telah berlangganan / memperpanjang paket {{appName}}. Pembayaranmu untuk {{planName}} ({{invoiceId}}) sebesar Rp {{amount}} telah kami terima.\n\nTerlampir file PDF tagihan resmi sebagai bukti pembayaranmu.'
   },
   payment_status: {
     enabled: true,
     subject: 'Status Pembayaran {{statusLabel}} ({{invoiceId}}) - {{appName}}',
     title: 'Pembaruan Status Pembayaran Invoice',
-    body: 'Halo {{name}},\n\nStatus tagihan {{invoiceId}} untuk paket {{planName}} (Rp {{amount}}) telah berubah menjadi: {{statusLabel}}.\n\nMetode Pembayaran: {{paymentMethodName}}\nKeterangan: {{statusDetail}}\n\nAnda dapat membuat tagihan baru kapan saja melalui halaman checkout.'
+    body: 'Halo {{name}},\n\nStatus tagihan {{invoiceId}} untuk paket {{planName}} (Rp {{amount}}) sudah berubah menjadi: {{statusLabel}}.\n\nMetode Pembayaran: {{paymentMethodName}}\nKeterangan: {{statusDetail}}\n\nKamu dapat membuat tagihan baru kapan saja melalui halaman pembayaran.'
   },
   change_pin: {
     enabled: true,
     subject: 'Pemberitahuan Keamanan: Kata Sandi / PIN Diperbarui - {{appName}}',
     title: 'Keamanan Akun Diperbarui',
-    body: 'Halo {{name}},\n\nKata sandi atau PIN keamanan akun {{appName}} Anda baru saja berhasil diperbarui.\n\nJika Anda tidak merasa melakukan perubahan ini, segera hubungi tim dukungan kami.'
+    body: 'Halo {{name}},\n\nKata sandi atau PIN keamanan akun {{appName}} kamu baru saja diperbarui.\n\nJika kamu tidak merasa melakukan perubahan ini, segera hubungi tim bantuan kami.'
   }
 };
 
@@ -575,7 +575,7 @@ export const sendNotificationEmail = async (
     return sendEmail(pool, {
       to: email,
       subject,
-      text: `Kode reset PIN Anda: ${vars.resetCode}`,
+      text: `Kode reset PIN kamu: ${vars.resetCode}`,
       html: wrapEmailLayout(cfg.appName, title, bodyHtml, cfg.appUrl),
     });
   }

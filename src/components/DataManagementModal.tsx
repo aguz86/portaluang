@@ -26,7 +26,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-500 leading-relaxed">
-            Pilih cara unduh file atau membuat cadangan data Kamu. File cadangan terenkripsi menggunakan PIN untuk menjaga privasi finansial Kamu.
+            Pilih cara unduh file atau membuat cadangan data kamu. File cadangan terenkripsi menggunakan PIN untuk menjaga privasi finansial kamu.
           </p>
 
           <div className="grid gap-2.5">
@@ -96,7 +96,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
               </div>
               <div>
                 <h3 className="font-bold text-slate-900 text-sm">Pulihkan Data (Masukkan File)</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Pulihkan dari file backup lokal (.json)</p>
+                <p className="text-xs text-slate-500 mt-0.5">Pulihkan dari file cadangan lokal (.json)</p>
               </div>
             </button>
           </div>

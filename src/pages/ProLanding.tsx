@@ -9,7 +9,7 @@ import { CheckCircle2, Shield, Zap, Lock, Timer, ArrowRight } from "lucide-react
 
 export default function ProLanding() {
   const { settings } = useGlobalSettings();
-  const [headline, setHeadline] = useState("Otomatiskan Keuangan Anda Sepenuhnya");
+  const [headline, setHeadline] = useState("Otomatiskan Keuangan kamu Sepenuhnya");
   const [subHeadline, setSubHeadline] = useState(
     "Dapatkan akses tak terbatas ke semua fitur premium, penyimpanan otomatis online, Bot Telegram lengkap, dan wawasan AI."
   );
@@ -103,8 +103,8 @@ export default function ProLanding() {
 
           <ul className="space-y-4">
             {[
-              "Akun & Pos Anggaran Tak Terbatas dengan Sinkronisasi Cloud",
-              "AI Financial Advisor & Pemindai Foto Struk Otomatis",
+              "Akun & Jenis Anggaran Tak Terbatas dengan Sinkronisasi Cloud",
+              "Penasihat Keuangan AI & Pemindai Foto Struk Otomatis",
               "Akses Penuh via Bot Telegram (Tagihan, Tabungan, Laporan, ZBB)",
               "Laporan Keuangan Komprehensif (PDF / Excel)",
             ].map((text, idx) => (

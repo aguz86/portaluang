@@ -29,8 +29,8 @@ export type HomeBanner = {
 export const DEFAULT_BANNERS: HomeBanner[] = [
   {
     id: 'banner-afiliasi',
-    title: 'Program Afiliasi 30% Recurring',
-    text: 'Ajak teman pakai Portal Uang, komisi masuk tiap mereka perpanjang.',
+    title: 'Program Afiliasi Komisi Berulang 30%',
+    text: 'Ajak teman menggunakan Portal Uang dan terima komisi setiap kali mereka memperpanjang langganan.',
     ctaLabel: 'Lihat Program',
     link: '/program-afiliasi',
     color: 'zamrud',
@@ -41,8 +41,8 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
   {
     id: 'banner-visi-misi',
     title: 'Uang Tenang, Keputusan Jelas',
-    text: 'Kenali visi misi Portal Uang dan cara kami membantu kamu tidak melewati anggaran.',
-    ctaLabel: 'Baca Visi Misi',
+    text: 'Kenali visi dan misi Portal Uang serta cara kami membantumu tetap berada dalam anggaran.',
+    ctaLabel: 'Baca Visi dan Misi',
     link: '/visi-misi',
     color: 'biru',
     placement: 'both',
@@ -52,7 +52,7 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
   {
     id: 'banner-paket',
     title: 'Mulai dari Uji Coba Gratis',
-    text: 'Coba semua fitur 24 jam, lanjutkan hanya kalau terasa membantu.',
+    text: 'Coba semua fitur selama 24 jam, lalu lanjutkan hanya jika terasa membantu.',
     ctaLabel: 'Lihat Paket',
     link: '/pricing',
     color: 'ungu',

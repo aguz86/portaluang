@@ -72,7 +72,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               <h2 className="text-xl font-bold text-slate-900">Tagihan Bulanan</h2>
             </div>
             <p className="text-xs text-slate-500 max-w-2xl">
-              Pantau tagihan rutin Kamu. Menandai tagihan sebagai lunas akan otomatis mencatat transaksi ke rekening pilihan.
+              Pantau tagihan rutin kamu. Menandai tagihan sebagai lunas akan otomatis mencatat transaksi ke rekening pilihan.
             </p>
           </div>
 
@@ -184,7 +184,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 <span>Debet Otomatis (Auto-Debet)</span>
               </label>
 
-              <div className="flex gap-3">
+              <div className="sheet-actions flex gap-3">
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}

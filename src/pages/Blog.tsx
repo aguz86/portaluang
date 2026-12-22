@@ -102,7 +102,7 @@ export default function Blog() {
                   Blog &amp; Artikel
                 </h1>
                 <p className="text-base text-slate-600">
-                  Panduan mendalam, tips pengelolaan kas, dan inspirasi perjalanan finansial Anda.
+                  Panduan mendalam, tips pengelolaan kas, dan inspirasi perjalanan finansial kamu.
                 </p>
               </div>
               <div className="relative w-full md:w-72">
@@ -144,7 +144,7 @@ export default function Blog() {
               <div className="text-center py-16 bg-white rounded-3xl border border-slate-200/90 shadow-sm">
                 <h3 className="text-xl font-bold text-slate-800 mb-2">Belum ada artikel</h3>
                 <p className="text-slate-500 text-sm">
-                  Kami sedang menyiapkan konten edukasi menarik untuk Anda. Kembali lagi nanti.
+                  Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti.
                 </p>
               </div>
             ) : (

@@ -80,7 +80,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisconnectTelegram = async () => {
-    if (!window.confirm('Apakah Kamu yakin ingin memutuskan koneksi bot Telegram?')) return;
+    if (!window.confirm('Apakah kamu yakin ingin memutuskan koneksi bot Telegram?')) return;
     setDisconnecting(true);
     try {
       const res = await fetch('/api/telegram/disconnect', {
@@ -146,12 +146,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chatId: localSettings.telegramChatId,
-          message: `✅ <b>Portal Uang Notifikasi Uji Coba</b>\n\nHalo ${userTag}! Notifikasi Telegram Kamu berfungsi dengan sempurna.`,
+          message: `✅ <b>Portal Uang Notifikasi Uji Coba</b>\n\nHalo ${userTag}! Notifikasi Telegram kamu berfungsi dengan sempurna.`,
         }),
       });
       const data = await res.json();
       if (data.success) {
-        showToast('✅ Pesan uji coba berhasil dikirim ke Telegram Kamu!');
+        showToast('✅ Pesan uji coba berhasil dikirim ke Telegram kamu!');
       } else {
         showToast('Gagal mengirim pesan: ' + (data.error || 'Terjadi kesalahan'));
       }
@@ -188,7 +188,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h2 className="text-xl font-bold text-slate-900">Pengaturan &amp; Tampilan</h2>
           </div>
           <p className="text-slate-500 text-xs sm:text-sm">
-            Pilih mode warna favorit Anda, atur integrasi Bot Telegram, dan notifikasi pengingat.
+            Pilih mode warna favorit kamu, atur integrasi Bot Telegram, dan notifikasi pengingat.
           </p>
         </div>
         <button
@@ -439,7 +439,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="space-y-5">
                 <div className="bg-slate-50 border border-slate-200/70 rounded-2xl p-4 space-y-3">
                   <p className="text-xs text-slate-700 leading-relaxed">
-                    Hubungkan akun Kamu dengan Bot Telegram Portal Uang untuk mendapatkan notifikasi instan:
+                    Hubungkan akun kamu dengan Bot Telegram Portal Uang untuk mendapatkan notifikasi instan:
                   </p>
                   <ul className="text-xs text-slate-600 space-y-1.5">
                     <li className="flex items-center gap-2">
@@ -574,7 +574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="text-[11px] text-slate-500 pt-3 border-t border-slate-100 flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 text-slate-400" />
-            <span>Memerlukan izin 'Allow Notifications' dari browser Kamu.</span>
+            <span>Memerlukan izin 'Allow Notifications' dari browser kamu.</span>
           </div>
         </div>
       </div>
@@ -658,7 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const note = localSettings.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
               const time = localSettings.dailyReminderTime || '08:00';
 
-              showToast('Menguji pengiriman checklist...');
+              showToast('Menguji pengiriman daftar pengingat...');
               try {
                 const res = await fetch('/api/telegram/test-push', {
                   method: 'POST',
@@ -669,12 +669,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }),
                 });
                 if (res.ok) {
-                  showToast(`Checklist berhasil dikirim! Akan diulangi setiap pukul ${time}`);
+                  showToast(`Daftar pengingat berhasil dikirim dan akan diulang setiap pukul ${time}`);
                 } else {
-                  showToast('Gagal mengirim uji coba checklist');
+                  showToast('Gagal mengirim daftar pengingat uji coba.');
                 }
               } catch {
-                showToast('Terjadi kesalahan koneksi saat menguji checklist');
+                showToast('Terjadi kesalahan koneksi saat menguji daftar pengingat.');
               }
             }}
             className="w-full py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold transition-colors disabled:opacity-50"
@@ -781,7 +781,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="bg-slate-50 border border-slate-200/70 p-4 rounded-2xl text-xs text-slate-600 flex gap-3">
             <Info className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Pemeriksaan tagihan berjalan otomatis saat Kamu mengakses aplikasi. Pengingat hanya dikirim 1x per hari agar tetap nyaman.
+              Pemeriksaan tagihan berjalan otomatis saat kamu mengakses aplikasi. Pengingat hanya dikirim 1x per hari agar tetap nyaman.
             </p>
           </div>
         </div>

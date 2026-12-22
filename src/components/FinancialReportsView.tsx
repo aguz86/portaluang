@@ -200,7 +200,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               <h2 className="text-xl font-bold text-slate-900">Statistik & Laporan Keuangan</h2>
             </div>
             <p className="text-xs text-slate-500 max-w-2xl">
-              Audit rinci selisih pengeluaran anggaran, perbandingan arus kas bulanan, dan ringkasan portofolio investasi Kamu.
+              Audit rinci selisih pengeluaran anggaran, perbandingan arus kas bulanan, dan ringkasan portofolio investasi kamu.
             </p>
           </div>
 

@@ -61,7 +61,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
             <h2 className="text-xl font-bold text-slate-900">Kekayaan Bersih (Net Worth)</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Pantau pertumbuhan kekayaan bersih Kamu dari waktu ke waktu dengan mencatat rekap bulanan total aset dikurangi kewajiban.
+            Pantau pertumbuhan kekayaan bersih kamu dari waktu ke waktu dengan mencatat rekap bulanan total aset dikurangi kewajiban.
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200/80 p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-          <span className="text-xs text-slate-500 font-semibold">Total Hutang</span>
+          <span className="text-xs text-slate-500 font-semibold">Total Utang</span>
           <div className="text-2xl font-extrabold text-rose-600 font-mono tabular-nums mt-1">
             {formatRupiah(totalLiabilities)}
           </div>
@@ -159,7 +159,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
       {/* Snapshot Table */}
       <div className="bg-white border border-slate-200/80 rounded-3xl overflow-hidden shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
         <div className="p-5 bg-slate-50/70 border-b border-slate-200/70">
-          <h3 className="font-bold text-slate-900 text-sm">Riwayat Catatan Catatan Kekayaan</h3>
+          <h3 className="font-bold text-slate-900 text-sm">Riwayat catatan kekayaan</h3>
         </div>
 
         <div className="overflow-x-auto">

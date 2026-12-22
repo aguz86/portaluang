@@ -274,7 +274,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-100/90 text-xs font-medium">
-                  <span>Kekayaan Bersih Kamu</span>
+                  <span>Kekayaan Bersih kamu</span>
                   <span className="opacity-50">·</span>
                   <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
                 </div>
@@ -397,7 +397,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Menu & Layanan</h3>
-                <p className="text-xs text-slate-500">Akses cepat semua fitur finansial</p>
+                <p className="text-xs text-slate-500">Akses cepat ke semua fitur keuangan</p>
               </div>
               <button
                 type="button"
@@ -778,7 +778,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-base font-bold text-slate-900">Transaksi Terakhir</h3>
-              <p className="text-xs text-slate-500">Aktivitas kas terbaru Kamu</p>
+              <p className="text-xs text-slate-500">Transaksi terakhirmu</p>
             </div>
             <button
               id="btn-lihat-semua-transaksi"
@@ -876,7 +876,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
-                      <p className="text-[11px] text-slate-500">Jatuh tempo tgl {b.dueDate}</p>
+                      <p className="text-[11px] text-slate-500">Jatuh tempo tanggal {b.dueDate}</p>
                     </div>
                     <span className="text-xs font-bold font-mono text-rose-600 tabular-nums shrink-0">
                       {hideBalances ? '••••' : formatRupiah(b.amount)}
@@ -900,7 +900,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {sinkingFunds.length === 0 ? (
-              <p className="text-xs text-slate-500">Belum ada pos tabungan target.</p>
+              <p className="text-xs text-slate-500">Belum ada target tabungan.</p>
             ) : (
               <div className="space-y-3">
                 {sinkingFunds.slice(0, 3).map((sf) => {

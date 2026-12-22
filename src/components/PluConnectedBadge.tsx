@@ -15,7 +15,7 @@ export const PluConnectedBadge: React.FC<PluConnectedBadgeProps> = ({
   size = 'sm',
   labelConnected = 'CONNECTED',
   labelDisconnected = 'DISCONNECTED',
-  labelUnconfigured = 'BELUM DISET',
+  labelUnconfigured = 'BELUM DIATUR',
 }) => {
   const dotSize = size === 'md' ? 'w-2.5 h-2.5' : 'w-2 h-2';
   const textSize = size === 'md' ? 'text-xs' : 'text-[11px]';

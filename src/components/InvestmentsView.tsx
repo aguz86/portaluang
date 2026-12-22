@@ -370,7 +370,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       return;
     }
 
-    if (window.confirm(`Konfirmasi Hapus: Apakah Kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0)?`)) {
+    if (window.confirm(`Konfirmasi Hapus: Apakah kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0)?`)) {
       setInvestments((prev) => prev.filter((inv) => inv.id !== id));
       showToast(`Aset investasi "${target.name}" berhasil dihapus dari portofolio.`);
     }
@@ -737,7 +737,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </select>
               </div>
 
-              <div className="flex gap-3 pt-2">
+              <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
@@ -1040,7 +1040,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     </div>
                   )}
 
-                  <div className="flex gap-3 pt-2">
+                  <div className="sheet-actions flex gap-3 pt-2">
                     <button
                       type="button"
                       onClick={() => setIsTxOpen(false)}
@@ -1068,7 +1068,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           </div>
           <h3 className="text-lg font-bold text-slate-900 mb-2">Belum ada portofolio investasi</h3>
           <p className="text-slate-500 max-w-sm mx-auto mb-6 text-sm">
-            Mulai bangun kekayaan Kamu dengan menambahkan saham BEI, reksadana, emas, atau obligasi.
+            Mulai bangun kekayaan kamu dengan menambahkan saham BEI, reksadana, emas, atau obligasi.
           </p>
           <button
             type="button"

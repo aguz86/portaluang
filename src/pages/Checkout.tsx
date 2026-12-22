@@ -373,7 +373,7 @@ export default function Checkout() {
         } catch {
           if (isMounted) {
             setCheckoutStep("select");
-            setInvoiceError("Gagal memuat detail invoice pembayaran.");
+            setInvoiceError("Gagal memuat detail tagihan pembayaran.");
           }
         } finally {
           if (isMounted) setInvoiceLoading(false);
@@ -393,7 +393,7 @@ export default function Checkout() {
         if (data.success && data.hasPending && data.pendingInvoice) {
           await hydrateInvoiceFromTx(
             data.pendingInvoice,
-            "Anda masih memiliki tagihan menunggu pembayaran. Selesaikan invoice ini terlebih dahulu atau tunggu hingga masa berlaku habis sebelum membuat order baru."
+            "Kamu masih memiliki tagihan yang menunggu pembayaran. Selesaikan tagihan ini terlebih dahulu atau tunggu hingga masa berlakunya habis sebelum membuat tagihan baru."
           );
         }
       } catch {
@@ -429,7 +429,7 @@ export default function Checkout() {
           if (data.methods.length === 0) {
             setMethodsError(
               data.warning ||
-                "Tidak ada metode pembayaran yang diaktifkan atau seluruh kanal sedang pemeliharaan di pengaturan Duitku Anda."
+                "Belum ada metode pembayaran yang aktif, atau semua kanal pembayaran sedang dalam pemeliharaan."
             );
           }
         } else {
@@ -472,7 +472,7 @@ export default function Checkout() {
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
     if (methodCode === "OV" && normalizedPhone.length < 10) {
       setPaymentMethod("OV");
-      setPhoneError("Masukkan nomor handphone yang terdaftar di akun OVO Anda (contoh: 081234567890).");
+      setPhoneError("Masukkan nomor ponsel yang terdaftar di akun OVO milikmu (contoh: 081234567890).");
       setTimeout(() => {
         phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 60);
@@ -536,7 +536,7 @@ export default function Checkout() {
         await hydrateInvoiceFromTx(
           data.pendingInvoice,
           data.error ||
-            "Anda masih memiliki tagihan aktif yang belum dibayar. Selesaikan atau tunggu hingga kedaluwarsa sebelum membuat order baru."
+            "Kamu masih memiliki tagihan aktif yang belum dibayar. Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru."
         );
       } else {
         setDuitkuInvoice(null);
@@ -655,25 +655,25 @@ export default function Checkout() {
     setVoucherSuccess("");
 
     if (isTrial) {
-      setVoucherError("Voucher tidak diperlukan untuk paket Free Trial (Rp 0).");
+      setVoucherError("Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp0).");
       return;
     }
 
     const cleanCode = voucherCode.trim().toUpperCase();
     if (cleanCode === "HEMAT20" || cleanCode === "DISKON20") {
       setAppliedVoucher({ code: cleanCode, discount: 20, type: "percent" });
-      setVoucherSuccess("Voucher berhasil! Diskon tambahan 20% diterapkan.");
+      setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 20% diterapkan.");
     } else if (cleanCode === "PORTAL10") {
       setAppliedVoucher({ code: cleanCode, discount: 10, type: "percent" });
-      setVoucherSuccess("Voucher berhasil! Diskon tambahan 10% diterapkan.");
+      setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 10% diterapkan.");
     } else if (cleanCode === "LAUNCH50") {
       setAppliedVoucher({ code: cleanCode, discount: 50000, type: "fixed" });
-      setVoucherSuccess("Voucher berhasil! Potongan Rp 50.000 diterapkan.");
+      setVoucherSuccess("Kupon berhasil digunakan! Potongan Rp 50.000 diterapkan.");
     } else if (cleanCode === "MERDEKA") {
       setAppliedVoucher({ code: cleanCode, discount: 15, type: "percent" });
-      setVoucherSuccess("Voucher promo berhasil! Diskon 15% diterapkan.");
+      setVoucherSuccess("Kupon promo berhasil digunakan! Diskon 15% diterapkan.");
     } else {
-      setVoucherError("Kode voucher tidak valid. Coba gunakan HEMAT20 atau LAUNCH50.");
+      setVoucherError("Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.");
     }
   };
 
@@ -693,16 +693,16 @@ export default function Checkout() {
   const handleActivateFreeTrial = () => {
     if (!isTrial || !isTrialAllowed) return;
     setIsProcessing(true);
-    setProcessingStep("Mengaktifkan akses Free Trial 24 Jam...");
+    setProcessingStep("Mengaktifkan uji coba gratis 24 jam...");
     setTimeout(() => {
-      setProcessingStep("Menyiapkan dashboard akun Anda...");
+      setProcessingStep("Menyiapkan dashboard akunmu...");
       setTimeout(() => {
         const now = new Date();
         const trialInv = `TRIAL-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
           now.getDate()
         ).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
-        setDuitkuInvoice({ merchantOrderId: trialInv, paymentMethodName: "Free Trial (Rp 0)", amount: 0 });
-        activateUserPlan("free_trial", "Free Trial (Rp 0)", 0, trialInv);
+        setDuitkuInvoice({ merchantOrderId: trialInv, paymentMethodName: "Uji Coba Gratis (Rp0)", amount: 0 });
+        activateUserPlan("free_trial", "Uji Coba Gratis (Rp0)", 0, trialInv);
         setIsProcessing(false);
         setIsSuccess(true);
       }, 600);
@@ -744,7 +744,7 @@ export default function Checkout() {
       } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
         await hydrateInvoiceFromTx(
           data.pendingInvoice,
-          data.error || "Anda masih memiliki tagihan aktif yang belum dibayar."
+          data.error || "Kamu masih memiliki tagihan aktif yang belum dibayar."
         );
       } else {
         setCouponError(data.error || "Gagal mengaktifkan paket dengan kupon ini.");
@@ -814,23 +814,23 @@ export default function Checkout() {
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5 flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5" />
-                <span>Checkout &amp; Aktivasi Otomatis</span>
+                <span>Pembayaran dan aktivasi otomatis</span>
               </div>
               <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
                 {isTrial
-                  ? "Aktivasi Free Trial 24 Jam"
+                  ? "Aktifkan uji coba gratis 24 jam"
                   : checkoutStep === "invoice"
-                  ? "Halaman Pembayaran Invoice"
+                  ? "Halaman pembayaran"
                   : isRenewMode
-                  ? "Perpanjang & Upgrade Paket"
-                  : "Pembayaran & Aktivasi Otomatis"}
+                  ? "Perpanjang atau naik paket"
+                  : "Pembayaran dan aktivasi otomatis"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 mt-2 max-w-2xl">
                 {isTrial
-                  ? "Nikmati akses gratis seluruh 10 fitur Portal Uang selama 24 jam."
+                  ? "Nikmati akses gratis ke seluruh fitur Portal Uang selama 24 jam."
                   : checkoutStep === "invoice"
-                  ? "Selesaikan pembayaran sesuai instruksi invoice di bawah ini. Paket aktif otomatis tanpa konfirmasi manual."
-                  : "Pilih metode pembayaran untuk memunculkan halaman tagihan invoice. Aktivasi berjalan otomatis setelah pembayaran diterima."}
+                  ? "Selesaikan pembayaran sesuai petunjuk di bawah ini. Paketmu akan aktif otomatis tanpa perlu konfirmasi manual."
+                  : "Pilih metode pembayaran untuk membuat tagihan. Paketmu akan aktif otomatis setelah pembayaran diterima."}
               </p>
 
               {/* User Identity Card */}
@@ -880,7 +880,7 @@ export default function Checkout() {
           <div className="mt-6 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-3 flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Alur Pembayaran &amp; Aktivasi Otomatis</span>
+              <span>Alur pembayaran dan aktivasi otomatis</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
@@ -952,7 +952,7 @@ export default function Checkout() {
                 </div>
                 <div>
                   <div className="font-bold text-emerald-700">Lunas &rarr; Aktif Otomatis</div>
-                  <div className="text-[11px] text-slate-500">Instan tanpa konfirmasi manual</div>
+                  <div className="text-[11px] text-slate-500">Langsung aktif tanpa konfirmasi manual</div>
                 </div>
               </div>
             </div>
@@ -967,7 +967,7 @@ export default function Checkout() {
               <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2563EB]">
                   <Lock className="w-4 h-4" />
-                  <span>Paket Terkunci Sesuai Pilihan</span>
+                  <span>Paket sesuai pilihanmu</span>
                 </div>
                 <span className="text-[11px] bg-blue-50 text-[#2563EB] font-bold px-2.5 py-0.5 rounded-md border border-blue-100">
                   {selectedPlan.durationShort}
@@ -981,7 +981,7 @@ export default function Checkout() {
                     <div className="text-xs text-[#1D4ED8] font-bold mb-1">Status Saat Ini</div>
                     <div className="text-[11px] text-slate-600 leading-relaxed space-y-1">
                       <p>
-                        Masa aktif Anda berakhir pada{" "}
+                        Masa aktif kamu berakhir pada{" "}
                         <span className="font-bold text-slate-900">
                           {new Date(userProfile.subscription.expiresAt).toLocaleDateString("id-ID", {
                             day: "numeric",
@@ -1104,7 +1104,7 @@ export default function Checkout() {
               <div className="pt-4 border-t border-slate-100 text-xs space-y-2 bg-slate-50 p-3.5 rounded-xl">
                 {proratedDiscount > 0 && (
                   <div className="flex justify-between items-center text-emerald-700 bg-emerald-50 -mx-3.5 -mt-3.5 px-3.5 py-2.5 mb-2 border-b border-emerald-200 rounded-t-xl">
-                    <span className="font-medium">Diskon Sisa Hari Paket Lama:</span>
+                    <span className="font-medium">Potongan dari sisa masa paket lama:</span>
                     <span className="font-bold tracking-wider tabular-nums">
                       -Rp {proratedDiscount.toLocaleString("id-ID")}
                     </span>
@@ -1130,7 +1130,7 @@ export default function Checkout() {
               <div className="bg-white border border-slate-200/90 rounded-3xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
                   <Tag className="w-4 h-4 text-[#2563EB]" />
-                  <span>Punya Kode Voucher Diskon?</span>
+                  <span>Punya kode kupon diskon?</span>
                 </div>
 
                 <form onSubmit={handleApplyVoucher} className="flex gap-2">
@@ -1226,7 +1226,7 @@ export default function Checkout() {
                     Uji Coba 24 Jam Siap Diaktifkan
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
-                    Anda memilih paket <strong>Uji Coba Gratis</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan Anda dapat
+                    Kamu memilih paket <strong>Uji Coba Gratis</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan kamu dapat
                     langsung menikmati semua 10 fitur Portal Uang.
                   </p>
                 </div>
@@ -1234,15 +1234,15 @@ export default function Checkout() {
                 <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200/80 space-y-3 text-xs">
                   <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Tanpa Kartu Kredit &amp; Tanpa Pembayaran Awal</span>
+                    <span>Tanpa kartu kredit dan tanpa pembayaran di awal</span>
                   </div>
                   <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Akses Penuh Seluruh 10 Modul Keuangan &amp; Bot Telegram</span>
+                    <span>Akses penuh ke seluruh fitur keuangan dan bot Telegram</span>
                   </div>
                   <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Dapat naik paket ke paket Bulanan / Tahunan kapan saja</span>
+                    <span>Kamu dapat naik ke paket Bulanan atau Tahunan kapan saja</span>
                   </div>
                 </div>
 
@@ -1259,7 +1259,7 @@ export default function Checkout() {
                     </>
                   ) : (
                     <>
-                      <span>Aktifkan Free Trial 24 Jam &amp; Buka Dashboard</span>
+                      <span>Aktifkan uji coba gratis 24 jam dan buka dashboard</span>
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}
@@ -1275,7 +1275,7 @@ export default function Checkout() {
                     Total Tagihan Rp 0 via Kupon {appliedVoucher?.code}
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
-                    Kupon promo menutup 100% biaya paket <strong>{selectedPlan.name}</strong>. Anda tidak perlu memilih
+                    Kupon promo menutup 100% biaya paket <strong>{selectedPlan.name}</strong>. Kamu tidak perlu memilih
                     metode pembayaran.
                   </p>
                 </div>
@@ -1315,7 +1315,7 @@ export default function Checkout() {
                       {t('checkout.chooseMethod')}
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Duitku Anda.
+                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Duitku kamu.
                     </p>
                   </div>
                   <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1341,7 +1341,7 @@ export default function Checkout() {
                   <div ref={phoneBoxRef} className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-3">
                     <div>
                       <label className="text-xs font-bold text-[#1D4ED8] block mb-1.5">
-                        Nomor Handphone OVO Terdaftar (Wajib untuk OVO Push)
+                        Nomor Ponsel OVO Terdaftar (Wajib untuk OVO Push)
                       </label>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
@@ -1663,7 +1663,7 @@ export default function Checkout() {
                                     hour: "2-digit",
                                     minute: "2-digit",
                                   })}`
-                                : "Sesuai masa aktif invoice"}
+                                : "Mengikuti masa berlaku tagihan"}
                             </div>
                           </div>
                         </div>
@@ -1720,7 +1720,7 @@ export default function Checkout() {
                           </div>
                           <p className="text-xs text-red-900 max-w-md mx-auto leading-relaxed">
                             {invoiceStatusState === "EXPIRED"
-                              ? "Invoice sebelumnya sudah kedaluwarsa. Anda kini diperbolehkan membuat order & tagihan baru."
+                              ? "Tagihan sebelumnya sudah kedaluwarsa. Sekarang kamu dapat membuat tagihan baru."
                               : "Transaksi tidak dapat diselesaikan. Silakan buat tagihan pembayaran baru."}
                           </p>
                           <button
@@ -1866,7 +1866,7 @@ export default function Checkout() {
                                         .
                                       </p>
                                       <p>
-                                        4. Simpan struk pembayaran; paket Anda aktif otomatis setelah kasir mengonfirmasi
+                                        4. Simpan struk pembayaran; paket kamu aktif otomatis setelah kasir mengonfirmasi
                                         transaksi.
                                       </p>
                                     </div>
@@ -1876,8 +1876,8 @@ export default function Checkout() {
 
                               {channelType === "retail" && !retailPaymentCode && (
                                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
-                                  Kode bayar kasir belum diterima dari Duitku untuk invoice ini. Jangan bayar dulu;
-                                  tunggu beberapa saat lalu muat ulang halaman, atau pilih metode lain setelah invoice kedaluwarsa.
+                                  Kode pembayaran kasir untuk tagihan ini belum diterima dari Duitku. Jangan membayar dulu;
+                                  tunggu beberapa saat, muat ulang halaman, atau pilih metode lain setelah tagihan ini kedaluwarsa.
                                 </div>
                               )}
 
@@ -1954,13 +1954,13 @@ export default function Checkout() {
                                         <>
                                           <div className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
                                             {duitkuInvoice.paymentMethod === "OV"
-                                              ? `Silakan cek notifikasi push di aplikasi OVO Anda (${
+                                              ? `Silakan cek notifikasi push di aplikasi OVO kamu (${
                                                   normalizePhoneClient(ewalletPhone) || ewalletPhone
-                                                }) atau klik tombol di bawah untuk menyelesaikan pembayaran invoice.`
+                                                }) atau klik tombol di bawah ini untuk menyelesaikan pembayaran tagihan.`
                                               : channelType === "cc"
                                               ? `Klik tombol di bawah untuk melanjutkan otorisasi aman (${
                                                   duitkuInvoice.paymentMethodName || paymentMethod
-                                                }) di halaman resmi Duitku. Anda akan diarahkan kembali otomatis setelah selesai.`
+                                                }) di halaman resmi Duitku. Kamu akan diarahkan kembali otomatis setelah selesai.`
                                               : `Klik tombol di bawah untuk membuka aplikasi / halaman pembayaran resmi (${
                                                   duitkuInvoice.paymentMethodName || paymentMethod
                                                 }).`}
@@ -2014,9 +2014,9 @@ export default function Checkout() {
                               Verifikasi Pelunasan Berjalan Otomatis (Tanpa Konfirmasi Manual)
                             </div>
                             <p className="text-emerald-700 leading-relaxed">
-                              Anda tidak perlu mengunggah bukti transfer atau menekan tombol konfirmasi. Setelah pembayaran
+                              Kamu tidak perlu mengunggah bukti transfer atau menekan tombol konfirmasi. Setelah pembayaran
                               diselesaikan, sistem mendeteksi pelunasan secara otomatis dan langsung mengaktifkan akun
-                              Anda.
+                              kamu.
                             </p>
                             {lastCheckedAt && (
                               <div className="text-[11px] text-emerald-700 font-mono pt-1">
@@ -2084,7 +2084,7 @@ export default function Checkout() {
                 <span className="text-slate-900 font-extrabold text-sm">
                   {invoicePayableTotal === 0
                     ? isTrial
-                      ? "Rp 0 (Free Trial)"
+                      ? "Rp0 (Uji Coba Gratis)"
                       : "Rp 0 (Gratis via Kupon)"
                     : `Rp ${invoicePayableTotal.toLocaleString("id-ID")}`}
                 </span>

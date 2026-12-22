@@ -43,7 +43,7 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
             enabled: Boolean(data.maintenance),
             title: 'Sistem Sedang Dalam Pemeliharaan',
             message:
-              'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan Anda tetap aman.',
+              'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan kamu tetap aman.',
             estimatedEnd: '',
             compensationBannerEnabled: false,
             compensationBannerText: '',
@@ -92,7 +92,7 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {config.message ||
-                'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan Anda tetap aman.'}
+                'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan kamu tetap aman.'}
             </p>
           </div>
 
@@ -200,7 +200,7 @@ export const CompensationNoticeBanner: React.FC<{
             <p className="text-slate-700 mt-0.5">
               {hasPersonalBonus ? (
                 <>
-                  {userCompensationNotice!.reason}. Masa aktif Anda kini berlaku hingga{' '}
+                  {userCompensationNotice!.reason}. Masa aktif kamu kini berlaku hingga{' '}
                   <strong className="text-slate-900">{formattedExp}</strong> (Invoice: <span className="font-mono text-emerald-700 font-semibold">{userCompensationNotice!.id}</span>).
                 </>
               ) : (

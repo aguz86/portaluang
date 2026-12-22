@@ -91,7 +91,7 @@ export const AdminSettings: React.FC = () => {
 
   // Hero Section Settings
   const [heroTitle1, setHeroTitle1] = useState(settings.heroTitle1 || 'Tinggalkan Spreadsheet Rumit.');
-  const [heroTitle2Prefix, setHeroTitle2Prefix] = useState(settings.heroTitle2Prefix || 'Kuasai Uang Anda dengan ');
+  const [heroTitle2Prefix, setHeroTitle2Prefix] = useState(settings.heroTitle2Prefix || 'Kuasai uangmu dengan ');
   const [heroSubtitle, setHeroSubtitle] = useState(
     settings.heroSubtitle ||
       'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Semua Uang Ada Tugasnya</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
@@ -738,7 +738,7 @@ export const AdminSettings: React.FC = () => {
                   type="text"
                   value={heroTitle2Prefix}
                   onChange={(e) => setHeroTitle2Prefix(e.target.value)}
-                  placeholder="Kuasai Uang Anda dengan "
+                  placeholder="Kuasai uangmu dengan "
                   className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 font-mono text-sm focus:border-indigo-500/50"
                 />
               </div>

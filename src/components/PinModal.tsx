@@ -64,8 +64,8 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <p className="text-sm text-slate-500 leading-relaxed">
             {mode === 'setup'
-              ? 'Buat PIN untuk mengenkripsi dan memproteksi file backup Anda.'
-              : 'Masukkan PIN Anda untuk mendekripsi atau mengekspor file.'}
+              ? 'Buat PIN untuk mengenkripsi dan melindungi file cadanganmu.'
+              : 'Masukkan PIN kamu untuk mendekripsi atau mengunduh file file.'}
           </p>
 
           {error && (
@@ -106,7 +106,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
             )}
           </div>
 
-          <div className="pt-2 flex gap-2.5">
+          <div className="sheet-actions pt-2 flex gap-2.5">
             <button
               type="button"
               onClick={onClose}

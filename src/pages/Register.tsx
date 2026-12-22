@@ -92,7 +92,7 @@ export default function Register() {
 
   const handleSelectPlan = (planId: SubscriptionPlanId) => {
     if (planId === "free_trial" && isTrialUsedForEmail) {
-      setError("Email ini sudah pernah menggunakan Free Trial 24 Jam sebelumnya. Silakan pilih paket Bulanan, 6 Bulan, atau 1 Tahun.");
+      setError("Email ini sudah pernah menggunakan uji coba gratis 24 jam. Silakan pilih paket Bulanan, 6 Bulan, atau 1 Tahun.");
       return;
     }
     setSelectedPlanId(planId);
@@ -235,7 +235,7 @@ export default function Register() {
     e.preventDefault();
 
     if (!name.trim()) {
-      setError("Mohon masukkan nama lengkap Kamu");
+      setError("Mohon masukkan nama lengkap kamu");
       return;
     }
 
@@ -250,13 +250,13 @@ export default function Register() {
     }
 
     if (selectedPlanId === "free_trial" && hasUserUsedTrial(email)) {
-      setError("Email ini sudah pernah menggunakan Free Trial 24 Jam sebelumnya. Silakan pilih paket Bulanan, 6 Bulan, atau 1 Tahun.");
+      setError("Email ini sudah pernah menggunakan uji coba gratis 24 jam. Silakan pilih paket Bulanan, 6 Bulan, atau 1 Tahun.");
       setSelectedPlanId("annual");
       return;
     }
 
     if (!city.trim()) {
-      setError("Mohon masukkan kota domisili Kamu");
+      setError("Mohon masukkan kota domisili kamu");
       return;
     }
 
@@ -301,7 +301,7 @@ export default function Register() {
             Buat Akun &amp; Mulai Kendalikan Keuangan
           </h1>
           <p className="text-slate-600 text-sm sm:text-base mt-2.5 max-w-xl mx-auto">
-            Lengkapi data diri Kamu dan pilih paket langganan yang sesuai untuk memulai.
+            Lengkapi data diri kamu dan pilih paket langganan yang sesuai untuk memulai.
           </p>
         </div>
 
@@ -442,7 +442,7 @@ export default function Register() {
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500 font-medium">Paket yang Kamu Pilih:</div>
+                  <div className="text-xs text-slate-500 font-medium">Paket yang kamu Pilih:</div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 tabular-nums">
                     <span className="text-[#2563EB]">{selectedPlan.name}</span> &bull; {selectedPlan.durationLabel}{" "}
                     {selectedPlan.price > 0 ? `(Rp ${selectedPlan.price.toLocaleString("id-ID")})` : "(Rp 0 / Trial)"}
@@ -471,7 +471,7 @@ export default function Register() {
                 <div>
                   <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">Langkah 2</span>
                   <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">
-                    Informasi Akun Kamu
+                    Informasi Akun kamu
                   </h2>
                 </div>
                 <span className="text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200/80 font-medium">
@@ -601,7 +601,7 @@ export default function Register() {
                     <>
                       <span>
                         {selectedPlan.id === "free_trial"
-                          ? "Daftar & Lanjut ke Checkout (Free Trial Rp 0)"
+                          ? "Daftar dan lanjut ke pembayaran (uji coba gratis Rp0)"
                           : `Daftar & Lanjut ke Pembayaran (${selectedPlan.name})`}
                       </span>
                       <ArrowRight className="w-4 h-4 shrink-0" />
@@ -675,7 +675,7 @@ export default function Register() {
                   Jaminan Privasi &amp; Layanan
                 </h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Data keuangan Kamu dienkripsi secara aman dan privasi Kamu terlindungi. Kamu dapat mengupgrade, mengubah, atau memperpanjang paket kapan saja melalui menu Profil di web.
+                  Data keuangan kamu dienkripsi secara aman dan privasi kamu terlindungi. Kamu dapat mengupgrade, mengubah, atau memperpanjang paket kapan saja melalui menu Profil di web.
                 </p>
                 <div className="mt-4 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
                   Sudah punya akun sebelumnya?{" "}

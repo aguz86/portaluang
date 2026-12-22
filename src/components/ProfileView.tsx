@@ -107,7 +107,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       window.URL.revokeObjectURL(url);
       showToast(`Tagihan ${invoiceId}.pdf berhasil diunduh.`);
     } catch {
-      showToast('Gagal mengunduh file invoice PDF.');
+      showToast('Gagal mengunduh file tagihan PDF.');
     }
   };
 
@@ -117,7 +117,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Profil & Langganan</h2>
-          <p className="text-slate-500 text-sm mt-0.5">Kelola data keanggotaan, masa aktif paket, dan keamanan akun Kamu.</p>
+          <p className="text-slate-500 text-sm mt-0.5">Kelola data keanggotaan, masa aktif paket, dan keamanan akun kamu.</p>
         </div>
         <button
           type="button"
@@ -161,9 +161,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             <button type="button" disabled={reviewSending || reviewText.trim().length < 10}
               onClick={async () => { setReviewSending(true); try {
                 const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: profile.email, rating: reviewRating, text: reviewText.trim() }) });
-                const data = await res.json(); showToast(data.success ? 'Review terkirim, menunggu moderasi admin' : (data.error || 'Gagal mengirim review'));
+                const data = await res.json(); showToast(data.success ? 'Ulasan terkirim dan menunggu peninjauan admin' : (data.error || 'Gagal mengirim ulasan'));
                 if (data.success) setReviewText('');
-              } catch { showToast('Gagal mengirim review'); } finally { setReviewSending(false); } }}
+              } catch { showToast('Gagal mengirim ulasan'); } finally { setReviewSending(false); } }}
               className="w-full min-h-[44px] rounded-xl bg-[#2563EB] disabled:opacity-50 text-white text-sm font-bold">
               {reviewSending ? 'Mengirim...' : 'Kirim Review'}
             </button>
@@ -516,7 +516,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             <div className="p-5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-slate-500">Langkah 1 dari 3 · Pilih paket di atas</div>
 
-              <div className="flex items-center gap-3">
+              <div className="sheet-actions flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setActiveModal(null)}

@@ -23,7 +23,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'clean',
     name: 'Clean',
     shortName: 'Clean',
-    description: 'Clean utama: putih bersih, ruang lega, paling mudah dibaca',
+    description: 'Tema utama: putih bersih, ruang lega, dan paling mudah dibaca',
     isDark: false,
     recommended: true,
     swatches: { canvas: '#F7F8FA', card: '#FFFFFF', accent: '#2563EB', ink: '#0F172A' },
@@ -32,7 +32,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'neobrutalism',
     name: 'Neobrutalism',
     shortName: 'Brutal',
-    description: 'Clean berani: border tegas, tetap lega dan terbaca',
+    description: 'Tema berani: garis tepi tegas, tetap lega dan mudah dibaca',
     isDark: false,
     swatches: { canvas: '#FFF9EC', card: '#FFFFFF', accent: '#2563EB', ink: '#141414' },
   },
@@ -40,7 +40,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'fintech_light',
     name: 'Slate Mist',
     shortName: 'Slate',
-    description: 'Clean biru abu sangat muda, bebas silau',
+    description: 'Tema biru keabuan sangat muda yang tidak menyilaukan',
     isDark: false,
     swatches: {
       canvas: '#EEF2F7',
@@ -53,7 +53,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'wealth_elite',
     name: 'Warm Sand',
     shortName: 'Sand',
-    description: 'Clean krem hangat sangat muda, nyaman di mata',
+    description: 'Tema krem hangat sangat muda yang nyaman di mata',
     isDark: false,
     swatches: {
       canvas: '#F7F3EC',
@@ -66,7 +66,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'fintech_dark',
     name: 'Midnight Navy',
     shortName: 'Midnight',
-    description: 'Clean gelap navy, kontras terbaca',
+    description: 'Tema biru tua gelap dengan kontras yang jelas',
     isDark: true,
     swatches: {
       canvas: '#0B1220',
@@ -79,7 +79,7 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'aurora_finance',
     name: 'Emerald Slate',
     shortName: 'Emerald',
-    description: 'Clean gelap zamrud, tenang dan terbaca',
+    description: 'Tema zamrud gelap yang tenang dan mudah dibaca',
     isDark: true,
     swatches: {
       canvas: '#0A1514',

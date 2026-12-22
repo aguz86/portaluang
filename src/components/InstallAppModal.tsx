@@ -213,7 +213,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
                     2
                   </div>
                   <div className="text-xs leading-relaxed">
-                    Atau klik ikon install <Download className="w-3.5 h-3.5 inline text-[#2563EB] mx-0.5" /> di ujung kanan Address Bar browser Kamu.
+                    Atau klik ikon install <Download className="w-3.5 h-3.5 inline text-[#2563EB] mx-0.5" /> di ujung kanan Address Bar browser kamu.
                   </div>
                 </div>
               </div>

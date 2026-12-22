@@ -218,7 +218,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
         <div>
           <div className="flex items-center gap-2 mb-1">
             <CreditCard className="w-5 h-5 text-[#2563EB]" />
-            <h2 className="text-xl font-bold text-slate-900">Dompet, Rekening & Simulator Hutang</h2>
+            <h2 className="text-xl font-bold text-slate-900">Dompet, Rekening & Simulator Utang</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
             Kelola seluruh rekening simpanan dan simulasikan percepatan pelunasan cicilan dengan metode Lunasi Terkecil Dulu atau Lunasi Bunga Terbesar Dulu.
@@ -248,7 +248,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Tambah Hutang</span>
+            <span>Tambah Utang</span>
           </button>
         </div>
       </div>
@@ -322,7 +322,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-lg">
-                {category === 'asset' ? 'Tambah Rekening Baru' : 'Tambah Hutang / Pinjaman Baru'}
+                {category === 'asset' ? 'Tambah Rekening Baru' : 'Tambah Utang / Pinjaman Baru'}
               </h3>
               <button
                 type="button"
@@ -336,11 +336,11 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             <div className="space-y-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                  {category === 'asset' ? 'Nama Rekening' : 'Nama Pinjaman/Hutang'}
+                  {category === 'asset' ? 'Nama Rekening' : 'Nama Pinjaman/Utang'}
                 </label>
                 <div className="flex items-center gap-3">
                   <AccountIcon name={name} type={type} category={category} />
-                  <span className="text-xs text-slate-500">{name.trim() ? 'Icon mengikuti nama bank/hutang ini' : 'Icon muncul mengikuti nama yang diketik'}</span>
+                  <span className="text-xs text-slate-500">{name.trim() ? 'Icon mengikuti nama bank/utang ini' : 'Icon muncul mengikuti nama yang diketik'}</span>
                 </div>
                 <input
                   type="text"
@@ -379,7 +379,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
               <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                  {category === 'asset' ? 'Saldo (Rp)' : 'Sisa Hutang (Rp)'}
+                  {category === 'asset' ? 'Saldo (Rp)' : 'Sisa Utang (Rp)'}
                 </label>
                 <input
                   type="text"
@@ -418,7 +418,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               )}
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="sheet-actions flex gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setIsAdding(false)}
@@ -430,7 +430,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 type="submit"
                 className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
               >
-                Simpan {category === 'asset' ? 'Rekening' : 'Hutang'}
+                Simpan {category === 'asset' ? 'Rekening' : 'Utang'}
               </button>
             </div>
           </form>
@@ -656,7 +656,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
         {/* Debt Liabilities */}
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-bold text-slate-900 text-base">Daftar Hutang & Cicilan</h3>
+            <h3 className="font-bold text-slate-900 text-base">Daftar Utang & Cicilan</h3>
             <span className="font-mono font-bold text-rose-600 text-sm tabular-nums">
               {formatRupiah(totalDebts)}
             </span>
@@ -664,7 +664,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
           <div className="space-y-3">
             {sortedDebts.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">Tidak ada hutang aktif tercatat</p>
+              <p className="text-xs text-slate-500 py-6 text-center">Tidak ada utang aktif tercatat</p>
             ) : (
               sortedDebts.map((acc, index) => (
                 <div
@@ -692,7 +692,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                       type="button"
                       onClick={() => handleOpenEditBalance(acc)}
                       className="flex items-center gap-1.5 bg-white border border-slate-200 hover:border-rose-300 rounded-xl px-3 py-2 transition-all group"
-                      title="Ubah Nominal Hutang"
+                      title="Ubah Nominal Utang"
                     >
                       <span className="text-slate-400 text-xs font-mono">Rp</span>
                       <span className="text-xs font-mono font-bold text-rose-600 tabular-nums group-hover:underline">
@@ -704,8 +704,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                       type="button"
                       onClick={() => onDeleteAccount(acc.id)}
                       className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center justify-center shrink-0"
-                      title="Hapus Hutang"
-                      aria-label="Hapus Hutang"
+                      title="Hapus Utang"
+                      aria-label="Hapus Utang"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -746,7 +746,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 />
               </div>
 
-              <div className="flex gap-3 pt-2">
+              <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingBalanceId(null)}

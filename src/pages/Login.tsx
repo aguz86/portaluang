@@ -141,7 +141,7 @@ export default function Login() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                    Sesi login Kamu akan tersimpan aman sehingga tidak perlu memasukkan password berulang kali.
+                    Sesi login kamu akan tersimpan aman sehingga tidak perlu memasukkan password berulang kali.
                   </p>
                 </div>
               </label>

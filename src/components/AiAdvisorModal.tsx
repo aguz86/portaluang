@@ -126,7 +126,7 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
               }`}
             >
               <Flame className="w-4 h-4" />
-              <span>Strategi Hutang</span>
+              <span>Strategi Utang</span>
             </button>
             <button
               type="button"
@@ -159,7 +159,7 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
               <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                 {mode === 'parse_statement'
                   ? 'Tempelkan teks mutasi bank atau struk belanja:'
-                  : `Tanyakan masalah keuangan Kamu kepada ${aiName}:`}
+                  : `Tanyakan masalah keuangan kamu kepada ${aiName}:`}
               </label>
               <textarea
                 value={userPrompt}

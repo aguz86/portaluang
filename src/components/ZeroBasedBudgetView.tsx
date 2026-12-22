@@ -75,7 +75,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     const hasPin = !!localStorage.getItem('portal_uang_pin_hash');
 
     if ((action === 'import_local' || action === 'restore_drive') && !hasPin) {
-      alert('Anda belum memiliki PIN. Buat PIN terlebih dahulu dengan melakukan backup lokal atau ke Google Drive.');
+      alert('Kamu belum memiliki PIN. Buat PIN terlebih dahulu sebelum membuat cadangan lokal atau cadangan ke Google Drive.');
       return;
     }
 
@@ -106,22 +106,22 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         const encrypted = encryptData(dataToBackup, pin);
         const token = await getDriveToken();
         await uploadToDrive(token, encrypted, `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`);
-        alert('Berhasil backup ke Google Drive!');
+        alert('Cadangan berhasil disimpan ke Google Drive!');
       } catch (err) {
         console.error(err);
-        alert('Gagal backup ke Google Drive. Pastikan Anda memberikan izin akses.');
+        alert('Gagal menyimpan cadangan ke Google Drive. Pastikan kamu memberikan izin akses.');
       }
     } else if (pendingAction === 'restore_drive') {
       try {
         const token = await getDriveToken();
         const files = await listBackupFiles(token);
         if (files.length === 0) {
-          alert('Tidak ditemukan file cadangan Portal Uang di Google Drive Anda.');
+          alert('Tidak ditemukan file cadangan Portal Uang di Google Drive kamu.');
           return;
         }
 
         const latestFile = files[0];
-        if (!confirm(`Ditemukan backup terbaru: ${latestFile.name}. Lanjutkan restore?`)) return;
+        if (!confirm(`Cadangan terbaru ditemukan: ${latestFile.name}. Lanjutkan pemulihan data?`)) return;
 
         const fileContent = await downloadFromDrive(token, latestFile.id);
         const decrypted = decryptData(fileContent, pin);
@@ -135,7 +135,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         }
       } catch (err) {
         console.error(err);
-        alert('Gagal melakukan restore dari Google Drive.');
+        alert('Gagal memulihkan data dari Google Drive.');
       }
     } else if (pendingAction === 'import_local') {
       (window as any).__temp_pin = pin;
@@ -219,7 +219,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     'Tagihan Tetap',
     'Pengeluaran Variabel',
     'Pos Sinking Fund',
-    'Pelunasan Hutang',
+    'Pelunasan Utang',
     'Tabungan & Investasi',
   ];
 
@@ -298,7 +298,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       (c) =>
         c.group === 'Tabungan & Investasi' ||
         c.group === 'Pos Sinking Fund' ||
-        c.group === 'Pelunasan Hutang'
+        c.group === 'Pelunasan Utang'
     );
     if (savList.length) {
       const share = savings / savList.length;
@@ -480,7 +480,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   />
                 </div>
               </div>
-              <div className="flex gap-3 pt-2">
+              <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
@@ -557,7 +557,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="flex gap-3 pt-2">
+              <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingCat(null)}
@@ -677,7 +677,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                             type="button"
                             onClick={() => onDeleteCategory(cat.id)}
                             className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
-                            title="Hapus Pos Anggaran"
+                            title="Hapus Jenis Anggaran"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

@@ -90,7 +90,7 @@ export const syncSubscriptionPlans = async () => {
 export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'free_trial',
-    name: 'Free Trial',
+    name: 'Uji Coba Gratis',
     badge: 'Uji Coba 24 Jam',
     durationLabel: 'Trial 24 Jam sejak email daftar',
     durationShort: '24 Jam',
@@ -101,7 +101,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     features: [
       'Akses Penuh Semua 10 Fitur Unggulan',
       'Aktif 24 Jam sejak waktu email terdaftar',
-      'Zero-Based Budgeting & Multi-Dompet',
+      'Anggaran Terencanaing & Multi-Dompet',
       'Asisten Finansial AI & Bot Telegram Kilat',
       '100% Gratis Tanpa Biaya Tersembunyi'
     ]
@@ -138,7 +138,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
       'Akses Penuh Semua Fitur Selama 180 Hari',
       'Hemat 15% dibanding langganan bulanan',
       'Pelacak Investasi Saham & Logam Mulia',
-      'Kalkulator Bebas Hutang (Debt Snowball)',
+      'Panduan melunasi utang dari saldo terkecil',
       'Unduh File Laporan Keuangan ke Excel & PDF'
     ]
   },
@@ -415,7 +415,7 @@ export const getPaymentHistory = (): PaymentRecord[] => {
       amount: sub.price,
       originalAmount: sub.price,
       discount: 0,
-      method: sub.paymentMethod || (sub.price === 0 ? 'Free Trial' : 'QRIS'),
+      method: sub.paymentMethod || (sub.price === 0 ? 'Uji Coba Gratis' : 'QRIS'),
       status: sub.price === 0 ? 'free_trial' : 'paid',
       userEmail: profile.email,
       userName: profile.name

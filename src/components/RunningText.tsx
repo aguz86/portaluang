@@ -2,22 +2,22 @@ import React from 'react';
 import { useLanguage } from '../i18n';
 
 const ITEMS_ID = [
-  'Tinggalkan spreadsheet rumit, aplikasi berat penuh iklan. Beralih ke Portal Uang yang ringan dan clean',
+  'Tinggalkan spreadsheet yang rumit dan aplikasi berat yang penuh iklan. Beralihlah ke Portal Uang yang ringan dan rapi',
   'Uji coba gratis 24 jam, tanpa kartu kredit',
   'Catat pemasukan, pengeluaran, dan anggaran dengan bahasa awam',
-  'Kirim foto struk lewat bot Telegram, kamu konfirmasi dulu sebelum tersimpan',
-  'Peringatan anggaran agar belanja tidak melewati rencana',
-  'Program afiliasi: komisi 30% recurring selama downline masih perpanjang',
+  'Kirim foto struk lewat bot Telegram, lalu konfirmasi dulu sebelum transaksi tersimpan',
+  'Peringatan anggaran agar belanjamu tidak melewati rencana',
+  'Program afiliasi: komisi berulang 30% selama pengguna yang kamu ajak masih memperpanjang langganan',
   'Uang tenang, keputusan jelas',
 ];
 
 const ITEMS_EN = [
-  'Leave complicated spreadsheets and heavy, ad-filled apps behind. Switch to Portal Uang, light and clean',
+  'Leave complicated spreadsheets and heavy, ad-filled apps behind. Switch to Portal Uang, a light and tidy alternative',
   'Free 24-hour trial, no credit card needed',
   'Track income, spending, and budgets in plain language',
-  'Send a receipt photo via the Telegram bot, you confirm before it is saved',
+  'Send a receipt photo through the Telegram bot and confirm it before the transaction is saved',
   'Budget warnings so spending stays within plan',
-  'Affiliate program: 30% recurring commission while your downline renews',
+  'Affiliate program: earn a recurring 30% commission whenever someone you invite renews',
   'Calm money, clear decisions',
 ];
 

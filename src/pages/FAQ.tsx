@@ -51,7 +51,7 @@ export default function FAQ() {
           <div className="text-center py-16 bg-white rounded-3xl border border-slate-200/90 shadow-sm">
             <h3 className="text-xl font-bold text-slate-800 mb-2">Belum ada FAQ</h3>
             <p className="text-slate-500 text-sm">
-              Hubungi tim support kami jika Anda memiliki pertanyaan.
+              Hubungi tim bantuan kami jika kamu memiliki pertanyaan.
             </p>
           </div>
         ) : (

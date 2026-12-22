@@ -23,7 +23,7 @@ export default function Features() {
       icon: Wallet,
       iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
       title: "Pencatat Pengeluaran & Anggaran Semua Uang Ada Tugasnya",
-      desc: "Setiap rupiah punya tugas. Alokasikan pendapatan Anda ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
+      desc: "Setiap rupiah punya tugas. Alokasikan pendapatan kamu ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
     },
     {
       num: "02",
@@ -37,7 +37,7 @@ export default function Features() {
       icon: BrainCircuit,
       iconStyle: "bg-indigo-50 text-indigo-600 border-indigo-100",
       title: "Penasihat Keuangan AI",
-      desc: "Analisis skor kesehatan keuangan, deteksi kebocoran pengeluaran, dan strategi pelunasan hutang Lunasi Terkecil Dulu vs Lunasi Bunga Terbesar Dulu.",
+      desc: "Analisis skor kesehatan keuangan, deteksi kebocoran pengeluaran, dan strategi pelunasan utang Lunasi Terkecil Dulu vs Lunasi Bunga Terbesar Dulu.",
     },
     {
       num: "04",
@@ -72,7 +72,7 @@ export default function Features() {
       icon: Bell,
       iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Pengingat Harian & Jatuh Tempo",
-      desc: "Terima checklist pengingat harian dan notifikasi tagihan jatuh tempo langsung ke Telegram sesuai jadwal WIB Anda.",
+      desc: "Terima daftar pengingat harian dan notifikasi tagihan jatuh tempo langsung di Telegram sesuai jadwal WIB yang kamu pilih.",
     },
   ];
 

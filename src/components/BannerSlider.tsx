@@ -44,15 +44,15 @@ const COLOR_CLASSES: Record<BannerColor, string> = {
 // semua banner, API mengembalikan daftar kosong dan slider disembunyikan.
 const FALLBACK_BANNERS: HomeBanner[] = [
   {
-    id: 'banner-afiliasi', title: 'Program Afiliasi 30% Recurring',
-    text: 'Ajak teman pakai Portal Uang, komisi masuk tiap mereka perpanjang.',
+    id: 'banner-afiliasi', title: 'Program Afiliasi Komisi Berulang 30%',
+    text: 'Ajak teman menggunakan Portal Uang dan terima komisi setiap kali mereka memperpanjang langganan.',
     ctaLabel: 'Lihat Program', link: '/program-afiliasi', color: 'zamrud',
     placement: 'both', active: true, order: 1,
   },
   {
     id: 'banner-visi-misi', title: 'Uang Tenang, Keputusan Jelas',
-    text: 'Kenali visi misi Portal Uang dan cara kami membantu kamu tidak melewati anggaran.',
-    ctaLabel: 'Baca Visi Misi', link: '/visi-misi', color: 'biru',
+    text: 'Kenali visi dan misi Portal Uang serta cara kami membantumu tetap berada dalam anggaran.',
+    ctaLabel: 'Baca Visi dan Misi', link: '/visi-misi', color: 'biru',
     placement: 'both', active: true, order: 2,
   },
 ];

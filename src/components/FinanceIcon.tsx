@@ -50,7 +50,7 @@ const CATEGORY_ICONS: Array<[RegExp, React.ElementType, string]> = [
   [/hadiah|kado|donasi|zakat|sedekah|amal/i, Gift, 'bg-pink-50 text-pink-600'],
   [/liburan|travel|tiket|hotel|pesawat/i, Plane, 'bg-cyan-50 text-cyan-600'],
   [/internet|wifi|indihome/i, Wifi, 'bg-blue-50 text-blue-600'],
-  [/pulsa|paket data|telepon|hp|handphone/i, Smartphone, 'bg-blue-50 text-blue-600'],
+  [/pulsa|paket data|telepon|hp|ponsel/i, Smartphone, 'bg-blue-50 text-blue-600'],
   [/pakaian|fashion|baju|sepatu/i, ShoppingBag, 'bg-fuchsia-50 text-fuchsia-600'],
   [/anak|bayi|susu|popok/i, Baby, 'bg-pink-50 text-pink-600'],
   [/hewan|kucing|anjing|pet/i, PawPrint, 'bg-amber-50 text-amber-600'],
@@ -61,7 +61,7 @@ const CATEGORY_ICONS: Array<[RegExp, React.ElementType, string]> = [
   [/kendaraan|motor|mobil|cicilan/i, Car, 'bg-slate-100 text-slate-700'],
   [/darurat|asuransi|proteksi/i, Shield, 'bg-teal-50 text-teal-600'],
   [/tabungan|sinking|investasi|saham|reksadana|emas/i, PiggyBank, 'bg-emerald-50 text-emerald-600'],
-  [/hutang|pinjaman|kredit|paylater|tagihan/i, HandCoins, 'bg-rose-50 text-rose-600'],
+  [/utang|hutang|pinjaman|kredit|paylater|tagihan/i, HandCoins, 'bg-rose-50 text-rose-600'],
   [/pajak/i, Landmark, 'bg-slate-100 text-slate-700'],
 ];
 
@@ -78,7 +78,7 @@ export const CategoryIcon: React.FC<{ category?: string; group?: string; size?: 
   );
 };
 
-/* Icon rekening/hutang: badge bank bila nama cocok, selain itu icon jenisnya. */
+/* Icon rekening/utang: badge bank bila nama cocok, selain itu icon jenisnya. */
 export const AccountIcon: React.FC<{ name?: string; type?: string; category?: string }> = ({ name, type, category }) => {
   const src = bankBadgeSrc(name);
   if (src) {

@@ -28,7 +28,7 @@ export default function ForgotPassword() {
       if (!res.ok || !data.success) {
         setError(data.error || "Gagal mengirim kode OTP. Pastikan layanan email sudah aktif.");
       } else {
-        setInfo(data.message || "Kode OTP 6 digit telah dikirim ke email Anda.");
+        setInfo(data.message || "Kode OTP 6 digit telah dikirim ke email kamu.");
         setStep("verify");
       }
     } catch {
@@ -75,9 +75,9 @@ export default function ForgotPassword() {
             </div>
             <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight mb-1.5">Lupa Password</h1>
             <p className="text-slate-500 text-sm">
-              {step === "email" && "Masukkan email Anda untuk menerima kode OTP 6 digit."}
-              {step === "verify" && "Masukkan kode OTP dari email dan kata sandi baru Anda."}
-              {step === "done" && "Kata sandi Anda telah berhasil diperbarui."}
+              {step === "email" && "Masukkan email kamu untuk menerima kode OTP 6 digit."}
+              {step === "verify" && "Masukkan kode OTP dari email dan kata sandi baru kamu."}
+              {step === "done" && "Kata sandi kamu telah berhasil diperbarui."}
             </p>
           </div>
 
@@ -179,7 +179,7 @@ export default function ForgotPassword() {
             <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-5 rounded-2xl text-center space-y-4">
               <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
               <p className="text-sm font-medium">
-                Password Anda berhasil direset. Silakan masuk kembali menggunakan password baru Anda.
+                Password kamu berhasil direset. Silakan masuk kembali menggunakan password baru kamu.
               </p>
               <Link
                 to="/login"

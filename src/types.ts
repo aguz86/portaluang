@@ -24,16 +24,16 @@ export interface Account {
   name: string;
   category: AccountCategory;
   type: AccountType;
-  balance: number; // positif untuk aset, nilai positif untuk saldo hutang
+  balance: number; // positif untuk aset, nilai positif untuk saldo utang
   institution?: string;
-  apr?: number; // bunga untuk hutang atau imbal hasil tabungan
+  apr?: number; // bunga untuk utang atau imbal hasil tabungan
   minPayment?: number; // cicilan minimum
   creditLimit?: number; // limit kartu kredit
   notes?: string;
   updatedAt: string;
 }
 
-export type BudgetGroup = 'Pemasukan' | 'Tagihan Tetap' | 'Pengeluaran Variabel' | 'Pos Sinking Fund' | 'Pelunasan Hutang' | 'Tabungan & Investasi';
+export type BudgetGroup = 'Pemasukan' | 'Tagihan Tetap' | 'Pengeluaran Variabel' | 'Pos Sinking Fund' | 'Pelunasan Utang' | 'Tabungan & Investasi';
 
 // Label tampil bahasa awam; nilai grup lama tetap disimpan agar data pengguna lama tidak rusak.
 export const budgetGroupLabel = (group: BudgetGroup): string =>
