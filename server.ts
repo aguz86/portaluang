@@ -1054,13 +1054,24 @@ async function startServer() {
   // Skema afiliasi resmi Sam: komisi 30% RECURRING selama downline memperpanjang,
   // masa tahan 14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment
   // (ID J00001-J10000). Artikel lama di DB/CMS yang masih menyebut skema lama
-  // (15% pembayaran pertama, bonus Rp25.000 per 5 referral) dibersihkan di sini
-  // agar yang tampil live selalu skema resmi, tanpa mengubah data tersimpan.
+  // (15% pembayaran pertama, bonus Rp25.000 per 5 referral, flowchart generik
+  // salin link referral dan pencairan ke rekening/e-wallet) dibersihkan di sini
+  // agar yang tampil live selalu skema dan alur resmi JargonPayment Sam, tanpa
+  // mengubah data tersimpan.
   const AFFILIATE_SCHEME_NOTE =
     'Skema resmi program afiliasi Portal Uang: komisi 30% recurring dari pembayaran ' +
     'pertama dan setiap perpanjangan downline selama ia masih berlangganan, masa tahan ' +
     '14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment memakai ID ' +
     'pencairan J00001 sampai J10000 setelah approval admin.';
+  const AFFILIATE_FLOW_NOTE =
+    'Alur pendaftaran afiliasi: 1) Daftar Portal Uang. 2) Validasi email terdaftar ' +
+    'di halaman afiliator. 3) Email tervalidasi, tombol Daftar JargonPayment muncul. ' +
+    '4) Daftar di jargonpayment.com. 5) Ambil ID pencairan J00001 sampai J10000. ' +
+    '6) Gabung afiliasi. 7) Kamu dapat link dan QR referral.\n' +
+    'Alur pencairan komisi: 1) Downline membayar atau memperpanjang langganan. ' +
+    '2) Komisi 30% recurring masuk masa tahan 14 hari. 3) Saldo tersedia, minimal ' +
+    'pencairan Rp20.000. 4) Isi form ID pencairan dan konfirmasi PIN. 5) Approval ' +
+    'admin. 6) Komisi masuk saldo e-wallet JargonPayment.';
   const sanitizeAffiliateSchemeText = (text: string): string => {
     if (!/afiliasi|affiliate|referral|downline/i.test(text)) return text;
     let out = text
@@ -1071,10 +1082,23 @@ async function startServer() {
       .replace(/komisi\s+15\s*%/gi, 'komisi 30% recurring')
       .replace(/[^.\n]*bonus[^.\n]*Rp\s?25\.000[^.\n]*(\.|$)/gi, '')
       .replace(/[^.\n]*Rp\s?25\.000[^.\n]*5\s*referral[^.\n]*(\.|$)/gi, '')
+      // Flowchart lama generik: langkah salin link referral diganti alur resmi.
+      .replace(/[^.\n]*salin link referral[^.\n]*(\.|$)/gi,
+        'Daftar Portal Uang, validasi email terdaftar, tombol Daftar JargonPayment muncul, daftar di jargonpayment.com, ambil ID pencairan J00001 sampai J10000, gabung afiliasi, lalu kamu dapat link dan QR referral.')
+      // Tujuan pencairan lama rekening/e-wallet diganti saldo e-wallet JargonPayment.
+      .replace(/rekening\s*(bank\s*)?(\/|atau|dan)\s*e-?wallet/gi, 'saldo e-wallet JargonPayment')
+      .replace(/e-?wallet\s*(\/|atau|dan)\s*rekening(\s*bank)?/gi, 'saldo e-wallet JargonPayment')
+      .replace(/(pencairan|dicairkan|cair|transfer|dikirim|masuk)\s+ke\s+rekening(\s*bank)?(\s*(kamu|anda|pribadi))?/gi,
+        '$1 ke saldo e-wallet JargonPayment')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
     if (!/30\s*%\s*recurring/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
     else if (!/masa tahan 14 hari/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
+    // Konten artikel/panduan (bukan judul/ringkasan pendek) yang belum memuat alur
+    // JargonPayment ditambahi flowchart resmi pendaftaran dan pencairan.
+    if (out.length > 200 && (!/validasi email/i.test(out) || !/J00001/i.test(out))) {
+      out = `${out}\n\n${AFFILIATE_FLOW_NOTE}`;
+    }
     return out;
   };
   const sanitizeAffiliateSchemeItem = (item: any): any => {
