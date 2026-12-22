@@ -910,6 +910,18 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         return;
       }
       const arrayBuf = await imgRes.arrayBuffer();
+      if (arrayBuf.byteLength > 10 * 1024 * 1024) {
+        await sendReply(token, chatId, `❌ Ukuran foto terlalu besar (maksimal 10 MB).`);
+        return;
+      }
+      const head = Buffer.from(arrayBuf.slice(0, 12));
+      const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+      const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+      const isWebp = head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP';
+      if (!isJpeg && !isPng && !isWebp) {
+        await sendReply(token, chatId, `❌ File bukan gambar JPG/PNG/WebP yang valid.`);
+        return;
+      }
       const base64Data = Buffer.from(arrayBuf).toString('base64');
       const ext = pathExtFromPath(filePath);
       const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';

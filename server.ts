@@ -231,8 +231,25 @@ async function startServer() {
 
 
 
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+  // Application firewall (level app, Rp0): method sah saja, URL wajar,
+  // scanner kasar ditolak di /api. Callback Duitku/Telegram dan user sah
+  // tidak terpengaruh (method POST + UA normal).
+  const SCANNER_UA = /(sqlmap|nikto|nmap|masscan|zgrab|hydra|dirbuster|gobuster|wpscan|acunetix|nessus)/i;
+  app.use((req, res, next) => {
+    if (!['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].includes(req.method)) {
+      return res.status(405).json({ success: false, error: 'Method tidak diizinkan.' });
+    }
+    if (req.originalUrl.length > 2048) {
+      return res.status(414).json({ success: false, error: 'URL terlalu panjang.' });
+    }
+    if (req.path.startsWith('/api') && SCANNER_UA.test(String(req.headers['user-agent'] || ''))) {
+      return res.status(403).json({ success: false, error: 'Permintaan ditolak.' });
+    }
+    next();
+  });
 
   // Security Headers + asset/source exposure guard.
   // Gambar yang memang tampil di web tetap disajikan sebagai gambar (browser
@@ -246,6 +263,9 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     let decoded = req.path;
     try { decoded = decodeURIComponent(req.path); } catch { /* keep raw */ }
     if (BLOCKED_PATH.test(decoded)) {
@@ -308,6 +328,34 @@ async function startServer() {
     skip: (req) => req.path === '/health' || req.path === '/payment/duitku/callback' || req.path === '/admin/login',
   });
   app.use('/api', limiter);
+
+  // Plafon per-IP anti banjir request (DDoS level app). Longgar untuk NAT
+  // bersama; health + callback Duitku + webhook Telegram dibebaskan agar
+  // notifikasi pembayaran/bot tidak pernah terblokir.
+  const ipCeiling = rateLimit({
+    windowMs: 60 * 1000,
+    max: 600,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''),
+    message: { success: false, error: 'Terlalu banyak permintaan, coba lagi sebentar lagi.' },
+    skip: (req) => req.path === '/health' || req.path === '/payment/duitku/callback' || req.path === '/telegram/webhook',
+  });
+  app.use('/api', ipCeiling);
+
+  // Endpoint mahal/penyalahgunaan: email notify, kirim Telegram, track-event.
+  const abuseLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req: any) => `abuse:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak permintaan, coba lagi beberapa menit lagi.' },
+  });
+  app.use('/api/notify', abuseLimiter);
+  app.use('/api/telegram/send', abuseLimiter);
+  app.use('/api/telegram/test-push', abuseLimiter);
+  app.use('/api/track-event', abuseLimiter);
 
   // Admin login: strict, but keyed per IP+email so user polling cannot block it.
   const adminLoginLimiter = rateLimit({
@@ -436,7 +484,7 @@ async function startServer() {
         res.json({ success: true, data: null });
       }
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -495,32 +543,17 @@ async function startServer() {
       );
       return res.json({ success: true, token: ADMIN_AUTH_TOKEN });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   const normalizeIp = (raw: string) => raw.trim().replace(/^::ffff:/i, '');
 
   const extractClientIps = (req: express.Request): string[] => {
+    // Hanya IP dari Express (trust proxy=1). Header cf-connecting-ip /
+    // x-forwarded-for mentah TIDAK dipercaya: app tidak selalu di belakang
+    // Cloudflare, jadi header itu bisa dipalsukan untuk bypass whitelist.
     const candidates: string[] = [];
-    const cfIp = req.headers['cf-connecting-ip'];
-    if (typeof cfIp === 'string' && cfIp.trim()) candidates.push(normalizeIp(cfIp));
-    const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string') {
-      xff.split(',').forEach((part) => {
-        const clean = normalizeIp(part);
-        if (clean) candidates.push(clean);
-      });
-    } else if (Array.isArray(xff)) {
-      xff.forEach((item) => {
-        String(item)
-          .split(',')
-          .forEach((part) => {
-            const clean = normalizeIp(part);
-            if (clean) candidates.push(clean);
-          });
-      });
-    }
     if (req.ip) candidates.push(normalizeIp(req.ip));
     if (req.socket?.remoteAddress) candidates.push(normalizeIp(req.socket.remoteAddress));
     return Array.from(new Set(candidates.filter(Boolean)));
@@ -587,7 +620,9 @@ async function startServer() {
 
       let credentialsValid = false;
       if (envPass) {
-        credentialsValid = cleanEmail === envEmail && rawPassword === envPass;
+        const pwOk = rawPassword.length === envPass.length &&
+          crypto.timingSafeEqual(Buffer.from(rawPassword), Buffer.from(envPass));
+        credentialsValid = cleanEmail === envEmail && pwOk;
       } else {
         const credRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_auth_credentials']);
         const savedCred = credRes.rows?.[0]?.data;
@@ -617,8 +652,10 @@ async function startServer() {
   });
 
   const adminAuthMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const authHeader = req.headers.authorization;
-    if (authHeader === `Bearer ${ADMIN_AUTH_TOKEN}`) {
+    const authHeader = String(req.headers.authorization || '');
+    const expected = `Bearer ${ADMIN_AUTH_TOKEN}`;
+    if (authHeader.length === expected.length &&
+        crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))) {
       next();
     } else {
       res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -672,7 +709,7 @@ async function startServer() {
       const result = await pool.query('SELECT data FROM app_state WHERE id = $1', ['marketing_settings']);
       res.json({ success: true, data: result.rows.length > 0 ? result.rows[0].data : {} });
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -693,7 +730,7 @@ async function startServer() {
       );
       res.json({ success: true });
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -785,14 +822,33 @@ async function startServer() {
       res.json({ success: true, users });
     } catch (err: any) {
       console.error('Failed to get users:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   app.post('/api/admin/track-user', async (req, res) => {
     try {
-      const profile = req.body;
-      const key = 'user_profile_' + profile.email;
+      const raw = req.body && typeof req.body === 'object' ? req.body : {};
+      const email = String(raw.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, error: 'Email tidak valid.' });
+      }
+      // Allowlist: endpoint ini tanpa token admin (dipanggil user login),
+      // jadi field otoritatif tidak boleh ditulis dari sini.
+      const profile: any = { email };
+      for (const f of ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider']) {
+        if (raw[f] !== undefined) profile[f] = typeof raw[f] === 'string' ? raw[f].slice(0, 300) : raw[f];
+      }
+      const key = 'user_profile_' + email;
+      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
+      const existingProfile: any = existingRes.rows.length > 0
+        ? (typeof existingRes.rows[0].data === 'string' ? JSON.parse(existingRes.rows[0].data) : existingRes.rows[0].data)
+        : null;
+      if (existingProfile) {
+        for (const f of ['subscription','passwordHash','passwordUpdatedAt','billingHistory','lastCompensationNotice','createdAt']) {
+          if (existingProfile[f] !== undefined) profile[f] = existingProfile[f];
+        }
+      }
       await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
         [key, JSON.stringify(profile)]
@@ -800,13 +856,17 @@ async function startServer() {
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track user:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   app.post('/api/admin/track-login', async (req, res) => {
     try {
-      const { email, lastLoginAt } = req.body;
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const lastLoginAt = req.body?.lastLoginAt;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, error: 'Email tidak valid.' });
+      }
       const key = 'user_profile_' + email;
       const result = await pool.query("SELECT data FROM app_state WHERE id = $1", [key]);
       if (result.rows.length > 0) {
@@ -820,7 +880,7 @@ async function startServer() {
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track login:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -869,7 +929,7 @@ async function startServer() {
         maintenanceConfig,
       });
     } catch (err: any) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -908,7 +968,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Content fetch error:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -968,7 +1028,7 @@ async function startServer() {
       res.json({ success: true, updatedAt: nowIso });
     } catch (err: any) {
       console.error("Content save error:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -979,7 +1039,7 @@ async function startServer() {
       const revisions = revRes.rows.length > 0 && Array.isArray(revRes.rows[0].data) ? revRes.rows[0].data : [];
       res.json({ success: true, data: revisions });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1020,7 +1080,7 @@ async function startServer() {
       res.json({ success: true, source: 'local', data: localPosts });
     } catch (err: any) {
       console.error("Posts fetch error:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1039,7 +1099,7 @@ async function startServer() {
       res.json({ success: true });
     } catch (err: any) {
       console.error("Posts save error:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1073,7 +1133,7 @@ async function startServer() {
 
       res.json({ success: true, source: 'local', data: localGuides });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1090,7 +1150,7 @@ async function startServer() {
       );
       res.json({ success: true });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1121,7 +1181,7 @@ async function startServer() {
         blueprint: PAYLOAD_SCHEMA_BLUEPRINT,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1145,7 +1205,7 @@ async function startServer() {
       );
       res.json({ success: true, settings: nextSettings });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1161,7 +1221,7 @@ async function startServer() {
         stats: result.cache?.stats,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1191,7 +1251,7 @@ async function startServer() {
         stats: result.cache?.stats,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1238,7 +1298,7 @@ async function startServer() {
         res.json({ success: true, data: [] });
       }
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1256,7 +1316,7 @@ async function startServer() {
       );
       res.json({ success: true });
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1265,7 +1325,7 @@ async function startServer() {
       const result = await pool.query("SELECT data FROM app_state WHERE id = 'faqs'");
       res.json({ success: true, data: result.rows.length > 0 ? result.rows[0].data : [] });
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1283,7 +1343,7 @@ async function startServer() {
       );
       res.json({ success: true });
     } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1355,7 +1415,7 @@ async function startServer() {
         detectedClientIp: getPrimaryClientIp(req),
       });
     } catch (err: any) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1414,7 +1474,7 @@ async function startServer() {
         detectedClientIp: getPrimaryClientIp(req),
       });
     } catch (err: any) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: err.message });
+      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -1715,7 +1775,7 @@ async function startServer() {
       cachedIntegrationsStatus = { timestamp: now, payload };
       res.json(payload);
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2051,7 +2111,7 @@ async function startServer() {
         integrationsMeta: INTEGRATION_META,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2069,7 +2129,7 @@ async function startServer() {
       }
       return res.status(400).json({ success: false, error: result.error || 'Gagal mengirim email uji coba.' });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2079,7 +2139,7 @@ async function startServer() {
       const templates = await getEmailTemplates(pool);
       res.json({ success: true, data: templates, defaults: DEFAULT_EMAIL_TEMPLATES });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2096,7 +2156,7 @@ async function startServer() {
       );
       res.json({ success: true });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2107,7 +2167,7 @@ async function startServer() {
       const logs = result.rows.length > 0 && Array.isArray(result.rows[0].data) ? result.rows[0].data : [];
       res.json({ success: true, data: logs });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2200,7 +2260,7 @@ async function startServer() {
         errors,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2220,7 +2280,7 @@ async function startServer() {
         integrationsMeta: INTEGRATION_META,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2246,7 +2306,7 @@ async function startServer() {
       });
       res.json({ success: true, config: saved });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2266,7 +2326,7 @@ async function startServer() {
       }
       res.json({ success: true });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2275,7 +2335,7 @@ async function startServer() {
       const resolvedCount = await resolveAllOpenErrors(pool);
       res.json({ success: true, resolvedCount });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2285,7 +2345,7 @@ async function startServer() {
       const removedCount = await clearResolvedErrorLogs(pool, Boolean(clearAll));
       res.json({ success: true, removedCount });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2294,7 +2354,7 @@ async function startServer() {
       const report = await runAllIntegrationHealthChecks(pool);
       res.json({ success: true, ...report });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2313,7 +2373,7 @@ async function startServer() {
         message: `Laporan tabel (${result.errorCount} error aktif) berhasil dikirim ke email developer.`,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2350,7 +2410,7 @@ async function startServer() {
         message: `Simulasi error realtime berhasil dikirim dengan format tabel ke ${devEmails.join(', ')}!`,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2420,7 +2480,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error('Send OTP Error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2472,7 +2532,7 @@ async function startServer() {
       return res.json({ success: true, verified: true });
     } catch (err: any) {
       console.error('Verify OTP Error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2528,14 +2588,20 @@ async function startServer() {
       return res.json({ success: true, message: 'Kata sandi berhasil diperbarui.' });
     } catch (err: any) {
       console.error('Reset Password Error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   // API Route: Cloud Sync Fetch
+  const isValidSyncUserId = (id: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && id.length <= 254;
+
   app.get('/api/sync/:userId', async (req, res) => {
     try {
-      const { userId } = req.params;
+      const userId = String(req.params.userId || '').trim().toLowerCase();
+      if (!isValidSyncUserId(userId)) {
+        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
+      }
       const result = await pool.query('SELECT data, updated_at FROM app_state WHERE id = $1', [userId]);
       if (result.rows.length > 0) {
         res.json({ success: true, data: result.rows[0].data, updatedAt: (result.rows[0] as any).updated_at });
@@ -2551,8 +2617,18 @@ async function startServer() {
   // API Route: Cloud Sync Save (preserves server-authoritative subscription & compensation records)
   app.post('/api/sync/:userId', async (req, res) => {
     try {
-      const { userId } = req.params;
-      const incoming = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+      const userId = String(req.params.userId || '').trim().toLowerCase();
+      // userId wajib email: mencegah penimpaan baris sistem app_state
+      // (global_settings, admin_auth_credentials, coupons, dll).
+      if (!isValidSyncUserId(userId)) {
+        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
+      }
+      const incoming = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? { ...req.body } : {};
+      if (JSON.stringify(incoming).length > 2 * 1024 * 1024) {
+        return res.status(413).json({ success: false, error: 'Data terlalu besar.' });
+      }
+      delete incoming.passwordHash;
+      delete incoming.adminAuthToken;
 
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
       let existingData: any = existingRes.rows.length > 0 ? existingRes.rows[0].data : null;
@@ -2562,6 +2638,11 @@ async function startServer() {
 
       if (existingData && existingData.subscription) {
         incoming.subscription = existingData.subscription;
+      } else {
+        // Tanpa langganan server yang sah, client tidak boleh mengarang
+        // subscription berbayar sendiri lewat sync.
+        const sub = incoming.subscription;
+        if (sub && sub.planId && sub.planId !== 'free_trial') delete incoming.subscription;
       }
       if (existingData && existingData.lastCompensationNotice) {
         incoming.lastCompensationNotice = existingData.lastCompensationNotice;
@@ -2627,7 +2708,7 @@ async function startServer() {
         logs,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2672,7 +2753,7 @@ async function startServer() {
         },
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2982,7 +3063,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error('Error extending subscriptions:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3039,7 +3120,7 @@ async function startServer() {
         invoices,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3048,7 +3129,7 @@ async function startServer() {
     try {
       const { merchantOrderId } = req.params;
       const queryEmail = String(req.query.email || '').trim().toLowerCase();
-      const isAdmin = req.headers.authorization === `Bearer ${ADMIN_AUTH_TOKEN}`;
+      const isAdmin = (() => { const h = String(req.headers.authorization || ''); const e = `Bearer ${ADMIN_AUTH_TOKEN}`; return h.length === e.length && crypto.timingSafeEqual(Buffer.from(h), Buffer.from(e)); })();
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);
@@ -3066,7 +3147,7 @@ async function startServer() {
       res.setHeader('Content-Disposition', `attachment; filename="Invoice_${tx.merchantOrderId}.pdf"`);
       res.send(pdfBuffer);
     } catch (err: any) {
-      res.status(500).json({ success: false, error: 'Gagal membuat PDF invoice: ' + err.message });
+      res.status(500).json({ success: false, error: 'Gagal membuat PDF invoice.' });
     }
   });
 
@@ -3558,7 +3639,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error fetching payment methods:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3750,7 +3831,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error checking active pending invoice:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -3977,7 +4058,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           }).catch(() => {});
           return res.status(502).json({
             success: false,
-            error: `Gagal menghubungi server Duitku (${config.env}): ${callErr?.message || 'Timeout'}`,
+            error: 'Gagal menghubungi server Duitku. Coba lagi sebentar lagi.',
           });
         }
       }
@@ -4093,7 +4174,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error creating Duitku invoice:', err);
-      res.status(500).json({ success: false, error: 'Gagal membuat tagihan pembayaran: ' + err.message });
+      res.status(500).json({ success: false, error: 'Gagal membuat tagihan pembayaran.' });
     }
   });
 
@@ -4200,7 +4281,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
     } catch (err: any) {
       console.error('Duitku Webhook Processing Error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   };
 
@@ -4228,7 +4309,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error checking transaction status:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4296,7 +4377,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error activating free coupon plan:', err);
-      res.status(500).json({ success: false, error: 'Gagal mengaktifkan paket kupon: ' + err.message });
+      res.status(500).json({ success: false, error: 'Gagal mengaktifkan paket kupon.' });
     }
   });
 
@@ -4319,7 +4400,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Error fetching admin transactions:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4449,6 +4530,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           url: cleanUrl,
           allowed_updates: ['message', 'callback_query'],
           drop_pending_updates: false,
+          secret_token: crypto.createHmac('sha256', token).update('portal_uang_tg_webhook_v1').digest('hex'),
         }),
       });
       const hookJson: any = await hookResp.json().catch(() => ({}));
@@ -4571,7 +4653,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         webhookFromEnv: Boolean((process.env.TELEGRAM_WEBHOOK_URL || '').trim()),
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4612,7 +4694,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         webhook,
       });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4640,7 +4722,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         message: `Webhook Telegram aktif & mengarah ke ${targetUrl}`,
       });
     } catch (err: any) {
-      return res.status(400).json({ success: false, error: err.message || 'Gagal mendaftarkan webhook Telegram.' });
+      return res.status(400).json({ success: false, error: 'Terjadi kesalahan di server.' || 'Gagal mendaftarkan webhook Telegram.' });
     }
   });
 
@@ -4695,7 +4777,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Generate Telegram Link Error:', err);
-      res.status(500).json({ success: false, error: err.message || 'Failed to generate link' });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' || 'Failed to generate link' });
     }
   });
 
@@ -4761,7 +4843,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       res.json({ success: true, status: 'not_connected' });
     } catch (err: any) {
       console.error('Check Telegram Status Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4796,12 +4878,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       res.json({ success: true, message: 'Telegram berhasil diputuskan' });
     } catch (err: any) {
       console.error('Disconnect Telegram Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   // 4. Simulate Link (for testing / demo sandbox)
   app.post('/api/telegram/simulate-link', async (req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({ success: false, error: 'Simulasi dinonaktifkan di production.' });
+    }
     try {
       const { token, userId, username, firstName, chatId } = req.body;
       if (!userId) {
@@ -4877,7 +4962,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
     } catch (err: any) {
       console.error('Simulate Link Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4885,6 +4970,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   app.post('/api/telegram/test-push', async (req, res) => {
     try {
       const { userId, message } = req.body;
+      if (String(message || '').length > 2000) return res.status(400).json({ success: false, error: 'Pesan terlalu panjang.' });
       if (!userId || !message) return res.status(400).json({ success: false, error: 'Missing userId or message' });
 
       const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
@@ -4927,7 +5013,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
     } catch (err: any) {
       console.error('Telegram Test Push Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -4935,6 +5021,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     try {
       const { chatId, message } = req.body;
       if (!chatId || !message) return res.status(400).json({ success: false, error: 'Missing chatId or message' });
+      if (String(message).length > 2000) return res.status(400).json({ success: false, error: 'Pesan terlalu panjang.' });
+      // Bot hanya boleh mengirim ke chat yang terhubung ke akun Portal Uang,
+      // bukan chatId sembarang (anti spam/phishing memakai bot).
+      const linked = await findLinkedUserByChatId(String(chatId));
+      if (!linked) return res.status(403).json({ success: false, error: 'Chat belum terhubung ke akun Portal Uang.' });
 
       const botInfo = await getTelegramBotInfo();
       if (!botInfo.token) {
@@ -4967,7 +5058,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
     } catch (err: any) {
       console.error('Telegram Send Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -5047,7 +5138,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         message: `Broadcast selesai: ${sentCount} terkirim, ${failedCount} gagal dari total ${targets.length} pengguna terhubung.`,
       });
     } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -5062,9 +5153,21 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     findLinkedUserByChatId,
   });
 
-  // Reister Webhook on both /telegram/webhook and /api/telegram/webhook
-  app.post('/telegram/webhook', express.json(), handleTelegramWebhook);
-  app.post('/api/telegram/webhook', express.json(), handleTelegramWebhook);
+  // Webhook Telegram wajib secret_token (didaftarkan saat setWebhook di
+  // boot) agar update palsu tidak bisa menyamar sebagai chat user.
+  const telegramWebhookGuard = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    if (!token) return res.status(503).json({ ok: false });
+    const expected = crypto.createHmac('sha256', token).update('portal_uang_tg_webhook_v1').digest('hex');
+    const provided = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    if (provided.length !== expected.length ||
+        !crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+      return res.status(401).json({ ok: false });
+    }
+    next();
+  };
+  app.post('/telegram/webhook', telegramWebhookGuard, handleTelegramWebhook);
+  app.post('/api/telegram/webhook', telegramWebhookGuard, handleTelegramWebhook);
   app.get('/api/telegram/webhook', (req, res) => res.send('Telegram Webhook Endpoint is Active'));
 
   // Email Notification Routes (Unified FreeResend / SMTP)
@@ -5081,6 +5184,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
   app.post('/api/notify/reset-pin', async (req, res) => {
     const { email, resetCode } = req.body || {};
+    // Kode reset hanya dari alur OTP server; endpoint publik tidak boleh
+    // dipakai mengirim kode karangan ke email orang (phishing).
+    return res.status(403).json({ success: false, error: 'Gunakan alur reset kata sandi resmi.' });
     if (email) {
       await sendNotificationEmail('reset_pin', String(email).trim().toLowerCase(), { resetCode }, pool);
     }
@@ -5114,7 +5220,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         severity: 'critical',
       }).catch(() => {});
       if (!res.headersSent) {
-        return res.status(err?.status || 500).json({ success: false, error: err?.message || 'Internal Server Error' });
+        return res.status(err?.status && err.status < 500 ? err.status : 500).json({ success: false, error: err?.status && err.status < 500 ? 'Permintaan tidak valid.' : 'Terjadi kesalahan di server.' });
       }
     }
     next();
