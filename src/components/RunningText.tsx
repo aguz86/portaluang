@@ -34,13 +34,37 @@ export const RunningText: React.FC = () => {
     return parts.map((part, i) => {
       const lower = part.toLowerCase();
       if (lower === 'spreadsheet rumit' || lower === 'complicated spreadsheets') {
-        return <mark key={i} className="rounded px-1 py-0.5 font-semibold text-green-900 bg-green-200">{part}</mark>;
+        return (
+          <mark
+            key={i}
+            className="rounded px-1 py-0.5 font-semibold"
+            style={{ backgroundColor: '#BBF7D0', color: '#14532D' }}
+          >
+            {part}
+          </mark>
+        );
       }
       if (lower === 'aplikasi berat' || lower === 'heavy, ad-filled apps') {
-        return <mark key={i} className="rounded px-1 py-0.5 font-semibold text-red-900 bg-red-200">{part}</mark>;
+        return (
+          <mark
+            key={i}
+            className="rounded px-1 py-0.5 font-semibold"
+            style={{ backgroundColor: '#FECACA', color: '#7F1D1D' }}
+          >
+            {part}
+          </mark>
+        );
       }
-      if (part === 'Portal Uang') {
-        return <mark key={i} className="rounded px-1.5 py-0.5 font-semibold text-white bg-[#2563EB]">{part}</mark>;
+      if (lower === 'portal uang') {
+        return (
+          <mark
+            key={i}
+            className="rounded px-1.5 py-0.5 font-semibold"
+            style={{ backgroundColor: '#2563EB', color: '#FFFFFF' }}
+          >
+            {part}
+          </mark>
+        );
       }
       return <React.Fragment key={i}>{part}</React.Fragment>;
     });
