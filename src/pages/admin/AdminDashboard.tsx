@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Layers,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { PluConnectedBadge } from '../../components/PluConnectedBadge';
 
 interface IntegrationItem {
@@ -26,6 +27,16 @@ interface IntegrationItem {
   connected: boolean;
   detail: string;
 }
+
+const INTEGRATION_ROUTES: Record<string, string> = {
+  database: '/admin/db-backup',
+  duitku: '/admin/payments',
+  email: '/admin/email',
+  telegram: '/admin/telegram',
+  ai: '/admin/ai-settings',
+  meta: '/admin/marketing',
+  payloadCms: '/admin/cms',
+};
 
 const INTEGRATION_ICONS: Record<string, React.ReactNode> = {
   database: <Database className="w-4 h-4 text-emerald-400" />,
@@ -138,21 +149,25 @@ export const AdminDashboard: React.FC = () => {
   const stats = [
     {
       label: 'Total Users',
+      to: '/admin/users',
       value: loading ? '...' : userCount.toString(),
       icon: <Users className="w-5 h-5" />,
     },
     {
       label: 'Paid Revenue',
+      to: '/admin/payments',
       value: loading ? '...' : `Rp ${totalRevenue.toLocaleString('id-ID')}`,
       icon: <DollarSign className="w-5 h-5" />,
     },
     {
       label: 'Integrasi Konek',
+      to: '/admin/connection-monitor',
       value: checkingIntegrations ? '...' : `${connectedCount}/${totalIntegrations}`,
       icon: <TrendingDown className="w-5 h-5" />,
     },
     {
       label: "Today's TX",
+      to: "/admin/transactions",
       value: loading ? '...' : txCountToday.toString(),
       icon: <ReceiptText className="w-5 h-5" />,
     },
@@ -206,9 +221,11 @@ export const AdminDashboard: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {integrations.map((item) => (
-              <div
+              <Link
                 key={item.key}
-                className="p-4 rounded-xl border bg-stone-950 border-stone-800"
+                to={INTEGRATION_ROUTES[item.key] || '/admin/connection-monitor'}
+                aria-label={`${item.name}: buka menu terkait`}
+                className="block p-4 rounded-xl border bg-stone-950 border-stone-800 transition hover:border-stone-600 hover:bg-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -227,7 +244,7 @@ export const AdminDashboard: React.FC = () => {
                   />
                 </div>
                 <p className="text-xs text-stone-400 leading-relaxed">{item.detail}</p>
-              </div>
+              </Link>
             ))}
           </div>
         )}
@@ -235,7 +252,7 @@ export const AdminDashboard: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {stats.map((stat, i) => (
-          <div key={i} className="bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm">
+          <Link key={i} to={stat.to} aria-label={`${stat.label}: buka menu terkait`} className="block bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm transition hover:border-stone-600 hover:bg-stone-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500">
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-sm font-medium text-stone-400">{stat.label}</p>
@@ -247,13 +264,13 @@ export const AdminDashboard: React.FC = () => {
               <Activity className="w-3 h-3 mr-1" />
               Real-time Tracker
             </div>
-          </div>
+          </Link>
         ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
-          <h3 className="text-lg font-bold text-stone-100 mb-4">Recent Registrations</h3>
+          <Link to="/admin/users" className="mb-4 inline-block text-lg font-bold text-stone-100 hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded">Recent Registrations</Link>
           <div className="space-y-4">
             {loading ? (
               <p className="text-sm text-stone-500 text-center py-4">Memuat data...</p>
@@ -261,9 +278,11 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-sm text-stone-500 text-center py-4">Belum ada pengguna terdaftar.</p>
             ) : (
               users.slice(0, 5).map((user: any, i: number) => (
-                <div
+                <Link
                   key={i}
-                  className="flex items-center justify-between pb-4 border-b border-stone-800 last:border-0 last:pb-0"
+                  to="/admin/users"
+                  aria-label={`${user.id || 'Unknown User'}: buka Pengguna`}
+                  className="flex items-center justify-between rounded-lg pb-4 border-b border-stone-800 last:border-0 last:pb-0 transition hover:bg-stone-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-full bg-stone-800 flex items-center justify-center text-xs font-bold text-stone-400 uppercase">
@@ -277,7 +296,7 @@ export const AdminDashboard: React.FC = () => {
                   <span className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider rounded bg-stone-800 text-stone-300">
                     Active
                   </span>
-                </div>
+                </Link>
               ))
             )}
           </div>
@@ -288,9 +307,11 @@ export const AdminDashboard: React.FC = () => {
           <div className="space-y-3">
             {disconnectedIssues.length > 0 ? (
               disconnectedIssues.map((issue) => (
-                <div
+                <Link
                   key={issue.key}
-                  className="flex items-start gap-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20"
+                  to={INTEGRATION_ROUTES[issue.key] || '/admin/connection-monitor'}
+                  aria-label={`${issue.name} terputus: buka menu terkait`}
+                  className="flex items-start gap-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 transition hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
                   <div className="mt-0.5 text-rose-400">
                     <AlertTriangle className="w-5 h-5" />
@@ -299,7 +320,7 @@ export const AdminDashboard: React.FC = () => {
                     <p className="text-sm font-bold text-rose-300">{issue.name} Terputus</p>
                     <p className="text-xs text-stone-400 mt-1">{issue.detail}</p>
                   </div>
-                </div>
+                </Link>
               ))
             ) : (
               <div className="flex items-start gap-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">

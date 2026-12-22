@@ -319,16 +319,18 @@ export default function Home() {
           {/* 4-Card Trust Bar */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-5xl mx-auto">
             {[
-              { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% Bebas Iklan", sub: "Privasi terenkripsi" },
-              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk tercatat otomatis" },
-              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Anggaran Terencana", sub: "Alokasi terencana" },
-              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "Penasihat Keuangan AI", sub: "Deteksi pengeluaran bocor" },
+              { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% Bebas Iklan", sub: "Privasi terenkripsi", to: "/features" },
+              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk tercatat otomatis", to: "/features" },
+              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Anggaran Terencana", sub: "Alokasi terencana", to: "/features" },
+              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "Penasihat Keuangan AI", sub: "Deteksi pengeluaran bocor", to: "/features" },
             ].map((item, idx) => {
               const IconComp = item.icon;
               return (
-                <div
+                <Link
                   key={idx}
-                  className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center gap-3"
+                  to={item.to}
+                  aria-label={`${item.title}: lihat fitur`}
+                  className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
                   <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center shrink-0`}>
                     <IconComp className="w-4 h-4" />
@@ -337,7 +339,7 @@ export default function Home() {
                     <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug break-words">{item.title}</div>
                     <div className="text-xs text-slate-600 leading-snug break-words">{item.sub}</div>
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>
@@ -519,9 +521,11 @@ export default function Home() {
             {capabilities.map((feat) => {
               const IconComp = feat.icon;
               return (
-                <div
-                  key={feat.num}
-                  className={`${feat.span} p-5 sm:p-6 rounded-2xl bg-[#F4F7FC]/60 border border-slate-200/80 hover:border-blue-300 transition-colors flex flex-col justify-between`}
+                <Link
+                  key={feat.title}
+                  to="/features"
+                  aria-label={`${feat.title}: lihat semua fitur`}
+                  className={`${feat.span} p-5 sm:p-6 rounded-2xl bg-[#F4F7FC]/60 border border-slate-200/80 hover:border-blue-300 hover:bg-white transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-4">
@@ -533,7 +537,7 @@ export default function Home() {
                     <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
                     <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>

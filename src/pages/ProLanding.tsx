@@ -138,8 +138,10 @@ export default function ProLanding() {
             </div>
 
             {bumpEnabled && (
-              <div
-                className={`mb-6 p-4 rounded-2xl border-2 cursor-pointer transition-colors ${
+              <button
+                type="button"
+                aria-pressed={bumpSelected}
+                className={`mb-6 w-full p-4 rounded-2xl border-2 cursor-pointer text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
                   bumpSelected ? "bg-emerald-50 border-emerald-500" : "bg-slate-50 border-slate-200 hover:border-slate-300"
                 }`}
                 onClick={() => setBumpSelected(!bumpSelected)}
@@ -163,7 +165,7 @@ export default function ProLanding() {
                     </p>
                   </div>
                 </div>
-              </div>
+              </button>
             )}
 
             <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-2xl mb-6">

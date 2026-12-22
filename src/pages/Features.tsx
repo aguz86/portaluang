@@ -95,9 +95,11 @@ export default function Features() {
           {featureItems.map((item) => {
             const IconComp = item.icon;
             return (
-              <div
+              <Link
                 key={item.num}
-                className="bg-white border border-slate-200/80 p-6 sm:p-7 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 transition-colors"
+                to="/register"
+                aria-label={`${item.title}: mulai uji coba gratis`}
+                className="block bg-white border border-slate-200/80 p-6 sm:p-7 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 hover:shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <div className="flex items-center justify-between mb-5">
                   <div className={`w-12 h-12 rounded-xl border flex items-center justify-center ${item.iconStyle}`}>
@@ -107,7 +109,7 @@ export default function Features() {
                 </div>
                 <h3 className="text-lg sm:text-xl font-bold text-slate-900 mb-2">{item.title}</h3>
                 <p className="text-sm text-slate-600 leading-relaxed">{item.desc}</p>
-              </div>
+              </Link>
             );
           })}
         </div>

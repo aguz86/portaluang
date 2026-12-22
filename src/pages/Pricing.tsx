@@ -38,9 +38,12 @@ export default function Pricing() {
             const isTrial = plan.id === "free_trial";
 
             return (
-              <div
+              <Link
                 key={plan.id}
-                className={`snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all ${
+                to={planHref(plan.id)}
+                onClick={() => saveSelectedPlan(plan.id)}
+                aria-label={`${isTrial ? "Mulai uji coba gratis 24 jam" : `Pilih ${plan.name}`}`}
+                className={`snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isPopular
                     ? "bg-white border-2 border-[#2563EB] shadow-[0_12px_32px_rgba(37,99,235,0.12)]"
                     : "bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-slate-300"
@@ -91,9 +94,7 @@ export default function Pricing() {
                 </div>
 
                 <div>
-                  <Link
-                    to={planHref(plan.id)}
-                    onClick={() => saveSelectedPlan(plan.id)}
+                  <span
                     className={`w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                       isPopular
                         ? "bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm shadow-blue-600/20"
@@ -104,12 +105,12 @@ export default function Pricing() {
                   >
                     <span>{isTrial ? "Mulai uji coba gratis 24 jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
-                  </Link>
+                  </span>
                   <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">
                     {isTrial ? "Tanpa kartu kredit & tanpa risiko" : "Aktivasi otomatis setelah pembayaran"}
                   </p>
                 </div>
-              </div>
+              </Link>
             );
           })}
         </div>

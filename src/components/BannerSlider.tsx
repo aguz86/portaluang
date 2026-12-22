@@ -150,22 +150,23 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
           {visible.map((banner, i) => {
             const isExternal = /^https:\/\//i.test(banner.link);
             const cta = banner.link && banner.ctaLabel ? (
+              <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm">
+                {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            ) : null;
+            const cardLink = banner.link && !previewBanners && i === safeIndex ? (
               isExternal ? (
                 <a
                   href={banner.link} target="_blank" rel="noopener noreferrer"
-                  tabIndex={i === safeIndex ? 0 : -1}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
-                >
-                  {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
-                </a>
+                  aria-label={`${trField(banner.title, banner.titleEn)}: ${trField(banner.ctaLabel || 'Buka', banner.ctaLabelEn)}`}
+                  className="absolute inset-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+                />
               ) : (
                 <Link
                   to={banner.link}
-                  tabIndex={i === safeIndex ? 0 : -1}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
-                >
-                  {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                  aria-label={`${trField(banner.title, banner.titleEn)}: ${trField(banner.ctaLabel || 'Buka', banner.ctaLabelEn)}`}
+                  className="absolute inset-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+                />
               )
             ) : null;
             return (
@@ -174,6 +175,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                 aria-hidden={i !== safeIndex}
                 className={`relative min-h-[112px] w-full shrink-0 overflow-hidden bg-gradient-to-br px-4 py-4 text-white sm:min-h-[120px] sm:px-6 ${COLOR_CLASSES[banner.color] || COLOR_CLASSES.biru}`}
               >
+                {cardLink}
                 <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/15" />
                 <div aria-hidden className="pointer-events-none absolute -bottom-12 right-16 h-24 w-24 rounded-full bg-white/10" />
                 <div className="relative flex items-center gap-3 sm:gap-4">
