@@ -19,6 +19,9 @@ export type HomeBanner = {
   title: string;
   text: string;
   ctaLabel: string;
+  titleEn?: string;
+  textEn?: string;
+  ctaLabelEn?: string;
   link: string;
   color: (typeof BANNER_COLORS)[number];
   placement: (typeof BANNER_PLACEMENTS)[number];
@@ -32,6 +35,9 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
     title: 'Program Afiliasi Komisi Berulang 30%',
     text: 'Ajak teman menggunakan Portal Uang dan terima komisi setiap kali mereka memperpanjang langganan.',
     ctaLabel: 'Lihat Program',
+    titleEn: '30% Recurring Affiliate Commission',
+    textEn: 'Invite friends to use Portal Uang and earn a commission every time they renew their subscription.',
+    ctaLabelEn: 'View Program',
     link: '/program-afiliasi',
     color: 'zamrud',
     placement: 'both',
@@ -43,6 +49,9 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
     title: 'Uang Tenang, Keputusan Jelas',
     text: 'Kenali visi dan misi Portal Uang serta cara kami membantumu tetap berada dalam anggaran.',
     ctaLabel: 'Baca Visi dan Misi',
+    titleEn: 'Calm Money, Clear Decisions',
+    textEn: 'Learn Portal Uang\'s vision and mission, and how we help you stay within budget.',
+    ctaLabelEn: 'Read Our Vision and Mission',
     link: '/visi-misi',
     color: 'biru',
     placement: 'both',
@@ -54,6 +63,9 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
     title: 'Mulai dari Uji Coba Gratis',
     text: 'Coba semua fitur selama 24 jam, lalu lanjutkan hanya jika terasa membantu.',
     ctaLabel: 'Lihat Paket',
+    titleEn: 'Start with a Free Trial',
+    textEn: 'Try every feature for 24 hours, then continue only if it truly helps.',
+    ctaLabelEn: 'View Plans',
     link: '/pricing',
     color: 'ungu',
     placement: 'both',
@@ -103,6 +115,9 @@ export function sanitizeBanners(input: unknown): { banners: HomeBanner[] } | { e
       title,
       text,
       ctaLabel,
+      titleEn: cleanText(raw.titleEn, 80),
+      textEn: cleanText(raw.textEn, 180),
+      ctaLabelEn: cleanText(raw.ctaLabelEn, 32),
       link,
       color: (BANNER_COLORS as readonly string[]).includes(raw.color) ? raw.color : 'biru',
       placement: (BANNER_PLACEMENTS as readonly string[]).includes(raw.placement) ? raw.placement : 'both',

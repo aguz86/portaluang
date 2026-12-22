@@ -200,6 +200,33 @@ const MAIN_MENU_KEYBOARD = {
 
 const BACK_TO_MENU_ROW = [{ text: '⬅️ Menu Utama', callback_data: 'menu:home' }];
 
+/* Bahasa bot per user: /en atau /id, tersimpan di notificationSettings.
+   Menu utama dwibahasa; isi detail lain masih Indonesia (bertahap). */
+type BotLang = 'id' | 'en';
+const botLang = (userData: any): BotLang =>
+  userData?.notificationSettings?.telegramLanguage === 'en' ? 'en' : 'id';
+const mainMenuKeyboard = (lang: BotLang) =>
+  lang === 'en'
+    ? {
+        inline_keyboard: [
+          [{ text: '🧾 Send Receipt Photo', callback_data: 'menu:transaksi' }],
+          [
+            { text: '📊 Summary', callback_data: 'menu:ringkasan' },
+            { text: '🧾 Transactions', callback_data: 'menu:transaksi' },
+          ],
+          [
+            { text: '🧹 Chat Settings', callback_data: 'menu:pengingat' },
+            { text: '👤 Profile & Plan', callback_data: 'menu:profil' },
+          ],
+          [{ text: '📖 Guide', callback_data: 'menu:bantuan' }],
+        ],
+      }
+    : MAIN_MENU_KEYBOARD;
+const mainMenuText = (lang: BotLang, firstName: string) =>
+  lang === 'en'
+    ? `💚 <b>PORTAL UANG</b>\nHello <b>${escapeHtml(firstName)}</b>\n\n✅ Send a <b>receipt photo</b> to record a transaction\n✅ Confirm the category before it is saved\n✅ Check your summary &amp; manage chat auto-clean\n\n🌐 Language: English — send /id for Indonesian`
+    : `💚 <b>PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b>\n\n✅ Kirim <b>foto struk</b> untuk catat transaksi\n✅ Konfirmasi kategori sebelum tersimpan\n✅ Cek ringkasan &amp; atur auto-bersih chat\n\n🌐 Bahasa: Indonesia — kirim /en untuk English`;
+
 // Receipt category confirmation screens (photo receipt only, manual confirm)
 const receiptDraftText = (draft: ReceiptDraft, question: string) => {
   const tx = draft.tx;
@@ -1225,8 +1252,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               botInfo.token,
               chatId,
               messageId,
-              `💚 <b>PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b>\n\n✅ Kirim <b>foto struk</b> untuk catat transaksi\n✅ Konfirmasi kategori sebelum tersimpan\n✅ Cek ringkasan &amp; atur auto-bersih chat`,
-              MAIN_MENU_KEYBOARD
+              mainMenuText(botLang(linked.userData), firstName),
+              mainMenuKeyboard(botLang(linked.userData))
             );
             return res.status(200).json({ ok: true });
           }
@@ -1953,13 +1980,22 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       }
 
       // 5. Interactive Slash Commands covering ALL Web Features (minus 3 excluded actions)
+      if (command === '/en' || command === '/id' || command === '/language' || command === '/bahasa') {
+        const lang: BotLang = command === '/en' ? 'en' : 'id';
+        const u = ensureUserDataShape(linked.userData);
+        u.notificationSettings.telegramLanguage = lang;
+        await saveUserAppState(pool, linked.userId, u);
+        await sendReply(botInfo.token, chatId, mainMenuText(lang, firstName), mainMenuKeyboard(lang));
+        return res.status(200).json({ ok: true });
+      }
+
       if (command === '/menu') {
         awaitingAiQuestionMap.delete(chatId);
         await sendReply(
           botInfo.token,
           chatId,
-          `💚 <b>PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b>\n\n✅ Kirim <b>foto struk</b> untuk catat transaksi\n✅ Konfirmasi kategori sebelum tersimpan\n✅ Cek ringkasan &amp; atur auto-bersih chat`,
-          MAIN_MENU_KEYBOARD
+          mainMenuText(botLang(linked.userData), firstName),
+          mainMenuKeyboard(botLang(linked.userData))
         );
         return res.status(200).json({ ok: true });
       }

@@ -256,7 +256,7 @@ export const landingDict: Record<string, string> = {
   'Cari artikel atau topik...': 'Search articles or topics...',
   'SEMUA': 'ALL',
   'Belum ada artikel': 'No articles yet',
-  'Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti.': 'We are preparing interesting educational content for you. Please come back later.',
+  'Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti.': 'We are preparing helpful educational content for you. Please check back soon.',
   'mnt baca': 'min read',
   'menit baca': 'minute read',
   'Baca selengkapnya': 'Read more',

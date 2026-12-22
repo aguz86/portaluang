@@ -197,6 +197,18 @@ export const AdminBanners: React.FC = () => {
                   <input id={`${banner.id}-link`} className={inputClass} value={banner.link} onChange={(e) => update(banner.id, { link: e.target.value })} placeholder="/program-afiliasi atau https://…" />
                   <p className="mt-1 text-[11px] text-stone-500">Kosongkan bila tanpa tombol. Tautan luar wajib https.</p>
                 </div>
+                <div>
+                  <label className={labelClass} htmlFor={`${banner.id}-title-en`}>Judul Inggris (opsional)</label>
+                  <input id={`${banner.id}-title-en`} className={inputClass} maxLength={80} value={banner.titleEn || ''} onChange={(e) => update(banner.id, { titleEn: e.target.value })} placeholder="Kosong = terjemahan otomatis" />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor={`${banner.id}-cta-en`}>Teks tombol Inggris (opsional)</label>
+                  <input id={`${banner.id}-cta-en`} className={inputClass} maxLength={32} value={banner.ctaLabelEn || ''} onChange={(e) => update(banner.id, { ctaLabelEn: e.target.value })} placeholder="Example: View Program" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className={labelClass} htmlFor={`${banner.id}-text-en`}>Teks singkat Inggris (opsional, maks 180 karakter)</label>
+                  <textarea id={`${banner.id}-text-en`} className={`${inputClass} py-2.5`} rows={2} maxLength={180} value={banner.textEn || ''} onChange={(e) => update(banner.id, { textEn: e.target.value })} placeholder="Kosong = terjemahan otomatis dari teks Indonesia." />
+                </div>
                 <div className="sm:col-span-2">
                   <span className={labelClass}>Warna banner</span>
                   <div className="flex flex-wrap gap-2">

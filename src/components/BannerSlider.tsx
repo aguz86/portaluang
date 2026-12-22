@@ -11,6 +11,9 @@ export interface HomeBanner {
   title: string;
   text: string;
   ctaLabel: string;
+  titleEn?: string;
+  textEn?: string;
+  ctaLabelEn?: string;
   link: string;
   color: BannerColor;
   placement: BannerPlacement;
@@ -71,6 +74,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
      agar tidak bergantung pada MutationObserver. Pratinjau admin tetap ID. */
   const tr = (text: string) =>
     lang === 'en' && !location.pathname.startsWith('/admin') ? translateTextToEnglish(text) : text;
+  /* Teks Inggris dari admin didahulukan; kosong = kamus otomatis. */
+  const trField = (idText: string, enText?: string) =>
+    lang === 'en' && !location.pathname.startsWith('/admin') && enText?.trim() ? enText : tr(idText);
   const [banners, setBanners] = useState<HomeBanner[]>(previewBanners ?? []);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -150,7 +156,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                   tabIndex={i === safeIndex ? 0 : -1}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
-                  {tr(banner.ctaLabel)} <ArrowRight className="h-3.5 w-3.5" />
+                  {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
                 </a>
               ) : (
                 <Link
@@ -158,7 +164,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                   tabIndex={i === safeIndex ? 0 : -1}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
-                  {tr(banner.ctaLabel)} <ArrowRight className="h-3.5 w-3.5" />
+                  {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               )
             ) : null;
@@ -175,9 +181,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                     <Megaphone className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{tr(banner.title)}</h2>
+                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{trField(banner.title, banner.titleEn)}</h2>
                     {banner.text && (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{tr(banner.text)}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{trField(banner.text, banner.textEn)}</p>
                     )}
                   </div>
                   {cta && <div className="shrink-0">{cta}</div>}
@@ -195,7 +201,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
               <button
                 key={banner.id}
                 type="button"
-                aria-label={`Banner ${i + 1}: ${tr(banner.title)}`}
+                aria-label={`Banner ${i + 1}: ${trField(banner.title, banner.titleEn)}`}
                 aria-current={i === safeIndex}
                 onClick={() => go(i)}
                 className="flex min-h-[28px] items-center px-1"

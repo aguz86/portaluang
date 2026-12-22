@@ -33,42 +33,42 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
         .fontSize(16)
         .font('Helvetica-Bold')
         .fillColor('#111827')
-        .text(isComp ? 'INVOICE KOMPENSASI & BONUS DURASI' : 'INVOICE PEMBAYARAN LUNAS', { align: 'center' });
+        .text(isComp ? 'TAGIHAN KOMPENSASI & BONUS DURASI / COMPENSATION INVOICE' : 'TAGIHAN LUNAS / PAID INVOICE', { align: 'center' });
       doc.moveDown(0.6);
 
       doc.moveTo(50, doc.y).lineTo(370, doc.y).lineWidth(1).stroke('#e5e7eb');
       doc.moveDown(0.8);
 
       doc.fontSize(10).font('Helvetica').fillColor('#374151');
-      doc.text(`Nomor tagihan   : ${invoiceData.merchantOrderId}`);
+      doc.text(`Nomor tagihan / Invoice no. : ${invoiceData.merchantOrderId}`);
       if (invoiceData.reference) {
-        doc.text(`Referensi penyedia pembayaran      : ${invoiceData.reference}`);
+        doc.text(`Referensi pembayaran / Payment ref. : ${invoiceData.reference}`);
       }
       doc.text(
-        `Tanggal Terbit         : ${new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')}`
+        `Tanggal terbit / Issued : ${new Date(invoiceData.paidAt || invoiceData.createdAt || Date.now()).toLocaleString('id-ID')}`
       );
-      doc.text(`Pelanggan              : ${invoiceData.customerName || invoiceData.email} (${invoiceData.email || '-'})`);
+      doc.text(`Pelanggan / Customer : ${invoiceData.customerName || invoiceData.email} (${invoiceData.email || '-'})`);
       doc.moveDown(0.7);
 
-      doc.font('Helvetica-Bold').fillColor('#111827').text('Rincian Layanan');
+      doc.font('Helvetica-Bold').fillColor('#111827').text('Rincian Layanan / Service Details');
       doc.moveDown(0.2);
       doc.font('Helvetica').fillColor('#374151');
-      doc.text(`Paket Langganan        : ${invoiceData.planName}`);
-      doc.text(`Metode Pembayaran      : ${invoiceData.paymentMethodName || 'Penyedia pembayaran Portal Uang'}`);
+      doc.text(`Paket langganan / Plan : ${invoiceData.planName}`);
+      doc.text(`Metode pembayaran / Payment method : ${invoiceData.paymentMethodName || 'Penyedia pembayaran Portal Uang'}`);
       if (paymentType === 'retail' && (invoiceData.paymentCode || invoiceData.vaNumber)) {
-        doc.text(`Kode pembayaran gerai       : ${invoiceData.paymentCode || invoiceData.vaNumber}`);
+        doc.text(`Kode bayar gerai / Retail payment code : ${invoiceData.paymentCode || invoiceData.vaNumber}`);
       } else if (invoiceData.vaNumber) {
-        doc.text(`Nomor akun virtual  : ${invoiceData.vaNumber}`);
+        doc.text(`Nomor akun virtual / Virtual account : ${invoiceData.vaNumber}`);
       }
       if (isComp && invoiceData.bonusDays) {
-        doc.text(`Tambahan Masa Aktif    : +${invoiceData.bonusDays} Hari`);
+        doc.text(`Tambahan masa aktif / Bonus days : +${invoiceData.bonusDays} hari (days)`);
       }
       if (invoiceData.reason) {
-        doc.text(`Keterangan             : ${invoiceData.reason}`);
+        doc.text(`Keterangan / Note : ${invoiceData.reason}`);
       }
       if (invoiceData.newExpiresAt) {
         doc.text(
-          `Aktif hingga    : ${new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', {
+          `Aktif hingga / Active until : ${new Date(invoiceData.newExpiresAt).toLocaleString('id-ID', {
             dateStyle: 'long',
             timeStyle: 'short',
           })}`
@@ -85,8 +85,8 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
         .fillColor('#111827')
         .text(
           isComp
-            ? `Total Pembayaran: Rp 0 (Kompensasi Gratis)`
-            : `Total Pembayaran: Rp ${Number(invoiceData.amount || 0).toLocaleString('id-ID')}`
+            ? `Total pembayaran / Total paid: Rp 0 (kompensasi gratis / free compensation)`
+            : `Total pembayaran / Total paid: Rp ${Number(invoiceData.amount || 0).toLocaleString('id-ID')}`
         );
       doc.moveDown(0.9);
 
@@ -95,7 +95,7 @@ export const generateInvoicePDFBuffer = (invoiceData: any): Promise<Buffer> => {
         .fontSize(12)
         .font('Helvetica-Bold')
         .fillColor('#10b981')
-        .text(isComp ? 'KOMPENSASI AKTIF / LUNAS' : 'LUNAS / TERVERIFIKASI', doc.x, doc.y + 10, {
+        .text(isComp ? 'KOMPENSASI AKTIF / ACTIVE' : 'LUNAS / PAID & VERIFIED', doc.x, doc.y + 10, {
           align: 'center',
           width: 220,
         });
