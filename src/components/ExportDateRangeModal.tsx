@@ -113,8 +113,8 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Tanggal Mulai</label>
-              <input
+              <label htmlFor="exportdaterangemodal-field-1" className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Tanggal Mulai</label>
+              <input id="exportdaterangemodal-field-1"
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
@@ -122,8 +122,8 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Tanggal Akhir</label>
-              <input
+              <label htmlFor="exportdaterangemodal-field-2" className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Tanggal Akhir</label>
+              <input id="exportdaterangemodal-field-2"
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}

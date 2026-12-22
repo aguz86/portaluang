@@ -40,9 +40,9 @@ import {
   claimTrialFromServer,
   applyServerSubscription,
   syncUserSubscriptionFromServer,
-  syncSubscriptionPlans,
   getSavedSelectedPlan,
   saveSelectedPlan,
+  syncSubscriptionPlans,
 } from "../utils/subscription";
 import { safeParseJson } from "../utils/safeFetch";
 
@@ -183,6 +183,21 @@ const cleanPaymentName = (value?: string, code?: string) => {
   return raw;
 };
 const friendlyMethodName = (m: any) => cleanPaymentName(m?.paymentName || m?.name, m?.paymentMethod);
+// Respons server/profil lokal yang rusak tidak boleh menjatuhkan checkout:
+// semua teks yang dirender dinormalkan jadi string aman.
+const safeText = (v: any, fallback = ""): string =>
+  typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : fallback;
+const safeErrorText = (v: any, fallback: string): string => safeText(v, "") || fallback;
+const safePaymentUrl = (v: any): string => {
+  const url = safeText(v, "").trim();
+  return /^https:\/\//i.test(url) ? url : "";
+};
+const safeMoney = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+};
+const safeInvoiceStatus = (v: any): "PENDING" | "SUCCESS" | "FAILED" | "EXPIRED" =>
+  v === "SUCCESS" || v === "FAILED" || v === "EXPIRED" ? v : "PENDING";
 
 function inferPaymentType(
   code?: string,
@@ -255,7 +270,8 @@ function computeRemainingSeconds(expiresAt?: string, paymentType?: DuitkuPayment
 }
 
 export default function Checkout() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const numLocale = lang === "en" ? "en-GB" : "id-ID";
   const navigate = useNavigate();
 
   const [searchParams] = useSearchParams();
@@ -265,7 +281,18 @@ export default function Checkout() {
   const returnOrderId = searchParams.get("orderId") || searchParams.get("merchantOrderId") || "";
   const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
 
-  const userProfile = getUserProfile();
+  const rawProfile: any = getUserProfile();
+  const userProfile: any = rawProfile && typeof rawProfile === "object" && !Array.isArray(rawProfile)
+    ? {
+        ...rawProfile,
+        name: safeText(rawProfile.name),
+        email: safeText(rawProfile.email),
+        city: safeText(rawProfile.city),
+        subscription: rawProfile.subscription && typeof rawProfile.subscription === "object" && !Array.isArray(rawProfile.subscription)
+          ? rawProfile.subscription
+          : undefined,
+      }
+    : { name: "", email: "", city: "", subscription: undefined };
   const userHasUsedTrial = hasUserUsedTrial(userProfile.email);
   // Trial server yang masih aktif boleh dibuka lagi (klaim idempoten,
   // masa berlaku sama); trial kedaluwarsa tidak boleh diulang.
@@ -280,8 +307,8 @@ export default function Checkout() {
       : planParam
     : savedPlanId && (savedPlanId !== "free_trial" || isTrialAllowed)
     ? savedPlanId
-    : validPlanIds.includes(userProfile.subscription.planId) &&
-      (userProfile.subscription.planId !== "free_trial" || isTrialAllowed)
+    : validPlanIds.includes(userProfile.subscription?.planId) &&
+      (userProfile.subscription?.planId !== "free_trial" || isTrialAllowed)
     ? userProfile.subscription.planId
     : "annual";
 
@@ -298,7 +325,7 @@ export default function Checkout() {
   useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
   const [, setPlansTick] = useState(0);
   useEffect(() => {
-    syncSubscriptionPlans();
+    Promise.resolve(syncSubscriptionPlans()).catch(() => {});
     const onPlans = () => setPlansTick((n) => n + 1);
     window.addEventListener("plans-updated", onPlans);
     return () => window.removeEventListener("plans-updated", onPlans);
@@ -315,6 +342,7 @@ export default function Checkout() {
     code: string;
     // Nominal potongan dari quote server, bukan hitungan klien.
     discountAmount: number;
+    // Bonus hari kupon dari quote server, untuk pratinjau masa aktif.
     bonusDays: number;
   } | null>(null);
   // Prorata dari quote server (langganan otoritatif), bukan klien.
@@ -334,7 +362,24 @@ export default function Checkout() {
   const [lastCheckedAt, setLastCheckedAt] = useState<string>("");
   const [invoiceStatusState, setInvoiceStatusState] = useState<"PENDING" | "SUCCESS" | "FAILED" | "EXPIRED">("PENDING");
 
-  const selectedPlan = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[3];
+  const rawSelectedPlan: any = (Array.isArray(SUBSCRIPTION_PLANS) ? SUBSCRIPTION_PLANS : []).find((p: any) => p?.id === selectedPlanId)
+    || (Array.isArray(SUBSCRIPTION_PLANS) ? SUBSCRIPTION_PLANS[3] : undefined)
+    || { id: "annual", name: "Paket 1 Tahun", price: 349000, durationDays: 365 };
+  const selectedPlan: any = {
+    ...rawSelectedPlan,
+    id: validPlanIds.includes(rawSelectedPlan.id) ? rawSelectedPlan.id : "annual",
+    name: safeText(rawSelectedPlan.name, "Paket Portal Uang"),
+    tagline: safeText(rawSelectedPlan.tagline),
+    durationShort: safeText(rawSelectedPlan.durationShort, "1 Tahun"),
+    durationLabel: safeText(rawSelectedPlan.durationLabel, "365 Hari"),
+    durationDays: safeMoney(rawSelectedPlan.durationDays) || 365,
+    price: safeMoney(rawSelectedPlan.price),
+    originalPrice: safeMoney(rawSelectedPlan.originalPrice) || undefined,
+    badge: safeText(rawSelectedPlan.badge),
+    features: Array.isArray(rawSelectedPlan.features)
+      ? rawSelectedPlan.features.map((f: any) => safeText(f)).filter(Boolean)
+      : [],
+  };
   const isTrial = selectedPlan.id === "free_trial";
 
   const originalPrice = selectedPlan.originalPrice || selectedPlan.price;
@@ -344,7 +389,7 @@ export default function Checkout() {
   const proratedDiscount = serverProrateDiscount;
 
   const finalTotal = Math.max(0, selectedPlan.price - extraVoucherDiscount - proratedDiscount);
-  const invoicePayableTotal = duitkuInvoice?.amount ?? finalTotal;
+  const invoicePayableTotal = Number.isFinite(Number(duitkuInvoice?.amount)) && duitkuInvoice?.amount != null ? Math.max(0, Number(duitkuInvoice.amount)) : finalTotal;
   // Minta quote server saat paket/mode berubah: prorata perpanjangan
   // ditentukan server dari langganan aktif, klien hanya menampilkan.
   useEffect(() => {
@@ -361,14 +406,15 @@ export default function Checkout() {
       }),
     })
       .then((res) => safeParseJson(res))
-      .then((data) => {
+      .then((rawData) => {
+        const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
         if (cancelled || !data?.success) return;
-        setServerProrateDiscount(Math.max(0, Number(data.prorateDiscount || 0)));
-        if (appliedVoucher && (Number(data.discount || 0) !== appliedVoucher.discountAmount
-          || Number(data.bonusDays || 0) !== appliedVoucher.bonusDays)) {
+        setServerProrateDiscount(safeMoney(data.prorateDiscount));
+        if (appliedVoucher && (safeMoney(data.discount) !== appliedVoucher.discountAmount
+          || safeMoney(data.bonusDays) !== appliedVoucher.bonusDays)) {
           setAppliedVoucher({ code: appliedVoucher.code,
-            discountAmount: Math.max(0, Number(data.discount || 0)),
-            bonusDays: Math.max(0, Number(data.bonusDays || 0)) });
+            discountAmount: safeMoney(data.discount),
+            bonusDays: safeMoney(data.bonusDays) });
         }
       })
       .catch(() => {});
@@ -387,6 +433,8 @@ export default function Checkout() {
   const [couponError, setCouponError] = useState<string>("");
   const [pendingLockMessage, setPendingLockMessage] = useState<string>("");
   const phoneBoxRef = useRef<HTMLDivElement>(null);
+  const createInvoiceLockRef = useRef(false);
+  const paidFinalizedRef = useRef<string>("");
 
   const generateQrImage = useCallback(async (qrText?: string) => {
     if (!qrText) {
@@ -406,16 +454,19 @@ export default function Checkout() {
   }, []);
 
   const finalizePaidPlan = useCallback(
-    (invData: DuitkuInvoiceData) => {
-      const methodLabel =
-        invData.paymentMethodName ||
-        duitkuMethods.find((m: any) => m.paymentMethod === (invData.paymentMethod || paymentMethod))?.paymentName ||
-        "Pembayaran Aman Portal Uang";
-      const paidAmount = invData.amount ?? finalTotal;
-      activateUserPlan(selectedPlan.id, methodLabel, paidAmount, invData.merchantOrderId);
+    (invData: DuitkuInvoiceData | null | undefined) => {
+      if (!invData || typeof invData !== "object") return;
+      const orderKey = safeText(invData.merchantOrderId) || "paid";
+      if (paidFinalizedRef.current === orderKey) return;
+      paidFinalizedRef.current = orderKey;
+      const methodLabel = safeText(invData.paymentMethodName)
+        || safeText(duitkuMethods.find((m: any) => m.paymentMethod === (invData.paymentMethod || paymentMethod))?.paymentName)
+        || "Pembayaran Aman Portal Uang";
+      const paidAmount = invData.amount != null && Number.isFinite(Number(invData.amount)) ? safeMoney(invData.amount) : finalTotal;
+      try { activateUserPlan(selectedPlan.id, methodLabel, paidAmount, safeText(invData.merchantOrderId)); } catch { /* server subscription remains authoritative */ }
       // Samakan salinan lokal dengan masa berlaku otoritatif server
       // (aktivasi hanya terjadi sesudah callback/status Duitku sah).
-      syncUserSubscriptionFromServer(userProfile.email).catch(() => {});
+      try { syncUserSubscriptionFromServer(userProfile.email).catch(() => {}); } catch { /* ignore sync failure */ }
       setInvoiceStatusState("SUCCESS");
       setIsSuccess(true);
     },
@@ -424,39 +475,40 @@ export default function Checkout() {
 
   const hydrateInvoiceFromTx = useCallback(
     async (tx: any, lockNotice?: string) => {
+      if (!tx || typeof tx !== "object" || Array.isArray(tx)) return null;
       if (tx.planId && validPlanIds.includes(tx.planId)) {
         setSelectedPlanId(tx.planId);
       }
       if (tx.paymentMethod) {
-        setPaymentMethod(tx.paymentMethod);
+        setPaymentMethod(safeText(tx.paymentMethod).toUpperCase());
       }
       const restoredType = inferPaymentType(tx.paymentMethod, tx.paymentType, tx.paymentMethodName);
       const restored: DuitkuInvoiceData = {
-        merchantOrderId: tx.merchantOrderId,
-        reference: tx.reference,
-        amount: tx.amount,
-        vaNumber: tx.vaNumber,
-        paymentCode: tx.paymentCode,
-        qrString: tx.qrString,
-        paymentUrl: tx.paymentUrl,
-        paymentMethod: tx.paymentMethod,
-        paymentMethodName: tx.paymentMethodName,
+        merchantOrderId: safeText(tx.merchantOrderId),
+        reference: safeText(tx.reference),
+        amount: Number.isFinite(Number(tx.amount)) && tx.amount != null ? Number(tx.amount) : undefined,
+        vaNumber: safeText(tx.vaNumber) || undefined,
+        paymentCode: safeText(tx.paymentCode) || undefined,
+        qrString: safeText(tx.qrString) || undefined,
+        paymentUrl: safePaymentUrl(tx.paymentUrl) || undefined,
+        paymentMethod: safeText(tx.paymentMethod).toUpperCase(),
+        paymentMethodName: safeText(tx.paymentMethodName),
         paymentType: restoredType,
-        status: tx.status || "PENDING",
-        expiresAt: tx.expiresAt,
-        createdAt: tx.createdAt,
+        status: safeInvoiceStatus(tx.status),
+        expiresAt: safeText(tx.expiresAt) || undefined,
+        createdAt: safeText(tx.createdAt) || undefined,
       };
       setDuitkuInvoice(restored);
       setTimeLeft(computeRemainingSeconds(tx.expiresAt, restoredType));
-      setInvoiceStatusState(tx.status || "PENDING");
+      setInvoiceStatusState(safeInvoiceStatus(tx.status));
       setCheckoutStep("invoice");
       if (lockNotice) {
         setPendingLockMessage(lockNotice);
       }
       setLastCheckedAt(
-        new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
       );
-      await generateQrImage(tx.qrString);
+      await generateQrImage(safeText(tx.qrString) || undefined);
       return restored;
     },
     [generateQrImage]
@@ -473,7 +525,7 @@ export default function Checkout() {
             cache: "no-store",
             headers: { ...userAuthHeaders() },
           });
-          const data = await safeParseJson(res);
+          const data = ((await safeParseJson(res)) ?? {}) as any;
           if (!isMounted) return;
           if (data.success && data.transaction) {
             const restored = await hydrateInvoiceFromTx(data.transaction);
@@ -482,7 +534,7 @@ export default function Checkout() {
             }
           } else {
             setCheckoutStep("select");
-            setInvoiceError(data.error || "Invoice tidak ditemukan.");
+            setInvoiceError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
           }
         } catch {
           if (isMounted) {
@@ -502,7 +554,7 @@ export default function Checkout() {
           `/api/payment/duitku/active-pending?email=${encodeURIComponent(userEmail)}&_t=${Date.now()}`,
           { cache: "no-store", headers: { ...userAuthHeaders() } }
         );
-        const data = await safeParseJson(res);
+        const data = ((await safeParseJson(res)) ?? {}) as any;
         if (!isMounted) return;
         if (data.success && data.hasPending && data.pendingInvoice) {
           await hydrateInvoiceFromTx(
@@ -533,22 +585,30 @@ export default function Checkout() {
       cache: "no-store",
     })
       .then((res) => safeParseJson(res))
-      .then((data) => {
+      .then((rawData) => {
+        const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
         if (!isMounted) return;
         if (data.success && Array.isArray(data.methods)) {
-          setDuitkuMethods(data.methods);
+          const normalizedMethods = data.methods
+            .filter((m: any) => m && typeof m === "object" && !Array.isArray(m) && safeText(m.paymentMethod).trim())
+            .map((m: any) => ({
+              ...m,
+              paymentMethod: safeText(m.paymentMethod).trim().toUpperCase(),
+              paymentName: safeText(m.paymentName || m.name),
+              totalFee: safeMoney(m.totalFee),
+            }));
+          setDuitkuMethods(normalizedMethods);
           setMethodsSyncedAt(
-            new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+            new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
           );
-          if (data.methods.length === 0) {
+          if (normalizedMethods.length === 0) {
             setMethodsError(
-              data.warning ||
-                "Belum ada metode pembayaran yang aktif, atau semua kanal pembayaran sedang dalam pemeliharaan."
+              safeErrorText(data.warning, "Belum ada metode pembayaran yang aktif, atau semua kanal pembayaran sedang dalam pemeliharaan.")
             );
           }
         } else {
           setDuitkuMethods([]);
-          setMethodsError(data.error || data.message || "Metode pembayaran tidak tersedia saat ini.");
+          setMethodsError(safeErrorText(data?.error || data?.message, "Metode pembayaran tidak tersedia saat ini."));
         }
       })
       .catch(() => {
@@ -581,7 +641,8 @@ export default function Checkout() {
   }, [isTrial, finalTotal, checkoutStep]);
 
   const createInvoiceForMethod = async (methodCode: string) => {
-    if (isTrial || finalTotal <= 0 || invoiceLoading) return;
+    if (isTrial || finalTotal <= 0 || invoiceLoading || createInvoiceLockRef.current) return;
+    createInvoiceLockRef.current = true;
 
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
     if ((methodCode === "OV" || methodCode === "OL") && !normalizedPhone) {
@@ -590,6 +651,7 @@ export default function Checkout() {
       setTimeout(() => {
         phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 60);
+      createInvoiceLockRef.current = false;
       return;
     }
 
@@ -618,46 +680,45 @@ export default function Checkout() {
           email: userProfile.email || "user@portaluang.id",
           customerName: userProfile.name || "Pengguna Portal Uang",
           ...(normalizedPhone ? { phoneNumber: normalizedPhone } : {}),
-          affiliateCode: localStorage.getItem('pu_affiliate_ref') || '',
+          affiliateCode: (() => { try { return localStorage.getItem('pu_affiliate_ref') || ''; } catch { return ''; } })(),
         }),
       });
 
-      const data = await safeParseJson(res);
+      const data = ((await safeParseJson(res)) ?? {}) as any;
       if (data?.success) {
         setPendingLockMessage("");
         const createdType = inferPaymentType(data.paymentMethod || methodCode, data.paymentType, data.paymentMethodName || selectedMethodObj?.paymentName);
         const created: DuitkuInvoiceData = {
-          merchantOrderId: data.merchantOrderId,
-          reference: data.reference,
-          amount: data.amount ?? finalTotal,
-          vaNumber: data.vaNumber,
-          paymentCode: data.paymentCode,
-          qrString: data.qrString,
-          paymentUrl: data.paymentUrl,
-          paymentMethod: data.paymentMethod || methodCode,
-          paymentMethodName: data.paymentMethodName || selectedMethodObj?.paymentName,
+          merchantOrderId: safeText(data.merchantOrderId),
+          reference: safeText(data.reference),
+          amount: Number.isFinite(Number(data.amount)) && data.amount != null ? Number(data.amount) : finalTotal,
+          vaNumber: safeText(data.vaNumber) || undefined,
+          paymentCode: safeText(data.paymentCode) || undefined,
+          qrString: safeText(data.qrString) || undefined,
+          paymentUrl: safePaymentUrl(data.paymentUrl) || undefined,
+          paymentMethod: safeText(data.paymentMethod || methodCode).toUpperCase(),
+          paymentMethodName: safeText(data.paymentMethodName || selectedMethodObj?.paymentName),
           paymentType: createdType,
           status: "PENDING",
-          expiresAt: data.expiresAt,
+          expiresAt: safeText(data.expiresAt) || undefined,
           createdAt: new Date().toISOString(),
         };
         setDuitkuInvoice(created);
         setTimeLeft(computeRemainingSeconds(data.expiresAt, createdType));
         setLastCheckedAt(
-          new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
         );
-        await generateQrImage(data.qrString);
+        await generateQrImage(safeText(data.qrString) || undefined);
       } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
         await hydrateInvoiceFromTx(
           data.pendingInvoice,
-          data.error ||
-            "Kamu masih memiliki tagihan aktif yang belum dibayar. Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru."
+          safeErrorText(data.error, "Kamu masih memiliki tagihan aktif yang belum dibayar. Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.")
         );
       } else {
         setDuitkuInvoice(null);
         setQrDataUrl("");
         setCheckoutStep("select");
-        setInvoiceError(data.error || "Gagal membuat tagihan pembayaran untuk metode ini.");
+        setInvoiceError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
         if (data.refreshMethods) {
           setPaymentMethod("");
           setMethodsReloadKey((k) => k + 1);
@@ -669,6 +730,7 @@ export default function Checkout() {
       setCheckoutStep("select");
       setInvoiceError("Terjadi kesalahan jaringan saat membuat tagihan.");
     } finally {
+      createInvoiceLockRef.current = false;
       setInvoiceLoading(false);
     }
   };
@@ -691,10 +753,10 @@ export default function Checkout() {
     const pollStatus = async () => {
       try {
         const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(orderId)}`, { headers: { ...userAuthHeaders() } });
-        const data = await safeParseJson(res);
+        const data = ((await safeParseJson(res)) ?? {}) as any;
         if (!isMounted) return;
         setLastCheckedAt(
-          new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
         );
 
         if (data.success && data.isPaid) {
@@ -746,7 +808,8 @@ export default function Checkout() {
         headers: { ...userAuthHeaders() },
       })
         .then((res) => safeParseJson(res))
-        .then((data) => {
+        .then((rawData) => {
+        const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
           if (data.success && data.isPaid) {
             finalizePaidPlan(duitkuInvoice);
           } else if (data.success && data.transaction?.status === "EXPIRED") {
@@ -761,7 +824,8 @@ export default function Checkout() {
           headers: { ...userAuthHeaders() },
         })
           .then((res) => safeParseJson(res))
-          .then((data) => {
+          .then((rawData) => {
+        const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
             if (data.success && data.isPaid) finalizePaidPlan(duitkuInvoice);
             else if (data.success && (data.transaction?.status === "EXPIRED" || data.transaction?.status === "FAILED")) {
               setInvoiceStatusState(data.transaction.status);
@@ -775,6 +839,7 @@ export default function Checkout() {
   }, [checkoutStep, invoiceStatusState, duitkuInvoice, timeLeft, finalizePaidPlan]);
 
   const formatTimer = (seconds: number) => {
+    seconds = Number.isFinite(Number(seconds)) ? Math.max(0, Math.floor(Number(seconds))) : 0;
     const hours = Math.floor(seconds / 3600);
     const mins = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
@@ -808,25 +873,25 @@ export default function Checkout() {
           renew: isRenewMode,
         }),
       });
-      const data = await safeParseJson(res);
+      const data = ((await safeParseJson(res)) ?? {}) as any;
       if (!data?.success) {
         setAppliedVoucher(null);
-        setVoucherError(data?.error || "Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.");
+        setVoucherError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
         return;
       }
-      const discountAmount = Math.max(0, Number(data.discount || 0));
-      setAppliedVoucher({ code: cleanCode, discountAmount,
-        bonusDays: Math.max(0, Number(data.bonusDays || 0)) });
-      setServerProrateDiscount(Math.max(0, Number(data.prorateDiscount || 0)));
-      const bonusDays = Math.max(0, Number(data.bonusDays || 0));
-      const remaining = data.coupon?.remaining;
+      const discountAmount = safeMoney(data.discount);
+      const bonusDays = safeMoney(data.bonusDays);
+      setAppliedVoucher({ code: cleanCode, discountAmount, bonusDays });
+      setServerProrateDiscount(safeMoney(data.prorateDiscount));
+      const remainingRaw = data.coupon?.remaining;
+      const remaining = Number.isFinite(Number(remainingRaw)) && remainingRaw != null ? Number(remainingRaw) : null;
       setVoucherSuccess(
         (discountAmount > 0
-          ? `Kupon berhasil digunakan! Potongan Rp ${discountAmount.toLocaleString("id-ID")} diterapkan.`
+          ? `Kupon berhasil digunakan! Potongan Rp ${discountAmount.toLocaleString(numLocale)} diterapkan.${bonusDays > 0 ? ` Bonus ${bonusDays} hari masa aktif.` : ""}`
           : bonusDays > 0
             ? `Kupon berhasil digunakan! Bonus ${bonusDays} hari masa aktif.`
             : "Kupon berhasil digunakan!")
-        + (remaining === null || remaining === undefined ? "" : ` Sisa kupon: ${remaining}.`)
+        + (remaining === null ? "" : ` Sisa kupon: ${remaining}.`)
       );
     } catch {
       setVoucherError("Terjadi kesalahan jaringan saat memeriksa kupon.");
@@ -834,6 +899,8 @@ export default function Checkout() {
   };
 
   const copyToClipboard = async (text: string, fieldName: string) => {
+    text = safeText(text);
+    if (!text) { setInvoiceError("Teks tagihan belum tersedia untuk disalin."); return; }
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; }
     catch {
@@ -854,14 +921,14 @@ export default function Checkout() {
     setInvoiceError("");
     setProcessingStep("Mengaktifkan uji coba gratis 24 jam di server...");
     try {
-      const claim = await claimTrialFromServer(userProfile.email, userProfile.name, userProfile.city);
-      if (!claim.ok || !claim.subscription) {
-        setInvoiceError(claim.error || "Uji coba gratis sudah pernah dipakai untuk email ini.");
-        if (claim.code === "trial_already_used") setSelectedPlanId("annual");
+      const claim: any = await claimTrialFromServer(userProfile.email, userProfile.name, userProfile.city).catch(() => null);
+      if (!claim || typeof claim !== "object" || !claim.ok || !claim.subscription || typeof claim.subscription !== "object") {
+        setInvoiceError(safeErrorText(claim?.error, "Uji coba gratis sudah pernah dipakai untuk email ini."));
+        if (claim?.code === "trial_already_used") setSelectedPlanId("annual");
         return;
       }
       setDuitkuInvoice({
-        merchantOrderId: claim.subscription.invoiceId || "TRIAL",
+        merchantOrderId: safeText(claim.subscription.invoiceId) || "TRIAL",
         paymentMethodName: "Uji Coba Gratis (Rp 0)",
         amount: 0,
       });
@@ -889,19 +956,19 @@ export default function Checkout() {
           userId: userProfile.email,
         }),
       });
-      const data = await safeParseJson(res);
+      const data = ((await safeParseJson(res)) ?? {}) as any;
       if (data?.success) {
         setDuitkuInvoice({
-          merchantOrderId: data.merchantOrderId,
-          paymentMethodName: data.paymentMethodName || `Kupon Promo (${appliedVoucher.code})`,
+          merchantOrderId: safeText(data.merchantOrderId),
+          paymentMethodName: safeText(data.paymentMethodName) || `Kupon Promo (${appliedVoucher.code})`,
           amount: 0,
         });
         if (!applyServerSubscription(data.subscription)) {
           activateUserPlan(
             selectedPlan.id,
-            data.paymentMethodName || `Kupon ${appliedVoucher.code}`,
+            safeText(data.paymentMethodName) || `Kupon ${appliedVoucher.code}`,
             0,
-            data.merchantOrderId
+            safeText(data.merchantOrderId)
           );
           syncUserSubscriptionFromServer(userProfile.email).catch(() => {});
         }
@@ -909,10 +976,10 @@ export default function Checkout() {
       } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
         await hydrateInvoiceFromTx(
           data.pendingInvoice,
-          data.error || "Kamu masih memiliki tagihan aktif yang belum dibayar."
+          safeErrorText(data.error, "Kamu masih memiliki tagihan aktif yang belum dibayar.")
         );
       } else {
-        setCouponError(data.error || "Gagal mengaktifkan paket dengan kupon ini.");
+        setCouponError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
       }
     } catch {
       setCouponError("Terjadi kesalahan jaringan saat mengaktifkan kupon.");
@@ -943,15 +1010,16 @@ export default function Checkout() {
     a.remove();
   };
 
-  const calculatedExpiry = calculateSubscriptionExpiration(selectedPlan.id);
-  const formattedExpiryDate = new Intl.DateTimeFormat("id-ID", {
+  const calculatedExpiry: any = calculateSubscriptionExpiration(selectedPlan.id);
+  const expiryDate = new Date(calculatedExpiry?.expiresAt);
+  const formattedExpiryDate = new Intl.DateTimeFormat(numLocale, {
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(calculatedExpiry.expiresAt);
+  }).format(new Date((Number.isFinite(expiryDate.getTime()) ? expiryDate.getTime() : Date.now() + selectedPlan.durationDays * 24 * 60 * 60 * 1000) + (appliedVoucher?.bonusDays || 0) * 24 * 60 * 60 * 1000));
 
   const displayedInvoiceId =
-    duitkuInvoice?.merchantOrderId || (isTrial ? "TRIAL-OTOMATIS" : "Dibuat saat pilih metode");
+    safeText(duitkuInvoice?.merchantOrderId) || (isTrial ? "TRIAL-OTOMATIS" : "Dibuat saat pilih metode");
   const step3Active = checkoutStep === "invoice" && !isTrial;
 
   return (
@@ -1001,14 +1069,14 @@ export default function Checkout() {
               {/* User Identity Card */}
               <div className="mt-5 inline-flex items-center gap-3.5 bg-white border border-slate-200/90 px-4 py-3 rounded-2xl shadow-[0_2px_8px_rgba(15,23,42,0.03)]">
                 <div className="w-10 h-10 rounded-xl bg-[#2563EB] flex items-center justify-center text-white font-bold text-base shrink-0">
-                  {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : "U"}
+                  {safeText(userProfile.name) ? safeText(userProfile.name).charAt(0).toUpperCase() : "U"}
                 </div>
                 <div className="pr-2">
                   <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                     Pembayaran untuk Akun
                   </div>
-                  <div className="text-sm font-bold text-slate-900 leading-tight">{userProfile.name}</div>
-                  <div className="text-xs text-slate-500">{userProfile.email}</div>
+                  <div className="text-sm font-bold text-slate-900 leading-tight">{safeText(userProfile.name, "Pengguna Portal Uang")}</div>
+                  <div className="text-xs text-slate-500">{safeText(userProfile.email)}</div>
                 </div>
               </div>
             </div>
@@ -1078,7 +1146,7 @@ export default function Checkout() {
                     Pilih Pembayaran
                   </div>
                   <div className="text-[13px] text-slate-600 tabular-nums">
-                    Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                    Rp {invoicePayableTotal.toLocaleString(numLocale)}
                   </div>
                 </div>
               </div>
@@ -1148,7 +1216,7 @@ export default function Checkout() {
                       <p>
                         Masa aktif kamu berakhir pada{" "}
                         <span className="font-bold text-slate-900">
-                          {new Date(userProfile.subscription.expiresAt).toLocaleDateString("id-ID", {
+                          {new Date(userProfile.subscription.expiresAt).toLocaleDateString(numLocale, {
                             day: "numeric",
                             month: "short",
                             year: "numeric",
@@ -1167,11 +1235,11 @@ export default function Checkout() {
                           {(() => {
                             const currentExpiry = new Date(userProfile.subscription.expiresAt);
                             const now = new Date();
-                            const baseDate = currentExpiry > now ? currentExpiry : now;
+                            const baseDate = Number.isFinite(currentExpiry.getTime()) && currentExpiry > now ? currentExpiry : now;
                             const newExpiry = new Date(
                               baseDate.getTime() + (selectedPlan.durationDays + (appliedVoucher?.bonusDays || 0)) * 24 * 60 * 60 * 1000
                             );
-                            return newExpiry.toLocaleDateString("id-ID", {
+                            return newExpiry.toLocaleDateString(numLocale, {
                               day: "numeric",
                               month: "short",
                               year: "numeric",
@@ -1195,7 +1263,7 @@ export default function Checkout() {
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/70">
-                  {RENEWAL_PLANS.map((p) => {
+                  {(Array.isArray(RENEWAL_PLANS) ? RENEWAL_PLANS : []).filter((p: any) => p && validPlanIds.includes(p.id)).map((p: any) => {
                     const isCur = selectedPlanId === p.id;
                     const disabledSwitch = checkoutStep === "invoice" || (p.id === "free_trial" && !isTrialAllowed);
                     return (
@@ -1212,9 +1280,9 @@ export default function Checkout() {
                             : "text-slate-600 hover:text-slate-900 hover:bg-white"
                         }`}
                       >
-                        <span className="text-xs uppercase">{p.durationShort}</span>
+                        <span className="text-xs uppercase">{safeText(p.durationShort)}</span>
                         <span className="text-[13px] font-bold leading-none mt-0.5 tabular-nums">
-                          {p.id === "monthly" ? "Rp49.000" : p.id === "semi_annual" ? "Rp199.000" : "Rp349.000"}
+                          {`Rp${safeMoney(p.price).toLocaleString(numLocale)}`}
                         </span>
                       </button>
                     );
@@ -1259,7 +1327,7 @@ export default function Checkout() {
                 <div className="text-[13px] font-bold uppercase tracking-wider text-slate-500">
                   Termasuk Fitur Unggulan
                 </div>
-                {selectedPlan.features.map((feat, idx) => (
+                {(selectedPlan.features || []).map((feat, idx) => (
                   <div key={idx} className="flex items-start gap-2 text-xs text-slate-700">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>{feat}</span>
@@ -1272,17 +1340,17 @@ export default function Checkout() {
                   <div className="flex justify-between items-center text-emerald-700 bg-emerald-50 -mx-3.5 -mt-3.5 px-3.5 py-2.5 mb-2 border-b border-emerald-200 rounded-t-xl">
                     <span className="font-medium">Potongan dari sisa masa paket lama:</span>
                     <span className="font-bold tracking-wider tabular-nums">
-                      -Rp {proratedDiscount.toLocaleString("id-ID")}
+                      -Rp {proratedDiscount.toLocaleString(numLocale)}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-500">
                   <span>Nama Akun:</span>
-                  <span className="text-slate-900 font-semibold">{userProfile.name}</span>
+                  <span className="text-slate-900 font-semibold">{safeText(userProfile.name, "Pengguna Portal Uang")}</span>
                 </div>
                 <div className="flex justify-between text-slate-500">
                   <span>Email Akun:</span>
-                  <span className="text-slate-900 font-semibold">{userProfile.email}</span>
+                  <span className="text-slate-900 font-semibold">{safeText(userProfile.email)}</span>
                 </div>
                 <div className="flex justify-between text-slate-500">
                   <span>No. Tagihan:</span>
@@ -1339,21 +1407,21 @@ export default function Checkout() {
               <div className="flex justify-between text-xs text-slate-500">
                 <span>Harga Normal Paket</span>
                 <span className="font-semibold text-slate-800">
-                  {originalPrice === 0 ? "Rp 0" : `Rp ${originalPrice.toLocaleString("id-ID")}`}
+                  {originalPrice === 0 ? "Rp 0" : `Rp ${originalPrice.toLocaleString(numLocale)}`}
                 </span>
               </div>
 
               {baseDiscount > 0 && (
                 <div className="flex justify-between text-xs text-emerald-700 font-medium">
                   <span>Diskon Paket ({selectedPlan.badge || "Hemat"})</span>
-                  <span>- Rp {baseDiscount.toLocaleString("id-ID")}</span>
+                  <span>- Rp {baseDiscount.toLocaleString(numLocale)}</span>
                 </div>
               )}
 
               {extraVoucherDiscount > 0 && (
                 <div className="flex justify-between text-xs text-[#2563EB] font-semibold">
                   <span>{`Kupon Promo (${appliedVoucher?.code})`}</span>
-                  <span>- Rp {extraVoucherDiscount.toLocaleString("id-ID")}</span>
+                  <span>- Rp {extraVoucherDiscount.toLocaleString(numLocale)}</span>
                 </div>
               )}
 
@@ -1373,7 +1441,7 @@ export default function Checkout() {
                   {invoicePayableTotal === 0 ? (
                     <span className="text-emerald-600">Rp 0 (Gratis)</span>
                   ) : (
-                    <span>Rp {invoicePayableTotal.toLocaleString("id-ID")}</span>
+                    <span>Rp {invoicePayableTotal.toLocaleString(numLocale)}</span>
                   )}
                 </div>
               </div>
@@ -1552,7 +1620,7 @@ export default function Checkout() {
                     (() => {
                       const seenCodes = new Set<string>();
                       const uniqueMethods = duitkuMethods.filter((m: any) => {
-                        const code = String(m.paymentMethod || "").toUpperCase();
+                        const code = String(m?.paymentMethod || "").toUpperCase();
                         if (!code || seenCodes.has(code)) return false;
                         seenCodes.add(code); return true;
                       });
@@ -1566,13 +1634,14 @@ export default function Checkout() {
                       const ccAndOtherMethods = uniqueMethods.filter((m: any) => methodType(m) === "cc");
 
                       const renderMethodButton = (m: any) => {
-                        const feeAmount = Math.max(0, Number(m.totalFee || 0) || 0);
-                        const isSelectedMethod = paymentMethod === m.paymentMethod;
+                        const feeAmount = Number.isFinite(Number(m.totalFee)) ? Math.max(0, Number(m.totalFee)) : 0;
+                        const methodCode = safeText(m.paymentMethod).toUpperCase();
+                        const isSelectedMethod = paymentMethod === methodCode;
                         return (
                           <button
-                            key={m.paymentMethod}
+                            key={methodCode}
                             type="button"
-                            onClick={() => createInvoiceForMethod(m.paymentMethod)}
+                            onClick={() => createInvoiceForMethod(methodCode)}
                             disabled={invoiceLoading}
                             title={friendlyMethodName(m)}
                             className={`p-3.5 min-h-[104px] rounded-2xl border transition-all flex flex-col items-center justify-center gap-1.5 group ${
@@ -1604,7 +1673,7 @@ export default function Checkout() {
                                   : "text-emerald-700"
                               }`}
                             >
-                              {feeAmount > 0 ? `+Biaya Rp ${feeAmount.toLocaleString("id-ID")}` : "Bebas Biaya Admin"}
+                              {feeAmount > 0 ? `+Biaya Rp ${feeAmount.toLocaleString(numLocale)}` : "Bebas Biaya Admin"}
                             </span>
                             <span
                               className={`text-xs font-semibold flex items-center gap-1 ${
@@ -1824,8 +1893,8 @@ export default function Checkout() {
                               {invoiceStatusState === "EXPIRED" ? "00:00:00" : formatTimer(timeLeft)}
                             </div>
                             <div className="text-[13px] text-slate-500 mt-0.5">
-                              {duitkuInvoice.expiresAt
-                                ? `s/d ${new Date(duitkuInvoice.expiresAt).toLocaleString("id-ID", {
+                              {duitkuInvoice.expiresAt && Number.isFinite(new Date(duitkuInvoice.expiresAt).getTime())
+                                ? `s/d ${new Date(duitkuInvoice.expiresAt).toLocaleString(numLocale, {
                                     day: "numeric",
                                     month: "short",
                                     hour: "2-digit",
@@ -1840,7 +1909,7 @@ export default function Checkout() {
                           <div>
                             <div className="text-[13px] font-semibold text-slate-500">{t('checkout.totalBill')}</div>
                             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tracking-tight tabular-nums">
-                              Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                              Rp {invoicePayableTotal.toLocaleString(numLocale)}
                             </div>
                           </div>
                           <button
@@ -1974,7 +2043,7 @@ export default function Checkout() {
                                     <p>
                                       3. Pastikan nominal sesuai (
                                       <strong className="tabular-nums">
-                                        Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                        Rp {invoicePayableTotal.toLocaleString(numLocale)}
                                       </strong>
                                       ) lalu selesaikan pembayaran.
                                     </p>
@@ -2048,7 +2117,7 @@ export default function Checkout() {
                                         3. Sebutkan atau tunjukkan Kode Pembayaran{" "}
                                         <strong className="font-mono">{retailPaymentCode}</strong> dan bayar tepat sebesar{" "}
                                         <strong className="tabular-nums">
-                                          Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                          Rp {invoicePayableTotal.toLocaleString(numLocale)}
                                         </strong>
                                         .
                                       </p>
@@ -2109,7 +2178,7 @@ export default function Checkout() {
                                       <div className="font-bold text-slate-900 mb-1">
                                         Panduan Transfer {cleanPaymentName(duitkuInvoice.paymentMethodName || "Virtual Account", duitkuInvoice.paymentMethod)}:
                                       </div>
-                                      {(duitkuInvoice.paymentMethod || "").toUpperCase() === "A1" ? (
+                                      {safeText(duitkuInvoice.paymentMethod).toUpperCase() === "A1" ? (
                                         <p>
                                           1. Gunakan ATM bank mana pun yang berlogo ATM Bersama, atau m-Banking bank
                                           kamu dengan menu transfer antarbank / Virtual Account.
@@ -2128,7 +2197,7 @@ export default function Checkout() {
                                       <p>
                                         3. Pastikan nominal{" "}
                                         <strong className="tabular-nums">
-                                          Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                          Rp {invoicePayableTotal.toLocaleString(numLocale)}
                                         </strong>{" "}
                                         , nama penerima Portal Uang, dan rincian tagihan sesuai sebelum
                                         menyelesaikan transfer. Jangan transfer nominal yang berbeda.
@@ -2159,7 +2228,7 @@ export default function Checkout() {
                                   <p>
                                     2. Periksa nama penerima Portal Uang dan nominal tepat{" "}
                                     <strong className="tabular-nums">
-                                      Rp {invoicePayableTotal.toLocaleString("id-ID")}
+                                      Rp {invoicePayableTotal.toLocaleString(numLocale)}
                                     </strong>{" "}
                                     sebelum memasukkan PIN di aplikasi e-wallet.
                                   </p>
@@ -2184,7 +2253,7 @@ export default function Checkout() {
                                   <p>1. Lanjutkan lewat tombol pembayaran resmi di bawah dan selesaikan otorisasi di halaman aman penyedia kartu/paylater.</p>
                                   <p>
                                     2. Periksa nama penerima Portal Uang dan nominal tepat{" "}
-                                    <strong className="tabular-nums">Rp {invoicePayableTotal.toLocaleString("id-ID")}</strong>{" "}
+                                    <strong className="tabular-nums">Rp {invoicePayableTotal.toLocaleString(numLocale)}</strong>{" "}
                                     sebelum menyetujui. Jangan bagikan nomor kartu, CVV, PIN, atau kode OTP kepada siapa pun.
                                   </p>
                                   {!duitkuInvoice.paymentUrl && (
@@ -2311,7 +2380,7 @@ export default function Checkout() {
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 mt-1.5 max-w-sm mx-auto">
                 Paket <strong>{selectedPlan.name}</strong> telah berhasil diaktifkan secara otomatis untuk akun{" "}
-                <strong>{userProfile.email}</strong>.
+                <strong>{safeText(userProfile.email)}</strong>.
               </p>
             </div>
 
@@ -2345,7 +2414,7 @@ export default function Checkout() {
                     ? isTrial
                       ? "Rp 0 (Uji Coba Gratis)"
                       : "Rp 0 (Gratis via Kupon)"
-                    : `Rp ${invoicePayableTotal.toLocaleString("id-ID")}`}
+                    : `Rp ${invoicePayableTotal.toLocaleString(numLocale)}`}
                 </span>
               </div>
             </div>

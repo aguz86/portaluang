@@ -77,8 +77,8 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
           <div className="space-y-3">
             <div>
-              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">PIN (Min. 4 Digit)</label>
-              <input
+              <label htmlFor="pinmodal-field-1" className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">PIN (Min. 4 Digit)</label>
+              <input id="pinmodal-field-1"
                 type="password"
                 inputMode="numeric"
                 value={pin}
@@ -92,8 +92,8 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
             {mode === 'setup' && (
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">Konfirmasi PIN</label>
-                <input
+                <label htmlFor="pinmodal-field-2" className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">Konfirmasi PIN</label>
+                <input id="pinmodal-field-2"
                   type="password"
                   inputMode="numeric"
                   value={confirmPin}

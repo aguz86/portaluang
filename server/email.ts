@@ -9,7 +9,8 @@ export type AutoEmailTemplateKey =
   | 'expiry_reminder'
   | 'invoice'
   | 'payment_status'
-  | 'change_pin';
+  | 'change_pin'
+  | 'verify_email';
 
 export interface EmailTemplateItem {
   enabled: boolean;
@@ -46,10 +47,10 @@ export type EmailTemplatesMap = Record<AutoEmailTemplateKey, EmailTemplateItem>;
 export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
   otp: {
     enabled: true,
-    subject: 'Kode Verifikasi OTP - {{appName}}',
+    subject: '[{{otp}}] Kode Verifikasi OTP - {{appName}}',
     title: 'Kode verifikasi OTP kamu',
     body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akunmu:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.',
-    subjectEn: 'OTP Verification Code - {{appName}}',
+    subjectEn: '[{{otp}}] OTP Verification Code - {{appName}}',
     titleEn: 'Your OTP verification code',
     bodyEn: 'Hello {{name}},\n\nUse this 6-digit OTP code to finish verifying your account:\n\nOTP CODE: {{otp}}\n\nThis code is valid for 10 minutes. Do not share it with anyone.'
   },
@@ -115,6 +116,15 @@ export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
     subjectEn: 'Security Notice: Password / PIN Updated - {{appName}}',
     titleEn: 'Account Security Updated',
     bodyEn: 'Hello {{name}},\n\nYour {{appName}} account password or security PIN has just been updated.\n\nIf you did not make this change, contact our support team immediately.'
+  },
+  verify_email: {
+    enabled: true,
+    subject: 'Verifikasi email {{appName}} kamu',
+    title: 'Verifikasi email kamu',
+    body: 'Halo {{name}},\n\nKlik tombol di bawah untuk membuktikan email ini milikmu. Tautan berlaku 24 jam dan hanya bisa dipakai sekali.\n\n{{verifyUrl}}\n\nBila kamu tidak merasa mendaftar, abaikan email ini.',
+    subjectEn: 'Verify your {{appName}} email',
+    titleEn: 'Verify your email',
+    bodyEn: 'Hello {{name}},\n\nUse the button below to prove this email is yours. The link is valid for 24 hours and can be used only once.\n\n{{verifyUrl}}\n\nIf you did not sign up, ignore this email.'
   }
 };
 
@@ -481,21 +491,7 @@ async function sendViaSmtp(cfg: ResolvedEmailConfig, payload: SendEmailPayload):
   };
 }
 
-const maskEmailForLog = (value: string) => {
-  const clean = String(value || '').trim();
-  const at = clean.lastIndexOf('@');
-  return at > 0 ? `${clean.slice(0, 1)}***@${clean.slice(at + 1)}` : '***';
-};
-// Subjek bisa memuat kode OTP/nomor tagihan; jangan pernah dicatat utuh.
-const safeSubjectForLog = (value: string) => String(value || '').replace(/\d{4,}/g, '***').slice(0, 80);
-const stripHeaderInjection = (value: string) => String(value || '').replace(/[\r\n]+/g, ' ').trim();
-
-export async function sendEmail(pool: any, rawPayload: SendEmailPayload): Promise<SendEmailResult> {
-  const payload: SendEmailPayload = {
-    ...rawPayload,
-    to: stripHeaderInjection(rawPayload.to),
-    subject: stripHeaderInjection(rawPayload.subject).slice(0, 200),
-  };
+export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<SendEmailResult> {
   const cfg = await getEmailConfig(pool);
 
   const hasFreeResend = Boolean(cfg.apiBaseUrl && cfg.apiKey);
@@ -514,7 +510,7 @@ export async function sendEmail(pool: any, rawPayload: SendEmailPayload): Promis
   }
 
   if (!useFreeResend && !useSmtp) {
-    console.warn(`[Email] Provider not configured. Skipping email "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+    console.warn(`[Email] Provider not configured. Skipping email "${payload.subject}" to ${payload.to}`);
     return {
       success: false,
       notConfigured: true,
@@ -526,7 +522,7 @@ export async function sendEmail(pool: any, rawPayload: SendEmailPayload): Promis
     if (useFreeResend) {
       const result = await sendViaFreeResendApi(cfg, payload);
       if (result.success) {
-        console.log(`[Email FreeResend] Sent "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+        console.log(`[Email FreeResend] Sent "${payload.subject}" to ${payload.to}`);
         if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
         return result;
       }
@@ -540,23 +536,23 @@ export async function sendEmail(pool: any, rawPayload: SendEmailPayload): Promis
         emailTelemetry.onError?.(pool, {
           action: 'sendViaFreeResendApi',
           message: result.error || 'FreeResend API gagal mengirim email',
-          details: `Target: ${maskEmailForLog(payload.to)} | Subjek: ${safeSubjectForLog(payload.subject)}`,
+          details: `Target: ${payload.to} | Subjek: ${payload.subject}`,
         });
       }
       return result;
     }
 
     const smtpResult = await sendViaSmtp(cfg, payload);
-    console.log(`[Email SMTP] Sent "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+    console.log(`[Email SMTP] Sent "${payload.subject}" to ${payload.to}`);
     if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
     return smtpResult;
   } catch (err: any) {
-    console.error(`[Email Error] Failed sending "${safeSubjectForLog(payload.subject)}" to ${maskEmailForLog(payload.to)}:`, err?.message || err);
+    console.error(`[Email Error] Failed sending "${payload.subject}" to ${payload.to}:`, err);
     if (!payload.skipErrorMonitor) {
       emailTelemetry.onError?.(pool, {
         action: useFreeResend ? 'sendViaFreeResendApi' : 'sendViaSmtp',
         message: err?.message || 'Gagal mengirim email via gateway',
-        details: `Target: ${maskEmailForLog(payload.to)} | Subjek: ${safeSubjectForLog(payload.subject)}`,
+        details: `Target: ${payload.to} | Subjek: ${payload.subject}`,
       });
     }
     return {
@@ -587,7 +583,7 @@ export function wrapEmailLayout(appName: string, title: string, contentHtml: str
 }
 
 export const sendNotificationEmail = async (
-  type: 'otp' | 'signup' | 'reset_pin' | 'change_pin' | 'renewal' | 'expiry_reminder' | 'test',
+  type: 'otp' | 'signup' | 'reset_pin' | 'change_pin' | 'renewal' | 'expiry_reminder' | 'test' | 'verify_email',
   email: string,
   data: any = {},
   pool?: any
@@ -609,6 +605,7 @@ export const sendNotificationEmail = async (
     daysLeft: String(data.daysLeft ?? 3),
     invoiceId: String(data.invoiceId || '-'),
     resetCode: String(data.resetCode || ''),
+    verifyUrl: String(data.verifyUrl || ''),
     appName: cfg.appName,
     appVersion: cfg.appVersion,
     appUrl: cfg.appUrl,
@@ -674,6 +671,12 @@ export const sendNotificationEmail = async (
     extraHtml = `
       <div style="margin-top: 22px;">
         <a href="${escapeHtml(cfg.appUrl)}/app/dashboard" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Open the App' : 'Buka Aplikasi'}</a>
+      </div>
+    `;
+  } else if (type === 'verify_email' && vars.verifyUrl) {
+    extraHtml = `
+      <div style="margin-top: 22px;">
+        <a href="${escapeHtml(vars.verifyUrl)}" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: #ffffff; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Verify Email' : 'Verifikasi Email'}</a>
       </div>
     `;
   } else if (type === 'expiry_reminder') {

@@ -82,8 +82,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
+  const notificationsButtonRef = useRef<HTMLButtonElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
+  const themeButtonRef = useRef<HTMLButtonElement>(null);
+
+  const closeMobileSheet = (returnFocus = true) => {
+    setIsMobileSheetOpen(false);
+    if (returnFocus) requestAnimationFrame(() => moreButtonRef.current?.focus({ preventScroll: true }));
+  };
 
   const normalizedTheme = normalizeThemeMode(themeMode);
   const { t } = useLanguage();
@@ -109,7 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.body.style.overflow = 'hidden';
     sheetCloseRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsMobileSheetOpen(false);
+      if (e.key === 'Escape') closeMobileSheet();
     };
     const mq = window.matchMedia('(min-width: 1024px)');
     const onMq = () => { if (mq.matches) setIsMobileSheetOpen(false); };
@@ -127,7 +135,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   useEffect(() => {
     if (!isThemeMenuOpen && !isNotificationsOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setIsThemeMenuOpen(false); setIsNotificationsOpen(false); }
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (isNotificationsOpen) {
+        setIsNotificationsOpen(false);
+        notificationsButtonRef.current?.focus({ preventScroll: true });
+      } else if (isThemeMenuOpen) {
+        setIsThemeMenuOpen(false);
+        themeButtonRef.current?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -356,7 +372,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>{t('menu.themeMode')}</span>
             </span>
-            <div className="grid grid-cols-3 gap-1.5 w-full justify-items-center">
+            <div role="group" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-1.5 w-full justify-items-center">
               {CURATED_THEMES.map((theme) => {
                 const selected = normalizedTheme === theme.id;
                 return (
@@ -467,12 +483,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             {/* Theme Color Mode Switcher Dropdown */}
-            <div className="relative hidden sm:block" ref={themeMenuRef}>
+            <div className="relative hidden sm:block" ref={themeMenuRef} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsThemeMenuOpen(false); }}>
               <button
+                ref={themeButtonRef}
                 type="button"
                 onClick={() => setIsThemeMenuOpen((prev) => !prev)}
                 aria-haspopup="true"
                 aria-expanded={isThemeMenuOpen}
+                aria-controls="theme-menu-panel"
                 className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors"
                 title="Ganti Mode Warna"
                 aria-label="Ganti Mode Warna"
@@ -490,7 +508,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => setIsThemeMenuOpen(false)}
                   />
-                  <div className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
+                  <div id="theme-menu-panel" role="region" aria-label="Pilih mode warna" className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
                     <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
                       <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                         <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -505,7 +523,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    <div className="space-y-1.5">
+                    <div role="group" aria-label={t('menu.themeMode')} className="space-y-1.5">
                       {CURATED_THEMES.map((theme) => {
                         const selected = normalizedTheme === theme.id;
                         return (
@@ -517,6 +535,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             onClick={() => {
                               setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);
+                              themeButtonRef.current?.focus({ preventScroll: true });
                             }}
                             className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
                               selected
@@ -547,12 +566,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* Notifications Dropdown */}
-            <div className="relative" ref={notificationsRef}>
+            <div className="relative" ref={notificationsRef} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsNotificationsOpen(false); }}>
               <button
+                ref={notificationsButtonRef}
                 type="button"
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
                 aria-haspopup="true"
                 aria-expanded={isNotificationsOpen}
+                aria-controls="notifications-panel"
                 className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
                 title="Notifikasi"
                 aria-label="Notifikasi"
@@ -570,7 +591,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => setIsNotificationsOpen(false)}
                   />
-                  <div className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
+                  <div id="notifications-panel" role="region" aria-label="Notifikasi" className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
                     <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-slate-100 px-4 py-3 flex items-center justify-between">
                       <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                         <Bell className="w-4 h-4 text-[#2563EB]" />
@@ -679,7 +700,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             type="button"
             aria-label={t('menu.closeMenu')}
             className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm cursor-default"
-            onClick={() => setIsMobileSheetOpen(false)}
+            onClick={() => closeMobileSheet()}
           />
           <div id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label={t('menu.allMenus')} className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
             {/* Top Grab Handle */}
@@ -697,7 +718,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 ref={sheetCloseRef}
                 type="button"
-                onClick={() => setIsMobileSheetOpen(false)}
+                onClick={() => closeMobileSheet()}
                 className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0"
                 aria-label={t('menu.closeMenu')}
               >
@@ -711,7 +732,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>{t('menu.themeMode')}</span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div role="group" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-2">
                 {CURATED_THEMES.map((theme) => {
                   const selected = normalizedTheme === theme.id;
                   return (
@@ -876,6 +897,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </Link>
 
           <button
+            ref={moreButtonRef}
             type="button"
             onClick={() => setIsMobileSheetOpen((v) => !v)}
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${

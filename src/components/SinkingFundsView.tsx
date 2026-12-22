@@ -180,8 +180,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
             </div>
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Target Pos</label>
-                <input
+                <label htmlFor="sf-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Target Pos</label>
+                <input id="sf-field-1"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -191,8 +191,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Target Nominal (Rp)</label>
-                <input
+                <label htmlFor="sf-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Target Nominal (Rp)</label>
+                <input id="sf-field-2"
                   type="text"
                   inputMode="numeric"
                   value={targetAmount}
@@ -203,10 +203,10 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="sf-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   Saldo Terkumpul Saat Ini (Rp)
                 </label>
-                <input
+                <input id="sf-field-3"
                   type="text"
                   inputMode="numeric"
                   value={currentAmount}
@@ -217,8 +217,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Target Tanggal Terkumpul</label>
-                <input
+                <label htmlFor="sf-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">Target Tanggal Terkumpul</label>
+                <input id="sf-field-4"
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
@@ -227,8 +227,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
-                <input
+                <label htmlFor="sf-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
+                <input id="sf-field-5"
                   type="text"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -280,10 +280,10 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
             </div>
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="sf-field-6" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   Pilih Rekening {selectedFundForAction.mode === 'deposit' ? 'Sumber' : 'Tujuan'}
                 </label>
-                <select
+                <select id="sf-field-6"
                   value={selectedAccountId}
                   onChange={(e) => setSelectedAccountId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -300,8 +300,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal (Rp)</label>
-                <input
+                <label htmlFor="sf-field-7" className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal (Rp)</label>
+                <input id="sf-field-7"
                   type="text"
                   inputMode="numeric"
                   value={actionAmount}

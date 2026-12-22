@@ -313,3 +313,9 @@ export async function claimCouponOnce(pool: any, email: string, code: string): P
 export async function couponAlreadyClaimed(pool: any, email: string, code: string): Promise<boolean> {
   return Boolean(await readRow(pool, couponKey(email, code)));
 }
+
+// Roll back a free-coupon claim whose activation never completed, so a
+// failed reserve/save/activate does not burn the buyer's one claim.
+export async function releaseCouponClaim(pool: any, email: string, code: string): Promise<void> {
+  await pool.query('DELETE FROM app_state WHERE id = $1', [couponKey(email, code)]);
+}

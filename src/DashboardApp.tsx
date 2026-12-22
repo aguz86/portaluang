@@ -162,7 +162,24 @@ export default function DashboardApp() {
   const { settings } = useGlobalSettings();
   const navigate = useNavigate();
   const location = useLocation();
+  const mainRef = React.useRef<HTMLElement>(null);
+  const previousPathRef = React.useRef(location.pathname);
   const isBillingPaymentRoute = location.pathname.startsWith('/app/billing/');
+
+  // Keyboard: pindah menu tidak memaksa pengguna Tab ulang melewati
+  // sidebar/header. Fokus pindah ke konten utama hanya bila fokus lama
+  // berada di navigasi/header atau hilang; fokus di form/modal tidak dicuri.
+  useEffect(() => {
+    if (previousPathRef.current === location.pathname) return;
+    previousPathRef.current = location.pathname;
+    const active = document.activeElement as HTMLElement | null;
+    const focusInShell = !active || active === document.body || Boolean(active.closest('header, nav'));
+    if (!focusInShell) return;
+    const frame = requestAnimationFrame(() => {
+      mainRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.pathname]);
   const [socials, setSocials] = useState<any>({});
   const pwa = usePWAInstall();
   
@@ -347,8 +364,6 @@ export default function DashboardApp() {
       } finally {
         if (!cancelled && !quiet) {
           setIsCloudSyncing(false);
-          // Tetap izinkan push lokal (data perangkat ini sumber terakhir),
-          // retry backoff di flushCloudPush menjaga bila server belum pulih.
           setCloudSynced(true);
         }
       }
@@ -399,8 +414,6 @@ export default function DashboardApp() {
 
   // Modals state
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
-  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
-  const billActionLockRef = React.useRef<Set<string>>(new Set());
 
   useEffect(() => {
     // /app/transactions/new dan shortcut PWA ?action=new membuka Catat Cepat.
@@ -411,7 +424,6 @@ export default function DashboardApp() {
 
   const handleQuickAddClose = () => {
     setIsQuickAddOpen(false);
-    setEditingTransaction(null);
     if (location.pathname === "/app/transactions/new"
       || new URLSearchParams(location.search).get("action") === "new") {
       navigate("/app/transactions");
@@ -430,19 +442,12 @@ export default function DashboardApp() {
   const cloudPushQueuedRef = React.useRef<string | null>(null);
   const lastPushedPayloadRef = React.useRef<string>('');
 
-  const cloudPushAttemptsRef = React.useRef<number>(0);
-  const cloudPushRetryTimerRef = React.useRef<number | null>(null);
-  const [cloudSyncError, setCloudSyncError] = useState<string>('');
-
   const flushCloudPush = React.useCallback(async () => {
     if (cloudPushInFlightRef.current) return;
     const body = cloudPushQueuedRef.current;
     if (!body || !userId) return;
     cloudPushQueuedRef.current = null;
     cloudPushInFlightRef.current = true;
-    setIsCloudSyncing(true);
-    let failed = false;
-    let authFailed = false;
     try {
       const res = await fetch(`/api/sync/${encodeURIComponent(userId)}`, {
         method: "POST",
@@ -451,62 +456,18 @@ export default function DashboardApp() {
         keepalive: body.length < 60000,
       });
       const result = await safeParseJson(res).catch(() => null);
-      if (res.ok && result?.success !== false) {
-        if (result?.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
-        lastPushedPayloadRef.current = body;
-        cloudPushAttemptsRef.current = 0;
-        setCloudSyncError('');
-      } else {
-        failed = true;
-        authFailed = res.status === 401 || res.status === 403;
-        if (!cloudPushQueuedRef.current) cloudPushQueuedRef.current = body;
-      }
+      if (result?.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
+      if (res.ok) lastPushedPayloadRef.current = body;
     } catch (e) {
-      failed = true;
       console.error("Failed to sync to cloud:", e);
       if (!cloudPushQueuedRef.current) cloudPushQueuedRef.current = body;
     } finally {
       cloudPushInFlightRef.current = false;
-      setIsCloudSyncing(false);
-      const queued = cloudPushQueuedRef.current;
-      if (queued && queued !== lastPushedPayloadRef.current) {
-        if (failed && queued === body) {
-          // Retry terjadwal dengan jeda naik (2/5/15/30/60 dtk), bukan loop
-          // ketat. Gagal auth tidak di-retry membabi buta: tunggu login ulang,
-          // payload tetap antre dan terkirim pada perubahan/fokus berikutnya.
-          cloudPushAttemptsRef.current += 1;
-          if (authFailed) {
-            setCloudSyncError('Sinkronisasi tertahan: sesi login berakhir. Masuk lagi, perubahanmu tetap tersimpan di perangkat ini.');
-          } else {
-            const delays = [2000, 5000, 15000, 30000, 60000];
-            const delay = delays[Math.min(cloudPushAttemptsRef.current - 1, delays.length - 1)];
-            setCloudSyncError(`Sinkronisasi gagal, mencoba lagi otomatis dalam ${Math.round(delay / 1000)} detik. Data tetap tersimpan di perangkat ini.`);
-            if (cloudPushRetryTimerRef.current) window.clearTimeout(cloudPushRetryTimerRef.current);
-            cloudPushRetryTimerRef.current = window.setTimeout(() => { void flushCloudPush(); }, delay);
-          }
-        } else {
-          void flushCloudPush();
-        }
+      if (cloudPushQueuedRef.current && cloudPushQueuedRef.current !== lastPushedPayloadRef.current) {
+        void flushCloudPush();
       }
     }
   }, [userId]);
-
-  // Kembali online / tab fokus: coba kirim antrean sync yang tertahan.
-  useEffect(() => {
-    const retryQueued = () => {
-      if (cloudPushQueuedRef.current && cloudPushQueuedRef.current !== lastPushedPayloadRef.current) {
-        cloudPushAttemptsRef.current = 0;
-        void flushCloudPush();
-      }
-    };
-    window.addEventListener('online', retryQueued);
-    window.addEventListener('focus', retryQueued);
-    return () => {
-      window.removeEventListener('online', retryQueued);
-      window.removeEventListener('focus', retryQueued);
-      if (cloudPushRetryTimerRef.current) window.clearTimeout(cloudPushRetryTimerRef.current);
-    };
-  }, [flushCloudPush]);
 
   useEffect(() => {
     const fullState = {
@@ -648,10 +609,6 @@ export default function DashboardApp() {
 
   // Handlers for Categories
   const handleBulkUpdateCategories = (updates: { id: string, planned: number }[]) => {
-    if (updates.some((u) => !Number.isFinite(u.planned) || u.planned < 0)) {
-      showToast('Gagal menyimpan: rencana anggaran tidak boleh negatif.');
-      return;
-    }
     setBudgetCategories((prev) => {
       let newState = [...prev];
       for (const update of updates) {
@@ -685,27 +642,16 @@ export default function DashboardApp() {
   };
 
   const handleEditCategoryDetail = (id: string, group: BudgetGroup, name: string, planned: number) => {
-    if (!name.trim() || !Number.isFinite(planned) || planned < 0) {
-      showToast('Gagal menyimpan: nama pos wajib diisi dan rencana tidak boleh negatif.');
-      return;
-    }
     const cat = budgetCategories.find((c) => c.id === id);
     if (!cat) return;
-    if (budgetCategories.some((c) => c.id !== id && c.name.trim().toLowerCase() === name.trim().toLowerCase())) {
-      showToast('Gagal menyimpan: nama pos anggaran sudah dipakai pos lain.');
-      return;
-    }
-    // Proyeksi sisa belum dialokasikan setelah edit, semua transisi grup:
-    // mengurangi/mengubah pos Pemasukan juga bisa membuat sisa negatif.
-    const projectedIncome = totalPlannedIncome
-      - (cat.group === 'Pemasukan' ? cat.planned : 0)
-      + (group === 'Pemasukan' ? planned : 0);
-    const projectedAlloc = totalPlannedAllocations
-      - (cat.group !== 'Pemasukan' ? cat.planned : 0)
-      + (group !== 'Pemasukan' ? planned : 0);
-    if (projectedIncome - projectedAlloc < 0) {
-      showToast('Gagal mengubah: total dialokasikan tidak boleh melebihi rencana pemasukan.');
-      return;
+    
+    if (group !== 'Pemasukan') {
+      const isOriginallyPemasukan = cat.group === 'Pemasukan';
+      const diff = isOriginallyPemasukan ? planned : (planned - cat.planned);
+      if (diff > 0 && unassignedCash < diff) {
+        showToast(`Gagal mengubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
+        return;
+      }
     }
 
     setBudgetCategories((prev) =>
@@ -720,14 +666,6 @@ export default function DashboardApp() {
   };
 
   const handleAddCategory = (group: BudgetGroup, name: string, planned: number) => {
-    if (!name.trim() || !Number.isFinite(planned) || planned < 0) {
-      showToast('Gagal menyimpan: nama pos wajib diisi dan rencana tidak boleh negatif.');
-      return;
-    }
-    if (budgetCategories.some((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase())) {
-      showToast('Gagal menyimpan: nama pos anggaran sudah dipakai pos lain.');
-      return;
-    }
     if (group !== 'Pemasukan' && unassignedCash < planned) {
       showToast(`Gagal menambah: saldo yang belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
       return;
@@ -761,76 +699,36 @@ export default function DashboardApp() {
   };
 
   // Handlers for Transactions
-  // Satu jalur penyesuaian saldo: direction 1 = terapkan transaksi,
-  // -1 = balikkan (hapus/edit). Expense mengurangi aset & menambah utang,
-  // income sebaliknya. Transfer/tabungan tidak mengubah saldo di sini
-  // (deposit tabungan ditangani handler tabungan sendiri).
-  const applyTransactionBalance = (tx: Pick<Transaction, 'type' | 'amount' | 'accountId'>, direction: 1 | -1) => {
-    if (tx.type !== 'expense' && tx.type !== 'income') return;
+  const handleAddTransaction = (tx: Omit<Transaction, 'id'>) => {
+    const newTx: Transaction = {
+      ...tx,
+      id: generateId('tx'),
+    };
+    setTransactions((prev) => [newTx, ...prev]);
+
+    // Update corresponding account balance if expense/income
     setAccounts((prev) =>
       prev.map((acc) => {
-        if (acc.id !== tx.accountId) return acc;
-        const sign = (tx.type === 'expense') === (acc.category === 'asset') ? -1 : 1;
-        return { ...acc, balance: acc.balance + sign * direction * tx.amount, updatedAt: jakartaTodayStr() };
+        if (acc.id === tx.accountId) {
+          if (tx.type === 'expense') {
+            return { ...acc, balance: acc.category === 'asset' ? acc.balance - tx.amount : acc.balance + tx.amount };
+          } else if (tx.type === 'income') {
+            return { ...acc, balance: acc.category === 'asset' ? acc.balance + tx.amount : acc.balance - tx.amount };
+          }
+        }
+        return acc;
       })
     );
-  };
-
-  const isValidAmount = (amount: number) => Number.isFinite(amount) && amount > 0;
-
-  const handleAddTransaction = (tx: Omit<Transaction, 'id'>) => {
-    if (!isValidAmount(tx.amount)) {
-      showToast('Gagal menyimpan: nominal transaksi harus lebih dari Rp 0.');
-      return;
-    }
-    if (!accounts.some((a) => a.id === tx.accountId)) {
-      showToast('Gagal menyimpan: rekening tidak ditemukan, pilih rekening yang masih ada.');
-      return;
-    }
-    const newTx: Transaction = { ...tx, id: generateId('tx') };
-    setTransactions((prev) => [newTx, ...prev]);
-    applyTransactionBalance(newTx, 1);
     showToast("Transaksi berhasil disimpan!");
   };
 
-  const handleEditTransaction = (id: string, tx: Omit<Transaction, 'id'>) => {
-    const old = transactions.find((t) => t.id === id);
-    if (!old) return;
-    if (!isValidAmount(tx.amount)) {
-      showToast('Gagal menyimpan: nominal transaksi harus lebih dari Rp 0.');
-      return;
-    }
-    if (!accounts.some((a) => a.id === tx.accountId)) {
-      showToast('Gagal menyimpan: rekening tidak ditemukan, pilih rekening yang masih ada.');
-      return;
-    }
-    // Balikkan dampak saldo transaksi lama, lalu terapkan yang baru,
-    // supaya edit nominal/jenis/rekening tidak menggeser saldo diam-diam.
-    applyTransactionBalance(old, -1);
-    applyTransactionBalance(tx, 1);
-    setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...tx } : t)));
-    showToast("Perubahan transaksi berhasil disimpan!");
-  };
-
   const handleDeleteTransaction = (id: string) => {
-    const target = transactions.find((t) => t.id === id);
-    if (!target) return;
     requestConfirm(
       "Hapus Transaksi",
-      "Apakah kamu yakin ingin menghapus transaksi ini? Saldo rekening akan dikembalikan seperti sebelum transaksi ini dicatat.",
+      "Apakah kamu yakin ingin menghapus transaksi ini? Saldo rekening tidak akan dikembalikan secara otomatis.",
       () => {
-        applyTransactionBalance(target, -1);
-        if (target.type === 'sinking_fund' && target.sinkingFundId) {
-          const isWithdraw = target.tags?.includes('sinking-withdraw');
-          setSinkingFunds((prev) => prev.map((f) => f.id === target.sinkingFundId
-            ? { ...f, currentAmount: Math.max(0, f.currentAmount + (isWithdraw ? target.amount : -target.amount)) }
-            : f));
-          setAccounts((prev) => prev.map((a) => a.id === target.accountId
-            ? { ...a, balance: a.balance + (isWithdraw ? -target.amount : target.amount), updatedAt: jakartaTodayStr() }
-            : a));
-        }
         setTransactions((prev) => prev.filter((t) => t.id !== id));
-        showToast("Transaksi berhasil dihapus, saldo rekening dikembalikan");
+        showToast("Transaksi berhasil dihapus");
       }
     );
   };
@@ -844,14 +742,8 @@ export default function DashboardApp() {
   // Handlers for Bills
   const handleToggleBillPaid = (billId: string) => {
     const targetBill = bills.find((b) => b.id === billId);
-    if (!targetBill || targetBill.isPaid) return;
-    if (billActionLockRef.current.has(billId)) return;
-    if (!accounts.some((a) => a.id === targetBill.accountId)) {
-      showToast('Gagal menandai lunas: rekening sumber tagihan tidak ditemukan.');
-      return;
-    }
-    billActionLockRef.current.add(billId);
-    setTimeout(() => billActionLockRef.current.delete(billId), 1500);
+    if (!targetBill) return;
+
     if (!targetBill.isPaid) {
       // Auto log transaction for bill and deduct account balance
       const txId = generateId('tx');
@@ -921,10 +813,19 @@ export default function DashboardApp() {
           })
         );
 
-        // 2. Hapus catatan transaksi pembayaran berdasarkan ID persis.
-        // Tanpa ID, jangan menebak transaksi lain yang nama/nominalnya sama.
+        // 2. Hapus catatan transaksi yang dibuat saat lunas
         if (targetBill.paidTransactionId) {
           setTransactions((prev) => prev.filter((t) => t.id !== targetBill.paidTransactionId));
+        } else {
+          setTransactions((prev) => {
+            const idx = prev.findIndex(
+              (t) => t.payee === targetBill.name && t.amount === targetBill.amount && t.type === 'expense'
+            );
+            if (idx !== -1) {
+              return prev.filter((_, i) => i !== idx);
+            }
+            return prev;
+          });
         }
 
         // 3. Kembalikan status tagihan menjadi belum lunas
@@ -942,190 +843,67 @@ export default function DashboardApp() {
   };
 
   const handleAddBill = (bill: Omit<Bill, 'id'>) => {
-    if (!bill.name.trim() || !isValidAmount(bill.amount)) {
-      showToast('Gagal menyimpan: nama dan nominal tagihan harus diisi lebih dari Rp 0.');
-      return;
-    }
-    if (!accounts.some((a) => a.id === bill.accountId)) {
-      showToast('Gagal menyimpan: rekening tagihan tidak ditemukan.');
-      return;
-    }
     const newBill: Bill = {
       ...bill,
-      dueDate: Math.min(31, Math.max(1, Math.round(bill.dueDate) || 1)),
       id: generateId('bill'),
     };
     setBills((prev) => [...prev, newBill]);
   };
 
-  const handleUpdateBill = (id: string, patch: Partial<Bill>) => {
-    const target = bills.find((b) => b.id === id);
-    if (!target) return;
-    const name = String(patch.name ?? target.name).trim();
-    const amount = patch.amount ?? target.amount;
-    if (!name || !isValidAmount(amount)) {
-      showToast('Gagal menyimpan: nama dan nominal tagihan harus diisi lebih dari Rp 0.');
-      return;
-    }
-    const accountId = patch.accountId ?? target.accountId;
-    if (!accounts.some((a) => a.id === accountId)) {
-      showToast('Gagal menyimpan: rekening tagihan tidak ditemukan.');
-      return;
-    }
-    if (target.isPaid && (amount !== target.amount || accountId !== target.accountId)) {
-      showToast('Tagihan sudah lunas: nominal/rekening tidak bisa diubah. Batalkan pelunasan dulu, lalu edit.');
-      return;
-    }
-    setBills((prev) => prev.map((b) => (b.id === id ? {
-      ...b,
-      name,
-      amount,
-      accountId,
-      dueDate: Math.min(31, Math.max(1, Math.round(patch.dueDate ?? b.dueDate) || 1)),
-      category: String(patch.category ?? b.category).trim() || b.category,
-      autoPay: patch.autoPay ?? b.autoPay,
-    } : b)));
-    showToast('Tagihan berhasil diubah');
-  };
-
   const handleDeleteBill = (id: string) => {
-    const target = bills.find((b) => b.id === id);
-    if (!target) return;
     requestConfirm(
       "Hapus Tagihan",
-      target.isPaid
-        ? `Tagihan ini sudah lunas. Menghapusnya akan mengembalikan Rp ${formatRupiah(target.amount)} ke rekening sumber dan menghapus catatan pembayarannya. Lanjutkan?`
-        : "Apakah kamu yakin ingin menghapus tagihan ini?",
+      "Apakah kamu yakin ingin menghapus tagihan ini?",
       () => {
-        if (target.isPaid) {
-          // Jangan tinggalkan potongan saldo tanpa tagihan: refund dulu.
-          setAccounts((prev) =>
-            prev.map((acc) =>
-              acc.id === target.accountId
-                ? { ...acc, balance: acc.category === 'asset' ? acc.balance + target.amount : acc.balance - target.amount, updatedAt: jakartaTodayStr() }
-                : acc
-            )
-          );
-          if (target.paidTransactionId) {
-            setTransactions((prev) => prev.filter((t) => t.id !== target.paidTransactionId));
-          }
-        }
         setBills((prev) => prev.filter((b) => b.id !== id));
-        showToast(target.isPaid ? "Tagihan dihapus, dana pembayaran dikembalikan" : "Tagihan berhasil dihapus");
+        showToast("Tagihan berhasil dihapus");
       }
     );
   };
 
   // Handlers for Sinking Funds
   const handleAddSinkingFund = (fund: Omit<SinkingFund, 'id'>) => {
-    if (!fund.name.trim() || !isValidAmount(fund.targetAmount) || !Number.isFinite(fund.currentAmount) || fund.currentAmount < 0) {
-      showToast('Gagal menyimpan: nama dan target tabungan harus lebih dari Rp 0.');
-      return;
-    }
-    const newFund: SinkingFund = { ...fund, id: generateId('sf') };
+    const newFund: SinkingFund = {
+      ...fund,
+      id: generateId('sf'),
+    };
     setSinkingFunds((prev) => [...prev, newFund]);
-    showToast('Target tabungan berhasil disimpan');
-  };
-
-  const handleUpdateSinkingFund = (id: string, patch: Partial<SinkingFund>) => {
-    const target = sinkingFunds.find((f) => f.id === id);
-    if (!target) return;
-    const name = String(patch.name ?? target.name).trim();
-    const targetAmount = patch.targetAmount ?? target.targetAmount;
-    const currentAmount = patch.currentAmount ?? target.currentAmount;
-    const targetDate = patch.targetDate ?? target.targetDate;
-    if (!name || !isValidAmount(targetAmount) || !Number.isFinite(currentAmount) || currentAmount < 0 || !targetDate) {
-      showToast('Gagal menyimpan: nama, target lebih dari Rp 0, saldo terkumpul, dan tanggal wajib benar.');
-      return;
-    }
-    const months = Math.max(1, Math.round((new Date(targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30)));
-    setSinkingFunds((prev) => prev.map((f) => (f.id === id ? {
-      ...f,
-      name,
-      targetAmount,
-      currentAmount,
-      targetDate,
-      category: String(patch.category ?? f.category).trim() || f.category,
-      monthlyContrib: Math.max(0, Math.round((targetAmount - currentAmount) / months)),
-    } : f)));
-    showToast('Target tabungan berhasil diubah');
   };
 
   const handleDepositSinkingFund = (id: string, amount: number, accountId: string) => {
-    const targetFund = sinkingFunds.find((f) => f.id === id);
-    const account = accounts.find((a) => a.id === accountId);
-    if (!targetFund || !account || !isValidAmount(amount)) {
-      showToast('Gagal menabung: target, rekening, atau nominal tidak valid.');
-      return;
-    }
-    if (amount > account.balance) {
-      showToast(`Gagal menabung: saldo ${account.name} hanya Rp ${formatRupiah(account.balance)}.`);
-      return;
-    }
     setSinkingFunds((prev) =>
       prev.map((f) => (f.id === id ? { ...f, currentAmount: f.currentAmount + amount } : f))
     );
-    setAccounts((prev) =>
-      prev.map((a) => (a.id === accountId ? { ...a, balance: a.balance - amount, updatedAt: jakartaTodayStr() } : a))
+    // Decrease account balance
+    setAccounts((prev) => 
+      prev.map(a => a.id === accountId ? { ...a, balance: a.balance - amount } : a)
     );
-    setTransactions((prev) => [{
-      id: generateId('tx'),
-      date: jakartaTodayStr(),
-      amount,
-      type: 'sinking_fund' as const,
-      category: targetFund.category,
-      accountId,
-      payee: `Tabungan: ${targetFund.name}`,
-      notes: `Setoran tabungan untuk ${targetFund.name}`,
-      status: 'cleared' as const,
-      tags: ['sinking-deposit'],
-      sinkingFundId: targetFund.id,
-    }, ...prev]);
-    showToast(`Berhasil menabung Rp ${formatRupiah(amount)} untuk ${targetFund.name}`);
+    const targetFund = sinkingFunds.find((f) => f.id === id);
+    if (targetFund) {
+      handleAddTransaction({
+        date: jakartaTodayStr(),
+        amount,
+        type: 'sinking_fund',
+        category: targetFund.category,
+        accountId: accountId,
+        payee: `Sinking Deposit: ${targetFund.name}`,
+        notes: `Deposited into ${targetFund.name}`,
+        status: 'cleared',
+      });
+    }
   };
 
   const handleWithdrawSinkingFund = (id: string, amount: number, accountId: string) => {
-    const targetFund = sinkingFunds.find((f) => f.id === id);
-    const account = accounts.find((a) => a.id === accountId);
-    if (!targetFund || !account || !isValidAmount(amount)) {
-      showToast('Gagal menarik: target, rekening, atau nominal tidak valid.');
-      return;
-    }
-    if (amount > targetFund.currentAmount) {
-      // Dulu nominal penuh tetap masuk rekening walau isi target kurang
-      // (uang tercipta dari nol). Sekarang ditolak jujur.
-      showToast(`Gagal menarik: isi tabungan ${targetFund.name} hanya Rp ${formatRupiah(targetFund.currentAmount)}.`);
-      return;
-    }
     setSinkingFunds((prev) =>
-      prev.map((f) => (f.id === id ? { ...f, currentAmount: f.currentAmount - amount } : f))
+      prev.map((f) => (f.id === id ? { ...f, currentAmount: Math.max(0, f.currentAmount - amount) } : f))
     );
-    setAccounts((prev) =>
-      prev.map((a) => (a.id === accountId ? { ...a, balance: a.balance + amount, updatedAt: jakartaTodayStr() } : a))
+    // Increase account balance
+    setAccounts((prev) => 
+      prev.map(a => a.id === accountId ? { ...a, balance: a.balance + amount } : a)
     );
-    setTransactions((prev) => [{
-      id: generateId('tx'),
-      date: jakartaTodayStr(),
-      amount,
-      type: 'sinking_fund' as const,
-      category: targetFund.category,
-      accountId,
-      payee: `Tarik Tabungan: ${targetFund.name}`,
-      notes: `Penarikan tabungan dari ${targetFund.name}`,
-      status: 'cleared' as const,
-      tags: ['sinking-withdraw'],
-      sinkingFundId: targetFund.id,
-    }, ...prev]);
-    showToast(`Berhasil menarik Rp ${formatRupiah(amount)} dari ${targetFund.name}`);
   };
 
   const handleDeleteSinkingFund = (id: string) => {
-    const target = sinkingFunds.find((f) => f.id === id);
-    if (!target) return;
-    if (target.currentAmount > 0) {
-      showToast(`Gagal menghapus: tabungan ${target.name} masih berisi Rp ${formatRupiah(target.currentAmount)}. Tarik dulu dananya ke rekening.`);
-      return;
-    }
     requestConfirm(
       "Hapus Pos Target",
       "Apakah kamu yakin ingin menghapus pos target ini?",
@@ -1138,10 +916,6 @@ export default function DashboardApp() {
 
   // Handlers for Accounts
   const handleAddAccount = (acc: Omit<Account, 'id' | 'updatedAt'>) => {
-    if (!acc.name.trim() || !Number.isFinite(acc.balance) || acc.balance < 0) {
-      showToast('Gagal menyimpan: nama rekening wajib diisi dan saldo tidak boleh negatif.');
-      return;
-    }
     const newAcc: Account = {
       ...acc,
       id: generateId('acc'),
@@ -1151,47 +925,15 @@ export default function DashboardApp() {
   };
 
   const handleUpdateAccountBalance = (id: string, newBalance: number) => {
-    if (!Number.isFinite(newBalance)) {
-      showToast('Gagal menyimpan: saldo harus berupa angka.');
-      return;
-    }
     setAccounts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, balance: newBalance, updatedAt: jakartaTodayStr() } : a))
     );
     showToast("Saldo rekening berhasil disimpan");
   };
 
-  const handleUpdateAccount = (id: string, patch: Partial<Account>) => {
-    const target = accounts.find((a) => a.id === id);
-    if (!target) return;
-    const name = String(patch.name ?? target.name).trim();
-    const balance = patch.balance ?? target.balance;
-    if (!name || !Number.isFinite(balance) || balance < 0) {
-      showToast('Gagal menyimpan: nama rekening wajib diisi dan saldo tidak boleh negatif.');
-      return;
-    }
-    setAccounts((prev) => prev.map((a) => (a.id === id ? {
-      ...a,
-      name,
-      balance,
-      type: patch.type ?? a.type,
-      institution: patch.institution !== undefined ? (String(patch.institution).trim() || undefined) : a.institution,
-      apr: patch.apr !== undefined ? (Math.min(100, Math.max(0, Number(patch.apr) || 0)) || undefined) : a.apr,
-      minPayment: patch.minPayment !== undefined ? (Number(patch.minPayment) > 0 ? Number(patch.minPayment) : undefined) : a.minPayment,
-      updatedAt: jakartaTodayStr(),
-    } : a)));
-    showToast('Rekening berhasil diubah');
-  };
-
   const handleDeleteAccount = (id: string) => {
     const acc = accounts.find(a => a.id === id);
     if (!acc) return;
-    const usedByTx = transactions.some((t) => t.accountId === id);
-    const usedByBill = bills.some((b) => b.accountId === id);
-    if (usedByTx || usedByBill) {
-      showToast(`Gagal menghapus: ${acc.name} masih dipakai ${usedByTx ? 'riwayat transaksi' : 'tagihan'}. Hapus/pindahkan dulu catatannya agar riwayat tidak yatim.`);
-      return;
-    }
     
     const isLiability = acc.category === 'liability';
     const title = isLiability ? "Hapus Pinjaman/Kewajiban" : "Hapus Rekening";
@@ -1215,15 +957,7 @@ export default function DashboardApp() {
       ...snapshot,
       id: generateId('nw'),
     };
-    // Satu catatan per bulan: klik berulang memperbarui bulan yang sama,
-    // bukan menumpuk snapshot dobel di grafik.
-    setNetWorthSnapshots((prev) => {
-      const month = snapshot.date.slice(0, 7);
-      const existing = prev.find((s) => s.date.slice(0, 7) === month);
-      if (existing) return prev.map((s) => (s.id === existing.id ? { ...newSnapshot, id: existing.id } : s));
-      return [...prev, newSnapshot];
-    });
-    showToast('Catatan kekayaan bulan ini berhasil disimpan');
+    setNetWorthSnapshots((prev) => [...prev, newSnapshot]);
   };
 
   const handleDeleteSnapshot = (id: string) => {
@@ -1239,14 +973,6 @@ export default function DashboardApp() {
 
   // Payday Execution
   const handleExecutePayday = (totalIncome: number) => {
-    if (!isValidAmount(totalIncome)) {
-      showToast('Gagal menjalankan gajian: nominal gaji harus lebih dari Rp 0.');
-      return;
-    }
-    if (!accounts.some((a) => a.category === 'asset')) {
-      showToast('Gagal menjalankan gajian: buat dulu rekening aset untuk menerima gaji.');
-      return;
-    }
     const today = jakartaTodayStr();
     // Log income deposit
     handleAddTransaction({
@@ -1254,7 +980,7 @@ export default function DashboardApp() {
       amount: totalIncome,
       type: 'income',
       category: 'Primary Salary',
-      accountId: accounts.find((a) => a.category === 'asset')!.id,
+      accountId: accounts[0]?.id || 'acc-1',
       payee: 'Gajian Masuk',
       notes: 'Automated payday distribution execution',
       status: 'cleared',
@@ -1268,7 +994,7 @@ export default function DashboardApp() {
         amount: ruleAmt,
         type: 'transfer',
         category: rule.categoryName,
-        accountId: accounts.find((a) => a.category === 'asset')!.id,
+        accountId: accounts[0]?.id || 'acc-1',
         payee: `Pembagian Gajian: ${rule.categoryName}`,
         notes: `Pembagian gaji otomatis`,
         status: 'cleared',
@@ -1316,6 +1042,17 @@ export default function DashboardApp() {
       style={accentCssVars(activeAccent)}
       className="min-h-screen user-theme-scope member-portal-shell bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
+      <a
+        href="#main-app-container"
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus({ preventScroll: false });
+          mainRef.current?.scrollIntoView({ block: 'start' });
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:py-3 focus:text-sm focus:font-bold focus:text-white focus:shadow-xl"
+      >
+        Lewati ke konten utama
+      </a>
       {/* Navigation Shell */}
       <Navbar
         isCloudSyncing={isCloudSyncing}
@@ -1365,7 +1102,7 @@ export default function DashboardApp() {
         )}
 
         {/* Main Container */}
-        <main id="main-app-container" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-6 relative">
+        <main ref={mainRef} id="main-app-container" tabIndex={-1} aria-label="Konten utama" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-6 relative scroll-mt-24 focus:outline-none">
           {isBlocked ? (
             <div className="absolute inset-0 z-40 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white border border-slate-200 p-8 rounded-3xl max-w-md w-full shadow-2xl text-center space-y-6 animate-fadeIn">
@@ -1404,11 +1141,6 @@ export default function DashboardApp() {
           ) : null}
 
           <div className={isBlocked ? "pointer-events-none blur-[2px] opacity-40 select-none" : ""}>
-        {cloudSyncError && (
-          <div role="status" className="mx-4 mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
-            {cloudSyncError}
-          </div>
-        )}
             <Suspense fallback={<DashboardRouteFallback />}>
             <Routes>
 
@@ -1448,9 +1180,8 @@ export default function DashboardApp() {
             accounts={accounts}
             onAddTransaction={handleAddTransaction}
             onDeleteTransaction={handleDeleteTransaction}
-            onEditTransaction={(tx) => { setEditingTransaction(tx); setIsQuickAddOpen(true); }}
             onToggleStatus={handleToggleTransactionStatus}
-            onOpenQuickAdd={() => { setEditingTransaction(null); setIsQuickAddOpen(true); }}
+            onOpenQuickAdd={() => setIsQuickAddOpen(true)}
           />
         } />
 
@@ -1462,9 +1193,8 @@ export default function DashboardApp() {
             accounts={accounts}
             onAddTransaction={handleAddTransaction}
             onDeleteTransaction={handleDeleteTransaction}
-            onEditTransaction={(tx) => { setEditingTransaction(tx); setIsQuickAddOpen(true); }}
             onToggleStatus={handleToggleTransactionStatus}
-            onOpenQuickAdd={() => { setEditingTransaction(null); setIsQuickAddOpen(true); }}
+            onOpenQuickAdd={() => setIsQuickAddOpen(true)}
           />
         } />
 
@@ -1475,7 +1205,6 @@ export default function DashboardApp() {
             onTogglePaid={handleToggleBillPaid}
             onRefundPaid={handleRefundBillPaid}
             onAddBill={handleAddBill}
-            onUpdateBill={handleUpdateBill}
             onDeleteBill={handleDeleteBill}
           />
         } />
@@ -1485,7 +1214,6 @@ export default function DashboardApp() {
             sinkingFunds={sinkingFunds}
             accounts={accounts}
             onAddSinkingFund={handleAddSinkingFund}
-            onUpdateSinkingFund={handleUpdateSinkingFund}
             onDeposit={handleDepositSinkingFund}
             onWithdraw={handleWithdrawSinkingFund}
             onDeleteSinkingFund={handleDeleteSinkingFund}
@@ -1511,7 +1239,6 @@ export default function DashboardApp() {
             transactions={transactions}
             onAddAccount={handleAddAccount}
             onUpdateAccountBalance={handleUpdateAccountBalance}
-            onUpdateAccount={handleUpdateAccount}
             onDeleteAccount={handleDeleteAccount}
             onAddTransaction={handleAddTransaction}
           />
@@ -1581,7 +1308,7 @@ export default function DashboardApp() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center gap-4">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
               <div>
-                <span className="font-bold text-slate-700">{settings.appName}</span> • Pengelola Anggaran &amp; Kekayaan Pribadi
+                <span className="font-bold text-slate-700">{settings.appName}</span> • Personal Wealth &amp; Budget Engine
               </div>
               <div className="flex items-center gap-4">
                 {socials.whatsapp && (
@@ -1618,7 +1345,7 @@ export default function DashboardApp() {
             </div>
             <div className="w-full h-px bg-slate-200/70"></div>
             <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
-              <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. Seluruh hak cipta dilindungi.</div>
+              <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. All rights reserved.</div>
               <div>Privasi Terjaga • Penyimpanan Online Aman</div>
             </div>
           </div>
@@ -1651,8 +1378,6 @@ export default function DashboardApp() {
         accounts={accounts}
         budgetCategories={budgetCategories}
         onAddTransaction={handleAddTransaction}
-        editingTransaction={editingTransaction}
-        onEditTransaction={handleEditTransaction}
       />
 
       {isAiAdvisorOpen && (

@@ -151,8 +151,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
             </div>
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Tagihan</label>
-                <input
+                <label htmlFor="bill-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Tagihan</label>
+                <input id="bill-field-1"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -162,8 +162,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal (Rp)</label>
-                <input
+                <label htmlFor="bill-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal (Rp)</label>
+                <input id="bill-field-2"
                   type="text"
                   inputMode="numeric"
                   value={amount}
@@ -174,10 +174,10 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="bill-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   Tanggal Jatuh Tempo (1-31)
                 </label>
-                <input
+                <input id="bill-field-3"
                   type="number"
                   min="1"
                   max="31"
@@ -188,8 +188,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
-                <input
+                <label htmlFor="bill-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
+                <input id="bill-field-4"
                   type="text"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -198,8 +198,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Sumber Rekening</label>
-                <select
+                <label htmlFor="bill-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">Sumber Rekening</label>
+                <select id="bill-field-5"
                   value={accountId}
                   onChange={(e) => setAccountId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"

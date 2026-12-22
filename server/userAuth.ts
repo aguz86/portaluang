@@ -63,6 +63,51 @@ export async function saveUserAuth(pool: any, rec: UserAuthRecord) {
   await writeRow(pool, authKey(rec.email), rec);
 }
 
+// Patch per-field atomik (merge jsonb satu statement): login/profile/
+// verify-email tidak lagi read-modify-write seluruh record, jadi tidak
+// bisa menimpa passwordHash/tokenVersion hasil ganti kata sandi yang
+// berjalan bersamaan (revokasi sesi tidak bisa di-undo race).
+export async function patchUserAuth(
+  pool: any,
+  email: string,
+  fields: Partial<UserAuthRecord>,
+): Promise<boolean> {
+  const patch: any = { ...fields, updatedAt: new Date().toISOString() };
+  delete patch.email;
+  const r = await pool.query(
+    `UPDATE app_state SET data = data || $2::jsonb, updated_at = NOW()
+     WHERE id = $1 RETURNING id`,
+    [authKey(email), JSON.stringify(patch)],
+  );
+  return Array.isArray(r.rows) && r.rows.length > 0;
+}
+
+// Ganti kata sandi / logout semua perangkat: CAS tokenVersion atomik.
+// Hanya menang bila tokenVersion masih yang dibaca pemanggil; race dua
+// perubahan kredensial tidak saling menimpa, yang kalah dapat null.
+export async function casUserAuth(
+  pool: any,
+  email: string,
+  expectedTokenVersion: number,
+  fields: Partial<UserAuthRecord>,
+): Promise<number | null> {
+  const nextTv = (expectedTokenVersion || 1) + 1;
+  const patch: any = {
+    ...fields,
+    tokenVersion: nextTv,
+    updatedAt: new Date().toISOString(),
+  };
+  delete patch.email;
+  const r = await pool.query(
+    `UPDATE app_state SET data = data || $2::jsonb, updated_at = NOW()
+     WHERE id = $1
+       AND COALESCE((data->>'tokenVersion')::int, 1) = $3
+     RETURNING id`,
+    [authKey(email), JSON.stringify(patch), expectedTokenVersion || 1],
+  );
+  return Array.isArray(r.rows) && r.rows.length > 0 ? nextTv : null;
+}
+
 // Buat record hanya bila belum ada (anti balapan daftar bersamaan).
 export async function createUserAuth(pool: any, rec: UserAuthRecord): Promise<boolean> {
   const r = await pool.query(
@@ -167,15 +212,62 @@ export function issueUserToken(rec: UserAuthRecord, durationMs: number): { token
 }
 
 // Bukti kepemilikan email sesudah OTP benar; dipakai mengklaim akun lama.
+// jti acak agar server menegakkan sekali pakai (replay dalam 15 menit
+// tidak bisa mengklaim dua kali / dipakai ulang sesudah register gagal
+// di tengah jalan oleh pihak yang menyadap token).
 export function issueClaimToken(email: string, purpose: string): string {
-  return sign({ type: 'claim', sub: email, purpose, iat: Date.now(), exp: Date.now() + 15 * 60_000 });
+  return sign({
+    type: 'claim',
+    sub: email,
+    purpose,
+    jti: crypto.randomBytes(16).toString('hex'),
+    iat: Date.now(),
+    exp: Date.now() + 15 * 60_000,
+  });
+}
+
+export function parseClaimToken(
+  token: string,
+  email: string,
+  purpose?: string,
+): { jti: string } | null {
+  const p = verifySigned(String(token || '').slice(0, 2048));
+  // Token klaim terikat tujuan: OTP reset tidak bisa dipakai mendaftar
+  // mengklaim akun lama, dan sebaliknya. Token lama tanpa jti ditolak:
+  // user cukup minta OTP baru (masa berlaku klaim hanya 15 menit).
+  if (!p || p.type !== 'claim' || p.sub !== email || (purpose && p.purpose !== purpose)) return null;
+  const jti = String(p.jti || '');
+  if (!/^[a-f0-9]{32}$/.test(jti)) return null;
+  return { jti };
 }
 
 export function verifyClaimToken(token: string, email: string, purpose?: string): boolean {
-  const p = verifySigned(token);
-  // Token klaim terikat tujuan: OTP reset tidak bisa dipakai mendaftar
-  // mengklaim akun lama, dan sebaliknya.
-  return Boolean(p && p.type === 'claim' && p.sub === email && (!purpose || p.purpose === purpose));
+  return Boolean(parseClaimToken(token, email, purpose));
+}
+
+
+// Tautan verifikasi email: bertanda tangan HMAC, terikat email + tujuan,
+// kedaluwarsa 24 jam, dan jti acak agar server bisa menegakkan sekali pakai.
+// Token sesi/claim tidak bisa dipakai di sini (type berbeda), begitu pula
+// sebaliknya.
+export function issueEmailVerifyToken(email: string): string {
+  return sign({
+    type: 'email_verify',
+    sub: normalizeEmail(email),
+    purpose: 'verify_email',
+    jti: crypto.randomBytes(16).toString('hex'),
+    iat: Date.now(),
+    exp: Date.now() + 24 * 3600_000,
+  });
+}
+
+export function verifyEmailVerifyToken(token: string): { email: string; jti: string } | null {
+  const p = verifySigned(String(token || '').slice(0, 2048));
+  if (!p || p.type !== 'email_verify' || p.purpose !== 'verify_email') return null;
+  const email = normalizeEmail(p.sub);
+  const jti = String(p.jti || '');
+  if (!isValidEmail(email) || !/^[a-f0-9]{32}$/.test(jti)) return null;
+  return { email, jti };
 }
 
 export function bearerToken(req: any): string {

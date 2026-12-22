@@ -319,11 +319,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-3">
             <h4 className="font-bold text-slate-900 text-sm">Beri Ulasan Portal Uang</h4>
             <p className="text-xs text-slate-500">Ulasan tampil di halaman depan setelah moderasi admin.</p>
-            <div className="flex gap-1">{[1,2,3,4,5].map((n) => (
-              <button key={n} type="button" aria-label={`${n} bintang`} onClick={() => setReviewRating(n)} className="min-w-[40px] min-h-[40px] flex items-center justify-center">
+            <div role="group" aria-label="Nilai ulasan dalam bintang" className="flex gap-1">{[1,2,3,4,5].map((n) => (
+              <button key={n} type="button" aria-label={`${n} bintang`} aria-pressed={n === reviewRating} onClick={() => setReviewRating(n)} className="min-w-[44px] min-h-[44px] flex items-center justify-center">
                 <Star className={`w-6 h-6 ${n <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
               </button>))}</div>
-            <textarea value={reviewText} onChange={(e) => setReviewText(e.target.value)} maxLength={500} rows={4}
+            <textarea aria-label="Isi ulasan Portal Uang" value={reviewText} onChange={(e) => setReviewText(e.target.value)} maxLength={500} rows={4}
               placeholder="Ceritakan pengalamanmu memakai Portal Uang (minimal 10 karakter)"
               className="w-full p-3 rounded-xl border border-slate-200 text-base focus:outline-none focus:border-[#2563EB]" />
             <button type="button" disabled={reviewSending || reviewText.trim().length < 10}
@@ -343,9 +343,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
+                <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
                   <Briefcase className="w-3.5 h-3.5" /> Status Akun
-                </label>
+                </p>
                 <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70 flex items-center justify-between">
                   <span>{subscription.status === 'active' ? 'Aktif' : 'Kadaluarsa'}</span>
                   <span className={`w-2 h-2 rounded-full ${subscription.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
@@ -353,9 +353,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </div>
 
               <div>
-                <label className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
+                <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5 mb-1">
                   <Clock className="w-3.5 h-3.5" /> Terdaftar Sejak
-                </label>
+                </p>
                 <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70">
                   {new Intl.DateTimeFormat('id-ID', {
                     day: 'numeric',
@@ -613,7 +613,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
             <div className="p-6 overflow-y-auto space-y-4 flex-1">
               <div role="radiogroup" aria-label="Pilihan paket perpanjangan" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {RENEWAL_PLANS.map((plan) => {
+                {RENEWAL_PLANS.map((plan, planIndex) => {
                   const isSelected = selectedUpgradePlan === plan.id;
                   const isCurrent = subscription.planId === plan.id;
 
@@ -622,10 +622,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                       key={plan.id}
                       role="radio"
                       aria-checked={isSelected}
-                      tabIndex={0}
+                      tabIndex={isSelected ? 0 : -1}
+                      data-renewal-plan={planIndex}
                       aria-label={`Pilih paket ${plan.name}`}
                       onClick={() => setSelectedUpgradePlan(plan.id)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedUpgradePlan(plan.id); } }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedUpgradePlan(plan.id); return; }
+                        const last = RENEWAL_PLANS.length - 1;
+                        const target = ['ArrowRight', 'ArrowDown'].includes(e.key) ? (planIndex + 1) % RENEWAL_PLANS.length
+                          : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? (planIndex - 1 + RENEWAL_PLANS.length) % RENEWAL_PLANS.length
+                          : e.key === 'Home' ? 0
+                          : e.key === 'End' ? last : -1;
+                        if (target >= 0) {
+                          e.preventDefault();
+                          setSelectedUpgradePlan(RENEWAL_PLANS[target].id);
+                          requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-renewal-plan="${target}"]`)?.focus());
+                        }
+                      }}
                       className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
                         isSelected
                           ? 'border-[#2563EB] bg-blue-50/50 shadow-md shadow-blue-600/10'
@@ -731,13 +744,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-xs">{profileError}</div>
               )}
               <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Nama Lengkap</label>
-                <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={120} required
+                <label htmlFor="profileview-field-1" className="text-xs font-semibold text-slate-600 mb-1.5 block">Nama Lengkap</label>
+                <input id="profileview-field-1" type="text" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={120} required
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kota (opsional)</label>
-                <input type="text" value={editCity} onChange={(e) => setEditCity(e.target.value)} maxLength={120}
+                <label htmlFor="profileview-field-2" className="text-xs font-semibold text-slate-600 mb-1.5 block">Kota (opsional)</label>
+                <input id="profileview-field-2" type="text" value={editCity} onChange={(e) => setEditCity(e.target.value)} maxLength={120}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
               </div>
               <p className="text-xs text-slate-500">Email tidak bisa diubah dari sini: {profile.email}</p>
@@ -780,8 +793,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 </div>
               )}
               <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Lama</label>
-                <input
+                <label htmlFor="profileview-field-3" className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Lama</label>
+                <input id="profileview-field-3"
                   type="password"
                   placeholder="••••••••"
                   value={oldPassword}
@@ -790,8 +803,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Baru</label>
-                <input
+                <label htmlFor="profileview-field-4" className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Baru</label>
+                <input id="profileview-field-4"
                   type="password"
                   placeholder="Min 8 kar, huruf besar/kecil, angka, spesial"
                   maxLength={64}
@@ -801,8 +814,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Konfirmasi Kata Sandi Baru</label>
-                <input
+                <label htmlFor="profileview-field-5" className="text-xs font-semibold text-slate-600 mb-1.5 block">Konfirmasi Kata Sandi Baru</label>
+                <input id="profileview-field-5"
                   type="password"
                   placeholder="••••••••"
                   maxLength={64}
@@ -859,7 +872,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             </div>
             <div className="p-5 space-y-4 text-center">
               {pinError && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">
+                <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">
                   {pinError}
                 </div>
               )}
@@ -869,7 +882,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   type="password"
                   inputMode="numeric"
                   maxLength={6}
-                  value={currentPin}
+                  aria-label="PIN invoice saat ini" autoComplete="current-password" value={currentPin}
                   onChange={(e) => { setCurrentPin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                   placeholder="PIN saat ini"
                   className="w-full text-center tracking-widest text-lg bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -878,7 +891,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <input
                 type="password"
                 maxLength={6}
-                value={newPin}
+                aria-label="PIN invoice baru 6 digit" autoComplete="new-password" inputMode="numeric" value={newPin}
                 onChange={(e) => {
                   setNewPin(e.target.value.replace(/\D/g, ''));
                   setPinError('');
@@ -911,13 +924,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </button>
             </div>
             <div className="p-5 space-y-4 text-center">
-              {pinError && <div className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">{pinError}</div>}
+              {pinError && <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-xl text-xs">{pinError}</div>}
               <p className="text-xs text-slate-500">Masukkan PIN 6 digit kamu. File PDF invoice terenkripsi dan hanya terbuka dengan PIN ini.</p>
               <input
                 type="password"
                 inputMode="numeric"
                 maxLength={6}
-                value={invoicePin}
+                aria-label="PIN invoice untuk membuka PDF" autoComplete="current-password" value={invoicePin}
                 onChange={(e) => { setInvoicePin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                 placeholder="••••••"
                 className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"

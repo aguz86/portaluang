@@ -85,6 +85,23 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   };
   const [isAdding, setIsAdding] = useState(false);
   const [payoffStrategy, setPayoffStrategy] = useState<'avalanche' | 'snowball'>('avalanche');
+
+  const payoffStrategies = ['avalanche', 'snowball'] as const;
+  type PayoffStrategy = (typeof payoffStrategies)[number];
+  const handlePayoffStrategyKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentStrategy: PayoffStrategy) => {
+    const currentIndex = payoffStrategies.indexOf(currentStrategy);
+    const last = payoffStrategies.length - 1;
+    const targetIndex = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? Math.min(last, currentIndex + 1)
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? Math.max(0, currentIndex - 1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? last : -1;
+    if (targetIndex >= 0 && targetIndex !== currentIndex) {
+      e.preventDefault();
+      const targetStrategy = payoffStrategies[targetIndex];
+      setPayoffStrategy(targetStrategy);
+      document.querySelector<HTMLElement>(`[data-payoff-strategy="${targetStrategy}"]`)?.focus();
+    }
+  };
   const [extraPayment, setExtraPayment] = useState<number>(1000000);
 
   const [editingBalanceId, setEditingBalanceId] = useState<string | null>(null);
@@ -361,14 +378,14 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="accountsanddebtview-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   {category === 'asset' ? 'Nama Rekening' : 'Nama Pinjaman/Utang'}
                 </label>
                 <div className="flex items-center gap-3">
                   <AccountIcon name={name} type={type} category={category} />
                   <span className="text-xs text-slate-500">{name.trim() ? 'Icon mengikuti nama bank/utang ini' : 'Icon muncul mengikuti nama yang diketik'}</span>
                 </div>
-                <input
+                <input id="accountsanddebtview-field-1"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -379,8 +396,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
-                <select
+                <label htmlFor="accountsanddebtview-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+                <select id="accountsanddebtview-field-2"
                   value={type}
                   onChange={(e) => setType(e.target.value as AccountType)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -404,10 +421,10 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="accountsanddebtview-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   {category === 'asset' ? 'Saldo (Rp)' : 'Sisa Utang (Rp)'}
                 </label>
-                <input
+                <input id="accountsanddebtview-field-3"
                   type="text"
                   inputMode="numeric"
                   value={balance}
@@ -420,8 +437,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               {category === 'liability' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
-                    <input
+                    <label htmlFor="accountsanddebtview-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
+                    <input id="accountsanddebtview-field-4"
                       type="number"
                       step="0.01"
                       value={apr}
@@ -431,8 +448,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
-                    <input
+                    <label htmlFor="accountsanddebtview-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
+                    <input id="accountsanddebtview-field-5"
                       type="text"
                       inputMode="numeric"
                       value={minPayment}
@@ -478,10 +495,15 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             </div>
 
             {/* Strategy Selector */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+            <div role="radiogroup" aria-label="Pilihan strategi pelunasan utang" className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
               <button
                 type="button"
                 onClick={() => setPayoffStrategy('avalanche')}
+                onKeyDown={(e) => handlePayoffStrategyKeyDown(e, 'avalanche')}
+                role="radio"
+                aria-checked={payoffStrategy === 'avalanche'}
+                tabIndex={payoffStrategy === 'avalanche' ? 0 : -1}
+                data-payoff-strategy="avalanche"
                 className={`p-4 rounded-2xl border flex items-center justify-between transition-all ${
                   payoffStrategy === 'avalanche'
                     ? 'bg-blue-50/70 border-[#2563EB] ring-1 ring-[#2563EB]/20'
@@ -507,6 +529,11 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPayoffStrategy('snowball')}
+                onKeyDown={(e) => handlePayoffStrategyKeyDown(e, 'snowball')}
+                role="radio"
+                aria-checked={payoffStrategy === 'snowball'}
+                tabIndex={payoffStrategy === 'snowball' ? 0 : -1}
+                data-payoff-strategy="snowball"
                 className={`p-4 rounded-2xl border flex items-center justify-between transition-all ${
                   payoffStrategy === 'snowball'
                     ? 'bg-blue-50/70 border-[#2563EB] ring-1 ring-[#2563EB]/20'
@@ -573,6 +600,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Dana ekstra per bulan"
+                  aria-valuetext={formatRupiah(extraPayment)}
                   min="0"
                   max="10000000"
                   step="100000"
@@ -780,8 +809,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
             <form onSubmit={handleSaveBalance} className="p-5 space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama</label>
-                <input
+                <label htmlFor="accountsanddebtview-field-6" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama</label>
+                <input id="accountsanddebtview-field-6"
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
@@ -790,8 +819,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
-                <select
+                <label htmlFor="accountsanddebtview-field-7" className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+                <select id="accountsanddebtview-field-7"
                   value={editType}
                   onChange={(e) => setEditType(e.target.value as AccountType)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -815,8 +844,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Bank / Lembaga (opsional)</label>
-                <input
+                <label htmlFor="accountsanddebtview-field-8" className="text-xs font-semibold text-slate-600 block mb-1.5">Bank / Lembaga (opsional)</label>
+                <input id="accountsanddebtview-field-8"
                   type="text"
                   value={editInstitution}
                   onChange={(e) => setEditInstitution(e.target.value)}
@@ -827,20 +856,20 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               {editingAccount?.category === 'liability' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
-                    <input type="number" step="0.01" min="0" max="100" value={editApr} onChange={(e) => setEditApr(e.target.value)}
+                    <label htmlFor="accountsanddebtview-field-9" className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
+                    <input id="accountsanddebtview-field-9" type="number" step="0.01" min="0" max="100" value={editApr} onChange={(e) => setEditApr(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
-                    <input type="text" inputMode="numeric" value={editMinPayment} onChange={(e) => setEditMinPayment(formatRpInput(e.target.value))}
+                    <label htmlFor="accountsanddebtview-field-10" className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
+                    <input id="accountsanddebtview-field-10" type="text" inputMode="numeric" value={editMinPayment} onChange={(e) => setEditMinPayment(formatRpInput(e.target.value))}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
                   </div>
                 </div>
               )}
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">{editingAccount?.category === 'liability' ? 'Sisa Utang (Rp)' : 'Saldo (Rp)'}</label>
-                <input
+                <label htmlFor="accountsanddebtview-field-11" className="text-xs font-semibold text-slate-600 block mb-1.5">{editingAccount?.category === 'liability' ? 'Sisa Utang (Rp)' : 'Saldo (Rp)'}</label>
+                <input id="accountsanddebtview-field-11"
                   type="text"
                   inputMode="numeric"
                   value={editBalanceValue}

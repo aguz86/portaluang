@@ -239,7 +239,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
   const getActualForCategory = (catName: string) => {
     return monthTransactions
-      .filter((t) => t.category === catName && t.type === 'expense')
+      .filter((t) => t.category === catName && t.type !== 'income')
       .reduce((sum, t) => sum + t.amount, 0);
   };
 
@@ -449,8 +449,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
-                  <select
+                  <label htmlFor="zb-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
+                  <select id="zb-field-1"
                     value={newCatGroup}
                     onChange={(e) => setNewCatGroup(e.target.value as BudgetGroup)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -463,8 +463,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Jenis Anggaran</label>
-                  <input
+                  <label htmlFor="zb-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Jenis Anggaran</label>
+                  <input id="zb-field-2"
                     type="text"
                     value={newCatName}
                     onChange={(e) => setNewCatName(e.target.value)}
@@ -474,8 +474,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
-                  <input
+                  <label htmlFor="zb-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
+                  <input id="zb-field-3"
                     type="text"
                     inputMode="numeric"
                     value={newCatPlanned}
@@ -524,8 +524,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
-                  <select
+                  <label htmlFor="zb-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
+                  <select id="zb-field-4"
                     value={editCatGroup}
                     onChange={(e) => setEditCatGroup(e.target.value as BudgetGroup)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -538,8 +538,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Anggaran</label>
-                  <input
+                  <label htmlFor="zb-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Anggaran</label>
+                  <input id="zb-field-5"
                     type="text"
                     value={editCatName}
                     onChange={(e) => setEditCatName(e.target.value)}
@@ -548,10 +548,10 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
+                  <label htmlFor="zb-field-6" className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
                   <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus-within:bg-white focus-within:border-[#2563EB]">
                     <span className="text-slate-400 mr-2 text-sm font-mono">Rp</span>
-                    <input
+                    <input id="zb-field-6"
                       type="text"
                       inputMode="numeric"
                       value={formatRpInput(parseRpInput(editCatPlanned))}
@@ -665,6 +665,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                             <input
                               type="text"
                               inputMode="numeric"
+                              aria-label={`Rencana anggaran ${cat.name} (Rp)`}
                               value={formatRpInput(cat.planned)}
                               onChange={(e) => onUpdateCategory(cat.id, parseRpInput(e.target.value))}
                               className="w-28 bg-transparent text-xs text-slate-900 font-mono font-bold text-right focus:outline-none tabular-nums"
@@ -700,7 +701,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         </div>
       </div>
 
-      <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileImport} className="hidden" />
+      <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileImport} className="hidden" tabIndex={-1} aria-label="Pilih file cadangan anggaran (.JSON)" />
 
       <DataManagementModal
         isOpen={isDataModalOpen}

@@ -438,50 +438,104 @@ export async function getAllTransactions(pool: any): Promise<DuitkuTransaction[]
   return [];
 }
 
+// Simpan satu transaksi secara atomik di SQL: baca-ubah-tulis array JSON
+// di JS kehilangan update bila callback, polling status, kedaluwarsa, dan
+// buat-invoice berjalan bersamaan (invoice lunas bisa kembali PENDING atau
+// invoice baru hilang). Satu statement ini mengganti/menambah elemen yang
+// sama tanpa menimpa perubahan transaksi lain.
+const TX_ARRAY_SQL = `(CASE WHEN jsonb_typeof(app_state.data::jsonb) = 'array' THEN app_state.data::jsonb ELSE '[]'::jsonb END)`;
+
 export async function saveTransaction(pool: any, tx: DuitkuTransaction): Promise<void> {
-  try {
-    const current = await getAllTransactions(pool);
-    const existingIndex = current.findIndex(item => item.merchantOrderId === tx.merchantOrderId);
-    if (existingIndex >= 0) {
-      current[existingIndex] = tx;
-    } else {
-      current.unshift(tx);
-    }
-    // Keep last 2000 transactions (supports 1000+ user compensation batches)
-    const trimmed = current.slice(0, 2000);
-    await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) 
-       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      ['duitku_transactions', JSON.stringify(trimmed)]
-    );
-  } catch (err) {
-    console.error('Error saving transaction:', err);
-  }
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ('duitku_transactions', jsonb_build_array($1::jsonb)::text, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = (
+       SELECT COALESCE(jsonb_agg(elem ORDER BY ord), '[]'::jsonb)::text FROM (
+         SELECT elem, ord FROM (
+           SELECT $1::jsonb AS elem, 0 AS ord
+           UNION ALL
+           SELECT elem, ord + 1 FROM jsonb_array_elements(${TX_ARRAY_SQL}) WITH ORDINALITY AS t(elem, ord)
+           WHERE elem->>'merchantOrderId' <> $2
+         ) merged ORDER BY ord LIMIT 2000
+       ) capped
+     ), updated_at = NOW()`,
+    [JSON.stringify(tx), tx.merchantOrderId]
+  );
 }
 
 export async function saveTransactionsBatch(pool: any, txs: DuitkuTransaction[]): Promise<void> {
   if (!Array.isArray(txs) || txs.length === 0) return;
-  try {
-    const current = await getAllTransactions(pool);
-    const map = new Map<string, DuitkuTransaction>();
-    for (const tx of txs) {
-      map.set(tx.merchantOrderId, tx);
-    }
-    const merged: DuitkuTransaction[] = [...txs];
-    for (const item of current) {
-      if (!map.has(item.merchantOrderId)) {
-        merged.push(item);
-      }
-    }
-    const trimmed = merged.slice(0, 2000);
-    await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) 
-       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      ['duitku_transactions', JSON.stringify(trimmed)]
-    );
-  } catch (err) {
-    console.error('Error batch saving transactions:', err);
-  }
+  const ids = txs.map((tx) => tx.merchantOrderId);
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ('duitku_transactions', $1::jsonb::text, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = (
+       SELECT COALESCE(jsonb_agg(elem ORDER BY ord), '[]'::jsonb)::text FROM (
+         SELECT elem, ord FROM (
+           SELECT elem, ord FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS t(elem, ord)
+           UNION ALL
+           SELECT elem, ord + 100000 FROM jsonb_array_elements(${TX_ARRAY_SQL}) WITH ORDINALITY AS t(elem, ord)
+           WHERE NOT (elem->>'merchantOrderId' = ANY($2::text[]))
+         ) merged ORDER BY ord LIMIT 2000
+       ) capped
+     ), updated_at = NOW()`,
+    [JSON.stringify(txs), ids]
+  );
+}
+
+export interface TransactionTransition {
+  tx: DuitkuTransaction;
+  previousStatus: DuitkuTransaction['status'];
+  changed: boolean;
+}
+
+// Transisi status atomik + terkunci baris: SUCCESS adalah terminal dan
+// tidak pernah ditimpa FAILED/EXPIRED yang datang terlambat; pembayaran
+// sah yang datang setelah kedaluwarsa lokal tetap boleh menjadi SUCCESS.
+// `changed` hanya true untuk pemenang race, jadi email/komisi/finalisasi
+// tidak dobel antara callback dan polling status.
+export async function transitionTransactionStatus(
+  pool: any,
+  merchantOrderId: string,
+  status: 'SUCCESS' | 'FAILED' | 'EXPIRED'
+): Promise<TransactionTransition | null> {
+  const paidAt = status === 'SUCCESS' ? new Date().toISOString() : null;
+  const result = await pool.query(
+    `WITH old AS (
+       SELECT data::jsonb AS d FROM app_state WHERE id = 'duitku_transactions' FOR UPDATE
+     ), target AS (
+       SELECT elem AS tx FROM old, jsonb_array_elements(
+         CASE WHEN jsonb_typeof(old.d) = 'array' THEN old.d ELSE '[]'::jsonb END
+       ) AS elem WHERE elem->>'merchantOrderId' = $1 LIMIT 1
+     ), upd AS (
+       UPDATE app_state SET data = (
+         SELECT COALESCE(jsonb_agg(
+           CASE WHEN elem->>'merchantOrderId' = $1
+                     AND COALESCE(elem->>'status', 'PENDING') <> 'SUCCESS'
+                     AND COALESCE(elem->>'status', 'PENDING') <> $2
+                     AND ($2 = 'SUCCESS' OR COALESCE(elem->>'status', 'PENDING') = 'PENDING')
+                THEN elem || jsonb_build_object('status', $2)
+                     || CASE WHEN $3::text IS NULL THEN '{}'::jsonb
+                             ELSE jsonb_build_object('paidAt', $3::text) END
+                ELSE elem END ORDER BY ord), '[]'::jsonb)::text
+         FROM old, jsonb_array_elements(
+           CASE WHEN jsonb_typeof(old.d) = 'array' THEN old.d ELSE '[]'::jsonb END
+         ) WITH ORDINALITY AS t(elem, ord)
+       ), updated_at = NOW()
+       WHERE id = 'duitku_transactions' AND EXISTS (SELECT 1 FROM target)
+       RETURNING data
+     )
+     SELECT (SELECT tx FROM target) AS before_tx, (SELECT data FROM upd) AS after_data`,
+    [merchantOrderId, status, paidAt]
+  );
+  const row = result.rows?.[0];
+  if (!row?.before_tx) return null;
+  const before = typeof row.before_tx === 'string' ? JSON.parse(row.before_tx) : row.before_tx;
+  const afterList = typeof row.after_data === 'string' ? JSON.parse(row.after_data) : row.after_data;
+  const tx = Array.isArray(afterList)
+    ? afterList.find((t: any) => t.merchantOrderId === merchantOrderId)
+    : null;
+  if (!tx) return null;
+  const previousStatus = (before.status || 'PENDING') as DuitkuTransaction['status'];
+  return { tx, previousStatus, changed: previousStatus !== status && tx.status === status };
 }
 
 export async function updateTransactionStatus(
@@ -489,14 +543,41 @@ export async function updateTransactionStatus(
   merchantOrderId: string,
   status: 'SUCCESS' | 'FAILED' | 'EXPIRED'
 ): Promise<DuitkuTransaction | null> {
-  const list = await getAllTransactions(pool);
-  const tx = list.find(t => t.merchantOrderId === merchantOrderId);
-  if (!tx) return null;
+  const transition = await transitionTransactionStatus(pool, merchantOrderId, status);
+  return transition?.tx || null;
+}
 
-  tx.status = status;
-  if (status === 'SUCCESS') {
-    tx.paidAt = new Date().toISOString();
-  }
-  await saveTransaction(pool, tx);
-  return tx;
+// Kunci buat-invoice per user: dua permintaan bersamaan (dua metode/perangkat)
+// sebelumnya sama-sama lolos cek pending lalu membuat dua invoice. Klaim
+// atomik ini hanya memberi satu pemenang; TTL pendek agar proses mati tidak
+// mengunci user selamanya, dan dilepas setelah invoice tersimpan (cek
+// pending sesudah itu yang menjaga) atau saat pembuatan gagal.
+export async function claimCheckoutCreationLock(
+  pool: any,
+  email: string,
+  merchantOrderId: string,
+  ttlSeconds: number = 180
+): Promise<boolean> {
+  const nowMs = Date.now();
+  const payload = JSON.stringify({ merchantOrderId, expiresAt: nowMs + ttlSeconds * 1000 });
+  const result = await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+     WHERE COALESCE((app_state.data::jsonb->>'expiresAt')::bigint, 0) < $3
+        OR app_state.data::jsonb->>'merchantOrderId' = $4
+     RETURNING id`,
+    [`checkout_create_lock_${email}`, payload, nowMs, merchantOrderId]
+  );
+  return result.rows.length > 0;
+}
+
+export async function releaseCheckoutCreationLock(
+  pool: any,
+  email: string,
+  merchantOrderId: string
+): Promise<void> {
+  await pool.query(
+    `DELETE FROM app_state WHERE id = $1 AND data::jsonb->>'merchantOrderId' = $2`,
+    [`checkout_create_lock_${email}`, merchantOrderId]
+  );
 }

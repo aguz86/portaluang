@@ -7,7 +7,6 @@ import {
   Search,
   Plus,
   Trash2,
-  Pencil,
   ArrowUpDown,
   FileSpreadsheet,
   Printer,
@@ -24,7 +23,7 @@ const HighlightText = ({ text, highlight }: { text: string; highlight: string })
   return (
     <>
       {parts.map((part, i) =>
-        part.toLowerCase() === highlight.trim().toLowerCase() ? (
+        regex.test(part) ? (
           <span key={i} className="bg-blue-100 text-[#1D4ED8] rounded px-0.5 font-semibold">
             {part}
           </span>
@@ -41,7 +40,6 @@ interface TransactionsViewProps {
   accounts: Account[];
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   onDeleteTransaction: (id: string) => void;
-  onEditTransaction?: (tx: Transaction) => void;
   onToggleStatus: (id: string) => void;
   onOpenQuickAdd: () => void;
 }
@@ -50,7 +48,6 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   transactions,
   accounts,
   onDeleteTransaction,
-  onEditTransaction,
   onOpenQuickAdd,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -199,13 +196,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           </div>
 
           {/* Type Filter Segmented Pills */}
-          <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl overflow-x-auto scrollbar-none">
+          <div role="group" aria-label="Saring jenis transaksi" className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl overflow-x-auto scrollbar-none">
             {typeTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedType(tab.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                aria-pressed={selectedType === tab.id}
+                className={`min-h-11 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   selectedType === tab.id
                     ? 'bg-white text-[#2563EB] shadow-sm'
                     : 'text-slate-500 hover:text-[#1D4ED8]'
@@ -222,16 +220,19 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
               <input
                 type="text"
+                aria-label="Cari transaksi"
                 placeholder="Cari merchant, catatan, kategori..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape' && searchTerm) { e.stopPropagation(); setSearchTerm(''); } }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 transition-all"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 p-1 rounded-full hover:bg-slate-200 transition-colors"
+                  aria-label="Hapus pencarian"
+                  className="absolute right-0.5 top-0 flex h-11 w-11 items-center justify-center text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-200 transition-colors"
                   title="Hapus pencarian"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -240,6 +241,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             </div>
 
             <select
+              aria-label="Saring kategori transaksi"
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -253,6 +255,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             </select>
 
             <select
+              aria-label="Saring rekening transaksi"
               value={selectedAccount}
               onChange={(e) => setSelectedAccount(e.target.value)}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -273,11 +276,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-blue-50 text-[#1E3A8A] font-bold uppercase text-[13px] tracking-wide border-b-2 border-blue-200">
                 <tr>
-                  <th className="py-3.5 px-4 cursor-pointer hover:text-[#1D4ED8]" onClick={() => setSortAsc(!sortAsc)}>
-                    <div className="flex items-center gap-1.5">
+                  <th aria-sort={sortAsc ? 'ascending' : 'descending'} className="py-3.5 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setSortAsc(!sortAsc)}
+                      aria-label={`Urutkan tanggal ${sortAsc ? 'terbaru dulu' : 'terlama dulu'}`}
+                      className="flex min-h-11 items-center gap-1.5 rounded-lg px-1 hover:text-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                    >
                       <span>Tanggal</span>
-                      <ArrowUpDown className="w-3.5 h-3.5" />
-                    </div>
+                      <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="sr-only">{sortAsc ? 'terlama dulu' : 'terbaru dulu'}</span>
+                    </button>
                   </th>
                   <th className="py-3.5 px-4">Keterangan & Kategori</th>
                   <th className="py-3.5 px-4 hidden md:table-cell">Rekening</th>
@@ -333,24 +342,13 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         {isIncome ? '+' : isTransfer ? '' : '-'}
                         {formatRupiah(Math.abs(tx.amount))}
                       </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        {onEditTransaction && (
-                          <button
-                            type="button"
-                            onClick={() => onEditTransaction(tx)}
-                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
-                            title="Ubah Transaksi"
-                            aria-label={`Ubah transaksi ${tx.payee}`}
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        )}
+                      <td className="py-3.5 px-4 text-center">
                         <button
                           type="button"
                           onClick={() => onDeleteTransaction(tx.id)}
-                          className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
                           title="Hapus Transaksi"
-                          aria-label={`Hapus transaksi ${tx.payee}`}
+                          aria-label="Hapus Transaksi"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

@@ -121,8 +121,8 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label className="text-xs font-semibold text-slate-600 block mb-1.5">Frekuensi Penerimaan</label>
-            <select
+            <label htmlFor="pay-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">Frekuensi Penerimaan</label>
+            <select id="pay-field-1"
               value={frequency}
               onChange={(e) => setFrequency(e.target.value as any)}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -135,8 +135,8 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-slate-600 block mb-1.5">Estimasi Gaji Bersih (Rp)</label>
-            <input
+            <label htmlFor="pay-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Estimasi Gaji Bersih (Rp)</label>
+            <input id="pay-field-2"
               type="text"
               inputMode="numeric"
               value={formatRpInput(expectedIncome)}
@@ -146,8 +146,8 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-slate-600 block mb-1.5">Tanggal Gajian Berikutnya</label>
-            <input
+            <label htmlFor="pay-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">Tanggal Gajian Berikutnya</label>
+            <input id="pay-field-3"
               type="date"
               value={nextDate}
               onChange={(e) => setNextDate(e.target.value)}

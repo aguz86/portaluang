@@ -284,6 +284,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setHideBalances(!hideBalances)}
+                    aria-pressed={hideBalances}
                     aria-label={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
                     className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors shrink-0"
                   >
@@ -600,11 +601,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+              <div role="group" aria-label="Gaya grafik arus kas" className="inline-flex items-center p-1 rounded-xl bg-slate-100 text-xs font-semibold">
                 <button
                   type="button"
+                  aria-pressed={chartStyle === 'bar'}
                   onClick={() => setChartStyle('bar')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  className={`min-h-11 px-3 py-1 rounded-lg transition-colors ${
                     chartStyle === 'bar' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
@@ -612,8 +614,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={chartStyle === 'area'}
                   onClick={() => setChartStyle('area')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                  className={`min-h-11 px-3 py-1 rounded-lg transition-colors ${
                     chartStyle === 'area' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
@@ -624,7 +627,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('reports', '/app/reports')}
-                className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] px-2.5 py-1.5 rounded-lg hover:bg-blue-50 transition-colors whitespace-nowrap"
+                className="inline-flex min-h-11 items-center text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] px-3 py-1.5 rounded-lg hover:bg-blue-50 transition-colors whitespace-nowrap"
               >
                 Detail →
               </button>
@@ -641,6 +644,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               />
             </Suspense>
           </div>
+          <table className="sr-only">
+            <caption>Data grafik arus kas 6 bulan terakhir</caption>
+            <thead><tr><th>Bulan</th><th>{t('common.income')}</th><th>{t('common.expense')}</th></tr></thead>
+            <tbody>
+              {cashFlowTrendData.map((point) => (
+                <tr key={point.key}><th>{point.month}</th><td>{hideBalances ? 'tersembunyi' : formatRupiah(point.income)}</td><td>{hideBalances ? 'tersembunyi' : formatRupiah(point.expense)}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
         {/* Right 5 Cols: Category Donut Breakdown */}

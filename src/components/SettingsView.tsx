@@ -234,7 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <div role="group" aria-label="Pilihan tema" className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             {CURATED_THEMES.map((theme) => {
               const selected = normalizedTheme === theme.id;
               return (
@@ -296,7 +296,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="pt-1">
               <div className="text-xs font-bold text-slate-900 mb-1">Warna Aksen</div>
               <p className="text-[11px] text-slate-500 mb-3">Berlaku untuk tombol, menu aktif, dan kartu saldo. Semua pilihan kontrasnya aman dan tetap terbaca.</p>
-              <div className="flex flex-wrap gap-2.5">
+              <div role="group" aria-label="Pilihan warna aksen" className="flex flex-wrap gap-2.5">
                 {ACCENT_COLORS.map((a) => {
                   const selected = normalizeAccent(accentColor).id === a.id;
                   return (
@@ -342,13 +342,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="checkbox"
                     className="sr-only peer"
                     checked={localSettings.telegramEnabled}
+                    aria-label="Aktifkan notifikasi Bot Telegram"
                     onChange={(e) => {
                       const updated = { ...localSettings, telegramEnabled: e.target.checked };
                       setLocalSettings(updated);
                       setSettings(updated);
                     }}
                   />
-                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
+                  <div className="w-11 h-6 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#2563EB] peer-focus-visible:ring-offset-2 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
                 </label>
               )}
             </div>
@@ -433,8 +434,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {showManualInput && (
                   <div className="pt-2 animate-fadeIn">
-                    <label className="block text-[11px] text-slate-500 mb-1">Telegram Chat ID (Manual)</label>
-                    <input
+                    <label htmlFor="settingsview-field-1" className="block text-[11px] text-slate-500 mb-1">Telegram Chat ID (Manual)</label>
+                    <input id="settingsview-field-1"
                       type="text"
                       value={localSettings.telegramChatId}
                       onChange={(e) => setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value }))}
@@ -487,9 +488,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {showManualInput && (
                   <div className="pt-2 animate-fadeIn space-y-2">
-                    <label className="block text-[11px] text-slate-500">Telegram Chat ID</label>
+                    <label htmlFor="settingsview-field-2" className="block text-[11px] text-slate-500">Telegram Chat ID</label>
                     <div className="flex gap-2">
-                      <input
+                      <input id="settingsview-field-2"
                         type="text"
                         placeholder="123456789"
                         value={localSettings.telegramChatId}
@@ -535,6 +536,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="checkbox"
                   className="sr-only peer"
                   checked={localSettings.pushEnabled}
+                  aria-label="Aktifkan notifikasi perangkat"
                   onChange={(e) => {
                     if (e.target.checked && Notification.permission !== 'granted') {
                       requestPushPermission();
@@ -545,7 +547,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                   }}
                 />
-                <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
+                <div className="w-11 h-6 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#2563EB] peer-focus-visible:ring-offset-2 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#2563EB]" />
               </label>
             </div>
 
@@ -605,6 +607,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               className="sr-only peer"
               checked={localSettings.dailyReminderEnabled || false}
+              aria-label="Aktifkan pengingat harian dan auto checklist"
               onChange={(e) => {
                 const updated = { ...localSettings, dailyReminderEnabled: e.target.checked };
                 setLocalSettings(updated);
@@ -613,7 +616,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               disabled={!isTelegramConnected}
             />
             <div
-              className={`w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${
+              className={`w-11 h-6 bg-slate-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#2563EB] peer-focus-visible:ring-offset-2 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${
                 isTelegramConnected ? 'peer-checked:bg-[#2563EB]' : 'opacity-50'
               }`}
             />
@@ -629,8 +632,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Waktu Pengingat (Setiap Hari)</label>
-            <input
+            <label htmlFor="settingsview-field-3" className="text-xs font-semibold text-slate-700">Waktu Pengingat (Setiap Hari)</label>
+            <input id="settingsview-field-3"
               type="time"
               className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               value={localSettings.dailyReminderTime || '08:00'}
@@ -643,8 +646,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Pesan / Checklist Khusus</label>
-            <textarea
+            <label htmlFor="settingsview-field-4" className="text-xs font-semibold text-slate-700">Pesan / Checklist Khusus</label>
+            <textarea id="settingsview-field-4"
               className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-3 focus:outline-none focus:bg-white focus:border-[#2563EB] min-h-[100px] resize-none"
               placeholder="Jangan impulsif buying, jangan lapar mata, ingat goals"
               value={localSettings.dailyReminderNote ?? 'Jangan impulsif buying, jangan lapar mata, ingat goals'}
@@ -764,11 +767,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
           <div>
-            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 block">
+            <label htmlFor="settingsview-field-5" className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 block">
               Kirim Notifikasi H- Berapa Hari
             </label>
             <div className="flex items-center gap-3">
-              <input
+              <input id="settingsview-field-5"
                 type="number"
                 min="1"
                 max="30"

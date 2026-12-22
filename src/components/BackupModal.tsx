@@ -195,7 +195,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="bg-slate-50/80 border-b border-slate-100 p-5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#2563EB]" />
-            <h3 className="font-bold text-slate-900 text-base">Cadangan &amp; Pengelolaan Data</h3>
+            <h3 className="font-bold text-slate-900 text-base">Backup &amp; Manajemen Data</h3>
           </div>
           <button
             type="button"
@@ -259,7 +259,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               <Upload className="w-4 h-4 text-[#2563EB]" />
               <span>Pulihkan Cadangan (file cadangan .JSON)</span>
             </button>
-            <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".json" className="hidden" />
+            <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".json" className="hidden" tabIndex={-1} aria-label="Pilih file cadangan (.JSON)" />
 
             <button
               type="button"
@@ -269,7 +269,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               <Upload className="w-4 h-4 text-emerald-600" />
               <span>Masukkan Transaksi (.CSV)</span>
             </button>
-            <input type="file" ref={csvInputRef} onChange={handleCSVUpload} accept=".csv,text/csv" className="hidden" />
+            <input type="file" ref={csvInputRef} onChange={handleCSVUpload} accept=".csv,text/csv" className="hidden" tabIndex={-1} aria-label="Pilih file transaksi (.CSV)" />
 
             <button
               type="button"

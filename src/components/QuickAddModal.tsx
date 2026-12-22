@@ -11,8 +11,6 @@ interface QuickAddModalProps {
   accounts: Account[];
   budgetCategories: BudgetCategory[];
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
-  editingTransaction?: Transaction | null;
-  onEditTransaction?: (id: string, tx: Omit<Transaction, 'id'>) => void;
 }
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({
@@ -21,8 +19,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   accounts,
   budgetCategories,
   onAddTransaction,
-  editingTransaction,
-  onEditTransaction,
 }) => {
   const [payee, setPayee] = useState('');
   const [amount, setAmount] = useState('50.000');
@@ -32,31 +28,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [date, setDate] = useState(jakartaTodayStr());
   const [notes, setNotes] = useState('');
   const [pauseConfirmed, setPauseConfirmed] = useState(false);
-  const [formError, setFormError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
-    // Isi form dari transaksi yang diedit, atau reset bersih untuk catat baru
-    // (dulu sisa isian lama bisa ikut tersimpan sebagai transaksi baru).
-    setFormError('');
-    setPauseConfirmed(false);
-    if (editingTransaction) {
-      setPayee(editingTransaction.payee);
-      setAmount(formatRpInput(editingTransaction.amount));
-      setType(editingTransaction.type);
-      setCategory(editingTransaction.category);
-      setAccountId(editingTransaction.accountId);
-      setDate(editingTransaction.date);
-      setNotes(editingTransaction.notes || '');
-    } else {
-      setPayee('');
-      setAmount('50.000');
-      setType('expense');
-      setCategory(budgetCategories.find((c) => c.group !== 'Pemasukan')?.name || budgetCategories[0]?.name || 'Kebutuhan Dapur & Rumah');
-      setAccountId(accounts[0]?.id || '');
-      setDate(jakartaTodayStr());
-      setNotes('');
-    }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -68,35 +42,26 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const selectedBudget = budgetCategories.find((c) => c.name === category);
   const isLargeExpense = type === 'expense' && numericAmount >= 500000;
   const exceedsCategoryPlan = type === 'expense' && !!selectedBudget && selectedBudget.planned > 0 && numericAmount > selectedBudget.planned;
-  const needsPause = !editingTransaction && (isLargeExpense || exceedsCategoryPlan);
+  const needsPause = isLargeExpense || exceedsCategoryPlan;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payee.trim()) { setFormError('Isi dulu penerima / deskripsi transaksinya.'); return; }
-    if (numericAmount <= 0) { setFormError('Nominal harus lebih dari Rp 0.'); return; }
-    if (!accounts.some((a) => a.id === accountId)) { setFormError('Pilih rekening yang masih ada dulu.'); return; }
-    if (!date) { setFormError('Tanggal transaksi wajib diisi.'); return; }
-    setFormError('');
+    if (!payee.trim()) return;
     if (needsPause && !pauseConfirmed) {
       setPauseConfirmed(true);
       return;
     }
 
-    const payload = {
+    onAddTransaction({
       date,
-      amount: numericAmount,
+      amount: parseRpInput(amount) || 0,
       type,
       category,
-      accountId,
+      accountId: accountId || accounts[0]?.id || 'acc-1',
       payee: payee.trim(),
       notes: notes.trim() || undefined,
-      status: editingTransaction?.status || ('cleared' as const),
-    };
-    if (editingTransaction && onEditTransaction) {
-      onEditTransaction(editingTransaction.id, payload);
-    } else {
-      onAddTransaction(payload);
-    }
+      status: 'cleared',
+    });
 
     setPayee('');
     setPauseConfirmed(false);
@@ -107,7 +72,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-fadeIn" onClick={onClose}>
       <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="bg-slate-50/80 border-b border-slate-100 px-5 py-4 flex items-center justify-between shrink-0">
-          <h3 className="font-bold text-slate-900 text-lg">{editingTransaction ? 'Ubah Transaksi' : 'Catat Transaksi Cepat'}</h3>
+          <h3 className="font-bold text-slate-900 text-lg">Catat Transaksi Cepat</h3>
           <button
             type="button"
             onClick={onClose}
@@ -119,10 +84,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
         <form onSubmit={handleSubmit} className="px-5 py-4 sm:px-6 space-y-3 overflow-y-auto">
           <div>
-            <label className="text-sm font-semibold text-slate-700 block mb-1">Jumlah (Rp)</label>
+            <label htmlFor="qa-amount" className="text-sm font-semibold text-slate-700 block mb-1">Jumlah (Rp)</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-extrabold text-slate-400">Rp</span>
-              <input
+              <input id="qa-amount"
                 type="text"
                 inputMode="numeric"
                 value={amount}
@@ -135,27 +100,27 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-1 gap-3">
             <div>
-              <label className="text-sm font-semibold text-slate-700 block mb-1">Jenis</label>
-              <select
+              <label htmlFor="qa-field-1" className="text-sm font-semibold text-slate-700 block mb-1">Jenis</label>
+              <select id="qa-field-1"
                 value={type}
                 onChange={(e) => setType(e.target.value as TransactionType)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 <option value="expense">Pengeluaran</option>
                 <option value="income">Pemasukan</option>
-                {editingTransaction?.type === 'transfer' && <option value="transfer">Transfer Bank</option>}
-                {editingTransaction?.type === 'sinking_fund' && <option value="sinking_fund">Tabungan Tujuan</option>}
+                <option value="transfer">Transfer Bank</option>
+                <option value="sinking_fund">Tabungan Tujuan</option>
               </select>
             </div>
 
           </div>
 
           <div>
-            <label className="text-sm font-semibold text-slate-700 block mb-1">Penerima / Deskripsi Transaksi</label>
-            <input
+            <label htmlFor="qa-field-2" className="text-sm font-semibold text-slate-700 block mb-1">Penerima / Deskripsi Transaksi</label>
+            <input id="qa-field-2"
               type="text"
               value={payee}
-              onChange={(e) => { setPayee(e.target.value); setPauseConfirmed(false); }}
+              onChange={(e) => setPayee(e.target.value)}
               placeholder="misal: Indomaret, SPBU Pertamina, Gaji Kantor"
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               required
@@ -164,8 +129,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-sm font-semibold text-slate-700 block mb-1">Jenis Anggaran</label>
-              <select
+              <label htmlFor="qa-field-3" className="text-sm font-semibold text-slate-700 block mb-1">Jenis Anggaran</label>
+              <select id="qa-field-3"
                 value={category}
                 onChange={(e) => {
                   setCategory(e.target.value);
@@ -184,10 +149,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
 
             <div>
-              <label className="text-sm font-semibold text-slate-700 block mb-1">Rekening / Dompet</label>
-              <select
+              <label htmlFor="qa-field-4" className="text-sm font-semibold text-slate-700 block mb-1">Rekening / Dompet</label>
+              <select id="qa-field-4"
                 value={accountId}
-                onChange={(e) => { setAccountId(e.target.value); setPauseConfirmed(false); }}
+                onChange={(e) => setAccountId(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 {accounts.map((a) => (
@@ -201,8 +166,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-sm font-semibold text-slate-700 block mb-1">Tanggal</label>
-              <input
+              <label htmlFor="qa-field-5" className="text-sm font-semibold text-slate-700 block mb-1">Tanggal</label>
+              <input id="qa-field-5"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -212,8 +177,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
 
             <div>
-              <label className="text-sm font-semibold text-slate-700 block mb-1">Catatan (Opsional)</label>
-              <input
+              <label htmlFor="qa-field-6" className="text-sm font-semibold text-slate-700 block mb-1">Catatan (Opsional)</label>
+              <input id="qa-field-6"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -244,10 +209,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
           )}
 
-          {formError && (
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700" role="alert">{formError}</div>
-          )}
-
           <div className="sheet-actions sticky bottom-0 bg-white border-t border-slate-100 flex justify-end gap-2.5 pt-3 pb-1 -mx-1 px-1">
             <button
               type="button"
@@ -260,7 +221,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               type="submit"
               className="flex-1 min-h-[52px] px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-base font-bold shadow-sm shadow-blue-600/20 transition-colors"
             >
-              {editingTransaction ? 'Simpan Perubahan' : needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
+              {needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
             </button>
           </div>
         </form>

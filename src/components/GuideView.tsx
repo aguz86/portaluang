@@ -68,6 +68,22 @@ export const GuideView: React.FC<GuideViewProps> = () => {
     return matchesSearch && matchesCat;
   });
 
+  const tabbableCategoryIndex = Math.max(0, categories.indexOf(activeCategory));
+  const selectedChapterIndex = filteredChapters.findIndex((ch) => ch.id === selectedChapter.id);
+  const tabbableChapterIndex = selectedChapterIndex >= 0 ? selectedChapterIndex : 0;
+
+  const handleCategoryKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, categoryIndex: number) => {
+    const last = categories.length - 1;
+    const target = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? Math.min(last, categoryIndex + 1)
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? Math.max(0, categoryIndex - 1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? last : -1;
+    if (target >= 0 && target !== categoryIndex) {
+      e.preventDefault();
+      document.querySelector<HTMLElement>(`[data-guide-category="${target}"]`)?.focus();
+    }
+  };
+
   const handleChapterClick = (ch: CmsGuideTopic) => {
     setSelectedChapter(ch);
     setTimeout(() => {
@@ -110,22 +126,29 @@ export const GuideView: React.FC<GuideViewProps> = () => {
           <div className="bg-white border border-slate-200/80 p-4 rounded-3xl space-y-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
+              <label htmlFor="guide-search" className="sr-only">Cari topik panduan</label>
               <input
-                type="text"
+                id="guide-search"
+                type="search"
                 placeholder="Cari topik panduan..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape' && searchTerm) { e.preventDefault(); setSearchTerm(''); } }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-[11px]">
-              {categories.map((cat) => (
+            <div role="group" aria-label="Kategori panduan" className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-[11px]">
+              {categories.map((cat, categoryIndex) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setActiveCategory(cat)}
-                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors font-semibold ${
+                  onKeyDown={(e) => handleCategoryKeyDown(e, categoryIndex)}
+                  tabIndex={categoryIndex === tabbableCategoryIndex ? 0 : -1}
+                  data-guide-category={categoryIndex}
+                  aria-pressed={activeCategory === cat}
+                  className={`min-h-[44px] px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors font-semibold ${
                     activeCategory === cat
                       ? 'bg-[#2563EB] text-white'
                       : 'bg-slate-100 text-slate-600 hover:text-slate-900'
@@ -137,18 +160,30 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             </div>
           </div>
 
-          <div className="space-y-2 max-h-[600px] overflow-y-auto custom-scrollbar pr-1">
-            {filteredChapters.map((ch) => {
+          <div role="group" aria-label="Daftar bab panduan" className="space-y-2 max-h-[600px] overflow-y-auto custom-scrollbar pr-1">
+            {filteredChapters.map((ch, chapterIndex) => {
               const isSelected = selectedChapter.id === ch.id;
               return (
                 <div
                   key={ch.id}
                   role="button"
-                  tabIndex={0}
+                  tabIndex={chapterIndex === tabbableChapterIndex ? 0 : -1}
                   aria-pressed={isSelected}
                   aria-label={ch.title}
+                  data-guide-chapter={chapterIndex}
                   onClick={() => handleChapterClick(ch)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleChapterClick(ch); } }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleChapterClick(ch); return; }
+                    const last = filteredChapters.length - 1;
+                    const target = e.key === 'ArrowDown' ? Math.min(last, chapterIndex + 1)
+                      : e.key === 'ArrowUp' ? Math.max(0, chapterIndex - 1)
+                      : e.key === 'Home' ? 0
+                      : e.key === 'End' ? last : -1;
+                    if (target >= 0 && target !== chapterIndex) {
+                      e.preventDefault();
+                      document.querySelector<HTMLElement>(`[data-guide-chapter="${target}"]`)?.focus();
+                    }
+                  }}
                   className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                     isSelected
                       ? 'bg-blue-50/70 border-[#2563EB] shadow-sm'

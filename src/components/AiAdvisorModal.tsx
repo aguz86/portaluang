@@ -28,7 +28,24 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
   const aiName = settings.aiName || 'Portal Uang Advisor';
   const aiRoleTitle = settings.aiRoleTitle || 'AI Wealth Strategist';
 
-  const [mode, setMode] = useState<'budget_audit' | 'debt_strategy' | 'parse_statement' | 'custom'>('budget_audit');
+  const aiModes = ['budget_audit', 'debt_strategy', 'parse_statement', 'custom'] as const;
+  type AiMode = (typeof aiModes)[number];
+  const [mode, setMode] = useState<AiMode>('budget_audit');
+
+  const handleModeKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentMode: AiMode) => {
+    const currentIndex = aiModes.indexOf(currentMode);
+    const last = aiModes.length - 1;
+    const targetIndex = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? Math.min(last, currentIndex + 1)
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? Math.max(0, currentIndex - 1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? last : -1;
+    if (targetIndex >= 0 && targetIndex !== currentIndex) {
+      e.preventDefault();
+      const targetMode = aiModes[targetIndex];
+      setMode(targetMode);
+      document.querySelector<HTMLElement>(`[data-ai-mode="${targetMode}"]`)?.focus();
+    }
+  };
   const [userPrompt, setUserPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [aiResult, setAiResult] = useState<string | null>(null);
@@ -104,10 +121,15 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
         {/* Content */}
         <div className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto custom-scrollbar">
           {/* Mode Selector */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div role="radiogroup" aria-label="Pilihan analisis AI" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <button
               type="button"
               onClick={() => setMode('budget_audit')}
+              onKeyDown={(e) => handleModeKeyDown(e, 'budget_audit')}
+              role="radio"
+              aria-checked={mode === 'budget_audit'}
+              tabIndex={mode === 'budget_audit' ? 0 : -1}
+              data-ai-mode="budget_audit"
               className={`p-3 rounded-2xl border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
                 mode === 'budget_audit'
                   ? 'bg-blue-50 border-[#2563EB] text-[#2563EB]'
@@ -120,6 +142,11 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
             <button
               type="button"
               onClick={() => setMode('debt_strategy')}
+              onKeyDown={(e) => handleModeKeyDown(e, 'debt_strategy')}
+              role="radio"
+              aria-checked={mode === 'debt_strategy'}
+              tabIndex={mode === 'debt_strategy' ? 0 : -1}
+              data-ai-mode="debt_strategy"
               className={`p-3 rounded-2xl border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
                 mode === 'debt_strategy'
                   ? 'bg-blue-50 border-[#2563EB] text-[#2563EB]'
@@ -132,6 +159,11 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
             <button
               type="button"
               onClick={() => setMode('parse_statement')}
+              onKeyDown={(e) => handleModeKeyDown(e, 'parse_statement')}
+              role="radio"
+              aria-checked={mode === 'parse_statement'}
+              tabIndex={mode === 'parse_statement' ? 0 : -1}
+              data-ai-mode="parse_statement"
               className={`p-3 rounded-2xl border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
                 mode === 'parse_statement'
                   ? 'bg-blue-50 border-[#2563EB] text-[#2563EB]'
@@ -144,6 +176,11 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
             <button
               type="button"
               onClick={() => setMode('custom')}
+              onKeyDown={(e) => handleModeKeyDown(e, 'custom')}
+              role="radio"
+              aria-checked={mode === 'custom'}
+              tabIndex={mode === 'custom' ? 0 : -1}
+              data-ai-mode="custom"
               className={`p-3 rounded-2xl border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
                 mode === 'custom'
                   ? 'bg-blue-50 border-[#2563EB] text-[#2563EB]'
@@ -157,12 +194,12 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
 
           {(mode === 'parse_statement' || mode === 'custom') && (
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+              <label htmlFor="aiadvisormodal-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">
                 {mode === 'parse_statement'
                   ? 'Tempelkan teks mutasi bank atau struk belanja:'
                   : `Tanyakan masalah keuangan kamu kepada ${aiName}:`}
               </label>
-              <textarea
+              <textarea id="aiadvisormodal-field-1"
                 value={userPrompt}
                 onChange={(e) => setUserPrompt(e.target.value)}
                 placeholder={

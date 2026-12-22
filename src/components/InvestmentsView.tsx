@@ -71,6 +71,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [tickerResults, setTickerResults] = useState<any[]>([]);
   const [isSearchingTicker, setIsSearchingTicker] = useState(false);
   const [showTickerDropdown, setShowTickerDropdown] = useState(false);
+  const [activeTickerIndex, setActiveTickerIndex] = useState(-1);
   const [tickerSearchNote, setTickerSearchNote] = useState('');
   const [isTickerLocked, setIsTickerLocked] = useState(false);
 
@@ -145,11 +146,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     return () => clearTimeout(delayDebounceFn);
   }, [tickerQuery, category]);
 
+  useEffect(() => { setActiveTickerIndex(tickerResults.length ? 0 : -1); }, [tickerResults]);
+  useEffect(() => {
+    if (activeTickerIndex >= 0) document.getElementById(`ticker-option-${activeTickerIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }, [activeTickerIndex]);
+
   const handleSelectTicker = async (selected: any) => {
     setTicker(selected.symbol);
     setName(selected.shortname || selected.symbol);
     setTickerQuery(selected.symbol);
     setShowTickerDropdown(false);
+    setActiveTickerIndex(-1);
     setIsTickerLocked(true);
 
     try {
@@ -542,8 +549,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
             <form onSubmit={handleAddInvestment} className="p-5 space-y-4 overflow-y-auto custom-scrollbar">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori Investasi</label>
-                <select
+                <label htmlFor="investmentsview-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori Investasi</label>
+                <select id="investmentsview-field-1"
                   value={category}
                   onChange={handleCategoryChange}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -561,8 +568,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
               {category === 'logam_mulia' ? (
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker / Jenis Logam Mulia</label>
-                  <select
+                  <label htmlFor="investmentsview-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker / Jenis Logam Mulia</label>
+                  <select id="investmentsview-field-2"
                     value={ticker}
                     onChange={(e) => {
                       const newTicker = e.target.value;
@@ -579,7 +586,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </div>
               ) : isTickerLocked ? (
                 <div className="relative">
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker Simbol Terpilih</label>
+                  <p className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker Simbol Terpilih</p>
                   <div className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-sm">
                     <div className="flex items-center gap-2">
                       <TickerBadge ticker={ticker} name={name} size="sm" />
@@ -605,11 +612,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </div>
               ) : (
                 <div className="relative">
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                  <label htmlFor="investmentsview-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">
                     Ticker Simbol {category === 'saham' ? '(Otomatis Cari Saham BEI)' : '(Otomatis Cek Harga)'}
                   </label>
                   <div className="relative">
-                    <input
+                    <input id="investmentsview-field-3"
                       type="text"
                       value={tickerQuery || ticker}
                       onChange={(e) => {
@@ -620,7 +627,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                       aria-expanded={showTickerDropdown}
                       aria-controls="ticker-listbox"
                       aria-autocomplete="list"
-                      onKeyDown={(e) => { if (e.key === 'Escape') setShowTickerDropdown(false); }}
+                      aria-activedescendant={showTickerDropdown && activeTickerIndex >= 0 ? `ticker-option-${activeTickerIndex}` : undefined}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') { setShowTickerDropdown(false); setActiveTickerIndex(-1); return; }
+                        if (e.key === 'Tab') { setShowTickerDropdown(false); return; }
+                        if (!showTickerDropdown || tickerResults.length === 0) return;
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setActiveTickerIndex((i) => (i + 1) % tickerResults.length); }
+                        else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveTickerIndex((i) => (i <= 0 ? tickerResults.length - 1 : i - 1)); }
+                        else if (e.key === 'Home') { e.preventDefault(); setActiveTickerIndex(0); }
+                        else if (e.key === 'End') { e.preventDefault(); setActiveTickerIndex(tickerResults.length - 1); }
+                        else if (e.key === 'Enter' && activeTickerIndex >= 0) { e.preventDefault(); handleSelectTicker(tickerResults[activeTickerIndex]); }
+                      }}
                       onFocus={() => {
                         if (tickerResults.length > 0) setShowTickerDropdown(true);
                       }}
@@ -651,12 +668,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                       {tickerResults.map((res, i) => (
                         <button
                           key={i}
+                          id={`ticker-option-${i}`}
                           type="button"
+                          tabIndex={-1}
                           role="option"
-                          aria-selected={ticker === res.symbol}
+                          aria-selected={i === activeTickerIndex}
                           onMouseDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => setActiveTickerIndex(i)}
                           onClick={() => handleSelectTicker(res)}
-                          className="min-h-[44px] w-full border-b border-slate-100 px-4 py-3 text-left transition-colors last:border-0 hover:bg-slate-50 focus:bg-slate-50"
+                          className={`min-h-[44px] w-full border-b border-slate-100 px-4 py-3 text-left transition-colors last:border-0 hover:bg-slate-50 focus:bg-slate-50 ${i === activeTickerIndex ? 'bg-blue-50' : ''}`}
                         >
                           <div className="flex justify-between items-center gap-3">
                             <span className="flex items-center gap-2.5 min-w-0">
@@ -676,10 +696,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               )}
 
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor="investmentsview-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">
                   Nama Aset {category === 'saham' ? '(Otomatis setelah pilih Ticker)' : ''}
                 </label>
-                <input
+                <input id="investmentsview-field-4"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -696,10 +716,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                  <label htmlFor="investmentsview-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">
                     Kuantitas ({getUnitLabel(category)})
                   </label>
-                  <input
+                  <input id="investmentsview-field-5"
                     type="number"
                     step={CATEGORY_RULES[category].quantityStep}
                     min={CATEGORY_RULES[category].quantityMin}
@@ -711,10 +731,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   />
                   {category === 'saham' && (
                     <div className="mt-2">
-                      <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                      <label htmlFor="investmentsview-field-6" className="text-[11px] font-semibold text-slate-500 block mb-1">
                         Atau isi lembar (kelipatan 100)
                       </label>
-                      <input
+                      <input id="investmentsview-field-6"
                         type="number"
                         step={SHARES_PER_LOT}
                         min={SHARES_PER_LOT}
@@ -735,10 +755,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                  <label htmlFor="investmentsview-field-7" className="text-xs font-semibold text-slate-600 block mb-1.5">
                     Harga Beli / {category === 'saham' ? 'Lembar' : getUnitLabel(category)} (Rp)
                   </label>
-                  <input
+                  <input id="investmentsview-field-7"
                     type="text"
                     inputMode="numeric"
                     value={averageBuyPrice}
@@ -782,8 +802,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               )}
 
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Rekening Sumber Dana</label>
-                <select
+                <label htmlFor="investmentsview-field-8" className="text-xs font-semibold text-slate-600 block mb-1.5">Rekening Sumber Dana</label>
+                <select id="investmentsview-field-8"
                   value={addAccountId}
                   onChange={(e) => setAddAccountId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -983,25 +1003,25 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               Koreksi nama, jumlah, dan harga rata-rata saja. Saldo rekening tidak berubah; beli/jual sungguhan lewat tombol Beli/Setor atau Jual/Tarik.
             </p>
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Investasi</label>
-              <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} required
+              <label htmlFor="investmentsview-field-9" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Investasi</label>
+              <input id="investmentsview-field-9" type="text" value={editName} onChange={(e) => setEditName(e.target.value)} required
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kode / Ticker (opsional)</label>
-              <input type="text" value={editTicker} onChange={(e) => setEditTicker(e.target.value.toUpperCase())}
+              <label htmlFor="investmentsview-field-10" className="text-xs font-semibold text-slate-600 block mb-1.5">Kode / Ticker (opsional)</label>
+              <input id="investmentsview-field-10" type="text" value={editTicker} onChange={(e) => setEditTicker(e.target.value.toUpperCase())}
                 placeholder={editingInv.category === 'saham' ? 'misal: BBCA.JK' : 'misal: ANTAM'}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jumlah ({getUnitLabel(editingInv.category)})</label>
-                <input type="number" step="any" min="0" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required
+                <label htmlFor="investmentsview-field-11" className="text-xs font-semibold text-slate-600 block mb-1.5">Jumlah ({getUnitLabel(editingInv.category)})</label>
+                <input id="investmentsview-field-11" type="number" step="any" min="0" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Harga Rata-rata (Rp)</label>
-                <input type="text" inputMode="numeric" value={editAvgPrice} onChange={(e) => setEditAvgPrice(formatRpInput(e.target.value))} required
+                <label htmlFor="investmentsview-field-12" className="text-xs font-semibold text-slate-600 block mb-1.5">Harga Rata-rata (Rp)</label>
+                <input id="investmentsview-field-12" type="text" inputMode="numeric" value={editAvgPrice} onChange={(e) => setEditAvgPrice(formatRpInput(e.target.value))} required
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
               </div>
             </div>
@@ -1046,10 +1066,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     </div>
                   )}
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                    <label htmlFor="investmentsview-field-13" className="text-xs font-semibold text-slate-600 block mb-1.5">
                       Pilih Rekening {txType === 'buy' ? 'Sumber Dana' : 'Tujuan Dana'}
                     </label>
-                    <select
+                    <select id="investmentsview-field-13"
                       value={txAccountId}
                       onChange={(e) => setTxAccountId(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -1068,7 +1088,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
                   <div>
                     <div className="flex justify-between items-center mb-1.5">
-                      <label className="text-xs font-semibold text-slate-600">
+                      <label htmlFor="investmentsview-field-14" className="text-xs font-semibold text-slate-600">
                         Kuantitas ({unitLabel})
                       </label>
                       {txType === 'sell' && targetInv && (
@@ -1077,7 +1097,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <input
+                    <input id="investmentsview-field-14"
                       type="number"
                       step={targetInv ? CATEGORY_RULES[targetInv.category].quantityStep : '0.0001'}
                       min={targetInv ? CATEGORY_RULES[targetInv.category].quantityMin : undefined}
@@ -1090,10 +1110,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     />
                     {isStock && (
                       <div className="mt-2">
-                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                        <label htmlFor="investmentsview-field-15" className="text-[11px] font-semibold text-slate-500 block mb-1">
                           Atau isi lembar (kelipatan 100)
                         </label>
-                        <input
+                        <input id="investmentsview-field-15"
                           type="number"
                           step={SHARES_PER_LOT}
                           min={SHARES_PER_LOT}
@@ -1114,10 +1134,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
+                    <label htmlFor="investmentsview-field-16" className="text-xs font-semibold text-slate-600 block mb-1.5">
                       Harga per {isStock ? 'Lembar' : unitLabel} (Rp)
                     </label>
-                    <input
+                    <input id="investmentsview-field-16"
                       type="text"
                       inputMode="numeric"
                       value={txPrice}

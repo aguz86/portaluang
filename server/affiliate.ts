@@ -327,7 +327,11 @@ export async function processAffiliateCommissionOutbox(pool: any): Promise<numbe
 export async function recordAffiliateCommission(pool: any, tx: any) {
   try {
     if (!tx || tx.env === 'compensation' || tx.isCompensation) return;
-    if (!PAID_PLANS.has(String(tx.planId)) || !(Number(tx.amount) > 0)) return;
+    // Paket custom buatan admin yang dibayar terverifikasi juga berhak
+    // komisi 30% level 1, sama seperti aktivasi langganannya; yang
+    // ditolak hanya trial/slug tidak sah/nominal nol.
+    const commissionPlanId = String(tx.planId || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(commissionPlanId) || commissionPlanId === 'free_trial' || !(Number(tx.amount) > 0)) return;
     const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
     if (!buyer || !tx.merchantOrderId) return;
     // 1) Masuk outbox dulu (idempoten): jejak persisten sebelum diproses.
