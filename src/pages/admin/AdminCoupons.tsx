@@ -9,7 +9,12 @@ interface Coupon {
   discountValue: number;
   validUntil: string;
   maxUses: number;
+  maxUsesPerEmail?: number;
   usedCount: number;
+  reservedCount?: number;
+  remaining?: number | null;
+  available?: boolean;
+  planIds?: string[];
   isActive: boolean;
 }
 
@@ -21,11 +26,13 @@ export const AdminCoupons: React.FC = () => {
 
   useEffect(() => {
     fetchCoupons();
+    const id = window.setInterval(() => { if (!document.hidden) fetchCoupons(); }, 10000);
+    return () => window.clearInterval(id);
   }, []);
 
   const fetchCoupons = async () => {
     try {
-      const res = await fetch('/api/admin/coupons', {
+      const res = await fetch('/api/admin/coupons', { cache: 'no-store',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('adminToken') || localStorage.getItem('admin_token')}` }
       });
       const data = await res.json();
@@ -39,20 +46,17 @@ export const AdminCoupons: React.FC = () => {
     }
   };
 
-  const saveToBackend = async (newCoupons: Coupon[]) => {
-    try {
-      await fetch('/api/admin/coupons', {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('adminToken') || localStorage.getItem('admin_token')}`
-        },
-        body: JSON.stringify({ coupons: newCoupons })
-      });
-    } catch (err) {
-      console.error(err);
-      adminToast('Gagal menyimpan ke server.', 'error');
-    }
+  const token = () => localStorage.getItem('adminToken') || localStorage.getItem('admin_token');
+  const saveItem = async (coupon: Coupon) => {
+    const res = await fetch('/api/admin/coupons/item', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}` },
+      body: JSON.stringify({ coupon }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.success) { adminToast(data.error || 'Gagal menyimpan ke server.', 'error'); return false; }
+    await fetchCoupons();
+    return true;
   };
 
   const handleAdd = () => {
@@ -63,6 +67,8 @@ export const AdminCoupons: React.FC = () => {
       discountValue: 10,
       validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       maxUses: 100,
+      maxUsesPerEmail: 0,
+      planIds: [],
       usedCount: 0,
       isActive: true
     });
@@ -76,9 +82,11 @@ export const AdminCoupons: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (!(await adminConfirm('Hapus kupon ini?', { title: 'Hapus kupon', confirmLabel: 'Hapus kupon' }))) return;
-    const newCoupons = coupons.filter(c => c.id !== id);
-    setCoupons(newCoupons);
-    await saveToBackend(newCoupons);
+    const res = await fetch(`/api/admin/coupons/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: { 'Authorization': `Bearer ${token()}` } });
+    const data = await res.json().catch(() => ({}));
+    if (!data.success) adminToast(data.error || 'Gagal menghapus kupon.', 'error');
+    await fetchCoupons();
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -88,24 +96,16 @@ export const AdminCoupons: React.FC = () => {
     // Normalize code to uppercase without spaces
     const normalizedForm = { ...editForm, code: editForm.code.toUpperCase().replace(/\s+/g, '') };
 
-    const existingIndex = coupons.findIndex(c => c.id === normalizedForm.id);
-    let newCoupons = [...coupons];
-    
-    if (existingIndex >= 0) {
-      newCoupons[existingIndex] = normalizedForm;
-    } else {
-      newCoupons.push(normalizedForm);
+    if (await saveItem(normalizedForm)) {
+      setIsEditing(false);
+      setEditForm(null);
+      adminToast('Kupon tersimpan di Supabase dan langsung berlaku realtime.', 'success');
     }
-    setCoupons(newCoupons);
-    setIsEditing(false);
-    setEditForm(null);
-    await saveToBackend(newCoupons);
   };
 
   const toggleStatus = async (id: string) => {
-    const newCoupons = coupons.map(c => c.id === id ? { ...c, isActive: !c.isActive } : c);
-    setCoupons(newCoupons);
-    await saveToBackend(newCoupons);
+    const coupon = coupons.find(c => c.id === id);
+    if (coupon) await saveItem({ ...coupon, isActive: !coupon.isActive });
   };
 
   if (loading) {
@@ -175,15 +175,23 @@ export const AdminCoupons: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-stone-300 mb-1">Batas Maksimal Penggunaan</label>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Stok / Kuota Kupon (0 = tanpa batas)</label>
                 <input 
                   type="number" 
                   value={editForm.maxUses}
                   onChange={e => setEditForm({...editForm, maxUses: Number(e.target.value)})}
                   className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-rose-500"
-                  min="1"
+                  min="0"
                   required
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Maksimal per Email (0 = tanpa batas)</label>
+                <input type="number" min="0" value={editForm.maxUsesPerEmail || 0} onChange={e => setEditForm({...editForm, maxUsesPerEmail: Number(e.target.value)})} className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-rose-500" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Berlaku untuk Paket (kosong = semua)</label>
+                <input type="text" value={(editForm.planIds || []).join(", ")} onChange={e => setEditForm({...editForm, planIds: e.target.value.split(",").map(x => x.trim()).filter(Boolean)})} placeholder="monthly, annual" className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-rose-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-stone-300 mb-1">Durasi Berlaku Sampai</label>
@@ -258,9 +266,9 @@ export const AdminCoupons: React.FC = () => {
                    </span>
                  </div>
                  <div className="flex justify-between text-sm">
-                   <span className="text-stone-500">Penggunaan</span>
+                   <span className="text-stone-500">Stok kupon</span>
                    <span className="font-medium text-stone-300">
-                     {coupon.usedCount} / {coupon.maxUses}
+                     Terpakai {coupon.usedCount} · Reservasi {coupon.reservedCount || 0} · {coupon.remaining === null || coupon.remaining === undefined ? 'Sisa tanpa batas' : `Sisa ${coupon.remaining} dari ${coupon.maxUses}`}
                    </span>
                  </div>
                </div>

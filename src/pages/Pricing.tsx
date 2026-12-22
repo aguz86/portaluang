@@ -1,12 +1,19 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { Check, Clock, Shield, ArrowRight } from "lucide-react";
-import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan } from "../utils/subscription";
+import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan, syncSubscriptionPlans, pricingSummary, pricingUpdatedAt } from "../utils/subscription";
 import { checkIsAuthenticated } from "../utils/auth";
 
 export default function Pricing() {
   const isAuth = checkIsAuthenticated();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    void syncSubscriptionPlans();
+    const on = () => setTick((x) => x + 1);
+    window.addEventListener('plans-updated', on);
+    return () => window.removeEventListener('plans-updated', on);
+  }, []);
   // Preload the next step so choosing a plan does not stall on this page
   // while the checkout/register chunk downloads.
   useEffect(() => {
@@ -30,18 +37,24 @@ export default function Pricing() {
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto">
             Semua paket membuka fitur yang sama. Bedanya hanya lama masa aktifnya.
           </p>
+          <p className="text-xs text-slate-500 mt-3" aria-live="polite">
+            Harga dan kuota diperbarui realtime dari database
+            {pricingUpdatedAt ? ` · terakhir ${new Date(pricingUpdatedAt).toLocaleTimeString("id-ID")}` : ""}
+            {pricingSummary ? ` · ${pricingSummary.activeCouponCount} kupon aktif${pricingSummary.couponRemainingCount === null ? "" : `, sisa ${pricingSummary.couponRemainingCount} kupon`}` : ""}
+          </p>
         </div>
 
         <div className="flex gap-4 items-stretch overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
-          {SUBSCRIPTION_PLANS.map((plan) => {
+          {SUBSCRIPTION_PLANS.filter((plan) => plan.isActive !== false).map((plan) => {
             const isPopular = plan.popular;
             const isTrial = plan.id === "free_trial";
+            const soldOut = plan.available === false || plan.remainingQuota === 0;
 
             return (
               <Link
                 key={plan.id}
-                to={planHref(plan.id)}
-                onClick={() => saveSelectedPlan(plan.id)}
+                to={soldOut ? "/pricing" : planHref(plan.id)}
+                onClick={(e) => { if (soldOut) { e.preventDefault(); return; } saveSelectedPlan(plan.id); }}
                 aria-label={`${isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}`}
                 className={`group snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isPopular
@@ -76,6 +89,11 @@ export default function Pricing() {
                       <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                       <span>{plan.durationLabel}</span>
                     </div>
+                    {plan.remainingQuota !== null && plan.remainingQuota !== undefined && (
+                      <div className={`text-xs font-bold mt-2 ${soldOut ? "text-red-600" : "text-emerald-700"}`}>
+                        {soldOut ? "Kuota habis" : `Sisa kuota ${plan.remainingQuota} dari ${plan.quota}`}
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-slate-600 mb-5 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-100">
@@ -102,7 +120,7 @@ export default function Pricing() {
                         : "bg-slate-200 group-hover:bg-slate-300 text-slate-950 border border-slate-300"
                     }`}
                   >
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
+                    <span>{soldOut ? "Kuota Habis" : isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </span>
                   <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">
@@ -121,12 +139,12 @@ export default function Pricing() {
           </div>
           <h3 className="text-xl font-bold text-slate-900 mb-2">Masa aktif tidak hangus saat memperpanjang</h3>
           <p className="text-sm text-slate-600 leading-relaxed md:flex-1">
-            Masa aktif dihitung sejak pembayaran terverifikasi. Jika memperpanjang sebelum habis, sisa masa aktifmu tetap ditambahkan, tidak hangus.
+Masa aktif dihitung sejak pembayaran terverifikasi. Jika memperpanjang sebelum habis, sisa masa aktifmu tetap ditambahkan, tidak hangus.
           </p>
           <Link
             to={planHref(getSavedSelectedPlan() || "monthly")}
             onClick={() => saveSelectedPlan(getSavedSelectedPlan() || "monthly")}
-            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold rounded-xl text-sm transition-colors"
+            className="inline-flex shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#1D4ED8] group-hover:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm transition-colors"
           >
             {isAuth ? "Lanjut ke Pembayaran" : "Daftar Sekarang & Mulai"} <ArrowRight className="w-4 h-4" />
           </Link>

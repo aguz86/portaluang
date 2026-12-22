@@ -59,6 +59,7 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
+import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode } from './server/pricing';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
@@ -332,7 +333,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v12-pending-live',
+      cacheVersion: 'portaluang-pwa-v13-pricing-affiliate-realtime',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
@@ -1992,130 +1993,46 @@ async function startServer() {
   
   
 
-  // ===== Checkout quote otoritatif (Supabase) =====
-  // Kupon TIDAK hardcoded: hanya kupon yang dibuat admin di Supabase
-  // (app_state 'coupons') yang berlaku. Harga paket dibaca dari
-  // app_state 'subscriptions' (fallback harga kanonis bila baris belum
-  // ada). Prorata perpanjangan dihitung server dari langganan
-  // otoritatif, bukan dari nominal/diskon kiriman klien.
-  const CANONICAL_PLAN_PRICES: Record<string, number> = { monthly: 49000, semi_annual: 199000, annual: 349000 };
-  const CANONICAL_PLAN_DAYS: Record<string, number> = { monthly: 30, semi_annual: 180, annual: 365 };
-  const parseAppStateData = (raw: any) => {
-    if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
-    return raw;
-  };
-  async function loadPricingRows() {
-    const r = await pool.query("SELECT id, data FROM app_state WHERE id IN ('subscriptions','coupons')");
-    const byId: Record<string, any> = {};
-    for (const row of r.rows || []) byId[row.id] = parseAppStateData(row.data);
-    return {
-      plans: Array.isArray(byId.subscriptions) ? byId.subscriptions : [],
-      coupons: Array.isArray(byId.coupons) ? byId.coupons : [],
-    };
-  }
-  function planPriceFromRows(plans: any[], planId: string): number {
-    const found = plans.find((p: any) => String(p?.id) === planId);
-    const dbPrice = Math.round(Number(found?.price));
-    if (found && found.isActive !== false && Number.isFinite(dbPrice) && dbPrice > 0) return dbPrice;
-    return CANONICAL_PLAN_PRICES[planId] || 0;
-  }
-  function planDaysFromRows(plans: any[], planId: string): number {
-    const found = plans.find((p: any) => String(p?.id) === planId);
-    const days = Math.round(Number(found?.durationDays));
-    return Number.isFinite(days) && days > 0 ? days : (CANONICAL_PLAN_DAYS[planId] || 30);
-  }
-  function validateDbCoupon(coupons: any[], code: string, planId: string, planPrice: number) {
-    const coupon = coupons.find((c: any) => String(c?.code || '').trim().toUpperCase() === code);
-    if (!coupon) return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
-    if (coupon.isActive === false) return { ok: false, status: 409, code: 'coupon_inactive', error: 'Kupon ini sedang tidak aktif.' };
-    const now = Date.now();
-    if (coupon.validFrom && new Date(coupon.validFrom).getTime() > now)
-      return { ok: false, status: 409, code: 'coupon_not_started', error: 'Kupon ini belum mulai berlaku.' };
-    if (coupon.validUntil) {
-      const untilRaw = String(coupon.validUntil);
-      const until = new Date(untilRaw.length <= 10 ? `${untilRaw}T23:59:59.999+07:00` : untilRaw).getTime();
-      if (!Number.isFinite(until) || until < now)
-        return { ok: false, status: 409, code: 'coupon_expired', error: 'Kupon ini sudah kedaluwarsa.' };
-    }
-    const maxUses = Math.floor(Number(coupon.maxUses || 0));
-    const usedCount = Math.floor(Number(coupon.usedCount || 0));
-    if (maxUses > 0 && usedCount >= maxUses)
-      return { ok: false, status: 409, code: 'coupon_exhausted', error: 'Kuota kupon ini sudah habis.' };
-    const planIds = Array.isArray(coupon.planIds) ? coupon.planIds.map(String) : [];
-    if (planIds.length && !planIds.includes(planId))
-      return { ok: false, status: 400, code: 'coupon_plan_mismatch', error: 'Kupon ini tidak berlaku untuk paket yang dipilih.' };
-    const value = Math.max(0, Math.floor(Number(coupon.discountValue || 0)));
-    let discount = 0, bonusDays = 0;
-    if (coupon.discountType === 'percentage') discount = Math.round(planPrice * Math.min(100, value) / 100);
-    else if (coupon.discountType === 'fixed') discount = Math.min(value, planPrice);
-    else if (coupon.discountType === 'duration') bonusDays = value;
-    else return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
-    return { ok: true, coupon, discount, bonusDays,
-      remaining: maxUses > 0 ? Math.max(0, maxUses - usedCount) : null };
-  }
+  // Pricing realtime: plan, harga, kuota, kupon, stok semuanya dari
+  // Supabase (app_state subscriptions + coupons). Admin CRUD per item dan
+  // checkout reservation atomik ada di server/pricing.ts.
+  app.get('/api/pricing', async (_req, res) => {
+    try {
+      const { plans, coupons, updatedAt } = await loadPricing(pool);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, data: plans.map(publicPlan), plans: plans.map(publicPlan),
+        summary: pricingSummary(plans, coupons), updatedAt });
+    } catch (err) { console.error('Pricing error:', err); res.status(500).json({ success: false, error: 'Gagal memuat harga paket.' }); }
+  });
+
+  // Quote checkout otoritatif: harga/kuota/kupon Supabase + prorata
+  // perpanjangan dari langganan aktif server (maks 80% sisa tagihan).
   async function computeCheckoutQuote(input: { planId: string; couponCode?: string; email?: string; renew?: boolean }) {
-    const planId = String(input.planId || '');
-    if (!CANONICAL_PLAN_PRICES[planId])
-      return { ok: false, status: 400, error: 'Paket tidak valid untuk pembayaran berbayar.' };
-    const { plans, coupons } = await loadPricingRows();
-    const price = planPriceFromRows(plans, planId);
-    const code = String(input.couponCode || '').trim().toUpperCase();
-    let discount = 0, bonusDays = 0, couponInfo: any = null;
-    if (code) {
-      const v: any = validateDbCoupon(coupons, code, planId, price);
-      if (!v.ok) return v;
-      discount = v.discount; bonusDays = v.bonusDays;
-      couponInfo = { code, discountType: v.coupon.discountType, discountValue: v.coupon.discountValue, remaining: v.remaining };
-    }
-    // Prorata server: hanya perpanjangan langganan berbayar aktif milik
-    // email ini menurut catatan server; maks 80% dari sisa tagihan.
+    const { plans, coupons, updatedAt } = await loadPricing(pool);
+    const q: any = quotePricing(plans, coupons, { planId: input.planId, couponCode: input.couponCode, email: input.email });
+    if (!q.ok) return q;
+    if (!(q.price > 0)) return { ok: false, status: 400, error: 'Paket tidak valid untuk pembayaran berbayar.' };
     let prorateDiscount = 0;
     const email = normalizeEmail(input.email || '');
     if (input.renew && email && isValidEmail(email)) {
       const authoritative = await getAuthoritativeSubscription(pool, email);
       const sub: any = authoritative.subscription;
-      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && CANONICAL_PLAN_PRICES[sub.planId]) {
+      const oldPlan = plans.find((p: any) => p.id === sub?.planId);
+      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && oldPlan?.price > 0) {
         const remainingMs = new Date(sub.expiresAt).getTime() - Date.now();
         if (remainingMs > 0) {
-          const remainingDays = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
-          const dailyRate = planPriceFromRows(plans, sub.planId) / planDaysFromRows(plans, sub.planId);
-          const cap = Math.floor(Math.max(0, price - discount) * 0.8);
+          const remainingDays = Math.ceil(remainingMs / 86400000);
+          const dailyRate = oldPlan.price / Math.max(1, oldPlan.durationDays || 30);
+          const cap = Math.floor(Math.max(0, q.price - q.discount) * 0.8);
           prorateDiscount = Math.min(Math.floor(dailyRate * remainingDays), cap);
         }
       }
     }
-    const total = Math.max(0, price - discount - prorateDiscount);
-    return { ok: true, planId, price, discount, bonusDays, prorateDiscount, total, coupon: couponInfo };
-  }
-  // Konsumsi stok kupon + klaim sekali-per-email dalam satu transaksi,
-  // khusus aktivasi Rp0. Gagal = tidak ada yang terbakar.
-  async function consumeFreeCouponAtomically(email: string, code: string, planId: string) {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const r = await client.query("SELECT data FROM app_state WHERE id = 'coupons' FOR UPDATE");
-      const coupons = Array.isArray(parseAppStateData(r.rows?.[0]?.data)) ? parseAppStateData(r.rows[0].data) : [];
-      const price = planPriceFromRows((await loadPricingRows()).plans, planId);
-      const v: any = validateDbCoupon(coupons, code, planId, price);
-      if (!v.ok || v.discount < price) { await client.query('ROLLBACK'); return { ok: false, status: v.status || 400, code: v.code, error: v.error || 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' }; }
-      const claim = await client.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,
-        [`coupon_claim_${email}_${code}`, JSON.stringify({ email, code, claimedAt: new Date().toISOString() })]);
-      if (!claim.rows?.length) { await client.query('ROLLBACK'); return { ok: false, status: 409, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' }; }
-      const idx = coupons.findIndex((c: any) => String(c?.code || '').trim().toUpperCase() === code);
-      coupons[idx] = { ...coupons[idx], usedCount: Math.floor(Number(coupons[idx].usedCount || 0)) + 1 };
-      await client.query(
-        "INSERT INTO app_state (id, data, updated_at) VALUES ('coupons', $1, NOW()) ON CONFLICT (id) DO UPDATE SET data = $1, updated_at = NOW()",
-        [JSON.stringify(coupons)]);
-      await client.query('COMMIT');
-      return { ok: true };
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally { client.release(); }
+    return { ...q, planId: q.plan.id, prorateDiscount,
+      total: Math.max(0, q.price - q.discount - prorateDiscount),
+      summary: pricingSummary(plans, coupons), updatedAt };
   }
 
-  // Quote checkout: harga, kupon, prorata dari server/Supabase.
   app.post('/api/pricing/quote', async (req, res) => {
     try {
       const email = normalizeEmail(req.body?.email || '');
@@ -2123,80 +2040,142 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
       const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-      const quote: any = await computeCheckoutQuote({
-        planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew),
-      });
-      if (!quote.ok) return res.status(quote.status || 400).json({ success: false, code: quote.code, error: quote.error });
-      res.json({ success: true, ...quote });
-    } catch (err) {
-      console.error('Quote error:', err);
-      res.status(500).json({ success: false, error: 'Gagal memeriksa harga dan kupon.' });
-    }
+      const q: any = await computeCheckoutQuote({ planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew) });
+      res.setHeader('Cache-Control', 'no-store');
+      if (!q.ok) return res.status(q.status || 400).json({ success: false, code: q.code, error: q.error });
+      res.json({ success: true, ...q });
+    } catch (err) { console.error('Quote error:', err); res.status(500).json({ success: false, error: 'Gagal memeriksa harga dan kupon.' }); }
   });
 
-  app.get('/api/admin/coupons', async (req, res) => {
+  app.get('/api/admin/coupons', async (_req, res) => {
     try {
-      const result = await pool.query("SELECT data FROM app_state WHERE id = 'coupons'");
-      const coupons = result.rows.length > 0 ? result.rows[0].data : [];
-      res.json({ success: true, data: coupons });
-    } catch (err) {
-      console.error('Error fetching coupons:', err);
-      res.status(500).json({ success: false, error: 'Failed to fetch coupons' });
-    }
+      const { plans, coupons, updatedAt } = await loadPricing(pool);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, data: coupons.map(adminCoupon), summary: pricingSummary(plans, coupons), updatedAt });
+    } catch (err) { console.error('Error fetching coupons:', err); res.status(500).json({ success: false, error: 'Gagal memuat kupon.' }); }
   });
 
+  const saveCouponItem = async (req: any, res: any) => {
+    try {
+      const raw = req.body?.coupon || req.body || {};
+      const check = inspectPayloadForMaliciousContent(raw);
+      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
+      const result: any = await withPricing(pool, ({ plans, coupons }) => {
+        const incoming = normalizeCoupon(raw);
+        if (!incoming.code) return abortPricing({ status: 400, error: 'Kode kupon wajib diisi.' });
+        if (incoming.discountType === 'percentage' && (incoming.discountValue < 1 || incoming.discountValue > 100))
+          return abortPricing({ status: 400, error: 'Diskon persen harus 1 sampai 100.' });
+        if (incoming.discountValue < 1) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
+        const dup = coupons.find((c) => c.code === incoming.code && c.id !== incoming.id);
+        if (dup) return abortPricing({ status: 409, error: 'Kode kupon ini sudah ada.' });
+        const idx = coupons.findIndex((c) => c.id === incoming.id);
+        const prev = idx >= 0 ? coupons[idx] : null;
+        // Stok terpakai/reservasi dari database tidak boleh ditimpa layar admin lama.
+        const saved = { ...incoming, usedCount: prev ? prev.usedCount : incoming.usedCount,
+          reservations: prev?.reservations || [], redemptions: prev?.redemptions || [], updatedAt: new Date().toISOString() };
+        if (idx >= 0) coupons[idx] = saved; else coupons.push(saved);
+        return { coupon: adminCoupon(saved), summary: pricingSummary(plans, coupons) };
+      });
+      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch (err) { console.error('Error saving coupon:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan kupon.' }); }
+  };
+  app.post('/api/admin/coupons/item', saveCouponItem);
+  app.put('/api/admin/coupons/item', saveCouponItem);
+  app.delete('/api/admin/coupons/:id', async (req, res) => {
+    try {
+      const result: any = await withPricing(pool, ({ plans, coupons }) => {
+        const idx = coupons.findIndex((c) => c.id === req.params.id);
+        if (idx < 0) return abortPricing({ status: 404, error: 'Kupon tidak ditemukan.' });
+        coupons.splice(idx, 1);
+        return { summary: pricingSummary(plans, coupons) };
+      });
+      if (result?.error) return res.status(result.status).json({ success: false, error: result.error });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch { res.status(500).json({ success: false, error: 'Gagal menghapus kupon.' }); }
+  });
+  // Kompatibilitas lama: simpan array, tetapi usedCount/reservasi DB dipertahankan.
   app.post('/api/admin/coupons', async (req, res) => {
     try {
-      const coupons = req.body.coupons;
-      
-      const check = inspectPayloadForMaliciousContent(coupons);
-      if (check.isMalicious) {
-        return res.status(400).json({ success: false, error: check.reason });
-      }
-
-      await pool.query(
-        "INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()",
-        ['coupons', JSON.stringify(coupons)]
-      );
-      res.json({ success: true });
-    } catch (err) {
-      console.error('Error saving coupons:', err);
-      res.status(500).json({ success: false, error: 'Failed to save coupons' });
-    }
+      const rows = Array.isArray(req.body?.coupons) ? req.body.coupons : null;
+      if (!rows) return res.status(400).json({ success: false, error: 'Data kupon tidak valid.' });
+      const check = inspectPayloadForMaliciousContent(rows);
+      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
+      const result: any = await withPricing(pool, (ctx) => {
+        const prevById = new Map(ctx.coupons.map((c) => [c.id, c]));
+        ctx.coupons = rows.map((r: any) => { const n = normalizeCoupon(r); const prev = prevById.get(n.id);
+          return { ...n, usedCount: prev ? prev.usedCount : n.usedCount, reservations: prev?.reservations || [], redemptions: prev?.redemptions || [] }; })
+          .filter((c: any) => c.code);
+        return { data: ctx.coupons.map(adminCoupon), summary: pricingSummary(ctx.plans, ctx.coupons) };
+      });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch (err) { console.error('Error saving coupons:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan kupon.' }); }
   });
 
-  app.get('/api/subscriptions', async (req, res) => {
+  app.get('/api/subscriptions', async (_req, res) => {
     try {
-      const result = await pool.query("SELECT data FROM app_state WHERE id = 'subscriptions'");
-      if (result.rows.length > 0) {
-        const canonical: Record<string, number> = { free_trial: 0, monthly: 49000, semi_annual: 199000, annual: 349000 };
-        const raw = result.rows[0].data;
-        const plans = Array.isArray(raw) ? raw.map((p: any) => canonical[p?.id] !== undefined ? { ...p, price: canonical[p.id] } : p) : raw;
-        res.json({ success: true, data: plans });
-      } else {
-        res.json({ success: true, data: [] });
-      }
-    } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
-    }
+      const { plans, coupons, updatedAt } = await loadPricing(pool);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, data: plans.map(publicPlan), summary: pricingSummary(plans, coupons), updatedAt });
+    } catch (err) { console.error('Subscriptions error:', err); res.status(500).json({ success: false, error: 'Gagal memuat paket.' }); }
   });
 
+  const savePlanItem = async (req: any, res: any) => {
+    try {
+      const raw = req.body?.plan || req.body || {};
+      const check = inspectPayloadForMaliciousContent(raw);
+      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
+      const result: any = await withPricing(pool, ({ plans, coupons }) => {
+        const incoming = normalizePlan(raw);
+        if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
+        const idx = plans.findIndex((p) => p.id === incoming.id);
+        const prev = idx >= 0 ? plans[idx] : null;
+        const saved = { ...incoming, soldCount: prev ? prev.soldCount : incoming.soldCount,
+          reservations: prev?.reservations || [], updatedAt: new Date().toISOString() };
+        if (idx >= 0) plans[idx] = saved; else plans.push(saved);
+        plans.sort((a, b) => a.sortOrder - b.sortOrder || a.price - b.price);
+        return { plan: publicPlan(saved), data: plans.map(publicPlan), summary: pricingSummary(plans, coupons) };
+      });
+      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch (err) { console.error('Error saving plan:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan paket.' }); }
+  };
+  app.post('/api/admin/subscriptions/item', savePlanItem);
+  app.put('/api/admin/subscriptions/item', savePlanItem);
+  app.delete('/api/admin/subscriptions/:id', async (req, res) => {
+    try {
+      if (['free_trial', 'monthly', 'semi_annual', 'annual'].includes(req.params.id))
+        return res.status(409).json({ success: false, error: 'Paket inti tidak bisa dihapus. Nonaktifkan saja lewat status aktif.' });
+      const result: any = await withPricing(pool, (ctx) => {
+        const idx = ctx.plans.findIndex((p) => p.id === req.params.id);
+        if (idx < 0) return abortPricing({ status: 404, error: 'Paket tidak ditemukan.' });
+        ctx.plans.splice(idx, 1);
+        return { data: ctx.plans.map(publicPlan), summary: pricingSummary(ctx.plans, ctx.coupons) };
+      });
+      if (result?.error) return res.status(result.status).json({ success: false, error: result.error });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch { res.status(500).json({ success: false, error: 'Gagal menghapus paket.' }); }
+  });
   app.post('/api/admin/subscriptions', async (req, res) => {
     try {
-      const plans = req.body.plans;
-      const check = inspectPayloadForMaliciousContent(plans);
-      if (check.isMalicious) {
-        return res.status(400).json({ success: false, error: check.reason });
-      }
-
-      await pool.query(
-        "INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()",
-        ['subscriptions', JSON.stringify(plans)]
-      );
-      res.json({ success: true });
-    } catch (err) {
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
-    }
+      const rows = Array.isArray(req.body?.plans) ? req.body.plans : null;
+      if (!rows) return res.status(400).json({ success: false, error: 'Data paket tidak valid.' });
+      const check = inspectPayloadForMaliciousContent(rows);
+      if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
+      const result: any = await withPricing(pool, (ctx) => {
+        const prevById = new Map(ctx.plans.map((p) => [p.id, p]));
+        for (const row of rows) {
+          const n = normalizePlan(row, prevById.get(String(row?.id || '').toLowerCase()));
+          if (!n.id) continue;
+          const prev = prevById.get(n.id);
+          const saved = { ...n, soldCount: prev ? prev.soldCount : n.soldCount, reservations: prev?.reservations || [] };
+          const idx = ctx.plans.findIndex((p) => p.id === n.id);
+          if (idx >= 0) ctx.plans[idx] = saved; else ctx.plans.push(saved);
+        }
+        return { data: ctx.plans.map(publicPlan), summary: pricingSummary(ctx.plans, ctx.coupons) };
+      });
+      res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
+    } catch (err) { console.error('Error saving plans:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan paket.' }); }
   });
 
   app.get('/api/faqs', async (req, res) => {
@@ -5192,6 +5171,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const randomPart = Math.floor(100000 + Math.random() * 900000);
       const merchantOrderId = `INV-${datePart}-${randomPart}`;
 
+      const reservation: any = await reserveCheckout(pool, {
+        planId, couponCode: (req.body as any)?.voucherCode, email: cleanEmail, merchantOrderId,
+      });
+      if (!reservation.ok) return res.status(reservation.status || 409).json({ success: false, code: reservation.code, error: reservation.error });
+
       // Resolve channel without collapsing unknown 2-letter Duitku codes into QRIS
       let channelInfo = resolveDuitkuChannel(paymentMethod, paymentMethodName);
       const channelCode = channelInfo.code;
@@ -5294,6 +5278,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         if (apiRes.ok) {
           const parsedBody: any = await apiRes.json().catch(() => ({}));
           if (parsedBody?.statusCode && parsedBody.statusCode !== '00') {
+            await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             const errMsg = cleanPaymentName(parsedBody?.Message || parsedBody?.statusMessage || 'Pembayaran ditolak penyedia.');
             return res.status(400).json({
               success: false,
@@ -5307,6 +5292,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           let parsedErr: any = {};
           try { parsedErr = JSON.parse(errText); } catch {}
           const errMsg = parsedErr?.Message || parsedErr?.statusMessage || errText || apiRes.statusText;
+          await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
           const isChannelOutageOrDisabled = /not active|inactive|maintenance|gangguan|unavailable|disabled|channel/i.test(String(errMsg));
           if (config.env === 'production') {
             recordIntegrationError(pool, {
@@ -5334,6 +5320,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             stack: callErr?.stack,
             severity: 'critical',
           }).catch(() => {});
+          await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
           return res.status(502).json({
             success: false,
             error: 'Gagal menghubungi pembayaran aman Portal Uang. Coba lagi sebentar lagi.',
@@ -5355,6 +5342,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       // Fail-closed: never invent VA/QRIS/retail codes when Duitku is unreachable.
       if (!duitkuResponseData) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
         return res.status(502).json({
           success: false,
           error: 'Pembayaran aman Portal Uang tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.',
@@ -5423,7 +5411,12 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         createdAt: now.toISOString(),
         duitkuResponse: duitkuResponseData,
         env: config.env,
-        affiliateCode: String((req.body as any)?.affiliateCode || '').trim().toUpperCase() || undefined
+        affiliateCode: String((req.body as any)?.affiliateCode || '').trim().toUpperCase() || undefined,
+        couponCode: reservation.coupon?.code || undefined,
+        planPriceSnapshot: quote.price,
+        couponDiscountSnapshot: quote.discount,
+        prorateDiscountSnapshot: quote.prorateDiscount,
+        bonusDays: quote.bonusDays || undefined
       };
 
       await saveTransaction(pool, tx);
@@ -5522,7 +5515,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
         if (updatedTx) {
           const actResult = await activateDuitkuSubscriptionInDb(updatedTx, 'duitku_callback');
-          if (!wasAlreadyPaid) await recordAffiliateCommission(pool, updatedTx);
+          if (!wasAlreadyPaid) { await finalizeCheckoutReservation(pool, merchantOrderId).catch(() => {}); await recordAffiliateCommission(pool, updatedTx); }
           if (!wasAlreadyPaid && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
               console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
@@ -5552,6 +5545,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
         const wasAlreadyFailed = existingTx?.status === 'FAILED';
         const failedTx = await updateTransactionStatus(pool, merchantOrderId, 'FAILED');
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
         await cancelAffiliateCommission(pool, merchantOrderId, 'payment_failed');
         if (failedTx && !wasAlreadyFailed && failedTx.email) {
           sendPaymentStatusEmail(failedTx.email, failedTx, 'FAILED', pool).catch((err) => {
@@ -5582,6 +5576,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
 
       const syncedTx = await syncTransactionWithDuitkuAndExpiry(tx);
+      if (syncedTx.status === 'SUCCESS') await finalizeCheckoutReservation(pool, merchantOrderId).catch(() => {});
+      if (['EXPIRED', 'FAILED'].includes(syncedTx.status)) await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
 
       res.json({
         success: true,
@@ -5637,15 +5633,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
         });
       }
-      const consumed: any = await consumeFreeCouponAtomically(cleanEmail, cleanVoucher, String(planId));
-      if (!consumed.ok) {
-        return res.status(consumed.status || 409).json({ success: false, code: consumed.code, error: consumed.error });
+      if (!(await claimCouponOnce(pool, cleanEmail, cleanVoucher))) {
+        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
       }
 
       const now = new Date();
       const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
       const randomPart = Math.floor(100000 + Math.random() * 900000);
       const merchantOrderId = `CPN-${datePart}-${randomPart}`;
+
+      const freeReservation: any = await reserveCheckout(pool, { planId, couponCode: cleanVoucher, email: cleanEmail, merchantOrderId });
+      if (!freeReservation.ok) return res.status(freeReservation.status || 409).json({ success: false, code: freeReservation.code, error: freeReservation.error });
+      await finalizeCheckoutReservation(pool, merchantOrderId);
 
       const tx: DuitkuTransaction = {
         merchantOrderId,

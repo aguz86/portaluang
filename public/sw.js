@@ -1,5 +1,5 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v12-pending-live';
+const CACHE_NAME = 'portaluang-pwa-v13-pricing-affiliate-realtime';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

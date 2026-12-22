@@ -1,7 +1,7 @@
 import { safeParseJson } from './safeFetch';
 import { userAuthHeaders } from './auth';
 
-export type SubscriptionPlanId = 'free_trial' | 'monthly' | 'semi_annual' | 'annual';
+export type SubscriptionPlanId = string;
 
 export interface SubscriptionPlan {
   id: SubscriptionPlanId;
@@ -17,6 +17,14 @@ export interface SubscriptionPlan {
   popular?: boolean;
   tagline: string;
   features: string[];
+  isActive?: boolean;
+  quota?: number | null;
+  soldCount?: number;
+  reservedCount?: number;
+  remainingQuota?: number | null;
+  available?: boolean;
+  sortOrder?: number;
+  updatedAt?: string;
 }
 
 export interface UserSubscription {
@@ -60,31 +68,33 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export let pricingSummary: any = null;
+export let pricingUpdatedAt = '';
+let pricingPollingStarted = false;
 export const syncSubscriptionPlans = async () => {
   try {
-    const res = await fetch('/api/subscriptions');
+    const res = await fetch('/api/pricing', { cache: 'no-store' });
     const data = await safeParseJson(res);
-    if (data?.success && data.data && data.data.length > 0) {
-      const dbPlans = data.data;
-      SUBSCRIPTION_PLANS.forEach((p, idx) => {
-         const match = dbPlans.find((dp: any) => dp.id === p.id);
-         if (match) {
-           SUBSCRIPTION_PLANS[idx].price = match.price;
-           SUBSCRIPTION_PLANS[idx].name = match.name;
-           if (match.features && match.features.length > 0) {
-             SUBSCRIPTION_PLANS[idx].features = match.features;
-           }
-         }
-      });
-      // Update RENEWAL_PLANS to reflect the changes in price/name
+    if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
+      pricingSummary = data.summary || null;
+      pricingUpdatedAt = data.updatedAt || '';
+      // Ganti isi array yang sama: harga/nama/fitur/kuota dari Supabase,
+      // termasuk paket custom admin dan paket nonaktif/habis.
+      SUBSCRIPTION_PLANS.length = 0;
+      SUBSCRIPTION_PLANS.push(...data.data);
       RENEWAL_PLANS.length = 0;
       RENEWAL_PLANS.push(...SUBSCRIPTION_PLANS.filter(p => p.id !== 'free_trial'));
-      
-      // Dispatch event to force re-render if needed
-      window.dispatchEvent(new Event('plans-updated'));
+      window.dispatchEvent(new CustomEvent('plans-updated', { detail: data }));
     }
   } catch (err) {
     console.error('Failed to sync plans', err);
+  }
+  // Realtime ringan: polling 10 detik saat tab terlihat + saat fokus.
+  if (!pricingPollingStarted && typeof window !== 'undefined') {
+    pricingPollingStarted = true;
+    window.setInterval(() => { if (!document.hidden) void syncSubscriptionPlans(); }, 10000);
+    window.addEventListener('focus', () => void syncSubscriptionPlans());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncSubscriptionPlans(); });
   }
 };
 

@@ -262,6 +262,13 @@ export default function Checkout() {
   }, [navigate]);
 
   useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
+  const [, setPlansTick] = useState(0);
+  useEffect(() => {
+    syncSubscriptionPlans();
+    const onPlans = () => setPlansTick((n) => n + 1);
+    window.addEventListener("plans-updated", onPlans);
+    return () => window.removeEventListener("plans-updated", onPlans);
+  }, []);
 
   const [paymentMethod, setPaymentMethod] = useState<string>("");
   const [ewalletPhone, setEwalletPhone] = useState("");
@@ -754,10 +761,15 @@ export default function Checkout() {
       const discountAmount = Math.max(0, Number(data.discount || 0));
       setAppliedVoucher({ code: cleanCode, discountAmount });
       setServerProrateDiscount(Math.max(0, Number(data.prorateDiscount || 0)));
+      const bonusDays = Math.max(0, Number(data.bonusDays || 0));
+      const remaining = data.coupon?.remaining;
       setVoucherSuccess(
-        discountAmount > 0
+        (discountAmount > 0
           ? `Kupon berhasil digunakan! Potongan Rp ${discountAmount.toLocaleString("id-ID")} diterapkan.`
-          : "Kupon berhasil digunakan!"
+          : bonusDays > 0
+            ? `Kupon berhasil digunakan! Bonus ${bonusDays} hari masa aktif.`
+            : "Kupon berhasil digunakan!")
+        + (remaining === null || remaining === undefined ? "" : ` Sisa kupon: ${remaining}.`)
       );
     } catch {
       setVoucherError("Terjadi kesalahan jaringan saat memeriksa kupon.");

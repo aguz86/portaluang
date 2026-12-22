@@ -7,7 +7,22 @@ interface Plan {
   id: string;
   name: string;
   price: number;
-  users: number; // real subscriber count from /api/admin/users
+  originalPrice?: number;
+  durationDays?: number;
+  durationHours?: number;
+  durationLabel?: string;
+  durationShort?: string;
+  badge?: string;
+  tagline?: string;
+  popular?: boolean;
+  isActive?: boolean;
+  quota?: number | null;
+  soldCount?: number;
+  reservedCount?: number;
+  remainingQuota?: number | null;
+  available?: boolean;
+  sortOrder?: number;
+  users: number;
   features: string[];
 }
 
@@ -19,11 +34,13 @@ export const AdminSubscriptions: React.FC = () => {
 
   useEffect(() => {
     fetchPlans();
+    const id = window.setInterval(() => { if (!document.hidden) fetchPlans(); }, 10000);
+    return () => window.clearInterval(id);
   }, []);
 
   const fetchPlans = async () => {
     try {
-      const res = await fetch('/api/subscriptions');
+      const res = await fetch('/api/subscriptions', { cache: 'no-store' });
       const data = await res.json();
       if (data.success && data.data && data.data.length > 0) {
         setPlans(data.data);
@@ -56,29 +73,30 @@ export const AdminSubscriptions: React.FC = () => {
     }
   };
 
-  const saveToBackend = async (newPlans: Plan[]) => {
-    try {
-      await fetch('/api/admin/subscriptions', {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('adminToken')}`
-        },
-        body: JSON.stringify({ plans: newPlans })
-      });
-      // Sync globally
-      await syncSubscriptionPlans();
-    } catch (err) {
-      console.error(err);
-      adminToast('Gagal menyimpan ke server.', 'error');
-    }
+  const token = () => localStorage.getItem('adminToken') || localStorage.getItem('admin_token');
+  const saveItem = async (plan: Plan) => {
+    const res = await fetch('/api/admin/subscriptions/item', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}` },
+      body: JSON.stringify({ plan }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.success) { adminToast(data.error || 'Gagal menyimpan ke server.', 'error'); return false; }
+    await syncSubscriptionPlans();
+    await fetchPlans();
+    return true;
   };
 
   const handleAdd = () => {
     setEditForm({
-      id: Date.now().toString(),
+      id: `paket-${Date.now().toString(36)}`,
       name: '',
       price: 0,
+      durationDays: 30,
+      durationLabel: 'Aktif 30 Hari',
+      durationShort: '30 Hari',
+      isActive: true,
+      quota: null,
       users: 0,
       features: ['']
     });
@@ -92,9 +110,12 @@ export const AdminSubscriptions: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (!(await adminConfirm('Hapus paket ini?', { title: 'Hapus paket', confirmLabel: 'Hapus paket' }))) return;
-    const newPlans = plans.filter(p => p.id !== id);
-    setPlans(newPlans);
-    await saveToBackend(newPlans);
+    const res = await fetch(`/api/admin/subscriptions/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: { 'Authorization': `Bearer ${token()}` } });
+    const data = await res.json().catch(() => ({}));
+    if (!data.success) adminToast(data.error || 'Gagal menghapus paket.', 'error');
+    await syncSubscriptionPlans();
+    await fetchPlans();
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -105,19 +126,11 @@ export const AdminSubscriptions: React.FC = () => {
     const cleanedFeatures = editForm.features.filter(f => f.trim() !== '');
     const planToSave = { ...editForm, features: cleanedFeatures };
 
-    const existingIndex = plans.findIndex(p => p.id === planToSave.id);
-    let newPlans = [...plans];
-    
-    if (existingIndex >= 0) {
-      newPlans[existingIndex] = planToSave;
-    } else {
-      newPlans.push(planToSave);
+    if (await saveItem(planToSave)) {
+      setIsEditing(false);
+      setEditForm(null);
+      adminToast('Paket tersimpan di Supabase dan langsung berlaku realtime.', 'success');
     }
-
-    setPlans(newPlans);
-    setIsEditing(false);
-    setEditForm(null);
-    await saveToBackend(newPlans);
   };
 
   const updateFeature = (index: number, value: string) => {
@@ -187,6 +200,35 @@ export const AdminSubscriptions: React.FC = () => {
                   required
                 />
               </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">ID Paket</label>
+                <input type="text" value={editForm.id} disabled={plans.some(p => p.id === editForm.id)}
+                  onChange={e => setEditForm({...editForm, id: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-')})}
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 disabled:opacity-60" required />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Durasi (hari)</label>
+                <input type="number" min="1" value={editForm.durationDays || 30}
+                  onChange={e => { const d = Number(e.target.value); setEditForm({...editForm, durationDays: d, durationLabel: `Aktif ${d} Hari`, durationShort: `${d} Hari`}); }}
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200" required />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Kuota Paket (0 = tanpa batas)</label>
+                <input type="number" min="0" value={editForm.quota || 0}
+                  onChange={e => setEditForm({...editForm, quota: Number(e.target.value) > 0 ? Number(e.target.value) : null})}
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-stone-300 mb-1">Harga Coret (Rp, opsional)</label>
+                <input type="number" min="0" value={editForm.originalPrice || 0}
+                  onChange={e => setEditForm({...editForm, originalPrice: Number(e.target.value) || undefined})}
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200" />
+              </div>
+              <div className="flex items-center gap-3 md:mt-8">
+                <input type="checkbox" checked={editForm.isActive !== false}
+                  onChange={e => setEditForm({...editForm, isActive: e.target.checked})} className="w-5 h-5" />
+                <span className="text-sm font-medium text-stone-300">Paket aktif dan tampil di pricing</span>
+              </div>
             </div>
 
             <div>
@@ -242,7 +284,12 @@ export const AdminSubscriptions: React.FC = () => {
                  <span className="text-stone-500 text-sm">/ {plan.price > 100000 ? 'year' : 'month'}</span>
                </div>
                
-               <p className="mt-4 text-sm font-medium text-emerald-400">{plan.users} active subscribers</p>
+               <p className="mt-4 text-sm font-medium text-emerald-400">{plan.users} pelanggan aktif</p>
+               <p className="mt-1 text-xs text-stone-400">
+                 {plan.isActive === false ? 'Nonaktif · ' : 'Aktif · '}
+                 Terjual {plan.soldCount || 0} · Reservasi {plan.reservedCount || 0} ·{' '}
+                 {plan.remainingQuota === null || plan.remainingQuota === undefined ? 'Kuota tanpa batas' : `Sisa kuota ${plan.remainingQuota} dari ${plan.quota}`}
+               </p>
                
                <ul className="mt-6 space-y-2">
                  {plan.features.map((feature, idx) => (
