@@ -51,6 +51,38 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       doc.on('error', reject);
 
       const isComp = Boolean(invoiceData.isCompensation);
+
+      // Logo Portal Uang: alphabet PU di dalam shield modern (vektor,
+      // sama dengan public/icon.svg / favicon). Digambar di tengah atas.
+      (() => {
+        const cx = 210, top = 34, w = 54, h = 62;
+        const x0 = cx - w / 2;
+        doc.save();
+        doc.roundedRect(x0 - 5, top - 5, w + 10, h + 10, 12).fill('#1E3A8A');
+        doc
+          .moveTo(cx, top)
+          .lineTo(x0 + w, top + 8)
+          .lineTo(x0 + w, top + 31)
+          .bezierCurveTo(x0 + w, top + 47, cx + 14, top + 56, cx, top + h)
+          .bezierCurveTo(cx - 14, top + 56, x0, top + 47, x0, top + 31)
+          .lineTo(x0, top + 8)
+          .closePath()
+          .fill('#FFFFFF');
+        doc.lineWidth(4.4).lineCap('round').lineJoin('round');
+        // P (navy)
+        doc.strokeColor('#123B8F');
+        doc.moveTo(cx - 13, top + 44).lineTo(cx - 13, top + 18).lineTo(cx - 7, top + 18)
+          .bezierCurveTo(cx + 2, top + 18, cx + 2, top + 31, cx - 7, top + 31)
+          .lineTo(cx - 13, top + 31).stroke();
+        // U (gold)
+        doc.strokeColor('#D97706');
+        doc.moveTo(cx + 5, top + 18).lineTo(cx + 5, top + 36)
+          .bezierCurveTo(cx + 5, top + 46, cx + 16, top + 46, cx + 16, top + 36)
+          .lineTo(cx + 16, top + 18).stroke();
+        doc.restore();
+        doc.y = top + h + 16;
+      })();
+
       const rawStatus = String(invoiceData.status || invoiceData.resultCode || '').toUpperCase();
       const isPaid = isComp || ['SUCCESS', 'PAID', '00', 'LUNAS'].includes(rawStatus);
       const isExpired = ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus);

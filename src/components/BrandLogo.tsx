@@ -13,8 +13,8 @@ interface BrandLogoProps {
 }
 
 /**
- * Logo Portal Uang: lengkung portal + koin, warna biru aksen yang sama
- * dengan tombol dan menu aktif agar header tetap clean dan matching.
+ * Logo Portal Uang: monogram alphabet PU di dalam shield modern,
+ * warna biru aksen yang sama dengan tombol dan menu aktif.
  * Di samping logo tampil nama dan jargon singkat.
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
@@ -35,18 +35,30 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       aria-label={`${name} — ${shownTagline}`}
       title={`${name} — ${shownTagline}`}
     >
-      <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] shadow-sm shadow-blue-600/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-7 sm:h-7" role="img" aria-hidden="true">
-          {/* Lengkung portal */}
+      <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1E3A8A] shadow-sm shadow-blue-600/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+        <svg viewBox="0 0 64 64" className="w-8 h-8 sm:w-9 sm:h-9" role="img" aria-hidden="true">
+          {/* Shield modern */}
           <path
-            d="M15.5 37.5 V24 C15.5 16.5 32.5 16.5 32.5 24 V37.5"
+            d="M32 5.5 51 12.5v19c0 12.3-7.8 21.1-19 27C20.8 52.6 13 43.8 13 31.5v-19Z"
+            fill="#FFFFFF"
+          />
+          {/* Alphabet P */}
+          <path
+            d="M21 43V21h5.2a6.3 6.3 0 0 1 0 12.6H21"
             fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="4.5"
+            stroke="#123B8F"
+            strokeWidth="4.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* Alphabet U */}
+          <path
+            d="M36 21v15.2a4.6 4.6 0 0 0 9.2 0V21"
+            fill="none"
+            stroke="#D97706"
+            strokeWidth="4.6"
             strokeLinecap="round"
           />
-          {/* Koin di dalam portal */}
-          <circle cx="24" cy="30.5" r="4.6" fill="#FBBF24" />
         </svg>
       </span>
       <span className="flex flex-col min-w-0 leading-tight">

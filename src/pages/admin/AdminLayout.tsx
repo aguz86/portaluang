@@ -149,9 +149,7 @@ export const AdminLayout: React.FC = () => {
       <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
         <div className="h-16 flex items-center px-6 border-b border-stone-800">
           <div className="flex items-center gap-2 group">
-            <div className="w-8 h-8 rounded-lg bg-rose-500 text-stone-950 flex items-center justify-center font-bold text-sm shadow-lg shadow-rose-500/20">
-              {'PU'}
-            </div>
+            <img src="/icon.svg" alt="Logo Portal Uang PU shield" className="w-9 h-9 rounded-xl shadow-lg shadow-blue-600/25" />
             <span className="font-extrabold text-lg tracking-tight text-stone-100">
               Admin<span className="text-rose-500">Panel</span>
             </span>
@@ -191,8 +189,11 @@ export const AdminLayout: React.FC = () => {
         {/* Mobile Header */}
         <header className="border-b border-stone-800 bg-stone-900 md:hidden">
           <div className="h-14 flex items-center justify-between px-4">
-            <span className="font-extrabold text-lg tracking-tight text-stone-100">
-              Admin<span className="text-rose-500">Panel</span>
+            <span className="flex items-center gap-2">
+              <img src="/icon.svg" alt="Logo Portal Uang PU shield" className="w-8 h-8 rounded-lg" />
+              <span className="font-extrabold text-lg tracking-tight text-stone-100">
+                Admin<span className="text-rose-500">Panel</span>
+              </span>
             </span>
             <button onClick={handleLogout} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
               <LogOut className="w-4 h-4" /> Keluar
