@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import {
   ShieldAlert,
   Mail,
@@ -117,9 +118,7 @@ export const AdminErrorMonitor: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const realtime = useAdminRealtime(fetchData);
 
   const handleSaveConfig = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -322,6 +321,7 @@ export const AdminErrorMonitor: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-6xl">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       {/* HEADER */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>

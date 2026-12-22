@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { adminToast } from '../../components/admin/AdminFeedback';
 import { Search, Download, RefreshCw, Gift, CreditCard } from 'lucide-react';
 import { formatRupiah } from '../../types';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 interface ServerTransaction {
   merchantOrderId: string;
@@ -44,9 +45,7 @@ export const AdminTransactions: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    fetchTransactions();
-  }, []);
+  const realtime = useAdminRealtime(fetchTransactions);
 
   const handleDownloadPdf = async (merchantOrderId: string) => {
     try {
@@ -82,6 +81,7 @@ export const AdminTransactions: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100">Global Transactions & Invoices</h1>

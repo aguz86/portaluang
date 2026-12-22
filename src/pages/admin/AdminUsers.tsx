@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, CalendarPlus, X, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 interface AdminUserItem {
   id: string;
@@ -77,6 +78,8 @@ export const AdminUsers: React.FC = () => {
       .finally(() => setLoading(false));
   };
 
+  const realtime = useAdminRealtime(() => fetchUsers(page, searchTerm));
+
   useEffect(() => {
     const t = window.setTimeout(() => { setPage(1); fetchUsers(1, searchTerm); }, 350);
     return () => window.clearTimeout(t);
@@ -147,6 +150,7 @@ export const AdminUsers: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100">User Management</h1>

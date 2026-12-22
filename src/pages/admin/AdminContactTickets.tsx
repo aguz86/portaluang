@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck, Plus, Trash2, ArrowUp, ArrowDown, Save, ListChecks, Send, MessageSquareReply } from 'lucide-react';
 
 type TicketStatus = 'pending' | 'approved' | 'done' | 'rejected';
@@ -90,7 +91,7 @@ export const AdminContactTickets: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const realtime = useAdminRealtime(load);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -241,6 +242,7 @@ export const AdminContactTickets: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">

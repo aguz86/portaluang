@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { adminToast } from '../../components/admin/AdminFeedback';
 import { CreditCard, RefreshCw, ShieldCheck, Search, Download, Gift } from 'lucide-react';
 import { formatRupiah } from '../../types';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import { PaymentStatusBadge } from '../../components/PaymentStatusBadge';
 
 interface DuitkuTransactionRecord {
@@ -67,9 +68,7 @@ export const AdminPayments: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    fetchTransactions();
-  }, []);
+  const realtime = useAdminRealtime(fetchTransactions);
 
   const handleCheckStatus = async (merchantOrderId: string) => {
     setActionLoading(merchantOrderId);
@@ -134,6 +133,7 @@ export const AdminPayments: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">

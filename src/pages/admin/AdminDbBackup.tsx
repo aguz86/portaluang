@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { adminConfirm } from '../../components/admin/AdminFeedback';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import {
   AlertTriangle,
   CalendarClock,
@@ -107,7 +108,7 @@ export const AdminDbBackup: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const realtime = useAdminRealtime(load);
 
   const runNow = async () => {
     setRunning(true);
@@ -208,6 +209,7 @@ export const AdminDbBackup: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">

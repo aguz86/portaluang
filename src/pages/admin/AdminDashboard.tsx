@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import {
   Users,
   DollarSign,
@@ -98,8 +99,7 @@ export const AdminDashboard: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
       try {
         const adminToken = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
         if (!adminToken) return;
@@ -140,11 +140,13 @@ export const AdminDashboard: React.FC = () => {
       } finally {
         setLoading(false);
       }
-    };
+  }, []);
 
-    fetchDashboardData();
-    fetchIntegrationsStatus(false);
-  }, [fetchIntegrationsStatus]);
+  const realtime = useAdminRealtime(
+    useCallback(async () => {
+      await Promise.all([fetchDashboardData(), fetchIntegrationsStatus(false)]);
+    }, [fetchDashboardData, fetchIntegrationsStatus]),
+  );
 
   const stats = [
     {
@@ -177,6 +179,7 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100">Overview</h1>

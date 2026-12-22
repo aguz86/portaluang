@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Star, Check, X, Loader2 } from 'lucide-react';
 import { RatingDistribution, RatingDistributionData } from '../../components/RatingDistribution';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
 type Review = { id: string; name: string; rating: number; text: string; status: string; createdAt: string };
 const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
@@ -24,13 +25,14 @@ export const AdminReviews: React.FC = () => {
       setAverage(Number(data.average || 0));
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   };
-  useEffect(() => { load(); }, []);
+  const realtime = useAdminRealtime(load);
   const moderate = async (id: string, status: string) => {
     await fetch(`/api/admin/reviews/${id}/moderate`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` }, body: JSON.stringify({ status }) });
     load();
   };
   return (
     <div className="space-y-4">
+      <AdminRealtimeBadge lastUpdated={realtime.lastUpdated} refreshing={realtime.refreshing} onRefresh={realtime.refreshNow} intervalSeconds={realtime.intervalSeconds} />
       <div><h1 className="text-xl sm:text-2xl font-extrabold text-white">Ulasan Pengguna</h1>
       <p className="text-sm text-stone-400">Ulasan asli dari pengguna terdaftar. Hanya yang disetujui tampil langsung di halaman depan.</p></div>
       {error && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-300 text-sm">{error}</div>}
