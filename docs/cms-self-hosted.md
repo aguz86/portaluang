@@ -40,8 +40,17 @@ Setiap entri mendukung:
 - Tarik dari publik kembali menjadi draf.
 - Editor blok sederhana (paragraf, judul, subjudul, kutipan, daftar,
   gambar, garis pemisah, kode; naik/turun/duplikat/hapus) plus mode
-  Markdown mentah. Blok diserialkan ke Markdown yang sama di field
-  `content`, jadi pratinjau SafeMarkdown dan publish tidak berubah format.
+  Markdown mentah. Urutan blok bisa diubah dengan menyeret pegangan
+  drag-and-drop per blok (indikator garis sebelum/sesudah blok tujuan;
+  tombol naik/turun tetap ada untuk layar sentuh). Blok diserialkan ke
+  Markdown yang sama di field `content`, jadi pratinjau SafeMarkdown dan
+  publish tidak berubah format.
+- Unggah gambar langsung dari blok gambar: klik area unggah di blok,
+  jatuhkan berkas gambar ke blok/editor, atau tombol "Unggah Gambar ke
+  Blok" (banyak berkas sekaligus, tiap gambar jadi blok gambar baru).
+  Jalur unggahnya sama dengan kolom media: resize aman di browser,
+  validasi server, tersimpan di Supabase, dan hanya tampil publik sesudah
+  konten diterbitkan. Pratinjau blok gambar draf lewat rute admin.
 - Pratinjau Markdown aman di editor.
 - Riwayat versi maksimal 20 dan pemulihan versi lama sebagai draf.
 - Pencarian, slug unik per koleksi, urutan, kategori, SEO, warna dan
@@ -88,9 +97,9 @@ tidak dikelola CMS dipertahankan saat publish.
   bukan penyimpanan objek/CDN: resize otomatis ada di browser, tetapi belum
   ada pemotongan/crop, video, PDF, atau berkas besar. GIF tidak dibersihkan
   metadata komentarnya.
-- Editor blok sederhana menyerialkan ke Markdown; belum editor visual
-  drag-and-drop, blok kolom/galeri, atau unggah gambar langsung dari blok
-  gambar (unggah lewat kolom media lalu salin URL-nya).
+- Editor blok sederhana menyerialkan ke Markdown; drag-and-drop urutan
+  blok memakai HTML5 drag (desktop), di layar sentuh pakai tombol
+  naik/turun. Belum blok kolom/galeri atau pemotongan gambar.
 - Seluruh entri CMS disimpan dalam satu baris JSON `app_state` dengan kunci
   lease + CAS revisi + konflik versi per entri, jadi edit bersamaan tidak
   lagi saling menimpa diam-diam; admin yang kalah versi harus memuat ulang

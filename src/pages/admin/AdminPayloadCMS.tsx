@@ -4,7 +4,7 @@ import {
   Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
   Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText, Upload,
   HelpCircle, LayoutTemplate, GalleryHorizontal, Image as ImageIcon,
-  ArrowUp, ArrowDown, Copy, Heading2, Quote, List, Minus, Type, Code2,
+  ArrowUp, ArrowDown, Copy, Heading2, Quote, List, Minus, Type, Code2, GripVertical,
 } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
 
@@ -223,6 +223,26 @@ async function prepareCmsImage(file: File): Promise<PreparedCmsImage> {
 const inputCls = 'w-full bg-stone-950 border border-stone-800 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500';
 const labelCls = 'block text-xs font-bold uppercase tracking-wide text-stone-400 mb-1.5';
 
+// Pratinjau blok gambar: berkas unggahan draf tidak bisa dibuka publik,
+// jadi diambil lewat rute admin terautentikasi seperti pratinjau sampul.
+const BlockImagePreview: React.FC<{ url: string; alt: string }> = ({ url, alt }) => {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let objectUrl = '';
+    const blobMatch = String(url || '').match(/^\/api\/cms\/media\/([0-9a-f-]{36})\/file$/i);
+    if (!url) { setSrc(''); return; }
+    if (!blobMatch) { setSrc(url); return; }
+    const authToken = localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+    fetch(`/api/admin/cms/studio/media/${blobMatch[1]}/file`, { headers: { Authorization: `Bearer ${authToken}` } })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('pratinjau gagal'))))
+      .then((blob) => { objectUrl = URL.createObjectURL(blob); setSrc(objectUrl); })
+      .catch(() => setSrc(''));
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [url]);
+  if (!src) return null;
+  return <img src={src} alt={alt || 'Pratinjau blok gambar'} className="md:col-span-2 max-h-52 w-auto rounded-xl border border-stone-800 object-contain bg-stone-900" />;
+};
+
 export const AdminPayloadCMS: React.FC = () => {
   const [entries, setEntries] = useState<CmsEntry[]>([]);
   const [collection, setCollection] = useState<Collection>('article');
@@ -238,6 +258,10 @@ export const AdminPayloadCMS: React.FC = () => {
   const [previewSrc, setPreviewSrc] = useState('');
   const [editorMode, setEditorMode] = useState<'blocks' | 'markdown'>('blocks');
   const [blocks, setBlocks] = useState<CmsBlock[]>([newBlock('paragraph')]);
+  const [dragBlockId, setDragBlockId] = useState('');
+  const [dropHint, setDropHint] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
+  const [fileDropBlockId, setFileDropBlockId] = useState('');
+  const [editorFileDrag, setEditorFileDrag] = useState(false);
 
   const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
   const headers = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` });
@@ -339,6 +363,107 @@ export const AdminPayloadCMS: React.FC = () => {
     const next = [...blocks];
     [next[index], next[target]] = [next[target], next[index]];
     updateBlocks(next);
+  };
+
+  const reorderBlock = (sourceId: string, targetId: string, position: 'before' | 'after') => {
+    if (!sourceId || sourceId === targetId) return;
+    const sourceIndex = blocks.findIndex((block) => block.id === sourceId);
+    const targetIndex = blocks.findIndex((block) => block.id === targetId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+    const next = [...blocks];
+    const [moved] = next.splice(sourceIndex, 1);
+    let insertAt = next.findIndex((block) => block.id === targetId);
+    if (position === 'after') insertAt += 1;
+    next.splice(insertAt, 0, moved);
+    updateBlocks(next);
+  };
+
+  const isImageFile = (file: File) => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type);
+
+  // Unggah satu gambar ke Supabase lewat endpoint yang sama dengan kolom
+  // media/sampul. Mengembalikan URL blok; pemanggil yang menaruhnya.
+  const uploadImageFile = async (file: File) => {
+    if (!isImageFile(file)) {
+      throw new Error('Format tidak didukung. Unggah gambar PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.');
+    }
+    const prepared = await prepareCmsImage(file);
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+      reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+      reader.readAsDataURL(prepared.blob);
+    });
+    const res = await fetch('/api/admin/cms/studio/media/upload', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ fileName: prepared.fileName, mime: prepared.mime, dataBase64 }),
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || 'Gagal mengunggah gambar.');
+    setMediaUsage((prev: any) => (prev ? { ...prev, ...(data.usage || {}) } : data.usage || null));
+    return {
+      url: String(data.media?.url || ''),
+      fileName: prepared.fileName,
+      note: prepared.note,
+      message: String(data.message || 'Gambar terunggah ke Supabase.'),
+    };
+  };
+
+  const altFromFileName = (fileName: string) => fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+
+  // Unggah langsung dari blok gambar: URL hasil unggah masuk ke blok itu,
+  // tidak perlu salin URL dari kolom media di atas.
+  const uploadBlockImage = async (blockId: string, file: File | undefined) => {
+    if (!file) return;
+    setBusy(`upload-block-${blockId}`);
+    setMessage(null);
+    try {
+      const uploaded = await uploadImageFile(file);
+      setBlocks((prev) => {
+        const next = prev.map((block) => (block.id === blockId
+          ? { ...block, type: 'image' as BlockType, url: uploaded.url, alt: block.alt || altFromFileName(uploaded.fileName) }
+          : block));
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${uploaded.message}${uploaded.note} Gambar langsung masuk ke blok. Simpan draf untuk menyimpannya.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke blok.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // Jatuhkan/unggah beberapa gambar sekaligus: tiap gambar jadi blok gambar
+  // baru sesudah blok tujuan (atau di akhir editor bila tanpa tujuan).
+  const insertImageBlocks = async (files: File[], afterBlockId?: string) => {
+    const images = files.filter(isImageFile);
+    if (!images.length) {
+      setMessage({ type: 'error', text: 'Tidak ada gambar yang didukung. Jatuhkan PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.' });
+      return;
+    }
+    setBusy('upload-blocks');
+    setMessage(null);
+    try {
+      const created: CmsBlock[] = [];
+      for (const file of images) {
+        const uploaded = await uploadImageFile(file);
+        created.push({ ...newBlock('image'), url: uploaded.url, alt: altFromFileName(uploaded.fileName) });
+      }
+      setBlocks((prev) => {
+        const at = afterBlockId ? prev.findIndex((block) => block.id === afterBlockId) : -1;
+        const next = at >= 0
+          ? [...prev.slice(0, at + 1), ...created, ...prev.slice(at + 1)]
+          : [...prev, ...created];
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${created.length} gambar terunggah dan jadi blok gambar. Seret blok untuk mengatur urutan, lalu simpan draf.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke blok.' });
+    } finally {
+      setBusy('');
+    }
   };
 
   const uploadImage = async (file: File | undefined) => {
@@ -615,11 +740,80 @@ export const AdminPayloadCMS: React.FC = () => {
                   {collection === 'banner' || editorMode === 'markdown' ? (
                     <textarea value={selected.content} onChange={(e) => update({ content: e.target.value })} rows={14} className={`${inputCls} leading-relaxed`} placeholder="Tulis konten di sini..." />
                   ) : (
-                    <div className="space-y-3">
-                      <p className="text-xs text-stone-500 leading-relaxed">Susun konten per blok. Hasilnya tetap Markdown aman yang sama untuk pratinjau dan publish.</p>
+                    <div
+                      className={`space-y-3 rounded-2xl ${editorFileDrag ? 'outline outline-2 outline-dashed outline-amber-400 outline-offset-4' : ''}`}
+                      onDragOver={(e) => {
+                        if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setEditorFileDrag(true); }
+                      }}
+                      onDragLeave={() => setEditorFileDrag(false)}
+                      onDrop={(e) => {
+                        setEditorFileDrag(false);
+                        if (e.dataTransfer.files.length) {
+                          e.preventDefault();
+                          insertImageBlocks(Array.from(e.dataTransfer.files));
+                        }
+                      }}
+                    >
+                      <p className="text-xs text-stone-500 leading-relaxed">Susun konten per blok. Seret pegangan <GripVertical className="inline w-3.5 h-3.5 align-text-bottom" /> untuk memindah urutan blok, atau jatuhkan berkas gambar ke editor/blok untuk langsung jadi blok gambar. Hasilnya tetap Markdown aman yang sama untuk pratinjau dan publish.</p>
                       {blocks.map((block, index) => (
-                        <div key={block.id} className="rounded-2xl border border-stone-800 bg-stone-950 p-3 space-y-2">
+                        <div
+                          key={block.id}
+                          onDragOver={(e) => {
+                            const types = Array.from(e.dataTransfer.types);
+                            if (types.includes('Files')) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setFileDropBlockId(block.id);
+                              return;
+                            }
+                            if (!dragBlockId || dragBlockId === block.id) return;
+                            e.preventDefault();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setDropHint({ id: block.id, position: e.clientY < rect.top + rect.height / 2 ? 'before' : 'after' });
+                          }}
+                          onDragLeave={() => {
+                            if (fileDropBlockId === block.id) setFileDropBlockId('');
+                            if (dropHint?.id === block.id) setDropHint(null);
+                          }}
+                          onDrop={(e) => {
+                            const files = Array.from(e.dataTransfer.files);
+                            setFileDropBlockId('');
+                            setEditorFileDrag(false);
+                            if (files.length) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (block.type === 'image' && files.length === 1) uploadBlockImage(block.id, files[0]);
+                              else insertImageBlocks(files, block.id);
+                              return;
+                            }
+                            const sourceId = e.dataTransfer.getData('application/x-cms-block') || dragBlockId;
+                            if (sourceId) {
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              reorderBlock(sourceId, block.id, dropHint?.id === block.id ? dropHint.position : (e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'));
+                            }
+                            setDragBlockId('');
+                            setDropHint(null);
+                          }}
+                          className={`relative rounded-2xl border bg-stone-950 p-3 space-y-2 transition ${dragBlockId === block.id ? 'opacity-50 border-amber-500/60' : fileDropBlockId === block.id ? 'border-amber-400' : 'border-stone-800'} ${dropHint?.id === block.id && dropHint.position === 'before' ? 'shadow-[0_-3px_0_0_#f59e0b]' : ''} ${dropHint?.id === block.id && dropHint.position === 'after' ? 'shadow-[0_3px_0_0_#f59e0b]' : ''}`}
+                        >
                           <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              draggable
+                              role="button"
+                              aria-label={`Seret untuk memindah blok ${index + 1}`}
+                              title="Seret untuk memindah urutan blok"
+                              onDragStart={(e) => {
+                                setDragBlockId(block.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('application/x-cms-block', block.id);
+                                e.dataTransfer.setData('text/plain', block.id);
+                              }}
+                              onDragEnd={() => { setDragBlockId(''); setDropHint(null); }}
+                              className="inline-flex items-center justify-center p-2 rounded-lg border border-stone-800 text-stone-400 cursor-grab active:cursor-grabbing hover:text-amber-300 hover:border-amber-500/40 touch-none"
+                            >
+                              <GripVertical className="w-4 h-4" />
+                            </span>
                             <select value={block.type} onChange={(e) => patchBlock(block.id, { type: e.target.value as BlockType })} className="bg-stone-900 border border-stone-800 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-200">
                               {(Object.keys(BLOCK_LABELS) as BlockType[]).map((type) => <option key={type} value={type}>{BLOCK_LABELS[type]}</option>)}
                             </select>
@@ -635,9 +829,16 @@ export const AdminPayloadCMS: React.FC = () => {
                             <div className="py-3"><div className="border-t border-stone-700" /></div>
                           ) : block.type === 'image' ? (
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                              <label className={`md:col-span-2 flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed px-4 py-5 text-center cursor-pointer transition ${fileDropBlockId === block.id ? 'border-amber-400 bg-amber-500/10' : 'border-stone-700 hover:border-amber-500/50 hover:bg-stone-900'}`}>
+                                {busy === `upload-block-${block.id}` ? <Loader2 className="w-5 h-5 animate-spin text-amber-300" /> : <Upload className="w-5 h-5 text-amber-300" />}
+                                <span className="text-sm font-bold text-stone-200">{busy === `upload-block-${block.id}` ? 'Mengunggah gambar ke blok...' : 'Unggah gambar langsung ke blok ini'}</span>
+                                <span className="text-xs text-stone-500">Klik untuk memilih, atau jatuhkan berkas gambar ke blok ini. PNG/JPEG/WebP asal maks 15 MB di-resize aman; GIF maks 2 MB.</span>
+                                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadBlockImage(block.id, e.target.files?.[0]); e.target.value = ''; }} />
+                              </label>
                               <input value={block.url || ''} onChange={(e) => patchBlock(block.id, { url: e.target.value })} className={inputCls} placeholder="URL gambar /api/cms/media/... atau https://..." />
                               <input value={block.alt || ''} onChange={(e) => patchBlock(block.id, { alt: e.target.value })} className={inputCls} placeholder="Teks alternatif gambar" />
-                              <p className="md:col-span-2 text-xs text-stone-500">Unggah gambar lewat kolom media di atas, lalu salin URL-nya ke blok ini. Hanya tautan internal atau https yang tampil aman.</p>
+                              {block.url ? <BlockImagePreview url={block.url} alt={block.alt || ''} /> : null}
+                              <p className="md:col-span-2 text-xs text-stone-500">Gambar unggahan tersimpan di Supabase dan hanya tampil publik sesudah konten diterbitkan. URL manual hanya tautan internal atau https yang tampil aman.</p>
                             </div>
                           ) : block.type === 'heading' || block.type === 'subheading' ? (
                             <input value={block.text} onChange={(e) => patchBlock(block.id, { text: e.target.value })} className={`${inputCls} font-bold`} placeholder={block.type === 'heading' ? 'Judul bagian' : 'Subjudul bagian'} />
@@ -662,6 +863,11 @@ export const AdminPayloadCMS: React.FC = () => {
                             <Plus className="w-3.5 h-3.5" /><Icon className="w-3.5 h-3.5" />{label}
                           </button>
                         ))}
+                        <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/40 text-amber-200 text-xs font-bold hover:bg-amber-500/10 cursor-pointer">
+                          {busy === 'upload-blocks' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                          Unggah Gambar ke Blok
+                          <input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { insertImageBlocks(Array.from(e.target.files || [])); e.target.value = ''; }} />
+                        </label>
                       </div>
                     </div>
                   )}
@@ -758,7 +964,7 @@ export const AdminPayloadCMS: React.FC = () => {
         reverse proxy, atau pindah framework. CMS terintegrasi ini memberi fungsi yang dibutuhkan Portal Uang di domain
         yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Media gambar bisa diunggah dengan
         resize aman, konten disusun lewat editor blok sederhana, dan edit bersamaan antar-admin dilindungi kunci
-        serta deteksi konflik versi. Batasnya: belum editor visual drag-and-drop, pemotongan gambar, atau
+        serta deteksi konflik versi. Blok bisa diseret untuk mengatur urutan dan gambar bisa diunggah langsung dari blok gambar. Batasnya: belum pemotongan gambar atau
         penyimpanan objek seperti Payload.
       </div>
     </div>
