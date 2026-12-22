@@ -126,7 +126,7 @@ export default function Affiliate() {
     if (busy) return;
     if (pin.length !== 6) { setMsg('PIN afiliator harus 6 digit angka.'); return; }
     if (joinConfirmPin !== pin) { setMsg('Konfirmasi PIN afiliator tidak sama dengan PIN. Ulangi PIN yang sama persis.'); return; }
-    if (jargonPaymentId && (!/^J\d{5}$/.test(jargonPaymentId) || Number(jargonPaymentId.slice(1)) < 1 || Number(jargonPaymentId.slice(1)) > 10000)) { setMsg('Nomor akun JargonPayment harus format J diikuti 5 digit dari J00001 sampai J10000, contoh J00002.'); return; }
+    if (jargonPaymentId && (!/^J\d{1,20}$/.test(jargonPaymentId))) { setMsg('Nomor akun JargonPayment harus awalan J diikuti angka, contoh J123.'); return; }
     setBusy('login'); setMsg('');
     try {
       const memberToken = localStorage.getItem('auraledger_auth_token') || '';
@@ -244,7 +244,7 @@ export default function Affiliate() {
             <li>Minimal pencairan <strong>Rp20.000</strong>. Contoh: paket 1 Tahun Rp349.000 memberi komisi Rp104.700 tiap perpanjangan.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
-            Komisi dikirim admin secara manual sebagai <strong>saldo JargonPayment</strong> ke nomor akun JargonPayment tujuan WD terkunci milikmu (J00001 sampai J10000). Kode ajakanmu terpisah, format PUxxxx dari sistem. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).
+            Komisi dikirim admin secara manual sebagai <strong>saldo JargonPayment</strong> ke nomor akun JargonPayment tujuan WD terkunci milikmu (awalan J diikuti angka, contoh J123). Kode ajakanmu terpisah, format PUxxxx dari sistem. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).
           </div>
         </section>
         {!data ? (
@@ -253,7 +253,7 @@ export default function Affiliate() {
             <p className="text-sm text-slate-600">Gunakan email akun Portal Uang yang sama, ditambah PIN afiliator 6 digit. Sesi afiliator terpisah dan berlaku 12 jam. Saat pertama kali masuk, PIN yang kamu buat akan menjadi PIN afiliatormu.</p>
             <ol className="text-sm text-slate-600 space-y-1 list-decimal pl-5">
               <li>Periksa email Portal Uangmu pada formulir di bawah ini.</li>
-              <li>Daftar JargonPayment untuk mendapat nomor akun (J00001 sampai J10000); pengalihan otomatisnya bisa dibatalkan.</li>
+              <li>Daftar JargonPayment untuk mendapat nomor akun (awalan J diikuti angka, contoh J123); pengalihan otomatisnya bisa dibatalkan.</li>
               <li>Isi nomor akun itu dan buat PIN 6 digit. Nomor itu menjadi kode ajakanmu dan langsung terkunci.</li>
             </ol>
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
@@ -267,7 +267,7 @@ export default function Affiliate() {
             {emailOk && (
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
-                  <p>Emailmu terdaftar. Berikutnya daftar JargonPayment dan catat nomor akunmu (J00001 sampai J10000) sebagai tujuan pencairan komisi.</p>
+                  <p>Emailmu terdaftar. Berikutnya daftar JargonPayment dan catat nomor akunmu (awalan J diikuti angka, contoh J123) sebagai tujuan pencairan komisi.</p>
                   {redirectSeconds !== null && !redirectCancelled ? (
                     <p className="font-semibold" role="status" aria-live="polite">
                       {lang === 'en'

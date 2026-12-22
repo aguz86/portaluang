@@ -11,7 +11,7 @@ import { checkUserAccess } from './userAuth';
 // DAN setiap perpanjangan pengguna yang langsung diajak afiliator itu, selama ia
 // masih berlangganan, ke afiliator first-touch yang sama. Tidak ada level 2 dst:
 // pengguna yang diajak oleh downline TIDAK memberi komisi ke afiliator di atasnya.
-// Kode referral afiliator = user ID JargonPayment miliknya (J00001-J10000),
+// Kode referral afiliator = user ID JargonPayment miliknya (awalan J diikuti angka),
 // autolock: sekali terikat tidak bisa diubah user maupun admin.
 // Komisi HANYA dari pembayaran langganan yang terverifikasi callback
 // Duitku (signature + nominal + order dikenal), bukan trial/kompensasi.
@@ -3074,15 +3074,15 @@ function verifySession(token: string): string | null {
   } catch { return null; }
 }
 // Keputusan Sam 2026-12-22: ID afiliator Portal Uang = PU + 4 digit dibuat
-// sistem (kode referral). Nomor JargonPayment J + 5 digit HANYA tujuan WD,
+// sistem (kode referral). Nomor JargonPayment J + digit bebas (1-20 digit) HANYA tujuan WD,
 // terkunci sesudah admin approve bukti. Validasi pending tetap.
 export const normalizeJargonPaymentId = (v: any) => normalizeText(v).toUpperCase();
 export const isValidJargonPaymentId = (v: string) =>
-  /^J\d{5}$/.test(v) && Number(v.slice(1)) >= 1 && Number(v.slice(1)) <= 10000;
+  /^J\d{1,20}$/.test(v);
 export const isValidPuCode = (v: string) => /^PU\d{4}$/.test(v) && Number(v.slice(2)) >= 1;
 const codeTaken = (store: Store, code: string, exceptEmail = '') =>
   Object.values(store.affiliates).some((a: any) =>
-    a.email !== exceptEmail && a.status !== 'rejected' && a.code === code);
+    a.email !== exceptEmail && a.code === code); // kode PU tidak pernah dipakai ulang, PU0001 afiliator pertama
 const payoutTaken = (store: Store, id: string, exceptEmail = '') =>
   Object.values(store.affiliates).some((a: any) =>
     a.email !== exceptEmail && a.status !== 'rejected' && a.jargonPaymentId === id);
@@ -3851,7 +3851,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       if (!existing) {
         if (!isValidJargonPaymentId(jargonPaymentId))
           return res.status(400).json({ success: false, needJargonPaymentId: true,
-            error: 'Isi nomor JargonPayment tujuan WD milikmu (J00001 sampai J10000). ID afiliatormu dibuat sistem format PUxxxx; nomor J hanya tujuan pencairan dan terkunci sesudah admin menyetujui bukti.' });
+            error: 'Isi nomor JargonPayment tujuan WD milikmu (awalan J diikuti angka, contoh J123). ID afiliatormu dibuat sistem format PUxxxx; nomor J hanya tujuan pencairan dan terkunci sesudah admin menyetujui bukti.' });
         if (!proof)
           return res.status(400).json({ success: false, needProof: true,
             error: 'Unggah bukti screenshot profil JargonPayment yang menampilkan nomor J dan email yang sama dengan email member Portal Uang (PNG/JPG/WebP maks ~675KB). Admin memeriksa manual karena Portal Uang tidak mengakses database JargonPayment.' });
@@ -3898,8 +3898,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           const payoutId = jargonPaymentId || (isValidJargonPaymentId(existing.code || '') ? existing.code : '');
           if (!isValidJargonPaymentId(payoutId))
             return res.status(400).json({ success: false, needJargonPaymentId: true,
-              error: 'Isi nomor JargonPayment tujuan WD (J00001 sampai J10000). ID afiliator PUxxxx dibuat sistem.' });
-          if (!proof && existing.status !== 'active')
+              error: 'Isi nomor JargonPayment tujuan WD (awalan J diikuti angka, contoh J123). ID afiliator PUxxxx dibuat sistem.' });
+          if (!proof && existing.verificationStatus !== 'approved')
             return res.status(400).json({ success: false, needProof: true,
               error: 'Unggah bukti screenshot profil JargonPayment (nomor J + email sama) untuk diperiksa admin.' });
           affiliate = await mutateStore(pool, (store) => {
@@ -3916,7 +3916,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             a.code = nextPuCode(store);
             a.jargonPaymentId = payoutId;
             a.codeLocked = true; a.codeLockedAt = new Date().toISOString();
-            a.payoutLocked = a.status === 'active';
+            a.payoutLocked = a.verificationStatus === 'approved' && Boolean(a.proofHash); if (!a.payoutLocked) { a.status = 'pending'; a.verificationStatus = 'pending'; }
             if (a.status !== 'active') { a.status = 'pending'; a.verificationStatus = 'pending'; }
             if (proof) { a.proofImage = proof.image; a.proofHash = proof.hash; a.proofAt = new Date().toISOString(); }
             for (const attr of Object.values(store.attributions) as any[])
@@ -4057,7 +4057,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   });
 
   // Pencairan: ID selalu sama dengan kode referral/user ID JargonPayment yang
-  // terkunci (J00001-J10000), tidak diisi bebas dan tidak bisa diganti.
+  // terkunci (awalan J diikuti angka), tidak diisi bebas dan tidak bisa diganti.
   // Konfirmasi ulang PIN + persetujuan. Atomik (CAS): saldo tersedia dicek
   // ulang dan payout dibuat dalam mutasi yang sama, jadi dua pengajuan
   // bersamaan tidak bisa menghabiskan saldo yang sama dua kali.
@@ -4388,7 +4388,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         const a: any = Object.values(store.affiliates).find((x: any) => x.code === String(req.params.code).toUpperCase());
         if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
         a.status = status;
-        if (status === 'active') { a.verificationStatus = 'approved'; a.verifiedAt = new Date().toISOString(); a.payoutLocked = isValidJargonPaymentId(a.jargonPaymentId || ''); a.payoutLockedAt = new Date().toISOString(); delete a.proofImage; }
+        if (status === 'active') { if (!a.proofHash || !isValidJargonPaymentId(a.jargonPaymentId || '')) throw httpError(400, { success: false, error: 'Bukti screenshot profil JargonPayment wajib diperiksa manual sebelum approve. Afiliator belum mengunggah bukti nomor J + email sama.' }); a.verificationStatus = 'approved'; a.verifiedAt = new Date().toISOString(); a.payoutLocked = isValidJargonPaymentId(a.jargonPaymentId || ''); a.payoutLockedAt = new Date().toISOString(); delete a.proofImage; }
         if (status === 'rejected') { a.verificationStatus = 'rejected'; a.verifiedAt = new Date().toISOString(); a.payoutLocked = false; delete a.proofImage; }
         audit(store, 'affiliate_' + status, 'admin', a.code);
         return { save: true, value: null };
