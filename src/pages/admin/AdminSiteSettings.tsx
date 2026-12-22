@@ -1,0 +1,252 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check, Eye, EyeOff, Globe, Loader2, Mail, MapPin, Save,
+} from 'lucide-react';
+import {
+  SOCIAL_PLATFORM_LABELS, type SiteSettings, type SocialPlatform,
+} from '../../hooks/useSiteSettings';
+import { SocialIcons } from '../../components/SocialIcons';
+
+const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+
+const PLATFORMS: SocialPlatform[] = [
+  'instagram', 'facebook', 'tiktok', 'youtube', 'telegram', 'x', 'whatsapp', 'threads',
+];
+
+const PLACEHOLDERS: Record<SocialPlatform, string> = {
+  instagram: 'https://instagram.com/portaluang',
+  facebook: 'https://facebook.com/portaluang',
+  tiktok: 'https://tiktok.com/@portaluang',
+  youtube: 'https://youtube.com/@portaluang',
+  telegram: 'https://t.me/portaluang',
+  x: 'https://x.com/portaluang',
+  whatsapp: 'https://wa.me/6281234567890',
+  threads: 'https://threads.net/@portaluang',
+};
+
+const EMPTY: SiteSettings = {
+  tagline: '',
+  contactEmail: '',
+  address: '',
+  socials: PLATFORMS.map((platform) => ({ platform, url: '', active: false })),
+};
+
+export const AdminSiteSettings: React.FC = () => {
+  const [settings, setSettings] = useState<SiteSettings>(EMPTY);
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const dirty = useMemo(() => JSON.stringify(settings) !== savedSnapshot, [settings, savedSnapshot]);
+  const activeSocials = settings.socials.filter((s) => s.active && s.url.trim());
+
+  const load = async () => {
+    setLoading(true); setError('');
+    try {
+      const res = await fetch('/api/admin/site-settings', {
+        headers: { Authorization: `Bearer ${token()}` },
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Gagal memuat pengaturan situs');
+      const loaded: SiteSettings = {
+        ...EMPTY,
+        ...data.settings,
+        socials: PLATFORMS.map((platform) => {
+          const found = (data.settings.socials || []).find((s: any) => s.platform === platform);
+          return { platform, url: found?.url || '', active: Boolean(found?.active) };
+        }),
+      };
+      setSettings(loaded);
+      setSavedSnapshot(JSON.stringify(loaded));
+    } catch (e: any) {
+      setError(e.message || 'Gagal memuat pengaturan situs');
+    } finally { setLoading(false); }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const updateSocial = (platform: SocialPlatform, patch: Partial<{ url: string; active: boolean }>) =>
+    setSettings((prev) => ({
+      ...prev,
+      socials: prev.socials.map((s) => (s.platform === platform ? { ...s, ...patch } : s)),
+    }));
+
+  const save = async () => {
+    setSaving(true); setError(''); setMessage('');
+    try {
+      const res = await fetch('/api/admin/site-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+        body: JSON.stringify({ settings }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Gagal menyimpan pengaturan situs');
+      setSettings(data.settings);
+      setSavedSnapshot(JSON.stringify(data.settings));
+      setMessage(data.message || 'Pengaturan situs tersimpan dan langsung tampil.');
+    } catch (e: any) {
+      setError(e.message || 'Gagal menyimpan pengaturan situs');
+    } finally { setSaving(false); }
+  };
+
+  const inputClass = 'w-full min-h-[44px] rounded-xl border border-stone-700 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-400';
+  const labelClass = 'mb-1 block text-xs font-bold text-stone-400';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-extrabold text-white sm:text-2xl">
+            <Globe className="h-6 w-6 text-rose-400" /> Pengaturan Situs
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-stone-400">
+            Tagline web, email kontak, alamat, dan link icon sosmed footer. Tampil di halaman kontak
+            dan footer, perubahan langsung tampil ke pengguna tanpa reload. Menu ini tidak menampilkan
+            saldo pengguna mana pun.
+          </p>
+        </div>
+        <button
+          type="button" onClick={save} disabled={saving || loading || !dirty}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-500 px-4 text-sm font-bold text-stone-950 transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          Simpan &amp; Tampilkan
+        </button>
+      </div>
+
+      {error && <div className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</div>}
+      {message && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
+          <Check className="h-4 w-4" /> {message}
+        </div>
+      )}
+      {dirty && !message && (
+        <div className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-300">
+          Ada perubahan belum disimpan. Pengguna masih melihat versi sebelumnya.
+        </div>
+      )}
+
+      {loading ? (
+        <Loader2 className="h-6 w-6 animate-spin text-stone-400" />
+      ) : (
+        <>
+          <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-4">
+            <h2 className="mb-3 text-sm font-extrabold text-white">Pratinjau Footer &amp; Kontak</h2>
+            <div className="rounded-2xl bg-white p-4 text-slate-900">
+              <div className="text-base font-extrabold">Portal Uang</div>
+              <div className="text-sm font-medium text-slate-500">{settings.tagline || 'Tagline web'}</div>
+              <div className="mt-3 space-y-1.5 text-sm text-slate-600">
+                <div className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-[#2563EB]" /> {settings.contactEmail || 'email@contoh.id'}
+                </div>
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-[#2563EB]" /> {settings.address || 'Alamat'}
+                </div>
+              </div>
+              {activeSocials.length > 0 ? (
+                <SocialIcons socials={settings.socials} className="mt-4" />
+              ) : (
+                <p className="mt-4 rounded-xl border border-dashed border-slate-300 p-3 text-center text-sm text-slate-500">
+                  Belum ada icon sosmed aktif, footer tidak menampilkan icon sosmed.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-4">
+            <h2 className="mb-3 text-sm font-extrabold text-white">Tagline, Email &amp; Alamat</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className={labelClass} htmlFor="site-tagline">Tagline web (maks 90 karakter)</label>
+                <input
+                  id="site-tagline" className={inputClass} maxLength={90}
+                  value={settings.tagline}
+                  onChange={(e) => setSettings({ ...settings, tagline: e.target.value })}
+                  placeholder="Uang tenang, keputusan jelas"
+                />
+                <p className="mt-1 text-[11px] text-stone-500">Tampil di bawah logo, footer, dan halaman kontak.</p>
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="site-email">Email kontak</label>
+                <input
+                  id="site-email" type="email" className={inputClass} maxLength={120}
+                  value={settings.contactEmail}
+                  onChange={(e) => setSettings({ ...settings, contactEmail: e.target.value })}
+                  placeholder="support@portaluang.id"
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="site-address">Alamat</label>
+                <input
+                  id="site-address" className={inputClass} maxLength={240}
+                  value={settings.address}
+                  onChange={(e) => setSettings({ ...settings, address: e.target.value })}
+                  placeholder="Jakarta, Indonesia"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-white">Icon Sosmed Footer</h2>
+              <span className="text-xs text-stone-400">{activeSocials.length} aktif dari {PLATFORMS.length} sosmed</span>
+            </div>
+            <div className="space-y-3">
+              {settings.socials.map((social) => (
+                <div
+                  key={social.platform}
+                  className={`grid gap-2 rounded-2xl border p-3 sm:grid-cols-[150px_1fr_auto] sm:items-end ${
+                    social.active ? 'border-stone-700 bg-stone-950/40' : 'border-stone-800 bg-stone-950/20 opacity-80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 pb-1">
+                    <SocialIcons socials={[{ ...social, active: true, url: social.url || 'https://portaluang.id' }]} />
+                    <span className="text-sm font-bold text-white">{SOCIAL_PLATFORM_LABELS[social.platform]}</span>
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor={`social-${social.platform}`}>
+                      Link {SOCIAL_PLATFORM_LABELS[social.platform]} (wajib https)
+                    </label>
+                    <input
+                      id={`social-${social.platform}`} className={inputClass}
+                      value={social.url}
+                      onChange={(e) => updateSocial(social.platform, { url: e.target.value })}
+                      placeholder={PLACEHOLDERS[social.platform]}
+                      inputMode="url"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateSocial(social.platform, { active: !social.active })}
+                    aria-pressed={social.active}
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold ${
+                      social.active ? 'bg-emerald-600 text-white' : 'bg-stone-800 text-stone-300'
+                    }`}
+                  >
+                    {social.active ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                    {social.active ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-stone-500">
+              Icon hanya tampil di footer dan halaman kontak bila aktif dan link https terisi.
+              Kosongkan link atau nonaktifkan untuk menyembunyikan icon.
+            </p>
+          </section>
+
+          <button
+            type="button" onClick={save} disabled={saving || !dirty}
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-500 px-4 text-sm font-bold text-stone-950 transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+          >
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            Simpan &amp; Tampilkan ke Pengguna
+          </button>
+        </>
+      )}
+    </div>
+  );
+};

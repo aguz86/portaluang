@@ -8,6 +8,8 @@ interface BrandLogoProps {
   className?: string;
   /** Sembunyikan jargon (hanya logo + nama) bila ruang sangat sempit. */
   hideTagline?: boolean;
+  /** Tagline custom dari admin Pengaturan Situs; kosong = jargon bawaan bahasa. */
+  tagline?: string;
 }
 
 /**
@@ -20,16 +22,18 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   appName,
   className = '',
   hideTagline = false,
+  tagline,
 }) => {
   const { t } = useLanguage();
   const name = appName || 'Portal Uang';
+  const shownTagline = tagline?.trim() || t('brand.tagline');
 
   return (
     <Link
       to={to}
       className={`flex items-center gap-2.5 group shrink-0 min-w-0 ${className}`}
-      aria-label={`${name} — ${t('brand.tagline')}`}
-      title={`${name} — ${t('brand.tagline')}`}
+      aria-label={`${name} — ${shownTagline}`}
+      title={`${name} — ${shownTagline}`}
     >
       <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] shadow-sm shadow-blue-600/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
         <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-7 sm:h-7" role="img" aria-hidden="true">
@@ -51,7 +55,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         </span>
         {!hideTagline && (
           <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 whitespace-nowrap">
-            {t('brand.tagline')}
+            {shownTagline}
           </span>
         )}
       </span>

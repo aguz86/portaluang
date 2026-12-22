@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
+import { SocialIcons } from "../components/SocialIcons";
+import { useSiteSettings } from "../hooks/useSiteSettings";
 import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle } from "lucide-react";
 
 export default function Contact() {
   const { settings } = useGlobalSettings();
+  const site = useSiteSettings();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
@@ -49,6 +52,7 @@ export default function Contact() {
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-3">
               Hubungi Kami
             </h1>
+            <p className="text-base font-semibold text-[#2563EB]">{site.tagline}</p>
             <p className="text-slate-600 text-base leading-relaxed">
               Punya pertanyaan, kendala teknis, atau saran pengembangan untuk {settings.appName}? Tim kami siap membantu Anda.
             </p>
@@ -61,7 +65,7 @@ export default function Contact() {
               </div>
               <div>
                 <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Email Support</div>
-                <div className="text-sm font-bold text-slate-900">support@portaluang.id</div>
+                <a href={`mailto:${site.contactEmail}`} className="text-sm font-bold text-slate-900 hover:text-[#2563EB]">{site.contactEmail}</a>
               </div>
             </div>
 
@@ -80,10 +84,17 @@ export default function Contact() {
                 <MapPin className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Lokasi</div>
-                <div className="text-sm font-bold text-slate-900">Jakarta, Indonesia</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Alamat</div>
+                <div className="text-sm font-bold text-slate-900">{site.address}</div>
               </div>
             </div>
+
+            {site.socials.length > 0 && (
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Media Sosial</div>
+                <SocialIcons socials={site.socials} />
+              </div>
+            )}
           </div>
         </div>
 

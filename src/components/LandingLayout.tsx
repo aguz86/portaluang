@@ -1,15 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { FaWhatsapp, FaTiktok, FaThreads, FaInstagram, FaYoutube, FaFacebook } from 'react-icons/fa6';
-import { ChevronDown, User, Settings, LogOut, Menu, X, Palette, Check } from 'lucide-react';
+import { FaWhatsapp } from 'react-icons/fa6';
+import { ChevronDown, User, Settings, LogOut, Menu, X, Palette, Check, Mail, MapPin } from 'lucide-react';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { isSafeUrl } from '../utils/security';
 import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
 import { getUserProfile } from '../utils/subscription';
-import { safeParseJson } from '../utils/safeFetch';
 import { CURATED_THEMES, useUserTheme } from '../utils/theme';
 import { LanguageToggle, useLanguage } from '../i18n';
 import { BrandLogo } from './BrandLogo';
+import { SocialIcons } from './SocialIcons';
+import { DEFAULT_TAGLINE, useSiteSettings } from '../hooks/useSiteSettings';
 
 export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
@@ -17,7 +18,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const { settings } = useGlobalSettings();
   const { themeMode, setThemeMode, isDark } = useUserTheme();
   const { t } = useLanguage();
-  const [socials, setSocials] = useState<any>({});
+  const site = useSiteSettings();
+  const customTagline = site.tagline && site.tagline !== DEFAULT_TAGLINE ? site.tagline : undefined;
+  const whatsapp = site.socials.find((s) => s.platform === 'whatsapp' && s.active && s.url)?.url;
 
   const [isAuth, setIsAuth] = useState(checkIsAuthenticated);
   const [userProfile, setUserProfile] = useState(() => (checkIsAuthenticated() ? getUserProfile() : null));
@@ -25,16 +28,6 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch('/api/public-settings')
-      .then((res) => safeParseJson(res))
-      .then((data) => {
-        if (data?.success && data.socials) {
-          setSocials(data.socials);
-        }
-      })
-      .catch(console.error);
-  }, []);
 
   useEffect(() => {
     const authStatus = checkIsAuthenticated();
@@ -81,7 +74,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16 items-center gap-2 sm:gap-4">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
-            <BrandLogo to="/" appName={settings.appName} />
+            <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
 
             {/* Center Navigation Links (5 links) */}
             <div className="hidden md:flex items-center gap-7">
@@ -286,47 +279,23 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
       {/* Unified Light Footer */}
       <footer className="border-t border-slate-200/80 bg-white py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8">
-          <div>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-8">
+          <div className="col-span-2 md:col-span-1">
             <div className="mb-3">
-              <BrandLogo to="/" appName={settings.appName} />
+              <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
             <p className="text-slate-500 text-sm leading-relaxed">
-              Personal Finance OS yang membantu Anda mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
+              {customTagline || t('brand.tagline')}. Personal Finance OS yang membantu Anda mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
             </p>
-
-            <div className="flex items-center gap-4 mt-5">
-              {socials.whatsapp && isSafeUrl(socials.whatsapp) && (
-                <a href={socials.whatsapp} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#25D366] transition-colors" aria-label="WhatsApp">
-                  <FaWhatsapp className="w-5 h-5" />
-                </a>
-              )}
-              {socials.tiktok && isSafeUrl(socials.tiktok) && (
-                <a href={socials.tiktok} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-slate-900 transition-colors" aria-label="TikTok">
-                  <FaTiktok className="w-5 h-5" />
-                </a>
-              )}
-              {socials.threads && isSafeUrl(socials.threads) && (
-                <a href={socials.threads} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-slate-900 transition-colors" aria-label="Threads">
-                  <FaThreads className="w-5 h-5" />
-                </a>
-              )}
-              {socials.instagram && isSafeUrl(socials.instagram) && (
-                <a href={socials.instagram} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#E1306C] transition-colors" aria-label="Instagram">
-                  <FaInstagram className="w-5 h-5" />
-                </a>
-              )}
-              {socials.youtube && isSafeUrl(socials.youtube) && (
-                <a href={socials.youtube} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#FF0000] transition-colors" aria-label="YouTube">
-                  <FaYoutube className="w-5 h-5" />
-                </a>
-              )}
-              {socials.facebook && isSafeUrl(socials.facebook) && (
-                <a href={socials.facebook} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#1877F2] transition-colors" aria-label="Facebook">
-                  <FaFacebook className="w-5 h-5" />
-                </a>
-              )}
+            <div className="mt-4 space-y-1.5 text-sm text-slate-500">
+              <a href={`mailto:${site.contactEmail}`} className="flex items-center gap-2 hover:text-[#2563EB] transition-colors">
+                <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail}
+              </a>
+              <div className="flex items-center gap-2">
+                <MapPin className="w-4 h-4 shrink-0" /> {site.address}
+              </div>
             </div>
+            <SocialIcons socials={site.socials} className="mt-5" />
           </div>
 
           <div>
@@ -399,9 +368,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       </footer>
 
       {/* Floating WhatsApp Button */}
-      {socials.whatsapp && isSafeUrl(socials.whatsapp) && (
+      {whatsapp && isSafeUrl(whatsapp) && (
         <a
-          href={socials.whatsapp}
+          href={whatsapp}
           target="_blank"
           rel="noopener noreferrer"
           className="fixed bottom-5 right-5 z-40 bg-[#25D366] text-white w-12 h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center group"
