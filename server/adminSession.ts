@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import net from 'net';
 
 // Sesi admin persisten lintas restart/deploy Altare.
 //
@@ -22,6 +21,7 @@ import net from 'net';
 export const ADMIN_SESSION_COOKIE = 'portal_admin_session';
 const SECRET_KEY = 'admin_session_secret';
 const REVOCATIONS_KEY = 'admin_session_revocations';
+const LEGACY_REVOKED_BEFORE_KEY = 'admin_session_legacy_revoked_before';
 
 type Pool = { query: (sql: string, params?: any[]) => Promise<any> };
 
@@ -29,6 +29,7 @@ let cachedSecret = '';
 let cachedSecretAt = 0;
 const SECRET_CACHE_TTL_MS = 5 * 60_000;
 let secretPromise: Promise<string> | null = null;
+let legacyRevokedBeforeCache: { at: number; before: number } | null = null;
 
 const readState = async (pool: Pool, id: string): Promise<any> => {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [id]);
@@ -105,11 +106,13 @@ export const __resetAdminSessionCacheForTest = () => {
   revocationCache = null;
   revocationGeneration = 0;
   recentRevocations = [];
+  legacyRevokedBeforeCache = null;
 };
 
 export interface AdminSessionPayload {
   email: string;
   exp: number;
+  iat: number;
   jti: string;
 }
 
@@ -150,7 +153,7 @@ export const verifyAdminTokenWithSecret = (secret: string, raw: string): AdminSe
     if (d.jti !== undefined && !/^[0-9a-f]{16,64}$/i.test(String(d.jti))) return null;
     // Token lama tanpa jti (sebelum patch ini) tetap diterima sampai
     // kedaluwarsa alaminya; token baru selalu ber-jti dan bisa dicabut.
-    return { email, exp: d.exp, jti: String(d.jti || '').toLowerCase() };
+    return { email, exp: d.exp, iat: d.iat, jti: String(d.jti || '').toLowerCase() };
   } catch {
     return null;
   }
@@ -184,7 +187,7 @@ const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]>
   const seen = new Set<string>();
   const items: Revocation[] = (Array.isArray(data?.items) ? data.items : [])
     .filter((i: any) => typeof i?.jti === 'string' && i.jti && Number.isFinite(Number(i.exp)) && Number(i.exp) > now)
-    .map((i: any) => ({ jti: String(i.jti).trim().toLowerCase(), exp: Number(i.exp) }))
+    .map((i: any) => ({ jti: String(i.jti).toLowerCase(), exp: Number(i.exp) }))
     .sort((x: Revocation, y: Revocation) => y.exp - x.exp)
     .filter((i: Revocation) => (seen.has(i.jti) ? false : (seen.add(i.jti), true)))
     .slice(0, 5000);
@@ -206,7 +209,7 @@ const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]>
 // Token lama tanpa jti tetap bisa dicabut saat logout: identitas
 // pencabutannya hash token itu sendiri (token mentah tidak disimpan).
 export const adminTokenRevocationId = (jti: string, rawToken = ''): string =>
-  String(jti || '').trim().toLowerCase() || (rawToken ? `tok:${crypto.createHash('sha256').update(rawToken).digest('hex')}` : '');
+  String(jti || '').toLowerCase() || (rawToken ? `tok:${crypto.createHash('sha256').update(rawToken).digest('hex')}` : '');
 
 export const isAdminTokenRevoked = async (pool: Pool, jti: string, rawToken = ''): Promise<boolean> => {
   const id = adminTokenRevocationId(jti, rawToken);
@@ -246,8 +249,7 @@ export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, raw
     [REVOCATIONS_KEY, id, safeExp, Date.now()],
   );
   revocationGeneration += 1;
-  recentRevocations = [...recentRevocations.filter((i) => i.jti !== id && i.exp > Date.now()), { jti: id, exp: safeExp }]
-    .sort((x, y) => y.exp - x.exp).slice(0, 5000);
+  recentRevocations = [...recentRevocations.filter((i) => i.jti !== id && i.exp > Date.now()), { jti: id, exp: safeExp }];
   if (revocationCache) {
     const now = Date.now();
     revocationCache = {
@@ -256,6 +258,39 @@ export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, raw
         .sort((x, y) => y.exp - x.exp).slice(0, 5000),
     };
   }
+};
+
+// Token legacy tanpa jti: hash-revocation hanya mencabut token persis
+// itu. Logout legacy juga memasang cutoff persisten agar SEMUA token
+// tanpa jti terbitan sebelum cutoff mati (salinan lain di tab/perangkat
+// lama tidak hidup lagi). Token baru ber-jti tidak terpengaruh.
+export const revokeLegacyAdminTokens = async (pool: Pool, before = Date.now()): Promise<void> => {
+  const safeBefore = Number.isFinite(before) && before > 0 ? Math.floor(before) : Date.now();
+  // Cutoff hanya boleh maju, tidak mundur (logout lama tidak membuka lagi).
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = jsonb_build_object('before',
+       GREATEST(CASE WHEN coalesce(app_state.data->>'before', '') ~ '^[0-9]+$' THEN (app_state.data->>'before')::bigint ELSE 0 END, $3::bigint)), updated_at = NOW()`,
+    [LEGACY_REVOKED_BEFORE_KEY, JSON.stringify({ before: safeBefore }), safeBefore],
+  );
+  const prev = legacyRevokedBeforeCache?.before || 0;
+  legacyRevokedBeforeCache = { at: Date.now(), before: Math.max(prev, safeBefore) };
+};
+
+export const isLegacyAdminTokenRevoked = async (pool: Pool, iat: number): Promise<boolean> => {
+  if (!legacyRevokedBeforeCache || Date.now() - legacyRevokedBeforeCache.at >= 15_000) {
+    try {
+      const data = await readState(pool, LEGACY_REVOKED_BEFORE_KEY);
+      const before = Number(data?.before || 0);
+      legacyRevokedBeforeCache = { at: Date.now(), before: Number.isFinite(before) && before > 0 ? before : 0 };
+    } catch (err) {
+      // DB hiccup: pakai cache terakhir; tanpa cache lempar (503
+      // fail-closed di middleware), jangan anggap legacy sah.
+      if (!legacyRevokedBeforeCache) throw err;
+      legacyRevokedBeforeCache = { at: Date.now() - 10_000, before: legacyRevokedBeforeCache.before };
+    }
+  }
+  return legacyRevokedBeforeCache.before > 0 && Number(iat || 0) < legacyRevokedBeforeCache.before;
 };
 
 export const adminSessionCookieHeader = (token: string, ttlMs: number): string =>
@@ -283,7 +318,7 @@ export const adminTokenCandidates = (
 ): string[] => Array.from(new Set([
   parseAdminBearerToken(authorization),
   ...readAdminSessionCookies(cookieHeader),
-].filter((t) => t && t.length <= 4096))).slice(0, 8); // cap: header cookie raksasa/duplikat massal tidak memaksa verifikasi tanpa batas
+].filter((t) => t && t.length <= 4096))).slice(0, 8); // cap: cookie duplikat massal tidak memaksa verifikasi tanpa batas
 
 // Semua nilai cookie sesi (nama sama bisa duplikat dari Path lama /
 // versi lama): yang basi tidak boleh menutupi yang segar — pemanggil
@@ -320,33 +355,32 @@ export const isPrivateOrLoopbackRule = (rule: string): boolean => {
   return false;
 };
 
-const isValidWhitelistRule = (rule: string): boolean => {
-  const [addrRaw, prefixRaw, ...rest] = rule.split('/');
-  if (rest.length > 0) return false;
-  const addr = addrRaw.split('%')[0]; // zone id IPv6 (fe80::1%eth0)
-  const version = net.isIP(addr);
-  if (version !== 4 && version !== 6) return false;
-  if (prefixRaw === undefined) return true;
-  if (!/^\d+$/.test(prefixRaw)) return false;
-  const prefix = Number(prefixRaw);
-  // /0 = semua IP (allow-all tersamar, mis. 203.0.113.5/0): buang agar
-  // tidak meloloskan semua orang di samping aturan spesifik lain.
-  return prefix > 0 && prefix <= (version === 4 ? 32 : 128);
+const isValidWhitelistRuleShape = (rule: string): boolean => {
+  // Bentuk IP/CIDR saja. Hostname/prefix rusak dibuang: aturan seperti
+  // itu tidak akan pernah cocok IP dan hanya mengunci pemilik.
+  // Prefix /0 (mis. 203.0.113.5/0) cocok SEMUA IP = allow-all tersamar
+  // di samping aturan spesifik; buang juga.
+  const m = rule.match(/^(.+?)(?:\/(\d+))?$/);
+  if (!m) return false;
+  const addr = m[1].replace(/^\[(.*)\]$/, '$1').split('%')[0];
+  const isV4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(addr) && addr.split('.').every((o) => Number(o) <= 255);
+  const isV6 = addr.includes(':') && /^[0-9a-f:]+$/i.test(addr);
+  if (!isV4 && !isV6) return false;
+  if (m[2] !== undefined) {
+    const prefix = Number(m[2]);
+    if (prefix <= 0 || prefix > (isV4 ? 32 : 128)) return false;
+  }
+  return true;
 };
 
 export const effectiveWhitelistRules = (rules: string[]): { rules: string[]; ignoredPrivateOnly: boolean } => {
   // Aturan kosong/spasi/'*' bukan aturan pembatas: jangan sampai
   // aturan spasi saja mengunci pemilik (tidak akan pernah cocok IP).
-  // Aturan invalid (hostname, prefix rusak, /0 allow-all tersamar)
-  // juga dibuang: yang invalid tidak akan pernah cocok dan hanya
-  // mengunci pemilik, yang /0 meloloskan semua IP.
-  const raw = Array.from(new Set(
-    (Array.isArray(rules) ? rules : []).map((r) => String(r || '').trim().toLowerCase()).filter((r) => r && r !== '*'),
+  const clean = Array.from(new Set(
+    (Array.isArray(rules) ? rules : [])
+      .map((r) => String(r || '').trim().toLowerCase().replace(/%[^/]*/, ''))
+      .filter((r) => r && r !== '*' && isValidWhitelistRuleShape(r)),
   ));
-  const clean = raw.filter(isValidWhitelistRule);
-  if (raw.length > 0 && clean.length === 0) {
-    return { rules: [], ignoredPrivateOnly: true };
-  }
   if (clean.length > 0 && clean.every(isPrivateOrLoopbackRule)) {
     return { rules: [], ignoredPrivateOnly: true };
   }

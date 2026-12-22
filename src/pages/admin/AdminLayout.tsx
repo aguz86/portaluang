@@ -131,23 +131,21 @@ export const AdminLayout: React.FC = () => {
     };
   }, [token, navigate, verifyRound]);
 
-  // Logout di tab lain (localStorage dibersihkan) ikut mengeluarkan
-  // tab ini; jeda + cek kedua kunci agar race login tab lain
-  // (hapus adminToken lama lalu simpan admin_token baru) tidak
-  // ikut mengeluarkan dashboard yang sedang dipakai.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Logout di tab lain ikut mengeluarkan tab ini (storage event
+    // hanya terpicu di tab LAIN). Jeda + cek ulang kedua kunci agar
+    // race login ulang di tab lain tidak ikut terlempar.
     const onStorage = (e: StorageEvent) => {
       if (e.key !== 'admin_token' && e.key !== 'adminToken') return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
+      if (e.newValue) return;
+      setTimeout(() => {
         if (!localStorage.getItem('admin_token') && !localStorage.getItem('adminToken')) {
           navigate('/admin/login', { replace: true });
         }
       }, 600);
     };
     window.addEventListener('storage', onStorage);
-    return () => { window.removeEventListener('storage', onStorage); if (timer) clearTimeout(timer); };
+    return () => window.removeEventListener('storage', onStorage);
   }, [navigate]);
 
   useEffect(() => {

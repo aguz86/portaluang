@@ -87,7 +87,7 @@ import { parsePagination, paginate } from './server/pagination';
 import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, otpIdentityEmail, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
-import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, adminTokenCandidates, clearAdminSessionCookieHeaders, effectiveWhitelistRules } from './server/adminSession';
+import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, clearAdminSessionCookieHeader, adminTokenCandidates, clearAdminSessionCookieHeaders, effectiveWhitelistRules, revokeLegacyAdminTokens, isLegacyAdminTokenRevoked } from './server/adminSession';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -880,14 +880,14 @@ async function startServer() {
     let tv: unknown;
     try { tv = JSON.parse(Buffer.from(String(raw).split('.')[0], 'base64url').toString('utf8'))?.tv; } catch { return null; }
     if (Number(tv) !== await loadAdminSessionVersion()) return null;
-    // Bila ADMIN_EMAIL env diisi eksplisit, token admin lama (email
-    // sebelum rotasi) tidak lagi sah. Tanpa env, identitas DB bootstrap
-    // yang berlaku dan tidak dicek di sini agar pemilik tidak terkunci.
+    // Rotasi ADMIN_EMAIL eksplisit: token ber-email admin lama mati.
+    // Tanpa env tidak dicek agar identitas DB bootstrap tidak terkunci.
     const envAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
     if (envAdminEmail && session.email.trim().toLowerCase() !== envAdminEmail) return null;
     // raw diteruskan agar token lama tanpa jti tetap bisa dicabut
     // (identitas pencabutan = hash token, lihat adminSession.ts).
     if (await isAdminTokenRevoked(pool, session.jti, raw)) return null;
+    if (!session.jti && await isLegacyAdminTokenRevoked(pool, session.iat)) return null;
     return session;
   };
   // Anti-replay TOTP: kode yang sama tidak bisa dipakai dua kali dalam
@@ -1063,7 +1063,8 @@ async function startServer() {
     // Hanya req.ip (hasil trust proxy=1). IP socket adalah proxy lokal di
     // belakang ingress, memasukkannya membuat whitelist selalu lolos.
     const primary = req.ip || req.socket?.remoteAddress || '';
-    return primary ? [normalizeIp(String(primary).split('%')[0])] : []; // zone id IPv6 dibuang agar matcher CIDR cocok
+    // Zone id IPv6 (fe80::1%lo) dibuang agar matcher CIDR cocok.
+    return primary ? [normalizeIp(primary).split('%')[0]] : [];
   };
 
   const getPrimaryClientIp = (req: express.Request): string => {
@@ -1388,13 +1389,13 @@ async function startServer() {
     return res.status(401).json({ success: false, code: 'admin_session_expired', error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
   };
 
-  // Logout mencabut token ini secara persisten di Supabase (jti) +
-  // menaikkan versi sesi (semua token admin lama batal, perilaku lama)
-  // + hapus cookie.
+  // Logout mencabut token ini secara persisten di Supabase (jti, dan
+  // cutoff legacy untuk token tanpa jti) + menaikkan versi sesi tv
+  // (semua token admin lama batal, perilaku lama) + hapus cookie.
   app.post('/api/admin/logout', adminAuthMiddleware, async (req, res) => {
     const sess = (req as any).adminSession;
     try {
-      // Cabut SEMUA kandidat yang sah (Bearer dan cookie bisa token
+      // Cabut SEMUA kandidat yang sah (Bearer <redacted> cookie bisa token
       // berbeda yang sama-sama sah): logout tidak boleh menyisakan
       // token lain yang masih hidup.
       const raws: string[] = Array.from(new Set([
@@ -1406,14 +1407,19 @@ async function startServer() {
         // belum terbukti tidak sah bisa masih hidup; logout harus 503
         // jujur agar bisa dicoba lagi, bukan klaim semua tercabut.
         const s = raw === (req as any).adminRawToken ? sess : await verifyAdminToken(raw);
-        if (s) await revokeAdminToken(pool, String(s.jti || ''), Number(s.exp || Date.now()), raw);
+        if (s) {
+          await revokeAdminToken(pool, String(s.jti || ''), Number(s.exp || Date.now()), raw);
+          if (!s.jti) await revokeLegacyAdminTokens(pool);
+        }
       }
       // Lalu naikkan versi sesi (tv): semua token admin lain yang
       // tidak ikut terkirim di request ini ikut batal sekaligus.
       // Urutan penting: bump SESUDAH verifikasi kandidat di atas,
       // karena verifyAdminToken menolak tv lama — bump lebih dulu
       // membuat kandidat lain gagal verifikasi dan tidak tercabut
-      // per-jti (raw untuk token tanpa jti).
+      // per-jti (raw untuk token tanpa jti). Cutoff legacy di dalam
+      // loop tidak masalah: kandidat legacy berikutnya yang gagal
+      // verifikasi karena cutoff sudah tercakup cutoff itu sendiri.
       await bumpAdminSessionVersion();
     } catch (err: any) {
       // Jangan klaim tercabut bila pencabutan/bump gagal disimpan:
