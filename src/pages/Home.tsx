@@ -134,7 +134,7 @@ export default function Home() {
       }).catch(() => {});
     };
     load();
-    const timer = setInterval(load, 30000);
+    const timer = setInterval(load, 60000);
     return () => clearInterval(timer);
   }, []);
 

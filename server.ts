@@ -15,11 +15,19 @@ if (typeof (net as any).setDefaultAutoSelectFamilyAttemptTimeout === 'function')
 }
 import cron from 'node-cron';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
-import yfPackage from 'yahoo-finance2';
-const YahooFinance = (yfPackage as any).default || yfPackage;
-const yahooFinance = new YahooFinance();
-import * as cheerio from 'cheerio';
+// Modul berat (Vite, Yahoo Finance, Cheerio) TIDAK diimpor saat startup
+// production: health check Altare harus lolos secepat mungkin sesudah
+// restart deploy. Modul dimuat malas saat fitur terkait pertama dipakai.
+let yahooFinancePromise: Promise<any> | null = null;
+const getYahooFinance = () => {
+  if (!yahooFinancePromise) {
+    yahooFinancePromise = import('yahoo-finance2').then((yfPackage: any) => {
+      const YahooFinance = yfPackage.default || yfPackage;
+      return new YahooFinance();
+    });
+  }
+  return yahooFinancePromise;
+};
 import * as OTPAuth from 'otpauth';
 import QRCode from 'qrcode';
 import {
@@ -139,9 +147,21 @@ if (process.env.DATABASE_URL) {
   const { Pool } = require('pg');
   const pgPool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
+    ssl: { rejectUnauthorized: false },
+    // Satu instance Altare (125% CPU): pool kecil yang terukur, timeout
+    // tegas agar query Supabase yang macet tidak menggantung request dan
+    // membuat app terlihat tidak merespons. Transaction pooler Supabase
+    // port 6543 tetap pilihan yang disarankan di DATABASE_URL.
+    max: 8,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+    query_timeout: 15_000,
+    statement_timeout: 15_000,
+    keepAlive: true,
   });
+  pgPool.on('error', (err: any) => console.error('[DB] Idle pool client error:', err?.message || err));
   pool = {
+    end: () => pgPool.end(),
     query: async (text: string, params?: any[]) => {
       try {
         return await pgPool.query(text, params);
@@ -249,10 +269,10 @@ if (process.env.DATABASE_URL) {
 
 async function startServer() {
   const app = express();
-  const PORT =
-    process.env.NODE_ENV === 'production'
-      ? Number(process.env.PORT || process.env.SERVER_PORT || 3000)
-      : 3000;
+  // Altare menyuntik PORT; hormati selalu (bukan hanya production) agar
+  // health check tidak gagal bila NODE_ENV belum terpasang. NODE_ENV tetap
+  // wajib production di Altare agar aset dist disajikan, bukan Vite dev.
+  const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 
   // Install global auto-error-detection hooks across integrations, email gateway, and runtime
   installGlobalErrorHooks(pool);
@@ -264,6 +284,66 @@ async function startServer() {
   // Force HTTPS removed as it is handled by the platform ingress
 
 
+
+  // Health paling awal dan paling ringan: tanpa DB, tanpa body parser,
+  // tanpa rate limit. Ini yang dicek Altare sesudah deploy/restart.
+  app.get('/api/health', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      app: 'Portal Uang Server',
+      database: DB_CONFIGURED ? 'supabase' : 'not_configured',
+      persistent: DB_CONFIGURED,
+      autoBackupMinutes: 30,
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
+
+  // Kompresi gzip bawaan Node (tanpa dependensi baru) untuk teks/JSON/JS/
+  // CSS/SVG di atas 1 KB. Aset biner dan respons kecil dilewati.
+  const zlib = require('zlib');
+  app.use((req, res, next) => {
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/.test(accept) || req.method === 'HEAD') return next();
+    const originalWrite = res.write.bind(res);
+    const originalEnd = res.end.bind(res);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let decided = false;
+    let compress = false;
+    (res as any).write = (chunk: any, ...args: any[]) => {
+      if (chunk) { const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); chunks.push(b); total += b.length; }
+      const cb = args.find((a) => typeof a === 'function');
+      if (cb) cb();
+      return true;
+    };
+    (res as any).end = (chunk: any, ...args: any[]) => {
+      if (chunk && typeof chunk !== 'function') { const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); chunks.push(b); total += b.length; }
+      const cb = [chunk, ...args].find((a) => typeof a === 'function');
+      if (!decided) {
+        decided = true;
+        const type = String(res.getHeader('Content-Type') || '');
+        compress = total >= 1024 && !req.path.startsWith('/assets/')
+          && /(text\/|application\/(json|javascript)|image\/svg)/.test(type)
+          && !res.getHeader('Content-Encoding')
+          && !String(res.getHeader('Cache-Control') || '').includes('no-transform');
+      }
+      const body = Buffer.concat(chunks);
+      if (!compress) {
+        res.setHeader('Content-Length', body.length);
+        return originalEnd(body, cb);
+      }
+      zlib.gzip(body, { level: 6 }, (err: any, gz: Buffer) => {
+        if (err) { res.setHeader('Content-Length', body.length); return originalEnd(body, cb); }
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.removeHeader('Content-Length');
+        res.setHeader('Content-Length', gz.length);
+        originalEnd(gz, cb);
+      });
+    };
+    next();
+  });
 
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
@@ -528,18 +608,6 @@ async function startServer() {
     }
   });
 
-  // API Route: Health check
-  app.get('/api/health', (req, res) => {
-    // Status jujur: app hidup, tetapi tanpa DATABASE_URL data persisten
-    // tidak tersimpan di Supabase dan tulis penting ditolak 503.
-    res.json({
-      status: 'ok',
-      app: 'Portal Uang Server',
-      database: DB_CONFIGURED ? 'supabase' : 'not_configured',
-      persistent: DB_CONFIGURED,
-      autoBackupMinutes: 30,
-    });
-  });
 
   // API Route: Marketing Settings (Public)
   app.get('/api/public-marketing', async (req, res) => {
@@ -2629,7 +2697,7 @@ async function startServer() {
         }),
         timedCheck(async () => {
           try {
-            const quote: any = await yahooFinance.quote('BBCA.JK');
+            const quote: any = await (await getYahooFinance()).quote('BBCA.JK');
             const ok = Boolean(quote && (quote.regularMarketPrice || quote.symbol));
             return {
               key: 'market_data',
@@ -4043,7 +4111,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       try {
         const result: any = await Promise.race([
-          yahooFinance.search(query, { newsCount: 0 }),
+          (await getYahooFinance()).search(query, { newsCount: 0 }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
         ]);
         const quotes = (result.quotes || [])
@@ -4119,8 +4187,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         if (!lmPrice) {
           if (ticker === 'ANTAM') {
             const [goldUsd, usdIdr]: any[] = await Promise.all([
-              yahooFinance.quote('GC=F'), // Gold Spot USD/oz
-              yahooFinance.quote('IDR=X') // USD to IDR
+              (await getYahooFinance()).quote('GC=F'), // Gold Spot USD/oz
+              (await getYahooFinance()).quote('IDR=X') // USD to IDR
             ]);
 
             if (goldUsd?.regularMarketPrice && usdIdr?.regularMarketPrice) {
@@ -4131,8 +4199,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             }
           } else if (ticker === 'PERAK') {
             const [silverUsd, usdIdr]: any[] = await Promise.all([
-              yahooFinance.quote('SI=F'), // Silver Futures USD/oz
-              yahooFinance.quote('IDR=X') // USD to IDR
+              (await getYahooFinance()).quote('SI=F'), // Silver Futures USD/oz
+              (await getYahooFinance()).quote('IDR=X') // USD to IDR
             ]);
 
             if (silverUsd?.regularMarketPrice && usdIdr?.regularMarketPrice) {
@@ -4155,7 +4223,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      const result: any = await yahooFinance.quote(ticker);
+      const result: any = await (await getYahooFinance()).quote(ticker);
       if (result && result.regularMarketPrice) {
         res.json({ success: true, price: result.regularMarketPrice, currency: result.currency });
       } else {
@@ -5829,6 +5897,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
   // Vite middleware setup
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'custom',
@@ -5935,10 +6004,14 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       });
       const currentTime = wibFormatter.format(new Date());
 
-      const usersRes = await pool.query("SELECT id, data FROM app_state WHERE id LIKE '%@%' AND id NOT LIKE 'user_profile_%'");
+      // Jangan pindai semua user tiap menit: tanpa token bot tidak ada
+      // kerja, dan query hanya mengambil user pengingat harian aktif.
+      if (!(process.env.TELEGRAM_BOT_TOKEN || '').trim()) return;
       const botInfo = await getTelegramBotInfo();
-
       if (!botInfo.token) return;
+      const usersRes = await pool.query(
+        "SELECT id, data FROM app_state WHERE id LIKE '%@%' AND id NOT LIKE 'user_profile_%' AND data->'notificationSettings'->>'dailyReminderEnabled' = 'true' AND data->'notificationSettings'->>'telegramChatId' IS NOT NULL"
+      );
 
       for (const row of usersRes.rows) {
         let userData = row.data;
@@ -5982,7 +6055,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Portal Uang server running on http://0.0.0.0:${PORT}`);
 
     // Auto-sync Telegram commands & webhook on boot when TELEGRAM_WEBHOOK_URL or public HTTPS APP_URL is set
@@ -6008,6 +6081,28 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         });
     }
   });
+  server.headersTimeout = 60_000;
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 5_000;
+
+  // Graceful shutdown: Altare mengirim SIGTERM saat deploy/restart.
+  // Berhenti menerima koneksi baru, selesaikan request berjalan, tutup
+  // pool DB, lalu keluar sebelum platform membunuh proses paksa.
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] ${signal} diterima, menutup server dengan rapi...`);
+    const force = setTimeout(() => process.exit(0), 10_000);
+    force.unref();
+    server.close(async () => {
+      try { await pool?.end?.(); } catch { /* abaikan */ }
+      clearTimeout(force);
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer();

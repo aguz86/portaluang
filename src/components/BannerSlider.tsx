@@ -91,8 +91,8 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   useEffect(() => {
     if (previewBanners) { setBanners(previewBanners); return; }
     load();
-    // Realtime ringan: perubahan admin tampil tanpa reload.
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 20000);
+    // Realtime ringan 60 detik: perubahan admin tampil tanpa reload, beban server kecil.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
     const onFocus = () => load();
     window.addEventListener('focus', onFocus);
     return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };

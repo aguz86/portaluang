@@ -41,7 +41,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
 /**
  * Pengaturan situs dari server (tagline, email kontak, alamat, sosmed
  * footer) yang dikontrol admin di /admin/site-settings. Polling ringan
- * 20 detik + saat tab fokus agar perubahan admin tampil realtime.
+ * 60 detik + saat tab fokus agar perubahan admin tampil realtime.
  */
 export function useSiteSettings(): SiteSettings {
   const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
@@ -65,7 +65,7 @@ export function useSiteSettings(): SiteSettings {
     load();
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') load();
-    }, 20_000);
+    }, 60_000);
     const onFocus = () => load();
     window.addEventListener('focus', onFocus);
     return () => {

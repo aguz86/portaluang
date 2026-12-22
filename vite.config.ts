@@ -39,6 +39,8 @@ export default defineConfig(() => {
     },
     build: {
       sourcemap: false,
+      chunkSizeWarningLimit: 600,
+      reportCompressedSize: false,
       rollupOptions: {
         output: {
           manualChunks: {
@@ -46,6 +48,8 @@ export default defineConfig(() => {
             'charts-vendor': ['recharts'],
             'icons-vendor': ['lucide-react', 'react-icons'],
             'markdown-vendor': ['react-markdown', 'remark-gfm', 'rehype-raw'],
+            'motion-vendor': ['motion'],
+            'pdf-vendor': ['html2pdf.js'],
           },
         },
       },
