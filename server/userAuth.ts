@@ -199,9 +199,11 @@ export async function checkUserAccess(pool: any, req: any, email: string, opts?:
     if (opts?.allowUnclaimed || (process.env.ALLOW_LEGACY_USER_ACCESS === 'true' && process.env.NODE_ENV !== 'production')) {
       return { ok: true, legacy: true, email: clean, record: null };
     }
+    // Kode/pesan sama dengan token tidak sah: endpoint data tidak boleh
+    // membedakan email legacy, terdaftar, atau tidak dikenal.
     return {
-      ok: false, status: 401, code: 'legacy_claim_required',
-      error: 'Akun lama perlu diklaim dulu lewat verifikasi email/OTP atau reset kata sandi sebelum data bisa diakses.',
+      ok: false, status: 401, code: 'user_auth_required',
+      error: 'Sesi login sudah berakhir atau tidak sah. Masuk lagi untuk melanjutkan.',
     };
   }
   const payload = verifySigned(bearerToken(req));

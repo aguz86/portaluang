@@ -10,7 +10,7 @@ export default function Privacy() {
 Dalam menyediakan layanan manajemen keuangan komprehensif, Portal Uang mengumpulkan beberapa jenis informasi:
 
 * **Data Akun & Profil:** Nama, alamat email, dan kredensial login.
-* **Data Finansial (Anggaran Semua Uang Ada Tugasnya):** Saldo rekening, catatan utang, tagihan rutin, alokasi anggaran, dan target tabungan (tabungan tujuan) yang kamu masukkan.
+* **Data Finansial (anggaran bulanan yang terencana):** Saldo rekening, catatan utang, tagihan rutin, alokasi anggaran, dan target tabungan (tabungan untuk tujuanmu) yang kamu masukkan.
 * **Data Integrasi & Perangkat:** ID Telegram (jika kamu mengaktifkan bot pengingat tagihan & pencatatan struk), alamat IP, dan data pelacakan analitik untuk mengoptimalkan pengalaman pengguna.
 
 ## **2. Pemrosesan Data & Kecerdasan Buatan (AI)**

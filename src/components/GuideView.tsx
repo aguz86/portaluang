@@ -5,7 +5,6 @@ import { ActiveTab } from '../types';
 import { SafeMarkdown } from './SafeMarkdown';
 import { useLanguage } from '../i18n';
 import { safeParseJson } from '../utils/safeFetch';
-import { isValidInternalRoute } from '../utils/internalRoutes';
 import {
   BookOpen,
   Search,
@@ -77,7 +76,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
   };
 
   const getTargetRoute = (ch: CmsGuideTopic): string => {
-    if (ch.actionRoute && isValidInternalRoute(ch.actionRoute)) return ch.actionRoute;
+    if (ch.actionRoute && ch.actionRoute.startsWith('/')) return ch.actionRoute;
     if (ch.chapterNumber === 2) return '/app/budget';
     if (ch.chapterNumber === 3) return '/app/goals';
     if (ch.chapterNumber === 4) return '/app/accounts';
@@ -98,7 +97,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             <h2 className="text-xl font-bold text-slate-900">{t('page.guide')}</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Panduan lengkap tentang anggaran Semua Uang Ada Tugasnya, cara melunasi utang, tabungan tujuan, dan keamanan data keuangan. Baru mulai? Baca juga visi dan misi kami untuk memahami alasan Portal Uang dibuat.
+            Panduan lengkap tentang anggaran bulanan yang terencana, cara melunasi utang, tabungan untuk tujuanmu, dan keamanan data keuangan. Baru mulai? Baca juga visi dan misi kami untuk memahami alasan Portal Uang dibuat.
           </p>
         </div>
         <button type="button" onClick={() => navigate('/visi-misi')} className="px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">{t('nav.vision')}</button>

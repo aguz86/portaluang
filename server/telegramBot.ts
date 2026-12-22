@@ -532,7 +532,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
   ) => {
     const payload: any = {
       chat_id: chatId,
-      text,
+      text: text.length > 4000 ? text.slice(0, 4000) + '\n…' : text,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
     };
@@ -597,7 +597,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       const editPayload: any = {
         chat_id: chatId,
         message_id: messageId,
-        text,
+        text: text.length > 4000 ? text.slice(0, 4000) + '\n…' : text,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
       };
@@ -1551,7 +1551,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const lang = resolveBotLang(chatId, linkedInfo?.userData, cq.from?.language_code);
           if (data === 'menu:bahasa') {
             await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
-              '🌐 <b>Pilih bahasa bot</b>\nTap salah satu, atau ketik /language en / /language id.',
+              '🌐 <b>Pilih bahasa bot / Choose bot language</b>\nTap salah satu / tap one, atau ketik /language en / /language id.',
               '🌐 <b>Choose bot language</b>\nTap one, or send /language en / /language id.'), languageKeyboard);
             return res.status(200).json({ ok: true });
           }
@@ -2024,6 +2024,12 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             await saveUserAppState(pool, linked.userId, u);
           }
           const v = buildTabunganView(u);
+          if (!fund || depositAmt <= 0) {
+            await editOrSendReply(botInfo.token, chatId, messageId,
+              t(lang, `⚠️ Top-up tidak diproses: target tabungan tidak ditemukan atau nominal tidak valid. Tidak ada yang diubah.\n\n`,
+                      `⚠️ Top-up not processed: savings goal not found or invalid amount. Nothing was changed.\n\n`) + v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
           await editOrSendReply(
             botInfo.token,
             chatId,
@@ -2325,7 +2331,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         if (!chosen) {
           const lang = resolveBotLang(chatId, null, from.language_code);
           await sendReply(botInfo.token, chatId, t(lang,
-            '🌐 <b>Pilih bahasa bot</b>\nTap salah satu, atau ketik /language en / /language id.',
+            '🌐 <b>Pilih bahasa bot / Choose bot language</b>\nTap salah satu / tap one, atau ketik /language en / /language id.',
             '🌐 <b>Choose bot language</b>\nTap one, or send /language en / /language id.'), languageKeyboard);
           return res.status(200).json({ ok: true });
         }

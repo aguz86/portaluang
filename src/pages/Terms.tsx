@@ -7,7 +7,7 @@ import { safeParseJson } from "../utils/safeFetch";
 export default function Terms() {
   const [content, setContent] = useState(`## **1. Penerimaan Syarat & Sifat Layanan**
 
-Dengan mengakses atau menggunakan layanan Portal Uang, kamu memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Anggaran Semua Uang Ada Tugasnya**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
+Dengan mengakses atau menggunakan layanan Portal Uang, kamu memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan anggaran bulanan yang terencana**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
 
 ## **2. Sanggahan (Disclaimer) Asisten AI Penasihat Portal Uang**
 

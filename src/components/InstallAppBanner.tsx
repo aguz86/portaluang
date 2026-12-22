@@ -41,7 +41,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({ pwa }) => {
 
           <div className="flex-1 min-w-0 pr-6">
             <h4 className="text-sm font-bold text-slate-900 truncate">Pasang Aplikasi Portal Uang</h4>
-            <p className="text-[11px] text-slate-500 leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[13px] text-slate-500 leading-snug line-clamp-2 mt-0.5">
               Jalankan layar penuh tanpa browser di {platform === 'ios' ? 'iPhone' : platform === 'android' ? 'Android' : 'Desktop'}.
             </p>
 

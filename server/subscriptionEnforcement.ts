@@ -99,6 +99,8 @@ export function normalizeServerSubscription(raw: any, nowMs = Date.now()): Serve
   const startMs = Date.parse(raw.startDate || '');
   let expiresMs = Date.parse(raw.expiresAt || '');
   if (!Number.isFinite(expiresMs)) return null;
+  // Trial bertanggal mulai masa depan (kiriman client legacy) tidak sah.
+  if (planId === 'free_trial' && Number.isFinite(startMs) && startMs > nowMs + 5 * 60 * 1000) return null;
   if (planId === 'free_trial' && Number.isFinite(startMs)) {
     expiresMs = Math.min(expiresMs, startMs + TRIAL_HOURS * 60 * 60 * 1000);
   }
@@ -221,17 +223,35 @@ export async function claimTrialOnce(
     return { ok: false, code: 'trial_already_used', subscription: winnerSub };
   }
 
-  // Tulis juga ke profil server supaya status langganan, admin, dan
-  // sync membaca satu sumber yang sama. Field profil lama dipertahankan.
-  const profile = (await readRow(pool, profileKey(email))) || {};
-  await writeRow(pool, profileKey(email), {
-    ...profile,
+  // Tulis profil atomik: langganan aktif yang muncul bersamaan
+  // (callback pembayaran) tidak boleh ditimpa trial. Merge jsonb di
+  // SQL, subscription lama dipertahankan bila expiresAt masih > now.
+  const profilePatch = {
     email,
-    name: profile.name || identity?.name || email.split('@')[0],
-    ...(identity?.city && !profile.city ? { city: identity.city } : {}),
-    createdAt: profile.createdAt || now.toISOString(),
+    name: identity?.name || email.split('@')[0],
+    ...(identity?.city ? { city: identity.city } : {}),
+    createdAt: now.toISOString(),
     subscription,
-  });
+  };
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+     ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), data =
+       (app_state.data || ($2::jsonb - 'subscription' - 'name' - 'city' - 'createdAt'))
+       || jsonb_build_object(
+         'name', COALESCE(NULLIF(app_state.data->>'name',''), $2::jsonb->>'name'),
+         'city', COALESCE(NULLIF(app_state.data->>'city',''), $2::jsonb->>'city'),
+         'createdAt', COALESCE(app_state.data->>'createdAt', $2::jsonb->>'createdAt'),
+         'subscription', CASE
+           WHEN COALESCE(app_state.data->'subscription'->>'expiresAt','') > $3
+             THEN app_state.data->'subscription'
+           ELSE $2::jsonb->'subscription' END)`,
+    [profileKey(email), JSON.stringify(profilePatch), now.toISOString()],
+  );
+  const after = await getAuthoritativeSubscription(pool, email);
+  if (after.subscription && after.subscription.planId !== 'free_trial'
+      && after.subscription.status === 'active') {
+    return { ok: false, code: 'subscription_active', subscription: after.subscription };
+  }
   return { ok: true, created: true, subscription };
 }
 

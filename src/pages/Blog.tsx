@@ -15,7 +15,7 @@ const DEFAULT_POSTS: BlogPost[] = [
     excerpt: "Cara sederhana membagi penghasilan ke kebutuhan, tagihan, tabungan, dan investasi sebelum bulan dimulai.",
     category: "Anggaran", author: "Portal Uang", status: "published", readingTime: 4,
     createdAt: "2026-12-22T00:00:00.000Z",
-    content: "## Mulai dari penghasilan nyata\n\nCatat penghasilan yang benar-benar masuk, lalu beri tugas ke setiap rupiah: kebutuhan pokok, tagihan, tabungan tujuan, dan investasi.\n\n## Periksa sisa yang belum dialokasi\n\nTargetnya sederhana: uang yang belum dialokasi mendekati Rp0, bukan karena habis dibelanjakan, tetapi karena semua sudah direncanakan.\n\n## Tinjau seminggu sekali\n\nLihat pos yang melewati rencana, pindahkan alokasi dengan sadar, dan jangan menunggu akhir bulan untuk terkejut.",
+    content: "## Mulai dari penghasilan nyata\n\nCatat penghasilan yang benar-benar masuk, lalu beri tugas ke setiap rupiah: kebutuhan pokok, tagihan, tabungan untuk tujuanmu, dan investasi.\n\n## Periksa sisa yang belum dialokasi\n\nTargetnya sederhana: uang yang belum dialokasi mendekati Rp0, bukan karena habis dibelanjakan, tetapi karena semua sudah direncanakan.\n\n## Tinjau seminggu sekali\n\nLihat pos yang melewati rencana, pindahkan alokasi dengan sadar, dan jangan menunggu akhir bulan untuk terkejut.",
   },
   {
     id: "bawaan-foto-struk", slug: "catat-transaksi-dari-foto-struk",
@@ -123,12 +123,6 @@ export default function Blog() {
       <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 w-full">
         {!activePost ? (
           <>
-            {activeSlug && !loading && (
-              <div className="mb-8 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="alert">
-                Artikel yang kamu buka tidak ditemukan. Tautannya mungkin rusak atau artikelnya sudah dipindah.{' '}
-                <button type="button" onClick={closePost} className="font-bold underline underline-offset-2">Lihat semua artikel</button>
-              </div>
-            )}
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
@@ -166,7 +160,7 @@ export default function Blog() {
                         : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900"
                     }`}
                   >
-                    {cat === "SEMUA" ? "Semua" : cat}
+                    {cat}
                   </button>
                 ))}
               </div>
@@ -211,7 +205,7 @@ export default function Blog() {
                         </span>
                         {post.readingTime && (
                           <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
-                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} menit baca
+                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} mnt baca
                           </span>
                         )}
                       </div>

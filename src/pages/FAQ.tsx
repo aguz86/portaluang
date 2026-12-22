@@ -8,7 +8,7 @@ import { safeParseJson } from "../utils/safeFetch";
 
 
 const DEFAULT_FAQS: FAQItem[] = [
-  { id: "bawaan-1", order: 1, question: "Apa itu Portal Uang?", answer: "Portal Uang adalah aplikasi pengatur uang pribadi untuk mencatat pemasukan dan pengeluaran, membuat anggaran terencana, memantau tagihan, tabungan tujuan, investasi, dan kekayaan bersih dalam satu tempat." },
+  { id: "bawaan-1", order: 1, question: "Apa itu Portal Uang?", answer: "Portal Uang adalah aplikasi pengatur uang pribadi untuk mencatat pemasukan dan pengeluaran, membuat anggaran terencana, memantau tagihan, tabungan untuk tujuanmu, investasi, dan kekayaan bersih dalam satu tempat." },
   { id: "bawaan-2", order: 2, question: "Apakah ada uji coba gratis?", answer: "Ada. Kamu bisa mencoba semua fitur selama 24 jam tanpa kartu kredit, lalu melanjutkan hanya jika terasa membantu." },
   { id: "bawaan-3", order: 3, question: "Bagaimana cara mencatat transaksi dari foto struk?", answer: "Hubungkan bot Telegram dari menu Pengaturan, kirim foto struk, periksa draf kategori dan nominalnya, lalu simpan setelah kamu setuju. Transaksi tidak tersimpan sebelum kamu konfirmasi." },
   { id: "bawaan-4", order: 4, question: "Metode pembayaran apa saja yang tersedia?", answer: "QRIS, e-wallet, virtual account bank, dan gerai retail/minimarket yang aktif akan tampil di halaman pembayaran beserta instruksi bayarnya." },

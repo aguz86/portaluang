@@ -129,7 +129,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                             ? 'text-emerald-600'
                             : 'text-[#2563EB]';
                           return (
-                            <span className={`text-[10px] font-bold uppercase tracking-wider ${subColor}`}>
+                            <span className={`text-[13px] font-bold uppercase tracking-wider ${subColor}`}>
                               {subText}
                             </span>
                           );

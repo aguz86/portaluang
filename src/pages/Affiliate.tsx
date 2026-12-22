@@ -171,7 +171,7 @@ export default function Affiliate() {
     const simPeople = Number(simDownline); const simTimes = Number(simPeriods); const simAmount = Number(simPayout);
     if (!Number.isInteger(simPeople) || simPeople < 0 || simPeople > 100000) { setMsg('Jumlah orang yang kamu ajak harus angka bulat 0 sampai 100.000.'); return; }
     if (!Number.isInteger(simTimes) || simTimes < 1 || simTimes > 120) { setMsg('Berapa kali mereka membayar harus angka bulat 1 sampai 120.'); return; }
-    if (!Number.isFinite(simAmount) || simAmount < 0) { setMsg('Nominal pencairan simulasi tidak boleh kosong atau negatif.'); return; }
+    if (!Number.isInteger(simAmount) || simAmount < 0) { setMsg('Nominal pencairan simulasi harus angka bulat dan tidak boleh kosong atau negatif.'); return; }
     setBusy('simulate'); setMsg('');
     try {
       const d = await apiJson('/api/affiliate/simulate', { method: 'POST',
@@ -252,7 +252,7 @@ export default function Affiliate() {
                       <button type="button"
                         className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl border border-emerald-600 bg-white text-emerald-700 font-bold"
                         onClick={() => { setRedirectCancelled(true); setRedirectSeconds(null); }}>
-                        {lang === 'en' ? 'Cancel Redirect' : 'Batalkan Redirect'}
+                        {lang === 'en' ? 'Cancel Redirect' : 'Batalkan Pengalihan'}
                       </button>
                     )}
                   </div>
@@ -344,20 +344,20 @@ export default function Affiliate() {
               <p className="text-xs text-slate-500">Hanya hitungan: tidak mengajukan pencairan, tidak mengubah saldo, tidak ada uang bergerak. Komisi 30% hanya dari orang yang langsung kamu ajak.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-sm font-semibold">Jumlah orang yang langsung kamu ajak
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => setSimDownline(e.target.value)} />
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => { setSimDownline(e.target.value); setSimResult(null); }} />
                 </label>
                 <label className="block text-sm font-semibold">Paket langganan mereka
-                  <select className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => setSimPlan(e.target.value)}>
+                  <select className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => { setSimPlan(e.target.value); setSimResult(null); }}>
                     <option value="monthly">Bulanan — Rp49.000</option>
                     <option value="semi_annual">6 Bulan — Rp199.000</option>
                     <option value="annual">1 Tahun — Rp349.000</option>
                   </select>
                 </label>
                 <label className="block text-sm font-semibold">Berapa kali mereka membayar / memperpanjang
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={1} max={120} inputMode="numeric" value={simPeriods} onChange={(e) => setSimPeriods(e.target.value)} />
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={1} max={120} inputMode="numeric" value={simPeriods} onChange={(e) => { setSimPeriods(e.target.value); setSimResult(null); }} />
                 </label>
                 <label className="block text-sm font-semibold">Nominal pencairan yang disimulasikan
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} inputMode="numeric" value={simPayout} onChange={(e) => setSimPayout(e.target.value)} />
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} inputMode="numeric" value={simPayout} onChange={(e) => { setSimPayout(e.target.value); setSimResult(null); }} />
                 </label>
               </div>
               <label className="block text-sm font-semibold">Tujuan pencairan simulasi (terkunci)

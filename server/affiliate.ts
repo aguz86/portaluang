@@ -212,7 +212,7 @@ export const AFFILIATE_PLAN_PRICES: Record<string, number> = {
 };
 export function simulateAffiliateLevel1(input: {
   downlineLevel1?: any; planId?: any; periods?: any;
-  payoutAmount?: any; availableBalance?: any;
+  payoutAmount?: any; availableBalance?: any; deficit?: any; affiliateStatus?: any; planPrice?: any;
 }) {
   const clampInt = (v: any, min: number, max: number, dflt: number) => {
     const n = Math.floor(Number(v));
@@ -221,16 +221,21 @@ export function simulateAffiliateLevel1(input: {
   const downlineLevel1 = clampInt(input.downlineLevel1, 0, 100000, 0);
   const periods = clampInt(input.periods, 1, 120, 1);
   const planId = AFFILIATE_PLAN_PRICES[String(input.planId)] ? String(input.planId) : 'annual';
-  const planPrice = AFFILIATE_PLAN_PRICES[planId];
+  const suppliedPrice = Math.floor(Number(input.planPrice));
+  const planPrice = Number.isFinite(suppliedPrice) && suppliedPrice > 0 ? Math.min(suppliedPrice, 1000000000) : AFFILIATE_PLAN_PRICES[planId];
   const commissionPerPayment = Math.floor(planPrice * AFFILIATE_COMMISSION_RATE);
   const commissionPerPeriod = commissionPerPayment * downlineLevel1;
   const totalCommission = commissionPerPeriod * periods;
   const availableBalance = Math.max(0, Math.floor(Number(input.availableBalance) || 0));
-  const simulatedAvailable = availableBalance + totalCommission;
-  const payoutAmount = Math.max(0, Math.floor(Number(input.payoutAmount) || 0));
+  const deficit = Math.max(0, Math.floor(Number(input.deficit) || 0));
+  const simulatedAvailable = Math.max(0, availableBalance + totalCommission - deficit);
+  const rawPayout = Number(input.payoutAmount);
+  const payoutAmount = Number.isFinite(rawPayout) ? Math.min(1000000000000, Math.max(0, Math.floor(rawPayout))) : 0;
   const payoutChecks = {
     meetsMinimum: payoutAmount >= AFFILIATE_MIN_PAYOUT,
     withinSimulatedAvailable: payoutAmount <= simulatedAvailable,
+    deficitCovered: totalCommission + availableBalance >= deficit,
+    affiliateActive: !input.affiliateStatus || input.affiliateStatus === 'active',
   };
   return {
     simulation: true, level: 1, rate: AFFILIATE_COMMISSION_RATE,
@@ -238,8 +243,8 @@ export function simulateAffiliateLevel1(input: {
     planId, planPrice, periods,
     commissionPerPayment, commissionPerPeriod, totalCommission,
     holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
-    availableBalance, simulatedAvailable, payoutAmount,
-    payoutEligible: payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable,
+    availableBalance, deficit, simulatedAvailable, payoutAmount,
+    payoutEligible: payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable && payoutChecks.deficitCovered && payoutChecks.affiliateActive,
     payoutChecks,
     remainingAfterPayout: Math.max(0, simulatedAvailable - payoutAmount),
   };
@@ -639,11 +644,18 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       if (requestedId && requestedId !== payoutId)
         return res.status(409).json({ success: false, codeLocked: true, code: payoutId,
           error: `ID pencairan terkunci sama dengan kode referral/user ID JargonPayment ${payoutId} dan tidak bisa diganti.` });
-      const { available } = affiliateBalances(store, req.affiliateEmail);
+      const { available, deficit } = affiliateBalances(store, req.affiliateEmail);
+      let realtimePlanPrice: number | undefined;
+      try {
+        const pr = await pool.query("SELECT data FROM app_state WHERE id = 'subscriptions'");
+        const rawPlans = typeof pr.rows[0]?.data === 'string' ? JSON.parse(pr.rows[0].data) : pr.rows[0]?.data;
+        const plan = Array.isArray(rawPlans) ? rawPlans.find((x: any) => x?.id === req.body?.planId && x?.isActive !== false) : null;
+        if (plan && Number(plan.price) > 0) realtimePlanPrice = Number(plan.price);
+      } catch { /* fallback harga bawaan */ }
       const result = simulateAffiliateLevel1({
         downlineLevel1: req.body?.downlineLevel1, planId: req.body?.planId,
         periods: req.body?.periods, payoutAmount: req.body?.payoutAmount,
-        availableBalance: available,
+        availableBalance: available, deficit, affiliateStatus: a.status, planPrice: realtimePlanPrice,
       });
       res.json({ success: true, ...result, payoutId, code: payoutId, codeLocked: true,
         note: 'Simulasi saja: tidak ada pencairan diajukan, tidak ada saldo berubah, dan tidak ada uang bergerak. Komisi hanya level 1 (langsung), tidak ada level 2 dan seterusnya.' });

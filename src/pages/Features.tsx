@@ -22,7 +22,7 @@ export default function Features() {
       num: "01",
       icon: Wallet,
       iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "Pencatat Pengeluaran & Anggaran Semua Uang Ada Tugasnya",
+      title: "Pencatat Pengeluaran & Anggaran bulanan yang terencana",
       desc: "Setiap rupiah punya tugas. Alokasikan pendapatan kamu ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
     },
     {
@@ -44,7 +44,7 @@ export default function Features() {
       icon: PieChart,
       iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Laporan Arus Kas & Visualisasi",
-      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres tabungan untuk tujuan dengan grafik bersih dan unduh PDF/file tabel.",
+      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres Tabungan Tujuan dengan grafik bersih dan unduh PDF/file tabel.",
     },
     {
       num: "05",

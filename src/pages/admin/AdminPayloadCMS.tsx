@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { adminConfirm } from '../../components/admin/AdminFeedback';
 import {
   Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
@@ -71,6 +71,14 @@ const blankEntry = (collection: Collection): CmsEntry => ({
 // Editor blok sederhana: blok adalah tampilan edit saja. Sumber kebenaran
 // tetap Markdown di field content, jadi pratinjau SafeMarkdown, validasi
 // server, riwayat versi, dan publish tidak berubah formatnya.
+const cmsDraftKey = (entry: Pick<CmsEntry, 'id' | 'collection'>) => `portaluang-cms-draft:${entry.id || `new:${entry.collection}`}`;
+const cmsEditableSnapshot = (entry: CmsEntry | null) => entry ? JSON.stringify({
+  collection: entry.collection, title: entry.title, slug: entry.slug, excerpt: entry.excerpt,
+  content: entry.content, category: entry.category, order: entry.order, link: entry.link,
+  ctaLabel: entry.ctaLabel, color: entry.color, placement: entry.placement, mediaUrl: entry.mediaUrl,
+  altText: entry.altText, seoTitle: entry.seoTitle, seoDescription: entry.seoDescription,
+}) : '';
+
 type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code' | 'columns' | 'gallery';
 interface GalleryItem { url: string; alt: string; caption: string }
 interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string; columns?: string[]; columnBlocks?: CmsBlock[][]; images?: GalleryItem[] }
@@ -539,31 +547,129 @@ export const AdminPayloadCMS: React.FC = () => {
   const [dropHint, setDropHint] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
   const [fileDropBlockId, setFileDropBlockId] = useState('');
   const [editorFileDrag, setEditorFileDrag] = useState(false);
+  const [baseline, setBaseline] = useState('');
+  const [remoteUpdate, setRemoteUpdate] = useState<CmsEntry | null>(null);
+  const [remoteDeleted, setRemoteDeleted] = useState(false);
+  const [localDraft, setLocalDraft] = useState<{ entry: CmsEntry; savedAt: string } | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState('');
+  const [localSavedAt, setLocalSavedAt] = useState('');
+  const syncBusyRef = useRef(false);
+  const selectedRef = useRef<CmsEntry | null>(null);
+  const baselineRef = useRef('');
+  const dismissedRemoteRef = useRef(0);
+  const dirty = !!selected && cmsEditableSnapshot(selected) !== baseline;
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
+  useEffect(() => { baselineRef.current = baseline; }, [baseline]);
 
   const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
   const headers = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` });
 
-  const load = useCallback(async (keepId?: string) => {
-    setLoading(true);
+  const checkLocalDraft = useCallback((entry: CmsEntry) => {
     try {
-      const res = await fetch('/api/admin/cms/studio', { headers: headers() });
+      const raw = localStorage.getItem(cmsDraftKey(entry));
+      if (!raw) { setLocalDraft(null); return; }
+      const parsed = JSON.parse(raw);
+      if (parsed?.entry && cmsEditableSnapshot(parsed.entry) !== cmsEditableSnapshot(entry)) {
+        setLocalDraft({ entry: parsed.entry, savedAt: String(parsed.savedAt || '') });
+      } else setLocalDraft(null);
+    } catch { setLocalDraft(null); }
+  }, []);
+
+  const selectEntry = useCallback((entry: CmsEntry | null) => {
+    setSelected(entry);
+    setBaseline(cmsEditableSnapshot(entry));
+    setRemoteUpdate(null);
+    setRemoteDeleted(false);
+    dismissedRemoteRef.current = 0;
+    setShowHistory(false);
+    if (entry) checkLocalDraft(entry); else setLocalDraft(null);
+  }, [checkLocalDraft]);
+
+  const load = useCallback(async (keepId?: string, silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await fetch('/api/admin/cms/studio', { headers: headers(), cache: 'no-store' });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Gagal memuat CMS.');
       const list: CmsEntry[] = data.entries || [];
       setEntries(list);
       setMediaUsage(data.mediaUsage || null);
+      setLastSyncAt(new Date().toLocaleTimeString('id-ID', { hour12: false }));
       if (keepId) {
         const found = list.find((e) => e.id === keepId);
-        if (found) setSelected(found);
+        if (found) { setSelected(found); setBaseline(cmsEditableSnapshot(found)); }
       }
+      return list;
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Gagal memuat CMS terintegrasi.' });
+      if (!silent) setMessage({ type: 'error', text: err.message || 'Gagal memuat CMS terintegrasi.' });
+      return null;
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Realtime aman untuk editor long-form: daftar selalu segar, tetapi draf
+  // yang sedang diketik tidak pernah ditimpa polling. Bila server berubah,
+  // admin diberi banner dan memilih sendiri memuat versi server atau lanjut.
+  const syncRealtime = useCallback(async () => {
+    if (syncBusyRef.current || document.visibilityState !== 'visible') return;
+    syncBusyRef.current = true;
+    try {
+      const list = await load(undefined, true);
+      if (!list) return;
+      const current = selectedRef.current;
+      if (!current?.id) return;
+      const remote = list.find((e) => e.id === current.id);
+      const isDirty = cmsEditableSnapshot(current) !== baselineRef.current;
+      if (!remote) { if (isDirty) setRemoteDeleted(true); return; }
+      setRemoteDeleted(false);
+      if (remote.version > current.version || remote.updatedAt !== current.updatedAt) {
+        if (!isDirty) {
+          setSelected(remote);
+          setBaseline(cmsEditableSnapshot(remote));
+          setRemoteUpdate(null);
+        } else if (remote.version > dismissedRemoteRef.current) {
+          setRemoteUpdate(remote);
+        }
+      }
+    } finally { syncBusyRef.current = false; }
+  }, [load]);
+
+  useEffect(() => {
+    const timer = window.setInterval(syncRealtime, 20000);
+    const onFocus = () => { void syncRealtime(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void syncRealtime(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [syncRealtime]);
+
+  // Autosave draf lokal: ketikan selamat dari refresh/tab tertutup, tanpa
+  // menulis ke server sebelum admin klik Simpan Draf/Terbitkan.
+  useEffect(() => {
+    if (!selected || !dirty) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const savedAt = new Date().toISOString();
+        localStorage.setItem(cmsDraftKey(selected), JSON.stringify({ entry: selected, savedAt }));
+        setLocalSavedAt(new Date(savedAt).toLocaleTimeString('id-ID', { hour12: false }));
+      } catch { /* penyimpanan browser penuh: draf tetap di formulir */ }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [selected, dirty]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   useEffect(() => {
     if (selected) setBlocks(parseBlocks(selected.content));
@@ -596,8 +702,16 @@ export const AdminPayloadCMS: React.FC = () => {
       }
       if (!data.success) throw new Error(data.error || 'Tindakan CMS gagal.');
       setConflict(null);
+      setRemoteUpdate(null);
+      setRemoteDeleted(false);
       setMessage({ type: 'success', text: data.message || 'Berhasil.' });
-      if (data.entry) setSelected(data.entry);
+      if (data.entry) {
+        setSelected(data.entry);
+        setBaseline(cmsEditableSnapshot(data.entry));
+        try { localStorage.removeItem(cmsDraftKey(data.entry)); } catch { /* abaikan */ }
+        setLocalDraft(null);
+        setLocalSavedAt('');
+      }
       await load(data.entry?.id || keepId);
       return data;
     } catch (err: any) {
@@ -1010,18 +1124,54 @@ export const AdminPayloadCMS: React.FC = () => {
       {conflict && (
         <div className="p-4 rounded-xl border border-yellow-500/40 bg-yellow-500/10 text-yellow-200 text-sm space-y-2">
           <p><strong>Konflik antar-admin:</strong> "{conflict.title}" sudah diubah admin lain menjadi versi {conflict.version}. Perubahanmu di formulir belum tersimpan dan tidak menimpa versi itu. Salin perubahanmu bila perlu, lalu muat versi terbaru.</p>
-          <button type="button" onClick={() => { setSelected(conflict); setConflict(null); setMessage(null); load(conflict.id); }} className="px-3 py-2 rounded-xl bg-yellow-500 text-stone-950 text-xs font-black">
+          <button type="button" onClick={() => { selectEntry(conflict); setConflict(null); setMessage(null); load(conflict.id); }} className="px-3 py-2 rounded-xl bg-yellow-500 text-stone-950 text-xs font-black">
             Muat versi terbaru admin lain
           </button>
         </div>
       )}
+
+      {remoteUpdate && (
+        <div className="p-4 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-100 text-sm space-y-2" role="status">
+          <p><strong>Ada perubahan di server:</strong> "{remoteUpdate.title}" kini versi {remoteUpdate.version}. Draf yang sedang kamu edit aman dan tidak ditimpa.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { selectEntry(remoteUpdate); setMessage(null); }} className="min-h-11 px-3 py-2 rounded-xl bg-sky-500 text-stone-950 text-xs font-black">Muat versi server</button>
+            <button type="button" onClick={() => { dismissedRemoteRef.current = remoteUpdate.version; setRemoteUpdate(null); }} className="min-h-11 px-3 py-2 rounded-xl border border-sky-400/50 text-sky-100 text-xs font-black">Tetap edit drafku</button>
+          </div>
+        </div>
+      )}
+
+      {remoteDeleted && (
+        <div className="p-4 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 text-sm" role="alert">
+          Konten ini sudah tidak ada di server (mungkin dihapus admin lain). Drafmu masih tampil di formulir dan tersimpan otomatis di browser; salin isinya sebelum meninggalkan halaman.
+        </div>
+      )}
+
+      {localDraft && selected && (
+        <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-100 text-sm space-y-2" role="status">
+          <p><strong>Draf lokal ditemukan</strong>{localDraft.savedAt ? ` dari ${new Date(localDraft.savedAt).toLocaleString('id-ID')}` : ''}. Isinya berbeda dari versi server dan belum tersimpan ke Supabase.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { setSelected({ ...localDraft.entry, version: selected.version, updatedAt: selected.updatedAt }); setLocalDraft(null); }} className="min-h-11 px-3 py-2 rounded-xl bg-amber-500 text-stone-950 text-xs font-black">Pulihkan draf lokal</button>
+            <button type="button" onClick={() => { try { localStorage.removeItem(cmsDraftKey(selected)); } catch { /* abaikan */ } setLocalDraft(null); }} className="min-h-11 px-3 py-2 rounded-xl border border-amber-400/50 text-amber-100 text-xs font-black">Buang draf lokal</button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 text-xs text-stone-400" aria-live="polite">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-bold text-emerald-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" /> Realtime Supabase{lastSyncAt ? ` · diperbarui ${lastSyncAt} WIB` : ''}
+        </span>
+        {selected && (dirty
+          ? <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-bold text-amber-300">Draf belum tersimpan ke server{localSavedAt ? ` · autosave browser ${localSavedAt} WIB` : ''}</span>
+          : <span className="rounded-full border border-stone-700 bg-stone-900 px-2.5 py-1 font-bold text-stone-300">Semua perubahan tersimpan</span>)}
+        <button type="button" onClick={() => void syncRealtime()} className="min-h-11 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">Perbarui sekarang</button>
+      </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
         {COLLECTIONS.map((c) => (
           <button
             key={c.id}
             type="button"
-            onClick={() => { setCollection(c.id); setSelected(null); setShowHistory(false); }}
+            onClick={() => { setCollection(c.id); selectEntry(null); }}
             className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors ${collection === c.id
               ? 'bg-amber-500 text-stone-950 border-amber-500'
               : 'bg-stone-900 text-stone-300 border-stone-800 hover:bg-stone-800'}`}
@@ -1041,7 +1191,7 @@ export const AdminPayloadCMS: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => { setSelected(blankEntry(collection)); setShowHistory(false); }}
+              onClick={() => selectEntry(blankEntry(collection))}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black"
             >
               <Plus className="w-4 h-4" /> Baru
@@ -1061,7 +1211,7 @@ export const AdminPayloadCMS: React.FC = () => {
                 <button
                   key={entry.id}
                   type="button"
-                  onClick={() => { setSelected(entry); setShowHistory(false); }}
+                  onClick={() => selectEntry(entry)}
                   className={`w-full text-left rounded-xl border p-3.5 transition-colors ${selected?.id === entry.id
                     ? 'border-amber-500 bg-amber-500/10'
                     : 'border-stone-800 bg-stone-950 hover:bg-stone-800/70'}`}
@@ -1560,7 +1710,7 @@ export const AdminPayloadCMS: React.FC = () => {
                     onClick={async () => {
                       if (!(await adminConfirm(`Hapus "${selected.title}" dari CMS? Konten terbit juga ditarik dari situs.`, { title: 'Hapus konten CMS', confirmLabel: 'Hapus konten' }))) return;
                       call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE', body: JSON.stringify({ expectedVersion: selected.version }) })
-                        .then(() => setSelected(null));
+                        .then((data) => { if (data) { try { localStorage.removeItem(cmsDraftKey(selected)); } catch { /* abaikan */ } selectEntry(null); } });
                     }}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm font-bold disabled:opacity-50"
                   >
