@@ -1563,8 +1563,8 @@ async function startServer() {
         aiRoleTitle: d.aiRoleTitle || 'AI Wealth Strategist',
         aiTone: d.aiTone || 'professional_supportive',
         aiSystemPrompt: d.aiSystemPrompt || '',
-        heroTitle1: d.heroTitle1 || 'Tinggalkan Spreadsheet Rumit.',
-        heroTitle2Prefix: d.heroTitle2Prefix || 'Kuasai uangmu dengan ',
+        heroTitle1: (!d.heroTitle1 || ['Tinggalkan Spreadsheet Rumit.', 'Tinggalkan spreadsheet rumit.'].includes(d.heroTitle1)) ? 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,' : d.heroTitle1,
+        heroTitle2Prefix: (!d.heroTitle2Prefix || ['Kuasai uangmu dengan ', 'Kuasai Uang Anda dengan ', 'Kuasai uang Anda dengan '].includes(d.heroTitle2Prefix)) ? 'kuasai laporan keuanganmu dengan ' : d.heroTitle2Prefix,
         heroSubtitle:
           d.heroSubtitle ||
           'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
