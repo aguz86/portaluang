@@ -71,3 +71,37 @@ server persisten ada di sana, antara lain:
   draft foto struk menunggu konfirmasi (10 menit), jadwal hapus pesan
   bot, dan penghitung rate limit. Server restart membatalkannya dan
   user cukup mengulang; tidak ada data keuangan yang tinggal di sana.
+
+## Skema relasional bertahap (owner_email + tabel mirror)
+
+`app_state` tetap sumber utama baca/tulis. Server menambah secara
+aditif dan idempoten (`server/relationalSchema.ts`, jalan 20 detik
+sesudah naik lalu tiap 30 menit, non-blocking):
+
+- `app_state.owner_email`: kolom generated dari id
+  (`<email>`, `user_profile_<email>`, `user_auth_<email>` menjadi
+  email huruf kecil; kunci sistem lain NULL), dengan indeks
+  `app_state_owner_email_idx` dan `app_state_owner_updated_idx`.
+  Jumlah pengguna terdaftar memakai kolom ini lebih dulu, lalu
+  kembali ke hitung lama bila kolom belum ada.
+- Tabel mirror: `portal_users`, `portal_user_workspaces`,
+  `portal_payments`, `portal_contact_tickets`, `portal_reviews`,
+  plus `portal_schema_migrations`. Isinya di-backfill dari
+  `app_state` (profil, sync, `duitku_transactions`,
+  `contact_tickets`, `user_reviews`) dan disegarkan berkala.
+- RLS aktif tanpa policy pada tabel mirror, jadi akses
+  anon/authenticated lewat PostgREST Supabase tertutup; koneksi
+  server `DATABASE_URL` tetap bisa. Kredensial (`user_auth_*`,
+  admin, OTP) tidak dimirror, dan field sensitif tingkat atas
+  (hash kata sandi, token, nomor ponsel, QR/VA pembayaran) dibuang
+  dari salinan.
+- Kegagalan skema/backfill hanya dicatat di log; `app_state` dan
+  request aplikasi tidak terpengaruh. Matikan dengan
+  `RELATIONAL_SCHEMA=off`.
+
+Batas tahap ini: tabel mirror belum menjadi jalur baca/tulis
+aplikasi dan bisa tertinggal sampai 30 menit dari `app_state`;
+baris yang terhapus dari `app_state` belum ikut terhapus dari
+mirror. Perpindahan baca per fitur dilakukan sesudah mirror
+terbukti sama, satu fitur sekali jalan, dengan `app_state` tetap
+sebagai cadangan.

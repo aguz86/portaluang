@@ -62,6 +62,7 @@ import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
+import { scheduleRelationalSchemaSync } from './server/relationalSchema';
 import { registerCmsStudioRoutes } from './server/cmsStudio';
 import {
   normalizeIp as normalizeAdminIp,
@@ -1135,6 +1136,9 @@ async function startServer() {
   registerSiteSettingsRoutes(app, pool);
   registerContactTicketRoutes(app, pool);
   registerDbBackupRoutes(app, pool);
+  // Skema relasional bertahap: owner_email + tabel mirror, app_state
+  // tetap sumber utama. Non-blocking, gagal hanya dicatat di log.
+  scheduleRelationalSchemaSync(pool);
   registerCmsStudioRoutes(app, pool, inspectPayloadForMaliciousContent);
 
   // Verify current admin Bearer token is still valid. totpEnabled=false

@@ -20,16 +20,29 @@ export async function countRegisteredUsers(pool: any): Promise<number> {
   // Hitung di SQL: homepage tidak perlu mengunduh semua id user.
   // Normalisasi sama dengan registeredUserEmails (profil/sync = 1 orang).
   try {
-    const result = await pool.query(
-      `SELECT COUNT(DISTINCT email)::int AS count FROM (
-         SELECT lower(CASE WHEN id LIKE 'user_profile_%' THEN substr(id, 14) ELSE id END) AS email
-         FROM app_state WHERE id LIKE '%@%'
-       ) t
-       WHERE email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'`
+    // Jalur cepat: kolom owner_email terindeks (skema relasional
+    // bertahap). Hanya baris profil/sync yang dihitung, bukan
+    // user_auth_* yang juga punya owner_email.
+    const indexed = await pool.query(
+      `SELECT COUNT(DISTINCT owner_email)::int AS count
+       FROM app_state
+       WHERE owner_email IS NOT NULL
+         AND (lower(id) = owner_email OR id = 'user_profile_' || owner_email)`,
     );
-    return Number(result.rows[0]?.count || 0);
+    return Number(indexed.rows[0]?.count || 0);
   } catch {
-    const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
-    return registeredUserEmails(result.rows).size;
+    try {
+      const result = await pool.query(
+        `SELECT COUNT(DISTINCT email)::int AS count FROM (
+           SELECT lower(CASE WHEN id LIKE 'user_profile_%' THEN substr(id, 14) ELSE id END) AS email
+           FROM app_state WHERE id LIKE '%@%'
+         ) t
+         WHERE email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'`,
+      );
+      return Number(result.rows[0]?.count || 0);
+    } catch {
+      const result = await pool.query("SELECT id FROM app_state WHERE id LIKE '%@%'");
+      return registeredUserEmails(result.rows).size;
+    }
   }
 }

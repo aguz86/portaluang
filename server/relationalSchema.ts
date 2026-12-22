@@ -1,0 +1,397 @@
+// Skema relasional bertahap Portal Uang (Supabase/Postgres).
+//
+// app_state TETAP sumber utama baca/tulis aplikasi. Modul ini hanya
+// menambah, secara aditif dan idempoten:
+//   1. app_state.owner_email (kolom generated dari id) + indeksnya,
+//      agar query per pemilik tidak lagi memindai id LIKE '%@%'.
+//   2. Tabel mirror relasional portal_users, portal_user_workspaces,
+//      portal_payments, portal_contact_tickets, portal_reviews yang
+//      di-backfill dari app_state dan disegarkan berkala.
+// Tidak ada baris app_state yang diubah/dihapus, tidak ada jalur baca
+// aplikasi yang dialihkan ke tabel mirror pada tahap ini, dan
+// kredensial (user_auth_*, admin, OTP) tidak pernah dimirror.
+// Field sensitif tingkat atas (hash kata sandi, token, nomor ponsel,
+// QR/VA pembayaran) dibuang dari salinan mirror.
+//
+// RLS diaktifkan tanpa policy pada tabel baru: akses anon/authenticated
+// lewat PostgREST Supabase tertutup; koneksi server DATABASE_URL
+// (pemilik tabel) tetap bisa membaca/menulis mirror.
+//
+// Matikan dengan RELATIONAL_SCHEMA=off bila perlu. Kegagalan di sini
+// tidak pernah menggagalkan request: hanya dicatat di log dan dicoba
+// lagi pada jadwal berikutnya.
+
+const EMAIL_SQL = String.raw`'^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'`;
+
+const OWNER_EMAIL_EXPR = `
+  CASE
+    WHEN starts_with(id, 'user_profile_')
+      AND substr(id, 14) ~ ${EMAIL_SQL}
+      THEN lower(substr(id, 14))
+    WHEN starts_with(id, 'user_auth_')
+      AND substr(id, 11) ~ ${EMAIL_SQL}
+      THEN lower(substr(id, 11))
+    WHEN id ~ ${EMAIL_SQL}
+      THEN lower(id)
+    ELSE NULL
+  END`;
+
+const DDL = `
+CREATE TABLE IF NOT EXISTS app_state (
+  id VARCHAR(255) PRIMARY KEY,
+  data JSONB,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+ALTER TABLE app_state ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'app_state'
+      AND column_name = 'owner_email'
+  ) THEN
+    ALTER TABLE app_state
+      ADD COLUMN owner_email TEXT GENERATED ALWAYS AS (${OWNER_EMAIL_EXPR}) STORED;
+  END IF;
+END $$;
+
+-- Bila owner_email sudah ada sebagai kolom biasa (mis. dibuat manual),
+-- isi dari id. Kolom generated tidak boleh di-UPDATE, jadi dilewati.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'app_state'
+      AND column_name = 'owner_email' AND is_generated = 'NEVER'
+  ) THEN
+    UPDATE app_state SET owner_email = (${OWNER_EMAIL_EXPR})
+    WHERE owner_email IS DISTINCT FROM (${OWNER_EMAIL_EXPR});
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS app_state_owner_email_idx
+  ON app_state (owner_email) WHERE owner_email IS NOT NULL;
+CREATE INDEX IF NOT EXISTS app_state_owner_updated_idx
+  ON app_state (owner_email, updated_at DESC) WHERE owner_email IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION portal_safe_timestamptz(value TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+BEGIN
+  IF value IS NULL OR btrim(value) = '' THEN
+    RETURN NULL;
+  END IF;
+  RETURN value::TIMESTAMPTZ;
+EXCEPTION WHEN OTHERS THEN
+  RETURN NULL;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS portal_schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS portal_users (
+  owner_email TEXT PRIMARY KEY
+    CHECK (owner_email ~ ${EMAIL_SQL}),
+  display_name TEXT,
+  city TEXT,
+  profile JSONB NOT NULL DEFAULT '{}'::jsonb,
+  source_updated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS portal_user_workspaces (
+  owner_email TEXT PRIMARY KEY
+    REFERENCES portal_users(owner_email) ON DELETE CASCADE,
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  source_updated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS portal_user_workspaces_updated_idx
+  ON portal_user_workspaces (updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS portal_payments (
+  merchant_order_id TEXT PRIMARY KEY,
+  owner_email TEXT,
+  status TEXT,
+  plan_id TEXT,
+  amount NUMERIC(14,2),
+  payment_method TEXT,
+  payment_type TEXT,
+  expires_at TIMESTAMPTZ,
+  paid_at TIMESTAMPTZ,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS portal_payments_owner_created_idx
+  ON portal_payments (owner_email, created_at DESC)
+  WHERE owner_email IS NOT NULL;
+CREATE INDEX IF NOT EXISTS portal_payments_status_created_idx
+  ON portal_payments (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS portal_contact_tickets (
+  ticket_number TEXT PRIMARY KEY,
+  owner_email TEXT,
+  status TEXT,
+  subject TEXT,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS portal_contact_tickets_owner_created_idx
+  ON portal_contact_tickets (owner_email, created_at DESC)
+  WHERE owner_email IS NOT NULL;
+CREATE INDEX IF NOT EXISTS portal_contact_tickets_status_created_idx
+  ON portal_contact_tickets (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS portal_reviews (
+  id TEXT PRIMARY KEY,
+  owner_email TEXT,
+  status TEXT,
+  rating SMALLINT CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS portal_reviews_owner_idx
+  ON portal_reviews (owner_email) WHERE owner_email IS NOT NULL;
+CREATE INDEX IF NOT EXISTS portal_reviews_status_created_idx
+  ON portal_reviews (status, created_at DESC);
+
+ALTER TABLE portal_schema_migrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portal_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portal_user_workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portal_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portal_contact_tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE portal_reviews ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO portal_schema_migrations (version, name)
+VALUES (1, 'owner_email index and relational mirror tables')
+ON CONFLICT (version) DO NOTHING;
+`;
+
+// Backfill idempoten dari app_state. Setiap pernyataan berdiri sendiri
+// agar satu kegagalan tidak membatalkan yang lain dan app_state tidak
+// pernah disentuh selain dibaca.
+const BACKFILL: Array<{ name: string; sql: string }> = [
+  {
+    name: 'portal_users',
+    sql: `
+INSERT INTO portal_users (owner_email, display_name, city, profile, source_updated_at)
+SELECT
+  owner_email,
+  NULLIF(btrim(COALESCE(data->>'name', data->>'fullName', '')), ''),
+  NULLIF(btrim(COALESCE(data->>'city', '')), ''),
+  COALESCE(data, '{}'::jsonb)
+    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret',
+  updated_at
+FROM app_state
+WHERE owner_email IS NOT NULL
+  AND id = 'user_profile_' || owner_email
+  AND jsonb_typeof(COALESCE(data, '{}'::jsonb)) = 'object'
+ON CONFLICT (owner_email) DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  city = EXCLUDED.city,
+  profile = EXCLUDED.profile,
+  source_updated_at = EXCLUDED.source_updated_at,
+  updated_at = NOW()
+WHERE portal_users.source_updated_at IS DISTINCT FROM EXCLUDED.source_updated_at
+   OR portal_users.profile IS DISTINCT FROM EXCLUDED.profile`,
+  },
+  {
+    // User yang hanya punya baris sync (belum ada profil) tetap tercatat
+    // agar workspace-nya punya induk relasional.
+    name: 'portal_users_sync_only',
+    sql: `
+INSERT INTO portal_users (owner_email)
+SELECT DISTINCT owner_email
+FROM app_state
+WHERE owner_email IS NOT NULL AND lower(id) = owner_email
+ON CONFLICT (owner_email) DO NOTHING`,
+  },
+  {
+    name: 'portal_user_workspaces',
+    sql: `
+INSERT INTO portal_user_workspaces (owner_email, data, source_updated_at)
+SELECT
+  owner_email,
+  COALESCE(data, '{}'::jsonb)
+    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret',
+  updated_at
+FROM app_state
+WHERE owner_email IS NOT NULL
+  AND lower(id) = owner_email
+  AND jsonb_typeof(COALESCE(data, '{}'::jsonb)) = 'object'
+ON CONFLICT (owner_email) DO UPDATE SET
+  data = EXCLUDED.data,
+  source_updated_at = EXCLUDED.source_updated_at,
+  updated_at = NOW()
+WHERE portal_user_workspaces.source_updated_at IS DISTINCT FROM EXCLUDED.source_updated_at`,
+  },
+  {
+    name: 'portal_payments',
+    sql: `
+INSERT INTO portal_payments (
+  merchant_order_id, owner_email, status, plan_id, amount,
+  payment_method, payment_type, expires_at, paid_at, payload,
+  created_at, updated_at
+)
+SELECT
+  tx->>'merchantOrderId',
+  CASE WHEN lower(COALESCE(tx->>'email', tx->>'userId', '')) ~ ${EMAIL_SQL}
+       THEN lower(COALESCE(tx->>'email', tx->>'userId')) END,
+  NULLIF(tx->>'status', ''),
+  NULLIF(tx->>'planId', ''),
+  CASE WHEN tx->>'amount' ~ '^-?[0-9]+(\\.[0-9]+)?$'
+       THEN (tx->>'amount')::NUMERIC END,
+  NULLIF(tx->>'paymentMethod', ''),
+  NULLIF(tx->>'paymentType', ''),
+  portal_safe_timestamptz(tx->>'expiresAt'),
+  portal_safe_timestamptz(tx->>'paidAt'),
+  tx - 'phoneNumber' - 'qrString' - 'paymentUrl' - 'vaNumber'
+     - 'paymentCode' - 'duitkuResponse',
+  COALESCE(portal_safe_timestamptz(tx->>'createdAt'), NOW()),
+  NOW()
+FROM app_state,
+     LATERAL jsonb_array_elements(
+       CASE WHEN jsonb_typeof(data) = 'array' THEN data ELSE '[]'::jsonb END
+     ) AS tx
+WHERE id = 'duitku_transactions'
+  AND COALESCE(tx->>'merchantOrderId', '') <> ''
+ON CONFLICT (merchant_order_id) DO UPDATE SET
+  owner_email = EXCLUDED.owner_email,
+  status = EXCLUDED.status,
+  plan_id = EXCLUDED.plan_id,
+  amount = EXCLUDED.amount,
+  payment_method = EXCLUDED.payment_method,
+  payment_type = EXCLUDED.payment_type,
+  expires_at = EXCLUDED.expires_at,
+  paid_at = EXCLUDED.paid_at,
+  payload = EXCLUDED.payload,
+  updated_at = NOW()
+WHERE portal_payments.payload IS DISTINCT FROM EXCLUDED.payload`,
+  },
+  {
+    name: 'portal_contact_tickets',
+    sql: `
+INSERT INTO portal_contact_tickets (
+  ticket_number, owner_email, status, subject, payload, created_at, updated_at
+)
+SELECT
+  ticket->>'ticketNumber',
+  CASE WHEN lower(COALESCE(ticket->>'email', '')) ~ ${EMAIL_SQL}
+       THEN lower(ticket->>'email') END,
+  NULLIF(ticket->>'status', ''),
+  NULLIF(ticket->>'subject', ''),
+  ticket,
+  COALESCE(portal_safe_timestamptz(ticket->>'createdAt'), NOW()),
+  COALESCE(portal_safe_timestamptz(ticket->>'updatedAt'), NOW())
+FROM app_state,
+     LATERAL jsonb_array_elements(
+       CASE WHEN jsonb_typeof(data->'tickets') = 'array'
+            THEN data->'tickets' ELSE '[]'::jsonb END
+     ) AS ticket
+WHERE id = 'contact_tickets'
+  AND COALESCE(ticket->>'ticketNumber', '') <> ''
+ON CONFLICT (ticket_number) DO UPDATE SET
+  owner_email = EXCLUDED.owner_email,
+  status = EXCLUDED.status,
+  subject = EXCLUDED.subject,
+  payload = EXCLUDED.payload,
+  updated_at = EXCLUDED.updated_at
+WHERE portal_contact_tickets.payload IS DISTINCT FROM EXCLUDED.payload`,
+  },
+  {
+    name: 'portal_reviews',
+    sql: `
+INSERT INTO portal_reviews (
+  id, owner_email, status, rating, payload, created_at, updated_at
+)
+SELECT
+  review->>'id',
+  CASE WHEN lower(COALESCE(review->>'email', '')) ~ ${EMAIL_SQL}
+       THEN lower(review->>'email') END,
+  NULLIF(review->>'status', ''),
+  CASE WHEN review->>'rating' ~ '^[1-5]$'
+       THEN (review->>'rating')::SMALLINT END,
+  review,
+  COALESCE(portal_safe_timestamptz(review->>'createdAt'), NOW()),
+  COALESCE(
+    portal_safe_timestamptz(review->>'moderatedAt'),
+    portal_safe_timestamptz(review->>'createdAt'),
+    NOW()
+  )
+FROM app_state,
+     LATERAL jsonb_array_elements(
+       CASE WHEN jsonb_typeof(data) = 'array' THEN data ELSE '[]'::jsonb END
+     ) AS review
+WHERE id = 'user_reviews'
+  AND COALESCE(review->>'id', '') <> ''
+ON CONFLICT (id) DO UPDATE SET
+  owner_email = EXCLUDED.owner_email,
+  status = EXCLUDED.status,
+  rating = EXCLUDED.rating,
+  payload = EXCLUDED.payload,
+  updated_at = EXCLUDED.updated_at
+WHERE portal_reviews.payload IS DISTINCT FROM EXCLUDED.payload`,
+  },
+];
+
+let running = false;
+
+export async function ensureRelationalSchema(pool: any): Promise<boolean> {
+  if (!pool || !(process.env.DATABASE_URL || '').trim()) return false;
+  if ((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase() === 'off') return false;
+  if (running) return false;
+  running = true;
+  try {
+    await pool.query(DDL);
+    for (const step of BACKFILL) {
+      try {
+        await pool.query(step.sql);
+      } catch (err: any) {
+        console.error(`[DB Relational] Backfill ${step.name} gagal, app_state tetap utuh:`, err?.message || err);
+      }
+    }
+    const counts = await pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM portal_users) AS users,
+         (SELECT COUNT(*)::int FROM portal_user_workspaces) AS workspaces,
+         (SELECT COUNT(*)::int FROM portal_payments) AS payments,
+         (SELECT COUNT(*)::int FROM portal_contact_tickets) AS tickets,
+         (SELECT COUNT(*)::int FROM portal_reviews) AS reviews`,
+    );
+    const row = counts.rows[0] || {};
+    console.log(
+      `[DB Relational] owner_email + tabel mirror siap: users=${row.users ?? 0} workspaces=${row.workspaces ?? 0} payments=${row.payments ?? 0} tickets=${row.tickets ?? 0} reviews=${row.reviews ?? 0}`,
+    );
+    return true;
+  } catch (err: any) {
+    console.error('[DB Relational] Skema relasional belum terpasang, app_state tetap jalan:', err?.message || err);
+    return false;
+  } finally {
+    running = false;
+  }
+}
+
+// Jalan sesudah server naik (tidak menahan health check Altare), lalu
+// segarkan mirror tiap 30 menit seirama autobackup. Satu instance
+// Altare, jadi mutex dalam proses cukup; semua pernyataan idempoten.
+export function scheduleRelationalSchemaSync(pool: any) {
+  if (!pool || !(process.env.DATABASE_URL || '').trim()) return;
+  if ((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase() === 'off') return;
+  const run = () => { void ensureRelationalSchema(pool); };
+  const firstTimer = setTimeout(run, 20 * 1000);
+  const timer = setInterval(run, 30 * 60 * 1000);
+  if (typeof (firstTimer as any).unref === 'function') (firstTimer as any).unref();
+  if (typeof (timer as any).unref === 'function') (timer as any).unref();
+}
