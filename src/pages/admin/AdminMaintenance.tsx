@@ -733,7 +733,7 @@ export const AdminMaintenance: React.FC = () => {
                 </tr>
               ) : (
                 logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-stone-850/40">
+                  <tr key={log.id} className="hover:bg-stone-800/40">
                     <td className="px-6 py-4 whitespace-nowrap text-xs text-stone-300">
                       {new Date(log.createdAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
                     </td>

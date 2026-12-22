@@ -375,7 +375,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             {/* Method 2: QR Code Scan (Mobile) */}
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col sm:flex-row items-center gap-4">
               {qrDataUrl ? (
-                <div className="p-2 bg-white rounded-2xl border border-slate-200/80 shrink-0 shadow-xs">
+                <div className="p-2 bg-white rounded-2xl border border-slate-200/80 shrink-0 shadow-sm">
                   <img src={qrDataUrl} alt="Telegram Pairing QR Code" className="w-28 h-28" />
                 </div>
               ) : (

@@ -1646,7 +1646,7 @@ export default function Checkout() {
                   ) : duitkuInvoice ? (
                     <div className="space-y-6">
                       {/* Digital Invoice Header Card */}
-                      <div className="relative bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                      <div className="relative bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
                         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"><span className={`-rotate-[24deg] text-5xl sm:text-7xl font-black tracking-widest whitespace-nowrap ${invoiceStatusState === "SUCCESS" ? "text-emerald-600/10" : invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? "text-red-600/10" : "text-amber-600/10"}`}>{invoiceStatusState === "SUCCESS" ? "LUNAS" : invoiceStatusState === "EXPIRED" ? "KEDALUWARSA" : invoiceStatusState === "FAILED" ? "GAGAL" : "BELUM LUNAS"}</span></div>
                         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
                           <div className="flex items-center gap-2.5">

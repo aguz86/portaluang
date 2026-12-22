@@ -146,7 +146,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
                   onClick={() => handleChapterClick(ch)}
                   className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                     isSelected
-                      ? 'bg-blue-50/70 border-[#2563EB] shadow-xs'
+                      ? 'bg-blue-50/70 border-[#2563EB] shadow-sm'
                       : 'bg-white border-slate-200/80 hover:border-slate-300'
                   }`}
                 >

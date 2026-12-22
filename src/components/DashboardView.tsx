@@ -605,7 +605,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   onClick={() => setChartStyle('bar')}
                   className={`px-2.5 py-1 rounded-lg transition-colors ${
-                    chartStyle === 'bar' ? 'bg-white text-[#2563EB] shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                    chartStyle === 'bar' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
                   Batang
@@ -614,7 +614,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   onClick={() => setChartStyle('area')}
                   className={`px-2.5 py-1 rounded-lg transition-colors ${
-                    chartStyle === 'area' ? 'bg-white text-[#2563EB] shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                    chartStyle === 'area' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
                   Kurva

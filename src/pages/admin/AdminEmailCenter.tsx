@@ -955,7 +955,7 @@ export const AdminEmailCenter: React.FC = () => {
                   </tr>
                 ) : (
                   logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-stone-850/40">
+                    <tr key={log.id} className="hover:bg-stone-800/40">
                       <td className="px-5 py-3.5 text-xs text-stone-400 whitespace-nowrap">
                         {new Date(log.sentAt).toLocaleString('id-ID')}
                       </td>

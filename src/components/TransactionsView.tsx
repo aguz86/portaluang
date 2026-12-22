@@ -204,7 +204,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 onClick={() => setSelectedType(tab.id)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   selectedType === tab.id
-                    ? 'bg-white text-[#2563EB] shadow-xs'
+                    ? 'bg-white text-[#2563EB] shadow-sm'
                     : 'text-slate-500 hover:text-[#1D4ED8]'
                 }`}
               >

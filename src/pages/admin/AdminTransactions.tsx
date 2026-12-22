@@ -143,7 +143,7 @@ export const AdminTransactions: React.FC = () => {
                 filtered.map((tx) => {
                   const isComp = Boolean(tx.isCompensation || tx.env === 'compensation');
                   return (
-                    <tr key={tx.merchantOrderId} className="hover:bg-stone-850/50 transition-colors">
+                    <tr key={tx.merchantOrderId} className="hover:bg-stone-800/50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm font-mono font-semibold text-stone-200">{tx.merchantOrderId}</div>
                         <div className="text-xs text-stone-500">

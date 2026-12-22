@@ -603,7 +603,7 @@ export const AdminPosts: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-stone-800">
                   {posts.map((post) => (
-                    <tr key={post.id} className="hover:bg-stone-850 transition-colors">
+                    <tr key={post.id} className="hover:bg-stone-800 transition-colors">
                       <td className="px-6 py-4">
                         <p className="font-medium text-stone-200">{post.title}</p>
                         <p className="text-xs text-stone-500 mt-1 truncate max-w-md">

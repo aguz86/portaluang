@@ -205,7 +205,7 @@ export const AdminUsers: React.FC = () => {
                 </tr>
               ) : null}
               {filteredUsers.map((user) => (
-                <tr key={user.id} className="hover:bg-stone-850/50 transition-colors">
+                <tr key={user.id} className="hover:bg-stone-800/50 transition-colors">
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center">
                       <div className="flex-shrink-0 h-10 w-10 bg-stone-800 rounded-full flex items-center justify-center font-bold text-stone-300">

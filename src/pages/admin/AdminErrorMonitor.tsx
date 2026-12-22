@@ -729,7 +729,7 @@ export const AdminErrorMonitor: React.FC = () => {
                       <React.Fragment key={item.id}>
                         <tr
                           onClick={() => setExpandedId(isExpanded ? null : item.id)}
-                          className="hover:bg-stone-850/40 cursor-pointer transition-colors"
+                          className="hover:bg-stone-800/40 cursor-pointer transition-colors"
                         >
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <span
@@ -948,7 +948,7 @@ export const AdminErrorMonitor: React.FC = () => {
                   </tr>
                 ) : (
                   history.map((h) => (
-                    <tr key={h.id} className="hover:bg-stone-850/40">
+                    <tr key={h.id} className="hover:bg-stone-800/40">
                       <td className="px-4 py-3.5 text-xs text-stone-400 whitespace-nowrap">
                         {new Date(h.sentAt).toLocaleString('id-ID')}
                       </td>

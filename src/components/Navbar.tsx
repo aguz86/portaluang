@@ -643,7 +643,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             aria-label={t('menu.closeMenu')}
-            className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs cursor-default"
+            className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm cursor-default"
             onClick={() => setIsMobileSheetOpen(false)}
           />
           <div id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label={t('menu.allMenus')} className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
