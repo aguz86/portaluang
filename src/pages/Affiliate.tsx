@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
 import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
@@ -39,20 +39,35 @@ export default function Affiliate() {
   const [emailOk, setEmailOk] = useState(false);
   const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
   const [redirectCancelled, setRedirectCancelled] = useState(false);
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const payoutKeyRef = useRef<{ key: string; amount: number } | null>(null);
 
   const apiJson = async (url: string, init?: RequestInit) => {
     const r = await fetch(url, init);
     const d = await r.json().catch(() => ({}));
     return d;
   };
-  const load = async (t = token) => {
+  const load = async (t = token, silent = false) => {
     if (!t) return;
     try {
       const d = await apiJson('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
-      if (d.success) setData(d); else { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
-    } catch { setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
+      if (d.success) setData(d);
+      else if (!silent) { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
+    } catch { if (!silent) setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
   };
   useEffect(() => { load(); }, []);
+  // Realtime: saldo komisi, status pencairan/transfer, dan referral diperbarui
+  // otomatis tiap 15 detik selama tab terlihat, dan langsung saat tab fokus
+  // lagi. Polling senyap: tidak menimpa pesan yang sedang dibaca pengguna.
+  useEffect(() => {
+    if (!token) return;
+    const tick = () => { if (document.visibilityState === 'visible') load(token, true); };
+    const timer = setInterval(tick, 15000);
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
+  }, [token]);
 
   const validateEmail = async () => {
     if (busy) return;
@@ -97,12 +112,15 @@ export default function Affiliate() {
     if (confirmPin.length !== 6) { setMsg('Konfirmasi PIN afiliator harus 6 digit angka.'); return; }
     if (!confirm) { setMsg('Centang pernyataan bahwa ID pencairan dan nominal sudah benar.'); return; }
     setBusy('payout'); setMsg('');
+    // Kunci idempotensi per nominal: klik/retry dobel tidak membuat pencairan kedua.
+    if (!payoutKeyRef.current || payoutKeyRef.current.amount !== Number(amount))
+      payoutKeyRef.current = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), amount: Number(amount) };
     try {
       const d = await apiJson('/api/affiliate/payout', { method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': payoutKeyRef.current.key },
         body: JSON.stringify({ payoutId: data.code, amount: Number(amount), pin: confirmPin, confirm, website: honeypot }) });
       setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk pembayaran tagihan (PPOB) lain di JargonPayment.` : (d.error || 'Pencairan gagal diajukan.'));
-      if (d.success) { setConfirmPin(''); setConfirm(false); await load(); }
+      if (d.success) { setConfirmPin(''); setConfirm(false); payoutKeyRef.current = null; await load(); }
     } catch { setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
     finally { setBusy(''); }
   };
@@ -130,6 +148,21 @@ export default function Affiliate() {
       document.body.removeChild(ta);
       setMsg(ok ? 'Tersalin.' : 'Gagal menyalin otomatis. Salin manual teks di atas.');
     }
+  };
+
+  const changePin = async () => {
+    if (busy) return;
+    if (currentPin.length !== 6 || newPin.length !== 6) { setMsg('PIN saat ini dan PIN baru harus 6 digit angka.'); return; }
+    if (currentPin === newPin) { setMsg('PIN baru harus berbeda dari PIN saat ini.'); return; }
+    setBusy('pin'); setMsg('');
+    try {
+      const d = await apiJson('/api/affiliate/pin', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ currentPin, newPin }) });
+      setMsg(d.success ? 'PIN afiliator berhasil diganti. Gunakan PIN baru saat masuk dan konfirmasi pencairan berikutnya.' : (d.error || 'Gagal mengganti PIN.'));
+      if (d.success) { setCurrentPin(''); setNewPin(''); }
+    } catch { setMsg('Koneksi gagal saat mengganti PIN. Coba lagi sebentar lagi.'); }
+    finally { setBusy(''); }
   };
 
   const simulate = async () => {
@@ -293,6 +326,14 @@ export default function Affiliate() {
               <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={payout}>{busy === 'payout' ? 'Mengajukan…' : 'Ajukan Pencairan'}</button>
             </section>
 
+            <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+              <h2 className="font-semibold">Ganti PIN Afiliator</h2>
+              <p className="text-xs text-slate-500">PIN afiliator dipakai saat masuk dashboard afiliator dan konfirmasi pencairan. Ganti berkala dan jangan bagikan ke siapa pun.</p>
+              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN saat ini" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))} />
+              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN baru 6 digit" value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={changePin}>{busy === 'pin' ? 'Mengganti…' : 'Ganti PIN'}</button>
+            </section>
+
             <section className="bg-white rounded-2xl p-5 shadow-sm">
               <h2 className="font-semibold mb-2">Pengguna yang kamu ajak ({data.referrals.length}) dan komisi</h2>
               {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi akan muncul setelah pengguna yang kamu ajak membayar langganan dan pembayarannya terverifikasi.</p> :
@@ -302,7 +343,7 @@ export default function Affiliate() {
                   </div>))}
               {data.payouts.map((p: any) => (
                 <div key={p.id} className="flex justify-between border-b py-2 text-sm">
-                  <span className="flex flex-wrap items-center gap-2">Pencairan {p.payoutId} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
+                  <span className="flex flex-wrap items-center gap-2">Pencairan {p.payoutId} <PaymentStatusBadge status={p.transferStatus === 'transferred' ? 'approved' : p.status} label={p.transferStatus === 'transferred' ? 'Sudah Ditransfer' : p.transferStatus === 'awaiting_transfer' ? 'Disetujui, Menunggu Transfer' : p.transferStatus === 'transfer_failed' ? 'Transfer Gagal, Dicoba Lagi' : p.status === 'rejected' ? 'Ditolak' : p.status === 'pending' ? 'Menunggu Persetujuan' : undefined} /></span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
                 </div>))}
             </section>
     <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">

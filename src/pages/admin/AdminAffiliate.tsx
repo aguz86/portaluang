@@ -14,6 +14,13 @@ export const AdminAffiliate: React.FC = () => {
     if (d.success) setData(d); else setMsg(d.error || 'Gagal memuat afiliasi.');
   };
   useEffect(() => { load(); }, []);
+  // Realtime: pencairan/komisi baru tampil tanpa muat ulang manual.
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === 'visible') load(); };
+    const timer = setInterval(tick, 15000);
+    window.addEventListener('focus', tick);
+    return () => { clearInterval(timer); window.removeEventListener('focus', tick); };
+  }, []);
   const act = async (url: string, body: any) => {
     const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
     const d = await r.json();
@@ -29,7 +36,8 @@ export const AdminAffiliate: React.FC = () => {
       {msg && <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[['Total user', s.totalUsers], ['Total afiliator', s.totalAffiliates], ['Total referral', s.totalReferrals],
-          ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)]]
+          ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)],
+          ['Menunggu transfer', s.awaitingTransferPayouts ?? 0], ['Nominal menunggu transfer', rp(s.awaitingTransferAmount ?? 0)]]
           .map(([label, v]: any) => (
             <div key={label} className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
               <div className="text-xs text-stone-400">{label}</div><div className="font-bold tabular-nums">{v}</div>
@@ -41,10 +49,14 @@ export const AdminAffiliate: React.FC = () => {
         {data.payouts.length === 0 ? <p className="text-sm text-stone-400">Belum ada pencairan.</p> :
           data.payouts.map((p: any) => (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
-              <span className="flex flex-wrap items-center gap-2">{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span>
+              <span className="flex flex-wrap items-center gap-2">{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} <PaymentStatusBadge status={p.transferStatus === 'transferred' ? 'approved' : p.status} label={p.transferStatus === 'transferred' ? 'Sudah Ditransfer' : p.transferStatus === 'awaiting_transfer' ? 'Disetujui, Menunggu Transfer' : p.transferStatus === 'transfer_failed' ? 'Transfer Gagal' : p.status === 'rejected' ? 'Ditolak' : p.status === 'pending' ? 'Menunggu Persetujuan' : undefined} /></span>
               {p.status === 'pending' && <span className="flex gap-2">
                 <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' })}>Approve</button>
                 <button className="px-3 py-2 rounded-lg bg-red-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'rejected' })}>Tolak</button>
+              </span>}
+              {p.status === 'approved' && p.transferStatus !== 'transferred' && <span className="flex gap-2">
+                <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transferred' })}>Tandai Sudah Ditransfer</button>
+                <button className="px-3 py-2 rounded-lg bg-amber-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transfer_failed' })}>Transfer Gagal</button>
               </span>}
             </div>))}
       </section>
