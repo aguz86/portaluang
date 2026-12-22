@@ -23,28 +23,28 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'clean',
     name: 'Clean',
     shortName: 'Clean',
-    description: 'Putih bersih, teks kontras, paling mudah dibaca',
+    description: 'Clean utama: putih bersih, ruang lega, paling mudah dibaca',
     isDark: false,
     recommended: true,
-    swatches: { canvas: '#F6F7F9', card: '#FFFFFF', accent: '#2563EB', ink: '#0F172A' },
+    swatches: { canvas: '#F7F8FA', card: '#FFFFFF', accent: '#2563EB', ink: '#0F172A' },
   },
   {
     id: 'neobrutalism',
     name: 'Neobrutalism',
     shortName: 'Brutal',
-    description: 'Border tegas, bayangan keras, berani tapi terbaca',
+    description: 'Clean berani: border tegas, tetap lega dan terbaca',
     isDark: false,
-    swatches: { canvas: '#FFF6E5', card: '#FFFFFF', accent: '#2563EB', ink: '#111111' },
+    swatches: { canvas: '#FFF9EC', card: '#FFFFFF', accent: '#2563EB', ink: '#141414' },
   },
   {
     id: 'fintech_light',
     name: 'Slate Mist',
     shortName: 'Slate',
-    description: 'Biru abu lembut, bebas silau putih',
+    description: 'Clean biru abu sangat muda, bebas silau',
     isDark: false,
     swatches: {
-      canvas: '#DCE6F4',
-      card: '#EEF3FA',
+      canvas: '#EEF2F7',
+      card: '#FFFFFF',
       accent: '#2563EB',
       ink: '#0F172A',
     },
@@ -53,11 +53,11 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'wealth_elite',
     name: 'Warm Sand',
     shortName: 'Sand',
-    description: 'Krem batu hangat, nyaman di mata',
+    description: 'Clean krem hangat sangat muda, nyaman di mata',
     isDark: false,
     swatches: {
-      canvas: '#E7DFD3',
-      card: '#F5EFE4',
+      canvas: '#F7F3EC',
+      card: '#FFFCF7',
       accent: '#0F766E',
       ink: '#1C1917',
     },
@@ -66,11 +66,11 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'fintech_dark',
     name: 'Midnight Navy',
     shortName: 'Midnight',
-    description: 'Gelap elegan bernuansa cobalt',
+    description: 'Clean gelap navy, kontras terbaca',
     isDark: true,
     swatches: {
-      canvas: '#080E1A',
-      card: '#111B30',
+      canvas: '#0B1220',
+      card: '#121C2E',
       accent: '#3B82F6',
       ink: '#F1F5F9',
     },
@@ -79,11 +79,11 @@ export const CURATED_THEMES: ThemeMeta[] = [
     id: 'aurora_finance',
     name: 'Emerald Slate',
     shortName: 'Emerald',
-    description: 'Gelap zamrud modern & tenang',
+    description: 'Clean gelap zamrud, tenang dan terbaca',
     isDark: true,
     swatches: {
-      canvas: '#071415',
-      card: '#0E2224',
+      canvas: '#0A1514',
+      card: '#10201E',
       accent: '#10B981',
       ink: '#ECFDF5',
     },
@@ -154,7 +154,10 @@ export function persistThemeMode(mode: ThemeMode | string, userId?: string | nul
 
 
 export interface AccentColor { id: string; name: string; value: string; hover: string; soft: string; ink: string; }
-/* Kontras aman: semua aksen cukup gelap untuk teks putih di tombol dan teks di latar terang. */
+/* Kontras aman dan matching: aksen hanya untuk aksi/menu aktif/kartu saldo.
+   Makna pemasukan (hijau), pengeluaran (merah), peringatan (kuning tua)
+   tetap token semantik terpisah di index.css, tidak ikut berubah aksen.
+   Di tema gelap aksen diganti versi terang di index.css agar terbaca. */
 export const ACCENT_COLORS: AccentColor[] = [
   { id: 'blue', name: 'Biru', value: '#2563EB', hover: '#1D4ED8', soft: 'rgba(37,99,235,0.11)', ink: '#1D4ED8' },
   { id: 'emerald', name: 'Zamrud', value: '#047857', hover: '#065F46', soft: 'rgba(4,120,87,0.12)', ink: '#047857' },

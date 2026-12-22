@@ -775,3 +775,186 @@ div.fixed.inset-0 { overscroll-behavior: contain; z-index: 70; }
 .user-theme-scope[data-accent] nav[aria-label="Navigasi Mobile"] button.text-\[\#2563EB\] {
   color: var(--ut-accent-ink) !important; background-color: var(--ut-accent-soft) !important;
 }
+
+/* ============================================================
+   clean-color-system: prinsip utama CLEAN untuk semua halaman.
+   Ruang lega, sedikit elemen, hierarki jelas, teks readable,
+   warna matching, tanpa dekorasi berlebihan. Tema lain tetap
+   clean: hanya tint canvas yang berbeda, struktur sama.
+   Makna warna konsisten di semua halaman:
+   pemasukan/positif = hijau, pengeluaran/negatif = merah,
+   peringatan = kuning tua, aksen = aksi & menu aktif saja.
+   ============================================================ */
+body { background-color: #F7F8FA; color: #0F172A; }
+::selection { background: rgba(37, 99, 235, 0.18); }
+:focus-visible { outline: 2px solid var(--ut-accent, #2563EB); outline-offset: 2px; }
+
+/* Palet final: canvas tint sangat muda, surface putih/nyaris putih,
+   satu aksen, ink slate. Tidak ada canvas jenuh yang bertabrakan. */
+.user-theme-scope,
+.user-theme-scope[data-user-theme="clean"] {
+  --ut-canvas: #F7F8FA; --ut-surface: #FFFFFF; --ut-surface-alt: #F1F5F9;
+  --ut-surface-hover: #E9EEF4; --ut-elevated: #FFFFFF;
+  --ut-header-bg: rgba(255,255,255,0.94);
+  --ut-border: rgba(100,116,139,0.32); --ut-border-soft: rgba(100,116,139,0.18);
+  --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #5B6B80;
+  --ut-income: #15803D; --ut-income-soft: rgba(21,128,61,0.10);
+  --ut-expense: #DC2626; --ut-expense-soft: rgba(220,38,38,0.09);
+  --ut-warning: #92400E; --ut-warning-soft: rgba(217,119,6,0.13);
+  --ut-chart-grid: rgba(100,116,139,0.22); --ut-chart-tick: #5B6B80;
+  --ut-tooltip-bg: #FFFFFF; --ut-tooltip-border: #CBD5E1;
+}
+.user-theme-scope[data-user-theme="fintech_light"] {
+  --ut-canvas: #EEF2F7; --ut-surface: #FFFFFF; --ut-surface-alt: #E8EEF5;
+  --ut-surface-hover: #DFE8F2; --ut-elevated: #FFFFFF;
+  --ut-header-bg: rgba(255,255,255,0.94);
+  --ut-border: rgba(100,116,139,0.30); --ut-border-soft: rgba(100,116,139,0.17);
+  --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #5B6B80;
+}
+.user-theme-scope[data-user-theme="wealth_elite"] {
+  --ut-canvas: #F7F3EC; --ut-surface: #FFFCF7; --ut-surface-alt: #F1EADD;
+  --ut-surface-hover: #E9DFCE; --ut-elevated: #FFFCF7;
+  --ut-header-bg: rgba(255,252,247,0.94);
+  --ut-border: rgba(146,128,102,0.34); --ut-border-soft: rgba(146,128,102,0.19);
+  --ut-ink: #1C1917; --ut-ink-2: #44403C; --ut-ink-muted: #6B6259;
+  --ut-chart-tick: #6B6259; --ut-tooltip-bg: #FFFCF7;
+}
+.user-theme-scope[data-user-theme="neobrutalism"] {
+  --ut-canvas: #FFF9EC; --ut-surface: #FFFFFF; --ut-surface-alt: #FFF3D9;
+  --ut-surface-hover: #FFE9BE; --ut-elevated: #FFFFFF;
+  --ut-header-bg: rgba(255,249,236,0.96);
+  --ut-border: #1A1A1A; --ut-border-soft: rgba(26,26,26,0.45);
+  --ut-ink: #141414; --ut-ink-2: #2E2E2E; --ut-ink-muted: #555555;
+}
+.user-theme-scope[data-user-theme="fintech_dark"] {
+  --ut-canvas: #0B1220; --ut-surface: #121C2E; --ut-surface-alt: #18253C;
+  --ut-surface-hover: #1F2F4A; --ut-elevated: #16233A;
+  --ut-header-bg: rgba(18,28,46,0.94);
+  --ut-border: rgba(100,116,139,0.42); --ut-border-soft: rgba(100,116,139,0.26);
+  --ut-ink: #F1F5F9; --ut-ink-2: #CBD5E1; --ut-ink-muted: #9FB0C3;
+  --ut-income: #4ADE80; --ut-income-soft: rgba(74,222,128,0.14);
+  --ut-expense: #F87171; --ut-expense-soft: rgba(248,113,113,0.14);
+  --ut-warning: #FBBF24; --ut-warning-soft: rgba(251,191,36,0.14);
+  --ut-chart-grid: rgba(100,116,139,0.30); --ut-chart-tick: #9FB0C3;
+  --ut-tooltip-bg: #18253C; --ut-tooltip-border: #334155;
+}
+.user-theme-scope[data-user-theme="aurora_finance"] {
+  --ut-canvas: #0A1514; --ut-surface: #10201E; --ut-surface-alt: #162B28;
+  --ut-surface-hover: #1C3632; --ut-elevated: #142825;
+  --ut-header-bg: rgba(16,32,30,0.94);
+  --ut-border: rgba(94,140,132,0.40); --ut-border-soft: rgba(94,140,132,0.24);
+  --ut-ink: #ECFDF5; --ut-ink-2: #CBE4DF; --ut-ink-muted: #9CC0B8;
+  --ut-income: #4ADE80; --ut-income-soft: rgba(74,222,128,0.14);
+  --ut-expense: #F87171; --ut-expense-soft: rgba(248,113,113,0.14);
+  --ut-warning: #FBBF24; --ut-warning-soft: rgba(251,191,36,0.14);
+  --ut-chart-grid: rgba(94,140,132,0.28); --ut-chart-tick: #9CC0B8;
+  --ut-tooltip-bg: #162B28; --ut-tooltip-border: #2D5A5F;
+}
+
+/* Aksen di tema gelap: versi terang agar kontras terbaca
+   (mengalahkan var inline terang dari accentCssVars). */
+.user-theme-scope[data-theme-dark="true"][data-accent="blue"]   { --ut-accent:#3B82F6 !important; --ut-accent-hover:#2563EB !important; --ut-accent-ink:#93C5FD !important; --ut-accent-soft:rgba(59,130,246,0.18) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="emerald"]{ --ut-accent:#059669 !important; --ut-accent-hover:#047857 !important; --ut-accent-ink:#6EE7B7 !important; --ut-accent-soft:rgba(5,150,105,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="violet"] { --ut-accent:#7C3AED !important; --ut-accent-hover:#6D28D9 !important; --ut-accent-ink:#C4B5FD !important; --ut-accent-soft:rgba(124,58,237,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="rose"]   { --ut-accent:#E11D48 !important; --ut-accent-hover:#BE123C !important; --ut-accent-ink:#FDA4AF !important; --ut-accent-soft:rgba(225,29,72,0.18) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="amber"]  { --ut-accent:#D97706 !important; --ut-accent-hover:#B45309 !important; --ut-accent-ink:#FCD34D !important; --ut-accent-soft:rgba(217,119,6,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="teal"]   { --ut-accent:#0D9488 !important; --ut-accent-hover:#0F766E !important; --ut-accent-ink:#5EEAD4 !important; --ut-accent-soft:rgba(13,148,136,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="slate"]  { --ut-accent:#475569 !important; --ut-accent-hover:#334155 !important; --ut-accent-ink:#CBD5E1 !important; --ut-accent-soft:rgba(100,116,139,0.24) !important; }
+
+/* Makna warna satu pintu: kelas semantik lama dipetakan ke token,
+   jadi pemasukan/pengeluaran/peringatan sama di semua halaman
+   dan mengikuti terang/gelap tanpa kontradiksi. */
+.user-theme-scope .text-emerald-600, .user-theme-scope .text-emerald-700,
+.user-theme-scope .text-green-600, .user-theme-scope .text-green-700 { color: var(--ut-income) !important; }
+.user-theme-scope .bg-emerald-50, .user-theme-scope .bg-emerald-100,
+.user-theme-scope .bg-green-50, .user-theme-scope .bg-green-100 { background-color: var(--ut-income-soft) !important; }
+.user-theme-scope .border-emerald-200, .user-theme-scope .border-green-200 { border-color: var(--ut-income) !important; }
+.user-theme-scope .text-rose-600, .user-theme-scope .text-rose-700,
+.user-theme-scope .text-red-600, .user-theme-scope .text-red-700 { color: var(--ut-expense) !important; }
+.user-theme-scope .bg-rose-50, .user-theme-scope .bg-rose-100,
+.user-theme-scope .bg-red-50, .user-theme-scope .bg-red-100 { background-color: var(--ut-expense-soft) !important; }
+.user-theme-scope .border-rose-200, .user-theme-scope .border-red-200 { border-color: var(--ut-expense) !important; }
+.user-theme-scope .text-amber-600, .user-theme-scope .text-amber-700,
+.user-theme-scope .text-yellow-600, .user-theme-scope .text-yellow-700 { color: var(--ut-warning) !important; }
+.user-theme-scope .bg-amber-50, .user-theme-scope .bg-amber-100,
+.user-theme-scope .bg-yellow-50, .user-theme-scope .bg-yellow-100 { background-color: var(--ut-warning-soft) !important; }
+.user-theme-scope .border-amber-200, .user-theme-scope .border-yellow-200 { border-color: var(--ut-warning) !important; }
+
+/* Clean: bayangan datar tipis, tanpa emboss 3D dan tanpa dekorasi.
+   Neobrutalism tetap border tegas + bayangan keras satu warna. */
+.user-theme-scope .rounded-3xl.border,
+.user-theme-scope .rounded-2xl.border {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+}
+.user-theme-scope[data-theme-dark="true"] .rounded-3xl.border,
+.user-theme-scope[data-theme-dark="true"] .rounded-2xl.border {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) !important;
+}
+.user-theme-scope[data-user-theme="neobrutalism"] .rounded-3xl.border,
+.user-theme-scope[data-user-theme="neobrutalism"] .rounded-2xl.border {
+  border: 2px solid #1A1A1A !important;
+  box-shadow: 3px 3px 0 #1A1A1A !important;
+}
+.user-theme-scope button, .user-theme-scope a[class*="rounded"] {
+  box-shadow: none !important;
+}
+.user-theme-scope button:hover:not(:disabled),
+.user-theme-scope a[class*="rounded"]:hover { transform: none !important; filter: none !important; }
+.user-theme-scope button:active:not(:disabled) { transform: scale(0.99) !important; }
+
+/* Kartu saldo & gradien aksen: satu hue aksen, tidak pelangi. */
+.user-theme-scope[data-accent] [class*="from-[#1E3A8A]"],
+.user-theme-scope[data-accent] [class*="from-[#2563EB]"] {
+  background-image: linear-gradient(to bottom right, var(--ut-accent), var(--ut-accent-hover)) !important;
+  color: #FFFFFF;
+}
+.user-theme-scope [class*="from-[#"] .bg-white { background-color: #FFFFFF !important; }
+
+/* Popup & bottom nav mengikuti surface tema, tidak putih asing di gelap. */
+.user-theme-scope div.fixed.inset-0 > div:not(.absolute) {
+  background-color: var(--ut-elevated);
+  color: var(--ut-ink);
+  border-color: var(--ut-border-soft);
+}
+.user-theme-scope nav[aria-label="Navigasi Mobile"] {
+  background-color: var(--ut-header-bg) !important;
+  border-color: var(--ut-border-soft) !important;
+  backdrop-filter: blur(12px);
+}
+
+/* Badge bank/e-wallet: chip putih netral agar logo terbaca di semua tema,
+   border mengikuti tema. Ticker: netral satu warna, tanpa gradien pelangi. */
+.user-theme-scope img[src*="/assets/payment/"] {
+  background-color: #FFFFFF;
+  border: 1px solid var(--ut-border-soft);
+  border-radius: 0.5rem;
+  padding: 2px 4px;
+}
+.user-theme-scope span[title][class*="bg-gradient-to-br"] {
+  background-image: none !important;
+  background-color: var(--ut-accent-soft) !important;
+  color: var(--ut-accent-ink) !important;
+  box-shadow: none !important;
+}
+
+/* Grafik: grid & label mengikuti tema (seri pemasukan/pengeluaran
+   diseragamkan hijau/merah di komponen grafik). */
+.user-theme-scope .recharts-cartesian-grid line { stroke: var(--ut-chart-grid); }
+.user-theme-scope .recharts-text { fill: var(--ut-chart-tick); }
+.user-theme-scope .recharts-tooltip-wrapper .recharts-default-tooltip {
+  background-color: var(--ut-tooltip-bg) !important;
+  border-color: var(--ut-tooltip-border) !important;
+  color: var(--ut-ink) !important;
+  border-radius: 0.75rem !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10) !important;
+}
+/* Seri grafik satu makna: pemasukan hijau, pengeluaran merah,
+   di dashboard dan laporan, terang maupun gelap. */
+.user-theme-scope .recharts-bar path[fill="var(--ut-accent)"],
+.user-theme-scope .recharts-bar path[fill="#2563EB"],
+.user-theme-scope .recharts-bar path[fill="#3B82F6"] { fill: var(--ut-income) !important; }
+.user-theme-scope .recharts-bar path[fill="#94A3B8"],
+.user-theme-scope .recharts-bar path[fill="#F43F5E"],
+.user-theme-scope .recharts-bar path[fill="#EF4444"] { fill: var(--ut-expense) !important; }
+.user-theme-scope .recharts-area path[stroke="#3B82F6"] { stroke: var(--ut-income) !important; }
+.user-theme-scope .recharts-area path[stroke="#10B981"] { stroke: var(--ut-expense) !important; }
