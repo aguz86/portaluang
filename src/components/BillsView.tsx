@@ -10,6 +10,7 @@ import {
   Zap,
   AlertTriangle,
   RotateCcw,
+  Pencil,
   X,
 } from 'lucide-react';
 
@@ -19,6 +20,7 @@ interface BillsViewProps {
   onTogglePaid: (billId: string) => void;
   onRefundPaid: (billId: string) => void;
   onAddBill: (bill: Omit<Bill, 'id'>) => void;
+  onUpdateBill: (billId: string, patch: Partial<Bill>) => void;
   onDeleteBill: (billId: string) => void;
 }
 
@@ -28,13 +30,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
   onTogglePaid,
   onRefundPaid,
   onAddBill,
+  onUpdateBill,
   onDeleteBill,
 }) => {
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('250.000');
   const [dueDate, setDueDate] = useState('15');
-  const [category] = useState('Listrik, Air & Internet');
+  const [category, setCategory] = useState('Listrik, Air & Internet');
+  const [editingBill, setEditingBill] = useState<Bill | null>(null);
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [autoPay, setAutoPay] = useState(true);
 
@@ -48,23 +52,42 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
   const sortedBills = [...bills].sort((a, b) => a.dueDate - b.dueDate);
 
+  const openEditBill = (bill: Bill) => {
+    setEditingBill(bill);
+    setName(bill.name);
+    setAmount(formatRpInput(bill.amount));
+    setDueDate(String(bill.dueDate));
+    setCategory(bill.category || 'Listrik, Air & Internet');
+    setAccountId(bill.accountId);
+    setAutoPay(Boolean(bill.autoPay));
+    setIsAdding(true);
+  };
+
+  const closeBillForm = () => {
+    setIsAdding(false);
+    setEditingBill(null);
+  };
+
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || (parseRpInput(amount) || 0) <= 0) return;
     const chosenAccountId = accounts.some((a) => a.id === accountId) ? accountId : accounts[0]?.id;
     if (!chosenAccountId) return;
-    onAddBill({
+    const payload = {
       name: name.trim(),
       amount: parseRpInput(amount),
       dueDate: Math.min(31, Math.max(1, parseInt(dueDate, 10) || 1)),
-      category,
+      category: category.trim() || 'Listrik, Air & Internet',
       accountId: chosenAccountId,
-      isPaid: false,
       autoPay,
-      recurringFrequency: 'monthly',
-    });
+    };
+    if (editingBill) {
+      onUpdateBill(editingBill.id, payload);
+    } else {
+      onAddBill({ ...payload, isPaid: false, recurringFrequency: 'monthly' });
+    }
     setName('');
-    setIsAdding(false);
+    closeBillForm();
   };
 
   return (
@@ -84,7 +107,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setIsAdding(!isAdding)}
+            onClick={() => { setEditingBill(null); setName(''); setAmount('250.000'); setDueDate('15'); setCategory('Listrik, Air & Internet'); setAutoPay(true); setIsAdding(!isAdding); }}
             className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -116,10 +139,10 @@ export const BillsView: React.FC<BillsViewProps> = ({
             className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-lg">Tambah Tagihan Rutin</h3>
+              <h3 className="font-bold text-slate-900 text-lg">{editingBill ? 'Ubah Tagihan' : 'Tambah Tagihan Rutin'}</h3>
               <button
                 type="button"
-                onClick={() => setIsAdding(false)}
+                onClick={closeBillForm}
                 className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
@@ -164,6 +187,16 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 />
               </div>
               <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
+                <input
+                  type="text"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder="misal: Listrik, Air & Internet"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
+              <div>
                 <label className="text-xs font-semibold text-slate-600 block mb-1.5">Sumber Rekening</label>
                 <select
                   value={accountId}
@@ -193,7 +226,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               <div className="sheet-actions flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsAdding(false)}
+                  onClick={closeBillForm}
                   className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
                 >
                   Batal
@@ -202,7 +235,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   type="submit"
                   className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
                 >
-                  Simpan Tagihan
+                  {editingBill ? 'Simpan Perubahan' : 'Simpan Tagihan'}
                 </button>
               </div>
             </div>
@@ -282,6 +315,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       </div>
                       <button
                         type="button"
+                        onClick={() => openEditBill(bill)}
+                        className="w-11 h-11 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                        title="Ubah Tagihan"
+                        aria-label={`Ubah tagihan ${bill.name}`}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => onDeleteBill(bill.id)}
                         className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                         title="Hapus Tagihan"
@@ -315,6 +357,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       <span>Tandai Lunas</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => openEditBill(bill)}
+                      className="w-11 h-11 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                      title="Ubah Tagihan"
+                      aria-label={`Ubah tagihan ${bill.name}`}
+                      >
+                      <Pencil className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDeleteBill(bill.id)}

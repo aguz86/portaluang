@@ -347,6 +347,8 @@ export default function DashboardApp() {
       } finally {
         if (!cancelled && !quiet) {
           setIsCloudSyncing(false);
+          // Tetap izinkan push lokal (data perangkat ini sumber terakhir),
+          // retry backoff di flushCloudPush menjaga bila server belum pulih.
           setCloudSynced(true);
         }
       }
@@ -428,12 +430,19 @@ export default function DashboardApp() {
   const cloudPushQueuedRef = React.useRef<string | null>(null);
   const lastPushedPayloadRef = React.useRef<string>('');
 
+  const cloudPushAttemptsRef = React.useRef<number>(0);
+  const cloudPushRetryTimerRef = React.useRef<number | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string>('');
+
   const flushCloudPush = React.useCallback(async () => {
     if (cloudPushInFlightRef.current) return;
     const body = cloudPushQueuedRef.current;
     if (!body || !userId) return;
     cloudPushQueuedRef.current = null;
     cloudPushInFlightRef.current = true;
+    setIsCloudSyncing(true);
+    let failed = false;
+    let authFailed = false;
     try {
       const res = await fetch(`/api/sync/${encodeURIComponent(userId)}`, {
         method: "POST",
@@ -442,18 +451,62 @@ export default function DashboardApp() {
         keepalive: body.length < 60000,
       });
       const result = await safeParseJson(res).catch(() => null);
-      if (result?.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
-      if (res.ok) lastPushedPayloadRef.current = body;
+      if (res.ok && result?.success !== false) {
+        if (result?.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
+        lastPushedPayloadRef.current = body;
+        cloudPushAttemptsRef.current = 0;
+        setCloudSyncError('');
+      } else {
+        failed = true;
+        authFailed = res.status === 401 || res.status === 403;
+        if (!cloudPushQueuedRef.current) cloudPushQueuedRef.current = body;
+      }
     } catch (e) {
+      failed = true;
       console.error("Failed to sync to cloud:", e);
       if (!cloudPushQueuedRef.current) cloudPushQueuedRef.current = body;
     } finally {
       cloudPushInFlightRef.current = false;
-      if (cloudPushQueuedRef.current && cloudPushQueuedRef.current !== lastPushedPayloadRef.current) {
-        void flushCloudPush();
+      setIsCloudSyncing(false);
+      const queued = cloudPushQueuedRef.current;
+      if (queued && queued !== lastPushedPayloadRef.current) {
+        if (failed && queued === body) {
+          // Retry terjadwal dengan jeda naik (2/5/15/30/60 dtk), bukan loop
+          // ketat. Gagal auth tidak di-retry membabi buta: tunggu login ulang,
+          // payload tetap antre dan terkirim pada perubahan/fokus berikutnya.
+          cloudPushAttemptsRef.current += 1;
+          if (authFailed) {
+            setCloudSyncError('Sinkronisasi tertahan: sesi login berakhir. Masuk lagi, perubahanmu tetap tersimpan di perangkat ini.');
+          } else {
+            const delays = [2000, 5000, 15000, 30000, 60000];
+            const delay = delays[Math.min(cloudPushAttemptsRef.current - 1, delays.length - 1)];
+            setCloudSyncError(`Sinkronisasi gagal, mencoba lagi otomatis dalam ${Math.round(delay / 1000)} detik. Data tetap tersimpan di perangkat ini.`);
+            if (cloudPushRetryTimerRef.current) window.clearTimeout(cloudPushRetryTimerRef.current);
+            cloudPushRetryTimerRef.current = window.setTimeout(() => { void flushCloudPush(); }, delay);
+          }
+        } else {
+          void flushCloudPush();
+        }
       }
     }
   }, [userId]);
+
+  // Kembali online / tab fokus: coba kirim antrean sync yang tertahan.
+  useEffect(() => {
+    const retryQueued = () => {
+      if (cloudPushQueuedRef.current && cloudPushQueuedRef.current !== lastPushedPayloadRef.current) {
+        cloudPushAttemptsRef.current = 0;
+        void flushCloudPush();
+      }
+    };
+    window.addEventListener('online', retryQueued);
+    window.addEventListener('focus', retryQueued);
+    return () => {
+      window.removeEventListener('online', retryQueued);
+      window.removeEventListener('focus', retryQueued);
+      if (cloudPushRetryTimerRef.current) window.clearTimeout(cloudPushRetryTimerRef.current);
+    };
+  }, [flushCloudPush]);
 
   useEffect(() => {
     const fullState = {
@@ -905,6 +958,36 @@ export default function DashboardApp() {
     setBills((prev) => [...prev, newBill]);
   };
 
+  const handleUpdateBill = (id: string, patch: Partial<Bill>) => {
+    const target = bills.find((b) => b.id === id);
+    if (!target) return;
+    const name = String(patch.name ?? target.name).trim();
+    const amount = patch.amount ?? target.amount;
+    if (!name || !isValidAmount(amount)) {
+      showToast('Gagal menyimpan: nama dan nominal tagihan harus diisi lebih dari Rp 0.');
+      return;
+    }
+    const accountId = patch.accountId ?? target.accountId;
+    if (!accounts.some((a) => a.id === accountId)) {
+      showToast('Gagal menyimpan: rekening tagihan tidak ditemukan.');
+      return;
+    }
+    if (target.isPaid && (amount !== target.amount || accountId !== target.accountId)) {
+      showToast('Tagihan sudah lunas: nominal/rekening tidak bisa diubah. Batalkan pelunasan dulu, lalu edit.');
+      return;
+    }
+    setBills((prev) => prev.map((b) => (b.id === id ? {
+      ...b,
+      name,
+      amount,
+      accountId,
+      dueDate: Math.min(31, Math.max(1, Math.round(patch.dueDate ?? b.dueDate) || 1)),
+      category: String(patch.category ?? b.category).trim() || b.category,
+      autoPay: patch.autoPay ?? b.autoPay,
+    } : b)));
+    showToast('Tagihan berhasil diubah');
+  };
+
   const handleDeleteBill = (id: string) => {
     const target = bills.find((b) => b.id === id);
     if (!target) return;
@@ -942,6 +1025,30 @@ export default function DashboardApp() {
     const newFund: SinkingFund = { ...fund, id: generateId('sf') };
     setSinkingFunds((prev) => [...prev, newFund]);
     showToast('Target tabungan berhasil disimpan');
+  };
+
+  const handleUpdateSinkingFund = (id: string, patch: Partial<SinkingFund>) => {
+    const target = sinkingFunds.find((f) => f.id === id);
+    if (!target) return;
+    const name = String(patch.name ?? target.name).trim();
+    const targetAmount = patch.targetAmount ?? target.targetAmount;
+    const currentAmount = patch.currentAmount ?? target.currentAmount;
+    const targetDate = patch.targetDate ?? target.targetDate;
+    if (!name || !isValidAmount(targetAmount) || !Number.isFinite(currentAmount) || currentAmount < 0 || !targetDate) {
+      showToast('Gagal menyimpan: nama, target lebih dari Rp 0, saldo terkumpul, dan tanggal wajib benar.');
+      return;
+    }
+    const months = Math.max(1, Math.round((new Date(targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30)));
+    setSinkingFunds((prev) => prev.map((f) => (f.id === id ? {
+      ...f,
+      name,
+      targetAmount,
+      currentAmount,
+      targetDate,
+      category: String(patch.category ?? f.category).trim() || f.category,
+      monthlyContrib: Math.max(0, Math.round((targetAmount - currentAmount) / months)),
+    } : f)));
+    showToast('Target tabungan berhasil diubah');
   };
 
   const handleDepositSinkingFund = (id: string, amount: number, accountId: string) => {
@@ -1052,6 +1159,28 @@ export default function DashboardApp() {
       prev.map((a) => (a.id === id ? { ...a, balance: newBalance, updatedAt: jakartaTodayStr() } : a))
     );
     showToast("Saldo rekening berhasil disimpan");
+  };
+
+  const handleUpdateAccount = (id: string, patch: Partial<Account>) => {
+    const target = accounts.find((a) => a.id === id);
+    if (!target) return;
+    const name = String(patch.name ?? target.name).trim();
+    const balance = patch.balance ?? target.balance;
+    if (!name || !Number.isFinite(balance) || balance < 0) {
+      showToast('Gagal menyimpan: nama rekening wajib diisi dan saldo tidak boleh negatif.');
+      return;
+    }
+    setAccounts((prev) => prev.map((a) => (a.id === id ? {
+      ...a,
+      name,
+      balance,
+      type: patch.type ?? a.type,
+      institution: patch.institution !== undefined ? (String(patch.institution).trim() || undefined) : a.institution,
+      apr: patch.apr !== undefined ? (Math.min(100, Math.max(0, Number(patch.apr) || 0)) || undefined) : a.apr,
+      minPayment: patch.minPayment !== undefined ? (Number(patch.minPayment) > 0 ? Number(patch.minPayment) : undefined) : a.minPayment,
+      updatedAt: jakartaTodayStr(),
+    } : a)));
+    showToast('Rekening berhasil diubah');
   };
 
   const handleDeleteAccount = (id: string) => {
@@ -1275,6 +1404,11 @@ export default function DashboardApp() {
           ) : null}
 
           <div className={isBlocked ? "pointer-events-none blur-[2px] opacity-40 select-none" : ""}>
+        {cloudSyncError && (
+          <div role="status" className="mx-4 mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+            {cloudSyncError}
+          </div>
+        )}
             <Suspense fallback={<DashboardRouteFallback />}>
             <Routes>
 
@@ -1341,6 +1475,7 @@ export default function DashboardApp() {
             onTogglePaid={handleToggleBillPaid}
             onRefundPaid={handleRefundBillPaid}
             onAddBill={handleAddBill}
+            onUpdateBill={handleUpdateBill}
             onDeleteBill={handleDeleteBill}
           />
         } />
@@ -1350,6 +1485,7 @@ export default function DashboardApp() {
             sinkingFunds={sinkingFunds}
             accounts={accounts}
             onAddSinkingFund={handleAddSinkingFund}
+            onUpdateSinkingFund={handleUpdateSinkingFund}
             onDeposit={handleDepositSinkingFund}
             onWithdraw={handleWithdrawSinkingFund}
             onDeleteSinkingFund={handleDeleteSinkingFund}
@@ -1375,6 +1511,7 @@ export default function DashboardApp() {
             transactions={transactions}
             onAddAccount={handleAddAccount}
             onUpdateAccountBalance={handleUpdateAccountBalance}
+            onUpdateAccount={handleUpdateAccount}
             onDeleteAccount={handleDeleteAccount}
             onAddTransaction={handleAddTransaction}
           />

@@ -20,6 +20,7 @@ import {
   Trash2,
   Loader2,
   RefreshCw,
+  Pencil,
   X,
 } from 'lucide-react';
 
@@ -74,6 +75,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [isTickerLocked, setIsTickerLocked] = useState(false);
 
   const [addAccountId, setAddAccountId] = useState('');
+  const [editingInv, setEditingInv] = useState<Investment | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editTicker, setEditTicker] = useState('');
+  const [editQuantity, setEditQuantity] = useState('');
+  const [editAvgPrice, setEditAvgPrice] = useState('');
 
   const handleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newCat = e.target.value as InvestmentCategory;
@@ -357,6 +363,46 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setTxQuantity('');
     setTxPrice('');
     setTxAccountId('');
+  };
+
+  const openEditInvestment = (inv: Investment) => {
+    setEditingInv(inv);
+    setEditName(inv.name);
+    setEditTicker(inv.ticker || '');
+    setEditQuantity(String(inv.quantity));
+    setEditAvgPrice(formatRpInput(inv.averageBuyPrice));
+  };
+
+  // Koreksi catatan saja: tidak memindahkan uang dari/ke rekening.
+  // Beli/jual sungguhan tetap lewat tombol Beli/Setor dan Jual/Tarik.
+  const handleSaveEditInvestment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInv) return;
+    const qty = parseFloat(editQuantity) || 0;
+    const px = parseRpInput(editAvgPrice) || 0;
+    if (!editName.trim()) { showToast('Nama investasi wajib diisi'); return; }
+    if (qty > 0) {
+      const ruleError = validateInvestmentInput(editingInv.category, qty, px, 'buy');
+      if (ruleError) { showToast(ruleError); return; }
+    } else if (qty < 0 || px < 0) {
+      showToast('Jumlah dan harga tidak boleh negatif');
+      return;
+    }
+    const finalTicker = editTicker.trim().toUpperCase();
+    if (editingInv.category === 'saham' && finalTicker && !finalTicker.endsWith('.JK')) {
+      showToast('Hanya saham BEI yang diperbolehkan. Ticker harus memiliki akhiran .JK');
+      return;
+    }
+    setInvestments((prev) => prev.map((inv) => (inv.id === editingInv.id ? {
+      ...inv,
+      name: editName.trim(),
+      ticker: finalTicker || undefined,
+      quantity: qty,
+      averageBuyPrice: px,
+    } : inv)));
+    if (finalTicker) fetchMarketPrice(finalTicker);
+    showToast(`Catatan investasi ${editName.trim()} berhasil diubah`);
+    setEditingInv(null);
   };
 
   const handleDelete = async (id: string) => {
@@ -879,6 +925,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               <div className="flex gap-2">
                 <button
                   type="button"
+                  onClick={() => openEditInvestment(inv)}
+                  className="min-w-[44px] min-h-[44px] px-3 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-[#2563EB] rounded-xl transition-colors"
+                  title="Ubah catatan investasi"
+                  aria-label={`Ubah investasi ${inv.name}`}
+                >
+                  <Pencil className="w-4 h-4" /> Ubah
+                </button>
+                <button
+                  type="button"
                   onClick={() => openTx(inv.id, 'buy')}
                   className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
                 >
@@ -906,6 +961,50 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           );
         })}
       </div>
+
+      {/* Edit Investment Modal (koreksi catatan) */}
+      {editingInv && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+          <form onSubmit={handleSaveEditInvestment} className="bg-white border border-slate-200 p-6 rounded-3xl space-y-4 shadow-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-lg">Ubah Catatan Investasi</h3>
+              <button type="button" onClick={() => setEditingInv(null)} className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center" aria-label="Tutup">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-500">
+              Koreksi nama, jumlah, dan harga rata-rata saja. Saldo rekening tidak berubah; beli/jual sungguhan lewat tombol Beli/Setor atau Jual/Tarik.
+            </p>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Investasi</label>
+              <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} required
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kode / Ticker (opsional)</label>
+              <input type="text" value={editTicker} onChange={(e) => setEditTicker(e.target.value.toUpperCase())}
+                placeholder={editingInv.category === 'saham' ? 'misal: BBCA.JK' : 'misal: ANTAM'}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jumlah ({getUnitLabel(editingInv.category)})</label>
+                <input type="number" step="any" min="0" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Harga Rata-rata (Rp)</label>
+                <input type="text" inputMode="numeric" value={editAvgPrice} onChange={(e) => setEditAvgPrice(formatRpInput(e.target.value))} required
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+              </div>
+            </div>
+            <div className="sheet-actions flex gap-3 pt-2">
+              <button type="button" onClick={() => setEditingInv(null)} className="flex-1 min-h-[48px] py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors">Batal</button>
+              <button type="submit" className="flex-1 min-h-[48px] py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm">Simpan Perubahan</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Buy / Sell Modal */}
       {isTxOpen &&

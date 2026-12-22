@@ -12,6 +12,7 @@ import {
   Calculator,
   PartyPopper,
   Wallet,
+  Pencil,
   X,
 } from 'lucide-react';
 
@@ -20,6 +21,7 @@ interface AccountsAndDebtViewProps {
   transactions?: Transaction[];
   onAddAccount: (acc: Omit<Account, 'id' | 'updatedAt'>) => void;
   onUpdateAccountBalance: (id: string, newBalance: number) => void;
+  onUpdateAccount: (id: string, patch: Partial<Account>) => void;
   onDeleteAccount: (id: string) => void;
   onAddTransaction?: (tx: Omit<Transaction, 'id'>) => void;
 }
@@ -35,6 +37,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   transactions = [],
   onAddAccount,
   onUpdateAccountBalance,
+  onUpdateAccount,
   onDeleteAccount,
   onAddTransaction,
 }) => {
@@ -86,19 +89,37 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
   const [editingBalanceId, setEditingBalanceId] = useState<string | null>(null);
   const [editBalanceValue, setEditBalanceValue] = useState<string>('');
+  const [editName, setEditName] = useState('');
+  const [editType, setEditType] = useState<AccountType>('checking');
+  const [editInstitution, setEditInstitution] = useState('');
+  const [editApr, setEditApr] = useState('0');
+  const [editMinPayment, setEditMinPayment] = useState('0');
+
+  const editingAccount = accounts.find((a) => a.id === editingBalanceId) || null;
 
   const handleOpenEditBalance = (acc: Account) => {
     setEditingBalanceId(acc.id);
     setEditBalanceValue(formatRpInput(acc.balance));
+    setEditName(acc.name);
+    setEditType(acc.type);
+    setEditInstitution(acc.institution || '');
+    setEditApr(String(acc.apr || 0));
+    setEditMinPayment(formatRpInput(acc.minPayment || 0));
   };
 
   const handleSaveBalance = (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingBalanceId) {
-      if (!editBalanceValue.trim()) return;
-      onUpdateAccountBalance(editingBalanceId, parseRpInput(editBalanceValue));
-      setEditingBalanceId(null);
-    }
+    if (!editingBalanceId || !editingAccount) return;
+    if (!editName.trim() || !editBalanceValue.trim()) return;
+    onUpdateAccount(editingBalanceId, {
+      name: editName.trim(),
+      type: editType,
+      balance: parseRpInput(editBalanceValue),
+      institution: editInstitution.trim(),
+      apr: editingAccount.category === 'liability' ? parseFloat(editApr) || 0 : editingAccount.apr,
+      minPayment: editingAccount.category === 'liability' ? parseRpInput(editMinPayment) : editingAccount.minPayment,
+    });
+    setEditingBalanceId(null);
   };
 
   const [name, setName] = useState('');
@@ -640,6 +661,16 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => handleOpenEditBalance(acc)}
+                      className="w-11 h-11 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-all flex items-center justify-center shrink-0"
+                      title="Ubah Rekening"
+                      aria-label={`Ubah ${acc.name}`}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onDeleteAccount(acc.id)}
                       className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center justify-center shrink-0"
                       title="Hapus Rekening"
@@ -703,6 +734,16 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => handleOpenEditBalance(acc)}
+                      className="w-11 h-11 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-all flex items-center justify-center shrink-0"
+                      title="Ubah Rekening"
+                      aria-label={`Ubah ${acc.name}`}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onDeleteAccount(acc.id)}
                       className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center justify-center shrink-0"
                       title="Hapus Utang"
@@ -721,9 +762,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
       {/* Edit Balance Modal */}
       {editingBalanceId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden">
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden max-h-[92dvh] overflow-y-auto">
             <div className="p-5 border-b border-slate-100 flex justify-between items-center">
-              <h3 className="font-bold text-slate-900">Ubah Nominal Saldo</h3>
+              <h3 className="font-bold text-slate-900">{editingAccount?.category === 'liability' ? 'Ubah Utang' : 'Ubah Rekening'}</h3>
               <button
                 type="button"
                 onClick={() => setEditingBalanceId(null)}
@@ -735,7 +776,66 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
             <form onSubmit={handleSaveBalance} className="p-5 space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Baru (Rp)</label>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+                <select
+                  value={editType}
+                  onChange={(e) => setEditType(e.target.value as AccountType)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                >
+                  {editingAccount?.category === 'liability' ? (
+                    <>
+                      <option value="credit_card">Kartu Kredit / Paylater</option>
+                      <option value="student_loan">Pinjaman Pendidikan</option>
+                      <option value="auto_loan">Kredit Kendaraan (KKB)</option>
+                      <option value="mortgage">KPR / Pinjaman Rumah</option>
+                      <option value="personal_loan">Pinjaman Pribadi</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="checking">Rekening Giro / Utama</option>
+                      <option value="savings">Tabungan / E-Wallet</option>
+                      <option value="investment">Investasi (Reksadana/Saham)</option>
+                      <option value="cash">Uang Tunai</option>
+                    </>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Bank / Lembaga (opsional)</label>
+                <input
+                  type="text"
+                  value={editInstitution}
+                  onChange={(e) => setEditInstitution(e.target.value)}
+                  placeholder="misal: BCA, Mandiri, DANA"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
+              {editingAccount?.category === 'liability' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
+                    <input type="number" step="0.01" min="0" max="100" value={editApr} onChange={(e) => setEditApr(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
+                    <input type="text" inputMode="numeric" value={editMinPayment} onChange={(e) => setEditMinPayment(formatRpInput(e.target.value))}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">{editingAccount?.category === 'liability' ? 'Sisa Utang (Rp)' : 'Saldo (Rp)'}</label>
                 <input
                   type="text"
                   inputMode="numeric"

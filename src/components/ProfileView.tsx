@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   Download,
   Gift,
+  Pencil,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PaymentStatusBadge } from './PaymentStatusBadge';
@@ -44,13 +45,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [profile, setProfile] = useState<UserProfile>(getUserProfile());
   const [subscription, setSubscription] = useState<UserSubscription>(getUserSubscription());
 
-  const [activeModal, setActiveModal] = useState<'password' | 'add_pin' | 'change_pin' | 'upgrade' | 'invoice_pin' | null>(null);
+  const [activeModal, setActiveModal] = useState<'password' | 'add_pin' | 'change_pin' | 'upgrade' | 'invoice_pin' | 'edit_profile' | null>(null);
   const [selectedUpgradePlan, setSelectedUpgradePlan] = useState<SubscriptionPlanId>('annual');
 
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   const [newPin, setNewPin] = useState('');
   const [currentPin, setCurrentPin] = useState('');
@@ -97,6 +103,77 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
     return () => clearInterval(interval);
   }, []);
+
+
+  const saveLocalProfile = (name: string, city: string) => {
+    try {
+      const raw = localStorage.getItem('auraledger_user_profile');
+      const current = raw ? JSON.parse(raw) : { ...profile };
+      localStorage.setItem('auraledger_user_profile', JSON.stringify({ ...current, name, city, email: profile.email }));
+    } catch { /* abaikan */ }
+    setProfile((prev) => ({ ...prev, name, city }));
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = editName.trim();
+    const city = editCity.trim();
+    if (name.length < 2) { setProfileError('Nama minimal 2 karakter.'); return; }
+    setProfileBusy(true);
+    setProfileError('');
+    try {
+      const res = await fetch('/api/auth/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+        body: JSON.stringify({ email: profile.email, name, city }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Profil belum bisa disimpan ke server. Coba lagi sebentar.');
+      }
+      saveLocalProfile(data.user?.name || name, data.user?.city ?? city);
+      setActiveModal(null);
+      showToast('Nama profil berhasil diubah');
+    } catch (err: any) {
+      setProfileError(err?.message || 'Profil belum bisa disimpan. Coba lagi sebentar.');
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!oldPassword || !newPassword) { setPasswordError('Kata sandi lama dan baru wajib diisi.'); return; }
+    if (newPassword.length < 8 || newPassword.length > 64 || !/[a-z]/.test(newPassword) || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword)) {
+      setPasswordError('Kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.');
+      return;
+    }
+    if (newPassword !== confirmPassword) { setPasswordError('Konfirmasi kata sandi baru tidak sama.'); return; }
+    if (newPassword === oldPassword) { setPasswordError('Kata sandi baru harus berbeda dari kata sandi lama.'); return; }
+    setPasswordBusy(true);
+    setPasswordError('');
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+        body: JSON.stringify({ email: profile.email, currentPassword: oldPassword, newPassword }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Kata sandi belum bisa diganti. Coba lagi sebentar.');
+      }
+      if (data.token) {
+        try { localStorage.setItem('auraledger_auth_token', data.token); } catch { /* abaikan */ }
+      }
+      setOldPassword(''); setNewPassword(''); setConfirmPassword('');
+      setActiveModal(null);
+      showToast('Kata sandi berhasil diganti. Sesi perangkat lain sudah dicabut.');
+    } catch (err: any) {
+      setPasswordError(err?.message || 'Kata sandi belum bisa diganti. Coba lagi sebentar.');
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
 
   const handleDownloadInvoicePdf = async (invoiceId: string, pinOverride?: string) => {
     if (!hasPin && !pinOverride) {
@@ -223,6 +300,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1">
               <Mail className="w-3.5 h-3.5" /> {profile.email}
             </p>
+
+            <button
+              type="button"
+              onClick={() => { setEditName(profile.name || ''); setEditCity(profile.city || ''); setProfileError(''); setActiveModal('edit_profile'); }}
+              className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#2563EB] text-slate-700 text-xs font-bold transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" /> Ubah Nama
+            </button>
 
             <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] text-xs font-bold uppercase tracking-wider">
               <Star className="w-3.5 h-3.5" />
@@ -465,7 +550,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   </div>
                   <div>
                     <h4 className="font-bold text-slate-900 text-xs mb-1">Kata Sandi</h4>
-                    <p className="text-[11px] text-slate-500 mb-3">Maks 8 karakter, huruf besar & angka.</p>
+                    <p className="text-[11px] text-slate-500 mb-3">Minimal 8 karakter: huruf besar, huruf kecil, angka, dan karakter spesial.</p>
                     <button
                       type="button"
                       onClick={() => setActiveModal('password')}
@@ -624,6 +709,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         </div>
       )}
 
+      {/* Edit Profile Modal */}
+      {activeModal === 'edit_profile' && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                <Pencil className="w-4 h-4 text-[#2563EB]" /> Ubah Nama Profil
+              </h3>
+              <button type="button" onClick={() => setActiveModal(null)} className="w-11 h-11 text-slate-400 hover:text-slate-700 flex items-center justify-center" aria-label="Tutup">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveProfile} className="p-5 space-y-4">
+              {profileError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-xs">{profileError}</div>
+              )}
+              <div>
+                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Nama Lengkap</label>
+                <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={120} required
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kota (opsional)</label>
+                <input type="text" value={editCity} onChange={(e) => setEditCity(e.target.value)} maxLength={120}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
+              </div>
+              <p className="text-xs text-slate-500">Email tidak bisa diubah dari sini: {profile.email}</p>
+              <button type="submit" disabled={profileBusy}
+                className="w-full min-h-[48px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors">
+                {profileBusy ? 'Menyimpan...' : 'Simpan Nama'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Password Modal */}
       {activeModal === 'password' && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
@@ -647,7 +768,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 space-y-4">
+            <form onSubmit={handleChangePassword} className="p-5 space-y-4">
               {passwordError && (
                 <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-xs">
                   {passwordError}
@@ -667,8 +788,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <label className="text-xs font-semibold text-slate-600 mb-1.5 block">Kata Sandi Baru</label>
                 <input
                   type="password"
-                  placeholder="Max 8 kar, huruf besar, angka, spesial"
-                  maxLength={8}
+                  placeholder="Min 8 kar, huruf besar/kecil, angka, spesial"
+                  maxLength={64}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -679,16 +800,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <input
                   type="password"
                   placeholder="••••••••"
-                  maxLength={8}
+                  maxLength={64}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
               </div>
-              <p className="text-xs leading-relaxed text-slate-600">
-                Demi keamanan, kata sandi hanya bisa diganti lewat kode OTP yang dikirim ke email kamu.
-                Tombol di bawah membuka halaman lupa kata sandi, bukan mengganti sandi diam-diam di sini.
-              </p>
+              <button
+                type="submit"
+                disabled={passwordBusy}
+                className="w-full min-h-[48px] py-3 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors"
+              >
+                {passwordBusy ? 'Mengganti kata sandi...' : 'Simpan Kata Sandi Baru'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -699,11 +823,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   setActiveModal(null);
                   window.location.assign('/forgot-password');
                 }}
-                className="w-full min-h-[48px] py-3 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-sm transition-colors"
+                className="w-full min-h-[44px] py-2 text-xs font-semibold text-slate-500 hover:text-[#2563EB] transition-colors"
               >
-                Ganti Kata Sandi via OTP Email
+                Lupa kata sandi lama? Ganti via OTP email
               </button>
-            </div>
+            </form>
           </div>
         </div>
       )}

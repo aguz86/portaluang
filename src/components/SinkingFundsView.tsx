@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { SinkingFund, Account, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
-import { Target, Plus, Trash2, ArrowUpRight, ArrowDownLeft, Calendar, X } from 'lucide-react';
+import { Target, Plus, Trash2, ArrowUpRight, ArrowDownLeft, Calendar, Pencil, X } from 'lucide-react';
 
 interface SinkingFundsViewProps {
   sinkingFunds: SinkingFund[];
   accounts: Account[];
   onAddSinkingFund: (fund: Omit<SinkingFund, 'id'>) => void;
+  onUpdateSinkingFund: (id: string, patch: Partial<SinkingFund>) => void;
   onDeposit: (id: string, amount: number, accountId: string) => void;
   onWithdraw: (id: string, amount: number, accountId: string) => void;
   onDeleteSinkingFund: (id: string) => void;
@@ -16,6 +17,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
   sinkingFunds,
   accounts,
   onAddSinkingFund,
+  onUpdateSinkingFund,
   onDeposit,
   onWithdraw,
   onDeleteSinkingFund,
@@ -34,11 +36,27 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
   const [targetAmount, setTargetAmount] = useState('15.000.000');
   const [currentAmount, setCurrentAmount] = useState('3.500.000');
   const [targetDate, setTargetDate] = useState('2027-03-01');
-  const [category] = useState('Dana Tabungan Terencana');
+  const [category, setCategory] = useState('Dana Tabungan Terencana');
+  const [editingFund, setEditingFund] = useState<SinkingFund | null>(null);
 
   const totalSaved = sinkingFunds.reduce((sum, f) => sum + f.currentAmount, 0);
   const totalTarget = sinkingFunds.reduce((sum, f) => sum + f.targetAmount, 0);
   const overallPercent = totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0;
+
+  const openEditFund = (fund: SinkingFund) => {
+    setEditingFund(fund);
+    setName(fund.name);
+    setTargetAmount(formatRpInput(fund.targetAmount));
+    setCurrentAmount(formatRpInput(fund.currentAmount));
+    setTargetDate(fund.targetDate);
+    setCategory(fund.category || 'Dana Tabungan Terencana');
+    setIsAdding(true);
+  };
+
+  const closeFundForm = () => {
+    setIsAdding(false);
+    setEditingFund(null);
+  };
 
   const handleCreateFund = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,22 +64,23 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
 
     const tAmt = parseRpInput(targetAmount) || 0;
     const cAmt = parseRpInput(currentAmount) || 0;
-    if (tAmt <= 0 || cAmt < 0) return;
+    if (tAmt <= 0 || cAmt < 0 || !targetDate) return;
 
     const months = Math.max(1, Math.round((new Date(targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30)));
-    const monthlyContrib = Math.round((tAmt - cAmt) / months);
-
-    onAddSinkingFund({
+    const monthlyContrib = Math.max(0, Math.round((tAmt - cAmt) / months));
+    const payload = {
       name: name.trim(),
       targetAmount: tAmt,
       currentAmount: cAmt,
       targetDate,
-      category,
-      monthlyContrib: Math.max(0, monthlyContrib),
-    });
+      category: category.trim() || 'Dana Tabungan Terencana',
+      monthlyContrib,
+    };
+    if (editingFund) onUpdateSinkingFund(editingFund.id, payload);
+    else onAddSinkingFund(payload);
 
     setName('');
-    setIsAdding(false);
+    closeFundForm();
   };
 
   const handleExecuteAction = (e: React.FormEvent) => {
@@ -149,10 +168,10 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
             className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-lg">Buat Target Tabungan Baru</h3>
+              <h3 className="font-bold text-slate-900 text-lg">{editingFund ? 'Ubah Target Tabungan' : 'Buat Target Tabungan Baru'}</h3>
               <button
                 type="button"
-                onClick={() => setIsAdding(false)}
+                onClick={closeFundForm}
                 className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
@@ -206,12 +225,22 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                   required
                 />
               </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kategori</label>
+                <input
+                  type="text"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder="misal: Dana Tabungan Terencana"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
             </div>
 
             <div className="sheet-actions flex gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setIsAdding(false)}
+                onClick={closeFundForm}
                 className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
               >
                 Batal
@@ -220,7 +249,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 type="submit"
                 className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
               >
-                Simpan Target
+                {editingFund ? 'Simpan Perubahan' : 'Simpan Target'}
               </button>
             </div>
           </form>
@@ -327,6 +356,16 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                   {fund.notes && <p className="text-xs text-slate-500 mt-0.5">{fund.notes}</p>}
                 </div>
 
+                <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openEditFund(fund)}
+                  className="w-11 h-11 text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                  title="Ubah Target Tabungan"
+                  aria-label={`Ubah target ${fund.name}`}
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   onClick={() => onDeleteSinkingFund(fund.id)}
@@ -335,6 +374,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+                </div>
               </div>
 
               <div className="flex items-baseline justify-between font-mono tabular-nums gap-2">

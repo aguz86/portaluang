@@ -631,12 +631,14 @@ async function startServer() {
   app.use('/api/auth/reset-password', otpLimiter);
   app.use('/api/auth/register', otpLimiter);
   app.use('/api/auth/login', otpLimiter);
+  app.use('/api/auth/change-password', otpLimiter);
+  app.use('/api/auth/profile', otpLimiter);
   const authIpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, max: 100, standardHeaders: true, legacyHeaders: false,
     keyGenerator: (req: any) => `auth-ip:${ipKeyGenerator(req.ip || '')}`,
     message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
   });
-  for (const p of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/reset-password', '/api/auth/register', '/api/auth/login']) {
+  for (const p of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/reset-password', '/api/auth/register', '/api/auth/login', '/api/auth/change-password', '/api/auth/profile']) {
     app.use(p, authIpLimiter);
   }
 
@@ -3874,6 +3876,78 @@ async function startServer() {
     } catch (err: any) {
       console.error('Login Error:', err);
       return res.status(500).json({ success: false, error: 'Masuk belum bisa diproses. Coba lagi sebentar.' });
+    }
+  });
+
+  // Ubah nama/kota profil di server (record auth + profil publik), token wajib.
+  app.post('/api/auth/profile', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const name = String(req.body?.name || '').trim().slice(0, 120);
+      const city = String(req.body?.city || '').trim().slice(0, 120);
+      if (!isValidEmail(email) || name.length < 2) {
+        return res.status(400).json({ success: false, error: 'Nama minimal 2 karakter dan email yang valid wajib diisi.' });
+      }
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok || !access.record) {
+        return res.status(access.ok ? 401 : access.status).json({ success: false, code: access.ok ? 'user_auth_required' : access.code, error: access.ok ? 'Sesi login diperlukan.' : access.error });
+      }
+      access.record.name = name;
+      access.record.city = city;
+      await saveUserAuth(pool, access.record);
+      const profile = (await getLegacyProfile(pool, email)) || {};
+      const nextProfile = { ...profile, name, city, email };
+      delete nextProfile.passwordHash;
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [`user_profile_${email}`, JSON.stringify(nextProfile)],
+      );
+      return res.json({ success: true, user: publicUser(access.record) });
+    } catch (err: any) {
+      console.error('Update Profile Error:', err);
+      return res.status(500).json({ success: false, error: 'Profil belum bisa disimpan. Coba lagi sebentar.' });
+    }
+  });
+
+  // Ubah kata sandi dari sesi login: sandi lama diverifikasi server,
+  // tokenVersion naik (sesi perangkat lain dicabut), sesi ini dapat token baru.
+  app.post('/api/auth/change-password', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const currentPassword = String(req.body?.currentPassword || '');
+      const newPassword = String(req.body?.newPassword || '');
+      if (!isValidEmail(email) || !currentPassword || !newPassword) {
+        return res.status(400).json({ success: false, error: 'Kata sandi lama dan baru wajib diisi.' });
+      }
+      if (!passwordOk(newPassword)) {
+        return res.status(400).json({ success: false, error: 'Kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
+      }
+      if (newPassword === currentPassword) {
+        return res.status(400).json({ success: false, error: 'Kata sandi baru harus berbeda dari kata sandi lama.' });
+      }
+      const fw = await checkLoginAttempt('user', req, email);
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok || !access.record) {
+        return res.status(access.ok ? 401 : access.status).json({ success: false, code: access.ok ? 'user_auth_required' : access.code, error: access.ok ? 'Sesi login diperlukan.' : access.error });
+      }
+      if (!verifyPassword(currentPassword, access.record.passwordHash)) {
+        const fail = await recordLoginFailure('user', req, email, 'bad_password_change');
+        await firewallSleep(fail.delayMs);
+        return res.status(401).json({ success: false, error: 'Kata sandi lama salah.' });
+      }
+      access.record.passwordHash = hashPassword(newPassword);
+      access.record.tokenVersion = (access.record.tokenVersion || 1) + 1;
+      await saveUserAuth(pool, access.record);
+      await recordLoginSuccess('user', req, email);
+      const session = await issueSession(access.record, req.body?.rememberMe !== false);
+      return res.json({ success: true, token: session.token, expiresAt: session.expiresAt });
+    } catch (err: any) {
+      console.error('Change Password Error:', err);
+      return res.status(500).json({ success: false, error: 'Kata sandi belum bisa diganti. Coba lagi sebentar.' });
     }
   });
 
