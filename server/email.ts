@@ -46,10 +46,10 @@ export type EmailTemplatesMap = Record<AutoEmailTemplateKey, EmailTemplateItem>;
 export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesMap = {
   otp: {
     enabled: true,
-    subject: '[{{otp}}] Kode Verifikasi OTP - {{appName}}',
+    subject: 'Kode Verifikasi OTP - {{appName}}',
     title: 'Kode verifikasi OTP kamu',
     body: 'Halo {{name}},\n\nGunakan kode OTP 6 digit berikut untuk menyelesaikan verifikasi akunmu:\n\nKODE OTP: {{otp}}\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun.',
-    subjectEn: '[{{otp}}] OTP Verification Code - {{appName}}',
+    subjectEn: 'OTP Verification Code - {{appName}}',
     titleEn: 'Your OTP verification code',
     bodyEn: 'Hello {{name}},\n\nUse this 6-digit OTP code to finish verifying your account:\n\nOTP CODE: {{otp}}\n\nThis code is valid for 10 minutes. Do not share it with anyone.'
   },
@@ -481,7 +481,21 @@ async function sendViaSmtp(cfg: ResolvedEmailConfig, payload: SendEmailPayload):
   };
 }
 
-export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<SendEmailResult> {
+const maskEmailForLog = (value: string) => {
+  const clean = String(value || '').trim();
+  const at = clean.lastIndexOf('@');
+  return at > 0 ? `${clean.slice(0, 1)}***@${clean.slice(at + 1)}` : '***';
+};
+// Subjek bisa memuat kode OTP/nomor tagihan; jangan pernah dicatat utuh.
+const safeSubjectForLog = (value: string) => String(value || '').replace(/\d{4,}/g, '***').slice(0, 80);
+const stripHeaderInjection = (value: string) => String(value || '').replace(/[\r\n]+/g, ' ').trim();
+
+export async function sendEmail(pool: any, rawPayload: SendEmailPayload): Promise<SendEmailResult> {
+  const payload: SendEmailPayload = {
+    ...rawPayload,
+    to: stripHeaderInjection(rawPayload.to),
+    subject: stripHeaderInjection(rawPayload.subject).slice(0, 200),
+  };
   const cfg = await getEmailConfig(pool);
 
   const hasFreeResend = Boolean(cfg.apiBaseUrl && cfg.apiKey);
@@ -500,7 +514,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
   }
 
   if (!useFreeResend && !useSmtp) {
-    console.warn(`[Email] Provider not configured. Skipping email "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+    console.warn(`[Email] Provider not configured. Skipping email "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
     return {
       success: false,
       notConfigured: true,
@@ -512,7 +526,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
     if (useFreeResend) {
       const result = await sendViaFreeResendApi(cfg, payload);
       if (result.success) {
-        console.log(`[Email FreeResend] Sent "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+        console.log(`[Email FreeResend] Sent "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
         if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
         return result;
       }
@@ -526,23 +540,23 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
         emailTelemetry.onError?.(pool, {
           action: 'sendViaFreeResendApi',
           message: result.error || 'FreeResend API gagal mengirim email',
-          details: `Target: ${payload.to} | Subjek: ${payload.subject}`,
+          details: `Target: ${maskEmailForLog(payload.to)} | Subjek: ${safeSubjectForLog(payload.subject)}`,
         });
       }
       return result;
     }
 
     const smtpResult = await sendViaSmtp(cfg, payload);
-    console.log(`[Email SMTP] Sent "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
+    console.log(`[Email SMTP] Sent "${safeSubjectForLog(payload.subject)}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
     if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
     return smtpResult;
   } catch (err: any) {
-    console.error(`[Email Error] Failed sending "${payload.subject}" to ${payload.to}:`, err);
+    console.error(`[Email Error] Failed sending "${safeSubjectForLog(payload.subject)}" to ${maskEmailForLog(payload.to)}:`, err?.message || err);
     if (!payload.skipErrorMonitor) {
       emailTelemetry.onError?.(pool, {
         action: useFreeResend ? 'sendViaFreeResendApi' : 'sendViaSmtp',
         message: err?.message || 'Gagal mengirim email via gateway',
-        details: `Target: ${payload.to} | Subjek: ${payload.subject}`,
+        details: `Target: ${maskEmailForLog(payload.to)} | Subjek: ${safeSubjectForLog(payload.subject)}`,
       });
     }
     return {

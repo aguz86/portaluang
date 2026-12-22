@@ -171,9 +171,11 @@ export function issueClaimToken(email: string, purpose: string): string {
   return sign({ type: 'claim', sub: email, purpose, iat: Date.now(), exp: Date.now() + 15 * 60_000 });
 }
 
-export function verifyClaimToken(token: string, email: string): boolean {
+export function verifyClaimToken(token: string, email: string, purpose?: string): boolean {
   const p = verifySigned(token);
-  return Boolean(p && p.type === 'claim' && p.sub === email);
+  // Token klaim terikat tujuan: OTP reset tidak bisa dipakai mendaftar
+  // mengklaim akun lama, dan sebaliknya.
+  return Boolean(p && p.type === 'claim' && p.sub === email && (!purpose || p.purpose === purpose));
 }
 
 export function bearerToken(req: any): string {
@@ -194,7 +196,7 @@ export async function checkUserAccess(pool: any, req: any, email: string, opts?:
     // IDOR legacy ditutup: tahu email saja tidak cukup untuk data user.
     // Hanya endpoint non-data (quote/me/logout) boleh allowUnclaimed, atau
     // owner sengaja membuka masa transisi lewat env eksplisit.
-    if (opts?.allowUnclaimed || process.env.ALLOW_LEGACY_USER_ACCESS === 'true') {
+    if (opts?.allowUnclaimed || (process.env.ALLOW_LEGACY_USER_ACCESS === 'true' && process.env.NODE_ENV !== 'production')) {
       return { ok: true, legacy: true, email: clean, record: null };
     }
     return {

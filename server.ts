@@ -349,7 +349,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v14-admin-pricing-coupon-qc',
+      cacheVersion: 'portaluang-pwa-v15-csp-otp-email-sec',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
@@ -466,19 +466,21 @@ async function startServer() {
   app.disable('x-powered-by');
   const BLOCKED_PATH = /(^|\/)(\.git|\.env[^/]*|node_modules|src|scripts|docs|server)(\/|$)|\.(map|sql|bak|backup|tar|tgz|zip|gz|log|pem|key)$|(^|\/)(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.[tj]s|tailwind\.config\.[tj]s|postcss\.config\.[tj]s|server\.ts|\.DS_Store)$/i;
   app.use((req, res, next) => {
+    const cspNonce = crypto.randomBytes(16).toString('base64');
+    (res as any).locals.cspNonce = cspNonce;
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     // CSP ketat: script hanya dari origin sendiri + Google Identity
-    // (GSI untuk Drive). 'unsafe-inline' script masih diperlukan skrip
-    // PWA inline di index.html; style inline dipakai React. Gambar HTTPS
+    // (GSI untuk Drive), tanpa 'unsafe-inline' (registrasi PWA ada di
+    // /pwa-register.js). Style inline dipakai React. Gambar HTTPS
     // diizinkan untuk banner/CMS yang diatur admin.
     res.setHeader('Content-Security-Policy', [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com",
+      `script-src 'self' 'nonce-${cspNonce}' https://accounts.google.com`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
@@ -3489,6 +3491,26 @@ async function startServer() {
     }
   });
 
+  // OTP disimpan sebagai HMAC berpepper server, bukan SHA-256 polos:
+  // bocoran DB tidak bisa di-brute-force 1 juta kombinasi secara offline.
+  const otpDigest = (email: string, purpose: string, otp: string) => {
+    const pepper = (process.env.USER_AUTH_SECRET || process.env.ADMIN_SESSION_SECRET || process.env.ENCRYPTION_KEY || '').trim();
+    if (!pepper) throw new Error('Secret server untuk OTP belum terpasang.');
+    return crypto.createHmac('sha256', pepper).update(`otp:${email}:${purpose}:${otp}`).digest('hex');
+  };
+  // Konsumsi OTP atomik: hanya satu request bersamaan yang menang.
+  const consumeOtp = async (otpKey: string, hash: string): Promise<boolean> => {
+    const r = await pool.query(
+      `UPDATE app_state SET data = jsonb_set(data, '{used}', 'true'::jsonb), updated_at = NOW()
+       WHERE id = $1 AND COALESCE((data->>'used')::boolean, false) = false
+         AND data->>'hash' = $2
+         AND COALESCE((data->>'expiresAt')::bigint, 0) > $3
+       RETURNING id`,
+      [otpKey, hash, Date.now()],
+    );
+    return Array.isArray(r.rows) && r.rows.length > 0;
+  };
+
   // API Routes: Auth OTP & Account Verification (FreeResend / SMTP Integrated)
   app.post('/api/auth/send-otp', async (req, res) => {
     try {
@@ -3524,7 +3546,7 @@ async function startServer() {
       }
 
       const otp = String(crypto.randomInt(100000, 999999));
-      const otpHash = crypto.createHash('sha256').update(`${cleanEmail}:${validPurpose}:${otp}`).digest('hex');
+      const otpHash = otpDigest(cleanEmail, validPurpose, otp);
       const now = Date.now();
 
       await pool.query(
@@ -3595,7 +3617,7 @@ async function startServer() {
         return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.' });
       }
 
-      const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:${validPurpose}:${cleanOtp}`).digest('hex');
+      const candidateHash = otpDigest(cleanEmail, validPurpose, cleanOtp);
       const storedHash = String(record.hash || '');
       const isMatch = storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
@@ -3604,7 +3626,7 @@ async function startServer() {
         await pool.query(
           `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
              to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
-           WHERE id = $1`,
+           WHERE id = $1 AND COALESCE((data->>'attempts')::int, 0) < 5`,
           [otpKey],
         ).catch(() => {});
         const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
@@ -3612,13 +3634,10 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali emailmu.' });
       }
 
-      record.used = true;
-      record.verifiedAt = Date.now();
+      if (!(await consumeOtp(otpKey, storedHash))) {
+        return res.status(400).json({ success: false, error: 'Kode OTP sudah dipakai atau kadaluarsa. Silakan minta kode baru.' });
+      }
       await recordLoginSuccess('user', req, cleanEmail);
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        [otpKey, JSON.stringify(record)]
-      );
 
       return res.json({ success: true, verified: true, claimToken: issueClaimToken(cleanEmail, validPurpose) });
     } catch (err: any) {
@@ -3659,7 +3678,7 @@ async function startServer() {
         return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.' });
       }
 
-      const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:reset_password:${cleanOtp}`).digest('hex');
+      const candidateHash = otpDigest(cleanEmail, 'reset_password', cleanOtp);
       const storedHash = String(record.hash || '');
       const isMatch = storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
@@ -3668,20 +3687,17 @@ async function startServer() {
         await pool.query(
           `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
              to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
-           WHERE id = $1`,
+           WHERE id = $1 AND COALESCE((data->>'attempts')::int, 0) < 5`,
           [otpKey],
         ).catch(() => {});
         const fReset = await recordLoginFailure('user', req, cleanEmail, 'bad_otp_reset');
         await firewallSleep(fReset.delayMs);
         return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
       }
+      if (!(await consumeOtp(otpKey, storedHash))) {
+        return res.status(400).json({ success: false, error: 'Kode OTP sudah dipakai atau kadaluarsa. Silakan minta kode baru.' });
+      }
       await recordLoginSuccess('user', req, cleanEmail);
-
-      record.used = true;
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        [otpKey, JSON.stringify(record)]
-      );
 
       const userProfile = (await getLegacyProfile(pool, cleanEmail)) || { email: cleanEmail };
       const existingAuth = await getUserAuth(pool, cleanEmail);
@@ -3751,7 +3767,7 @@ async function startServer() {
         return res.status(409).json({ success: false, code: 'account_exists', error: 'Email ini sudah terdaftar. Masuk dengan kata sandi kamu atau gunakan lupa kata sandi.' });
       }
       const claimToken = String(req.body?.claimToken || '');
-      const claimed = Boolean(claimToken && verifyClaimToken(claimToken, email));
+      const claimed = Boolean(claimToken && verifyClaimToken(claimToken, email, 'register'));
       const legacy = await legacyAccountExists(pool, email);
       if (legacy && !claimed) {
         // Tanpa bukti kepemilikan email, akun lama tidak boleh diambil alih.
@@ -6793,7 +6809,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   };
   const SEO_NOINDEX_PREFIXES = ['/app', '/admin', '/checkout', '/login', '/register', '/forgot-password', '/verify-email', '/affiliate'];
   const seoEscape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const renderSeoHtml = (template: string, reqPath: string): { html: string; status: number } => {
+  const renderSeoHtml = (template: string, reqPath: string, cspNonce = ''): { html: string; status: number } => {
     const cleanPath = reqPath.length > 1 ? reqPath.replace(/\/+$/, '') : reqPath;
     const page = SEO_PUBLIC[cleanPath];
     const noindex = !page && SEO_NOINDEX_PREFIXES.some((pre) => cleanPath === pre || cleanPath.startsWith(pre + '/'));
@@ -6809,7 +6825,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       .replace(/\s*<meta property="og:[^"]*"[^>]*>/gi, '')
       .replace(/\s*<meta name="twitter:[^"]*"[^>]*>/gi, '')
       .replace(/\s*<link rel="canonical"[^>]*>/i, '');
-    const jsonLd = page ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url: canonical, isPartOf: { '@type': 'WebSite', name: 'Portal Uang', url: 'https://portaluang.id/' } })}</script>` : '';
+    const jsonLd = page ? `<script type="application/ld+json" nonce="${cspNonce}">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url: canonical, isPartOf: { '@type': 'WebSite', name: 'Portal Uang', url: 'https://portaluang.id/' } })}</script>` : '';
     const meta = [
       `<meta name="description" content="${seoEscape(description)}" />`,
       `<meta name="robots" content="${robots}" />`,
@@ -6849,7 +6865,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       try {
         let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
         template = await vite.transformIndexHtml(url, template);
-        const seo = renderSeoHtml(template, req.path);
+        const seo = renderSeoHtml(template, req.path, (res as any).locals.cspNonce);
         res.status(seo.status).set({ 'Content-Type': 'text/html' }).end(seo.html);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
@@ -6885,7 +6901,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
       res.setHeader('Cache-Control', 'no-cache');
       try {
-        const seo = renderSeoHtml(fs.readFileSync(path.join(distPath, 'index.html'), 'utf-8'), req.path);
+        const seo = renderSeoHtml(fs.readFileSync(path.join(distPath, 'index.html'), 'utf-8'), req.path, (res as any).locals.cspNonce);
         res.status(seo.status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seo.html);
       } catch {
         res.sendFile(path.join(distPath, 'index.html'));
