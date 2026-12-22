@@ -7,6 +7,7 @@ import { BannerSlider } from "../components/BannerSlider";
 import { RunningText } from "../components/RunningText";
 import { RatingDistribution, RatingDistributionData } from "../components/RatingDistribution";
 import { useSiteSettings, clampHeroTypingSpeed } from "../hooks/useSiteSettings";
+import { saveSelectedPlan } from "../utils/subscription";
 import {
   ArrowRight,
   Zap,
@@ -295,7 +296,7 @@ export default function Home() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
             <Link
-              to="/register?plan=free_trial"
+              to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
               className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
@@ -640,7 +641,7 @@ export default function Home() {
 
             <div className="flex justify-center mb-6">
               <Link
-                to="/register?plan=free_trial"
+                to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
                 className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
               >
                 <Zap className="w-4 h-4 text-[#2563EB]" />

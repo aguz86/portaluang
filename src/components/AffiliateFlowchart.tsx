@@ -33,7 +33,7 @@ export default function AffiliateFlowchart() {
           'Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.',
           'Daftar di jargonpayment.com/register dan dapatkan nomor akun JargonPayment milikmu (J00001 sampai J10000).',
           'Bergabunglah sebagai afiliator dengan PIN 6 digit dan nomor akun JargonPayment itu. Nomor tersebut langsung menjadi kode ajakanmu dan terkunci, tidak bisa diubah.',
-          'Kamu akan mendapatkan tautan dan QR ajakan berkode sama dengan nomor akun JargonPayment milikmu untuk dibagikan. Komisi 30% hanya dari orang yang langsung kamu ajak.',
+          'Kamu akan mendapatkan tautan dan QR ajakan berkode sama dengan nomor akun JargonPayment milikmu untuk dibagikan. Komisi 30% satu tingkat saja: hanya dari pengguna yang langsung kamu ajak, tidak ada tingkat berikutnya.',
         ]}
       />
       <Flow

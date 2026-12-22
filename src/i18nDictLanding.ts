@@ -499,4 +499,13 @@ export const landingDict: Record<string, string> = {
   'Bergabung sebagai afiliator: buat PIN 6 digit dan isi nomor akun JargonPayment sekali untuk menguncinya.': 'Join as an affiliate: create a 6-digit PIN and enter your JargonPayment account number once to lock it.',
   'Kamu mendapat tautan dan QR ajakan serta materi promosi siap salin. Orang yang kamu ajak juga bisa mengetik kode ajakanmu saat mendaftar, tetapi tidak wajib.': 'You get an invite link, QR code, and ready-to-copy promo material. People you invite may also type your invite code when registering, but it is optional.',
   'Pendaftaran gratis, tanpa janji penghasilan. Komisi hanya dari orang yang langsung kamu ajak dan benar-benar membayar.': 'Free to join, with no income promises. Commission only comes from people you invite directly who actually pay.',
+  'Dapatkan tautan dan QR ajakan saya': 'Get my invite link and QR code',
+  'Alur pendaftaran afiliator': 'Affiliate registration flow',
+  'Alur pencairan komisi': 'Commission payout flow',
+  'nomor akun JargonPayment': 'JargonPayment account number',
+  'kode ajakanmu': 'your invite code',
+  'dompet digital': 'e-wallet',
+  'satu tingkat saja': 'one level only',
+  'Tidak ada tingkat berikutnya.': 'There is no next level.',
+  'QR ajakan berhasil diunduh.': 'Invite QR downloaded.',
 };

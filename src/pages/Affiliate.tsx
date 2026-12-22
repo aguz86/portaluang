@@ -135,7 +135,7 @@ export default function Affiliate() {
     if (!qrUrl) return;
     const a = document.createElement('a');
     a.href = qrUrl; a.download = `qr-referral-${data.code}.png`; a.click();
-    setMsg('QR referral berhasil diunduh.');
+    setMsg('QR ajakan berhasil diunduh.');
   };
   const promo = data ? `Kelola uang dengan lebih tenang bersama Portal Uang. Catat transaksi, jaga anggaran agar tidak terlampaui, dan pantau target tabungan dalam satu aplikasi. Daftar melalui tautan saya: ${link}` : '';
   const copy = async (t: string) => {
