@@ -310,19 +310,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="grid grid-cols-3 gap-2 sm:gap-3 py-3 px-3 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
               <div className="min-w-0">
                 <p className="text-[11px] text-blue-100/80 font-medium">{t('dash.totalAssets')}</p>
-                <p className="text-xs sm:text-sm font-bold text-white tabular-nums truncate mt-0.5">
+                <p className="text-sm sm:text-base font-bold text-white tabular-nums truncate mt-0.5">
                   {maskVal(totalAssets)}
                 </p>
               </div>
               <div className="min-w-0 border-l border-white/15 pl-3">
                 <p className="text-[11px] text-blue-100/80 font-medium">{t('common.income')}</p>
-                <p className="text-xs sm:text-sm font-bold text-emerald-200 tabular-nums truncate mt-0.5">
+                <p className="text-sm sm:text-base font-bold text-emerald-200 tabular-nums truncate mt-0.5">
                   {maskVal(monthlyIncome, '+')}
                 </p>
               </div>
               <div className="min-w-0 border-l border-white/15 pl-3">
                 <p className="text-[11px] text-blue-100/80 font-medium">{t('common.expense')}</p>
-                <p className="text-xs sm:text-sm font-bold text-rose-200 tabular-nums truncate mt-0.5">
+                <p className="text-sm sm:text-base font-bold text-rose-200 tabular-nums truncate mt-0.5">
                   {maskVal(monthlyExpenses, '-')}
                 </p>
               </div>
@@ -338,7 +338,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white text-[#1D4ED8] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
                   <Plus className="w-5 h-5 stroke-[2.5]" />
                 </span>
-                <span className="text-xs font-semibold text-blue-50">Catat</span>
+                <span className="text-sm font-semibold text-blue-50">Catat</span>
               </button>
 
               <button
@@ -349,7 +349,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Wallet className="w-5 h-5" />
                 </span>
-                <span className="text-xs font-semibold text-blue-50">Dompet</span>
+                <span className="text-sm font-semibold text-blue-50">Dompet</span>
               </button>
 
               <button
@@ -360,7 +360,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Calculator className="w-5 h-5" />
                 </span>
-                <span className="text-xs font-semibold text-blue-50">Anggaran</span>
+                <span className="text-sm font-semibold text-blue-50">Anggaran</span>
               </button>
 
               <button
@@ -371,7 +371,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <BarChart3 className="w-5 h-5" />
                 </span>
-                <span className="text-xs font-semibold text-blue-50">Statistik</span>
+                <span className="text-sm font-semibold text-blue-50">Statistik</span>
               </button>
             </div>
           </div>

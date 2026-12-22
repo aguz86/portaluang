@@ -1001,3 +1001,27 @@ body { background-color: #F7F8FA; color: #0F172A; }
 .user-theme-scope .recharts-bar path[fill="#EF4444"] { fill: var(--ut-expense) !important; }
 .user-theme-scope .recharts-area path[stroke="#3B82F6"] { stroke: var(--ut-income) !important; }
 .user-theme-scope .recharts-area path[stroke="#10B981"] { stroke: var(--ut-expense) !important; }
+
+/* ============================================================
+   dashboard-readable-type: Sam said dashboard text was too
+   small. Base 17px in the member shell, tiny 9-11px labels
+   lifted to 13px, muted text contrast strengthened, clear
+   hierarchy, clean at 360px without horizontal overflow.
+   ============================================================ */
+.member-portal-shell { font-size: 1.0625rem; line-height: 1.6; }
+.member-portal-shell .text-\[9px\],
+.member-portal-shell .text-\[10px\],
+.member-portal-shell .text-\[11px\] { font-size: 0.8125rem; line-height: 1.35; }
+.member-portal-shell label { font-size: 0.875rem; line-height: 1.4; }
+.member-portal-shell table th { font-size: 0.875rem; line-height: 1.4; }
+.member-portal-shell table td { font-size: 0.9375rem; line-height: 1.5; }
+.member-portal-shell .recharts-text { font-size: 0.8125rem; }
+.member-portal-shell:not([data-theme-dark="true"]) .text-slate-400 { color: #5B6B80 !important; }
+.member-portal-shell:not([data-theme-dark="true"]) .text-slate-500 { color: #475569 !important; }
+.member-portal-shell[data-theme-dark="true"] .text-slate-400,
+.member-portal-shell[data-theme-dark="true"] .text-slate-500 { color: #A8BACD !important; }
+.member-portal-shell .sheet-actions button { font-size: 1rem; min-height: 52px; }
+@media (max-width: 640px) {
+  .member-portal-shell nav[aria-label="Navigasi Mobile"] button,
+  .member-portal-shell nav[aria-label="Navigasi Mobile"] a { font-size: 0.8125rem; }
+}

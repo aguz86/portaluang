@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { jakartaTodayStr } from '../utils/format';
 import { Account, BudgetCategory, Transaction, TransactionType, formatRupiah } from '../types';
 import { X } from 'lucide-react';
@@ -28,6 +28,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [date, setDate] = useState(jakartaTodayStr());
   const [notes, setNotes] = useState('');
   const [pauseConfirmed, setPauseConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -62,10 +69,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
-        <div className="bg-slate-50/80 border-b border-slate-100 p-5 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900 text-base">Catat Transaksi Cepat</h3>
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-fadeIn" onClick={onClose}>
+      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div className="bg-slate-50/80 border-b border-slate-100 px-5 py-4 flex items-center justify-between shrink-0">
+          <h3 className="font-bold text-slate-900 text-lg">Catat Transaksi Cepat</h3>
           <button
             type="button"
             onClick={onClose}
@@ -75,9 +82,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="px-5 py-4 sm:px-6 space-y-3 overflow-y-auto">
           <div>
-            <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jumlah (Rp)</label>
+            <label className="text-sm font-semibold text-slate-700 block mb-1">Jumlah (Rp)</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-extrabold text-slate-400">Rp</span>
               <input
@@ -93,11 +100,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-1 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+              <label className="text-sm font-semibold text-slate-700 block mb-1">Jenis</label>
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as TransactionType)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 <option value="expense">Pengeluaran</option>
                 <option value="income">Pemasukan</option>
@@ -109,20 +116,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-slate-600 block mb-1.5">Penerima / Deskripsi Transaksi</label>
+            <label className="text-sm font-semibold text-slate-700 block mb-1">Penerima / Deskripsi Transaksi</label>
             <input
               type="text"
               value={payee}
               onChange={(e) => setPayee(e.target.value)}
               placeholder="misal: Indomaret, SPBU Pertamina, Gaji Kantor"
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               required
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis Anggaran</label>
+              <label className="text-sm font-semibold text-slate-700 block mb-1">Jenis Anggaran</label>
               <select
                 value={category}
                 onChange={(e) => {
@@ -131,7 +138,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   if (cat?.group === 'Pemasukan') setType('income');
                   else if (type === 'income') setType('expense');
                 }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 {budgetCategories.map((c) => (
                   <option key={c.id} value={c.name}>
@@ -142,11 +149,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Rekening / Dompet</label>
+              <label className="text-sm font-semibold text-slate-700 block mb-1">Rekening / Dompet</label>
               <select
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -159,24 +166,24 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Tanggal</label>
+              <label className="text-sm font-semibold text-slate-700 block mb-1">Tanggal</label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 required
               />
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Catatan (Opsional)</label>
+              <label className="text-sm font-semibold text-slate-700 block mb-1">Catatan (Opsional)</label>
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Rincian / keterangan..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
             </div>
           </div>
@@ -184,8 +191,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           <div className="flex items-center gap-3 rounded-2xl bg-slate-50 border border-slate-200 px-3 py-2.5">
             <CategoryIcon category={category} size="sm" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-slate-900 truncate">{category}</div>
-              <div className="text-[11px] text-slate-500 truncate">{accounts.find((a) => a.id === accountId)?.name || 'Dompet'}</div>
+              <div className="text-sm font-bold text-slate-900 truncate">{category}</div>
+              <div className="text-[13px] text-slate-600 truncate">{accounts.find((a) => a.id === accountId)?.name || 'Dompet'}</div>
             </div>
             <AccountIcon name={accounts.find((a) => a.id === accountId)?.name} />
           </div>
@@ -202,17 +209,17 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
           )}
 
-          <div className="sheet-actions flex justify-end gap-2.5 pt-2">
+          <div className="sheet-actions sticky bottom-0 bg-white border-t border-slate-100 flex justify-end gap-2.5 pt-3 pb-1 -mx-1 px-1">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 transition-colors"
+              className="min-h-[52px] px-5 py-3 rounded-xl bg-slate-100 text-slate-800 text-base font-semibold hover:bg-slate-200 transition-colors shrink-0"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition-colors"
+              className="flex-1 min-h-[52px] px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-base font-bold shadow-sm shadow-blue-600/20 transition-colors"
             >
               {needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
             </button>
