@@ -3,17 +3,38 @@ import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SocialIcons } from "../components/SocialIcons";
 import { useSiteSettings } from "../hooks/useSiteSettings";
-import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket, Lock, RefreshCw } from "lucide-react";
+import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket, Lock, RefreshCw, Search } from "lucide-react";
+import { useLanguage } from "../i18n";
+
+type SubjectOption = { label: string; labelEn: string };
+type TicketStatusInfo = {
+  ticketNumber: string;
+  status: "pending" | "approved" | "done" | "rejected";
+  subject: string;
+  subjectEn?: string;
+  createdAt: string;
+  updatedAt: string;
+  history: { status: string; at: string }[];
+};
+const STATUS_TEXT: Record<string, { id: string; en: string; badge: string }> = {
+  pending: { id: "Pending (Menunggu)", en: "Pending", badge: "bg-amber-100 border-amber-300 text-amber-800" },
+  approved: { id: "Approve (Disetujui)", en: "Approved", badge: "bg-emerald-100 border-emerald-300 text-emerald-800" },
+  done: { id: "Selesai", en: "Done", badge: "bg-sky-100 border-sky-300 text-sky-800" },
+  rejected: { id: "Ditolak", en: "Rejected", badge: "bg-rose-100 border-rose-300 text-rose-800" },
+};
 
 export default function Contact() {
   const { settings } = useGlobalSettings();
   const site = useSiteSettings();
+  const { lang } = useLanguage();
+  const en = lang === "en";
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [customSubject, setCustomSubject] = useState("");
-  const [subjects, setSubjects] = useState<string[]>([]);
+  const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const [otherSubject, setOtherSubject] = useState("Lainnya");
+  const [otherSubjectEn, setOtherSubjectEn] = useState("Other");
   const [reservation, setReservation] = useState<{ reservationId: string; ticketNumber: string; token: string; expiresAt: string } | null>(null);
   const [reserving, setReserving] = useState(false);
   const [reserveError, setReserveError] = useState("");
@@ -23,6 +44,11 @@ export default function Contact() {
   const [sending, setSending] = useState(false);
   const [ticketNumber, setTicketNumber] = useState("");
   const [copied, setCopied] = useState(false);
+  const [checkTicket, setCheckTicket] = useState("");
+  const [checkEmail, setCheckEmail] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState("");
+  const [statusInfo, setStatusInfo] = useState<TicketStatusInfo | null>(null);
   const submitted = Boolean(ticketNumber);
 
   // Pengguna yang sudah masuk tidak perlu mengetik ulang nama dan email.
@@ -70,10 +96,16 @@ export default function Contact() {
       .then((r) => r.json())
       .then((data) => {
         if (Array.isArray(data.subjects) && data.subjects.length) {
-          setSubjects(data.subjects);
-          setSubject((prev) => prev || data.subjects[0]);
+          const options: SubjectOption[] = data.subjects.map((item: any) =>
+            typeof item === "string"
+              ? { label: item, labelEn: item }
+              : { label: String(item?.label || ""), labelEn: String(item?.labelEn || item?.label || "") },
+          ).filter((item: SubjectOption) => item.label);
+          setSubjects(options);
+          setSubject((prev) => prev || options[0]?.label || "");
         }
         if (data.otherSubject) setOtherSubject(String(data.otherSubject));
+        if (data.otherSubjectEn) setOtherSubjectEn(String(data.otherSubjectEn));
       })
       .catch(() => { /* daftar subjek gagal dimuat, form tetap bisa Lainnya */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,6 +176,8 @@ export default function Contact() {
         throw new Error(data.error || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
       }
       setTicketNumber(data.ticket.ticketNumber);
+      setCheckTicket(data.ticket.ticketNumber);
+      setCheckEmail(cleanEmail);
       try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
       setReservation(null);
       setCustomSubject("");
@@ -154,6 +188,50 @@ export default function Contact() {
     } finally {
       setSending(false);
     }
+  };
+
+  const checkStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCheckError("");
+    setStatusInfo(null);
+    const number = checkTicket.trim().toUpperCase();
+    const mail = checkEmail.trim();
+    if (!/^PU-\d{6}$/.test(number)) {
+      setCheckError(en ? "Enter a ticket number in PU-000001 format." : "Masukkan nomor tiket format PU-000001.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+      setCheckError(en ? "Enter the email used when sending the message." : "Masukkan email yang dipakai saat mengirim pesan.");
+      return;
+    }
+    setChecking(true);
+    try {
+      const res = await fetch("/api/contact/tickets/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticketNumber: number, email: mail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.ticket) {
+        throw new Error(
+          en
+            ? "Ticket not found. Check the ticket number and sender email."
+            : (data.error || "Tiket tidak ditemukan. Periksa nomor tiket dan email pengirimnya."),
+        );
+      }
+      setStatusInfo(data.ticket);
+    } catch (err: any) {
+      setCheckError(err.message || (en ? "Could not check ticket status. Try again soon." : "Gagal cek status tiket. Coba lagi sebentar lagi."));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const formatTicketTime = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? iso
+      : d.toLocaleString(en ? "en-GB" : "id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" }) + " WIB";
   };
 
   const copyTicket = async () => {
@@ -217,6 +295,71 @@ export default function Contact() {
                 <SocialIcons socials={site.socials} />
               </div>
             )}
+
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 inline-flex items-center gap-1.5">
+                <Search className="w-4 h-4 text-[#2563EB]" /> {en ? "Check Ticket Status" : "Cek Status Tiket"}
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed mb-3">
+                {en
+                  ? "Enter your ticket number and sender email to see the latest status."
+                  : "Masukkan nomor tiket dan email pengirim untuk melihat status terbaru."}
+              </p>
+              <form className="space-y-2" onSubmit={checkStatus}>
+                <input
+                  type="text"
+                  value={checkTicket}
+                  onChange={(e) => setCheckTicket(e.target.value.toUpperCase())}
+                  placeholder="PU-000001"
+                  aria-label={en ? "Ticket number" : "Nomor tiket"}
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm font-mono font-bold outline-none transition-all"
+                />
+                <input
+                  type="email"
+                  value={checkEmail}
+                  onChange={(e) => setCheckEmail(e.target.value)}
+                  placeholder={en ? "Sender email" : "Email pengirim"}
+                  aria-label={en ? "Sender email" : "Email pengirim"}
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                />
+                <button
+                  type="submit"
+                  disabled={checking}
+                  className="w-full min-h-[44px] py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm"
+                >
+                  {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  <span>{checking ? (en ? "Checking…" : "Mengecek…") : (en ? "Check Status" : "Cek Status")}</span>
+                </button>
+              </form>
+              {checkError && (
+                <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{checkError}</span>
+                </div>
+              )}
+              {statusInfo && (
+                <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-extrabold text-slate-900">{statusInfo.ticketNumber}</span>
+                    <span className={`inline-flex items-center rounded-full border text-xs font-bold px-3 py-1 ${STATUS_TEXT[statusInfo.status]?.badge || STATUS_TEXT.pending.badge}`}>
+                      {en ? "Status" : "Status"}: {en ? STATUS_TEXT[statusInfo.status]?.en : STATUS_TEXT[statusInfo.status]?.id}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 break-words">
+                    {en ? (statusInfo.subjectEn || statusInfo.subject) : statusInfo.subject}
+                  </div>
+                  <div className="text-xs text-slate-600 leading-relaxed">
+                    {en ? "Created" : "Dibuat"}: {formatTicketTime(statusInfo.createdAt)} · {en ? "Last updated" : "Terakhir diubah"}: {formatTicketTime(statusInfo.updatedAt)}
+                  </div>
+                  {Array.isArray(statusInfo.history) && statusInfo.history.length > 0 && (
+                    <div className="text-xs text-slate-600 leading-relaxed">
+                      {en ? "Status history" : "Riwayat status"}:{" "}
+                      {statusInfo.history.map((h) => `${en ? (STATUS_TEXT[h.status]?.en || h.status) : (STATUS_TEXT[h.status]?.id || h.status)} (${formatTicketTime(h.at)})`).join(" → ")}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -341,11 +484,11 @@ export default function Contact() {
                   onChange={(e) => setSubject(e.target.value)}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
                 >
-                  {subjects.length === 0 && <option value="">{otherSubject}</option>}
+                  {subjects.length === 0 && <option value="">{en ? otherSubjectEn : otherSubject}</option>}
                   {subjects.map((item) => (
-                    <option key={item} value={item}>{item}</option>
+                    <option key={item.label} value={item.label}>{en ? item.labelEn : item.label}</option>
                   ))}
-                  {subjects.length > 0 && <option value={otherSubject}>{otherSubject}</option>}
+                  {subjects.length > 0 && <option value={otherSubject}>{en ? otherSubjectEn : otherSubject}</option>}
                 </select>
                 {subject === otherSubject && (
                   <input

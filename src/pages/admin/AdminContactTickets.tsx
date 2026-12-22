@@ -2,12 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck, Plus, Trash2, ArrowUp, ArrowDown, Save, ListChecks } from 'lucide-react';
 
 type TicketStatus = 'pending' | 'approved' | 'done' | 'rejected';
+type SubjectOption = { label: string; labelEn: string };
+const toSubjectOption = (item: any): SubjectOption =>
+  typeof item === 'string'
+    ? { label: item, labelEn: item }
+    : { label: String(item?.label || ''), labelEn: String(item?.labelEn || item?.label || '') };
 type ContactTicket = {
   id: string;
   ticketNumber: string;
   name: string;
   email: string;
   subject: string;
+  subjectEn?: string;
   message: string;
   status: TicketStatus;
   adminNote: string;
@@ -50,10 +56,11 @@ export const AdminContactTickets: React.FC = () => {
   const [selectedId, setSelectedId] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingId, setSavingId] = useState('');
-  const [subjects, setSubjects] = useState<string[]>([]);
-  const [defaultSubjects, setDefaultSubjects] = useState<string[]>([]);
+  const [subjects, setSubjects] = useState<SubjectOption[]>([]);
+  const [defaultSubjects, setDefaultSubjects] = useState<SubjectOption[]>([]);
   const [subjectsCustomized, setSubjectsCustomized] = useState(false);
   const [newSubject, setNewSubject] = useState('');
+  const [newSubjectEn, setNewSubjectEn] = useState('');
   const [savingSubjects, setSavingSubjects] = useState(false);
 
   const load = useCallback(async () => {
@@ -67,8 +74,8 @@ export const AdminContactTickets: React.FC = () => {
       if (!data.success) throw new Error(data.error || 'Gagal memuat tiket kontak.');
       setTickets(data.tickets || []);
       if (data.counts) setCounts(data.counts);
-      if (Array.isArray(data.subjects)) setSubjects(data.subjects);
-      if (Array.isArray(data.defaultSubjects)) setDefaultSubjects(data.defaultSubjects);
+      if (Array.isArray(data.subjects)) setSubjects(data.subjects.map(toSubjectOption).filter((x: SubjectOption) => x.label));
+      if (Array.isArray(data.defaultSubjects)) setDefaultSubjects(data.defaultSubjects.map(toSubjectOption).filter((x: SubjectOption) => x.label));
       setSubjectsCustomized(Boolean(data.subjectsCustomized));
     } catch (e: any) {
       setError(e.message || 'Gagal memuat tiket kontak.');
@@ -122,8 +129,10 @@ export const AdminContactTickets: React.FC = () => {
     }
   };
 
-  const saveSubjects = async (next: string[]) => {
-    const cleaned = next.map((x) => x.trim()).filter((x) => x.length >= 3 && x.toLowerCase() !== 'lainnya');
+  const saveSubjects = async (next: SubjectOption[]) => {
+    const cleaned = next
+      .map((x) => ({ label: x.label.trim(), labelEn: x.labelEn.trim() || x.label.trim() }))
+      .filter((x) => x.label.length >= 3 && x.label.toLowerCase() !== 'lainnya' && x.label.toLowerCase() !== 'other');
     if (!cleaned.length) { setError('Daftar subjek minimal 1 pilihan (selain Lainnya).'); return; }
     setSavingSubjects(true);
     setError('');
@@ -136,9 +145,9 @@ export const AdminContactTickets: React.FC = () => {
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Gagal menyimpan daftar subjek.');
-      setSubjects(data.subjects || cleaned);
+      setSubjects(Array.isArray(data.subjects) ? data.subjects.map(toSubjectOption) : cleaned);
       setSubjectsCustomized(true);
-      setNotice('Daftar subjek kontak tersimpan di Supabase dan langsung berlaku di halaman kontak. Pilihan Lainnya selalu ada otomatis.');
+      setNotice('Daftar subjek kontak (ID & EN) tersimpan di Supabase dan langsung berlaku di halaman kontak. Pilihan Lainnya/Other selalu ada otomatis.');
     } catch (e: any) {
       setError(e.message || 'Gagal menyimpan daftar subjek.');
     } finally {
@@ -222,8 +231,9 @@ export const AdminContactTickets: React.FC = () => {
             <ListChecks className="w-5 h-5 text-rose-400" /> Daftar Subjek Kontak (Custom Admin)
           </h2>
           <p className="text-xs text-stone-400 mt-1 leading-relaxed">
-            Pilihan subjek di halaman kontak. Tambah, ubah, urutkan, atau hapus lalu simpan — tersimpan di Supabase dan langsung berlaku live.
-            Pilihan <b className="text-stone-200">Lainnya</b> selalu ada otomatis dengan isian bebas dan tidak bisa dihapus.
+            Pilihan subjek dwibahasa di halaman kontak: kolom pertama Bahasa Indonesia, kolom kedua English (mode EN).
+            Tambah, ubah, urutkan, atau hapus lalu simpan — tersimpan di Supabase dan langsung berlaku live.
+            Pilihan <b className="text-stone-200">Lainnya / Other</b> selalu ada otomatis dengan isian bebas dan tidak bisa dihapus.
             {subjectsCustomized ? ' Saat ini memakai daftar custom admin.' : ' Saat ini memakai daftar bawaan.'}
           </p>
         </div>
@@ -232,11 +242,20 @@ export const AdminContactTickets: React.FC = () => {
             <div key={index} className="flex items-center gap-2">
               <span className="text-xs font-bold text-stone-500 w-6 text-right shrink-0">{index + 1}.</span>
               <input
-                value={item}
+                value={item.label}
                 maxLength={80}
-                onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? e.target.value : x)))}
-                aria-label={`Subjek ${index + 1}`}
+                onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? { ...x, label: e.target.value } : x)))}
+                aria-label={`Subjek Indonesia ${index + 1}`}
+                placeholder="Subjek (ID)"
                 className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
+              />
+              <input
+                value={item.labelEn}
+                maxLength={80}
+                onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? { ...x, labelEn: e.target.value } : x)))}
+                aria-label={`Subject English ${index + 1}`}
+                placeholder="Subject (EN)"
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-sky-500"
               />
               <button type="button" aria-label="Naikkan subjek" onClick={() => moveSubject(index, -1)} disabled={index === 0}
                 className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
@@ -254,7 +273,7 @@ export const AdminContactTickets: React.FC = () => {
           ))}
           <div className="flex items-center gap-2 pl-8">
             <span className="min-h-[44px] flex-1 rounded-xl border border-dashed border-stone-700 px-3 text-sm text-stone-400 inline-flex items-center">
-              Lainnya <span className="ml-2 text-xs">(otomatis, isian bebas)</span>
+              Lainnya / Other <span className="ml-2 text-xs">(otomatis, isian bebas)</span>
             </span>
           </div>
         </div>
@@ -265,15 +284,24 @@ export const AdminContactTickets: React.FC = () => {
             onChange={(e) => setNewSubject(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && newSubject.trim().length >= 3) {
-                setSubjects((prev) => [...prev, newSubject.trim()]);
+                setSubjects((prev) => [...prev, { label: newSubject.trim(), labelEn: newSubjectEn.trim() || newSubject.trim() }]);
                 setNewSubject('');
+                setNewSubjectEn('');
               }
             }}
-            placeholder="Subjek baru, contoh: Kemitraan bisnis"
+            placeholder="Subjek baru (ID), contoh: Kemitraan bisnis"
             className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
           />
+          <input
+            value={newSubjectEn}
+            maxLength={80}
+            onChange={(e) => setNewSubjectEn(e.target.value)}
+            placeholder="New subject (EN), e.g. Business partnership"
+            aria-label="Subjek baru English"
+            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-sky-500"
+          />
           <button type="button" disabled={newSubject.trim().length < 3}
-            onClick={() => { setSubjects((prev) => [...prev, newSubject.trim()]); setNewSubject(''); }}
+            onClick={() => { setSubjects((prev) => [...prev, { label: newSubject.trim(), labelEn: newSubjectEn.trim() || newSubject.trim() }]); setNewSubject(''); setNewSubjectEn(''); }}
             className="min-h-[44px] px-4 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-100 text-sm font-bold inline-flex items-center gap-1.5">
             <Plus className="w-4 h-4" /> Tambah
           </button>
@@ -321,6 +349,9 @@ export const AdminContactTickets: React.FC = () => {
 
               <div className="min-w-0">
                 <div className="font-bold text-white text-base break-words">{t.subject}</div>
+                {t.subjectEn && t.subjectEn !== t.subject && (
+                  <div className="text-xs text-stone-400 mt-0.5 break-words">EN: {t.subjectEn}</div>
+                )}
                 <div className="text-sm text-stone-300 mt-0.5 break-words">
                   {t.name} ·{' '}
                   <a href={`mailto:${t.email}`} className="text-sky-300 hover:underline inline-flex items-center gap-1">

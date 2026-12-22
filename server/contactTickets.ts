@@ -22,18 +22,22 @@ const MAX_TICKETS_KEPT = 1000;
 const MAX_RESERVATIONS_KEPT = 500;
 const RESERVATION_TTL_MS = 2 * 60 * 60 * 1000;
 export const OTHER_SUBJECT = 'Lainnya';
-export const DEFAULT_CONTACT_SUBJECTS = [
-  'Pertanyaan umum',
-  'Kendala pembayaran',
-  'Langganan dan paket',
-  'Akun dan login',
-  'Bot Telegram',
-  'Foto struk',
-  'Afiliasi dan komisi',
-  'Saran fitur',
-  'Laporan bug',
-  'Keamanan dan privasi',
+export const OTHER_SUBJECT_EN = 'Other';
+export type ContactSubjectOption = { label: string; labelEn: string };
+export const DEFAULT_CONTACT_SUBJECTS: ContactSubjectOption[] = [
+  { label: 'Pertanyaan umum', labelEn: 'General question' },
+  { label: 'Kendala pembayaran', labelEn: 'Payment issue' },
+  { label: 'Langganan dan paket', labelEn: 'Subscription and plans' },
+  { label: 'Akun dan login', labelEn: 'Account and login' },
+  { label: 'Bot Telegram', labelEn: 'Telegram bot' },
+  { label: 'Foto struk', labelEn: 'Receipt photo' },
+  { label: 'Afiliasi dan komisi', labelEn: 'Affiliate and commission' },
+  { label: 'Saran fitur', labelEn: 'Feature suggestion' },
+  { label: 'Laporan bug', labelEn: 'Bug report' },
+  { label: 'Keamanan dan privasi', labelEn: 'Security and privacy' },
 ];
+const defaultSubjectEn = (label: string) =>
+  DEFAULT_CONTACT_SUBJECTS.find((x) => x.label.toLowerCase() === label.toLowerCase())?.labelEn || label;
 
 export const CONTACT_TICKET_STATUSES = ['pending', 'approved', 'done', 'rejected'] as const;
 export type ContactTicketStatus = (typeof CONTACT_TICKET_STATUSES)[number];
@@ -45,7 +49,9 @@ export type ContactTicket = {
   name: string;
   email: string;
   subject: string;
+  subjectEn?: string;
   subjectOption?: string;
+  subjectOptionEn?: string;
   customSubject?: string;
   message: string;
   status: ContactTicketStatus;
@@ -120,22 +126,26 @@ const tokenMatches = (token: string, tokenHash: string) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
-export function sanitizeSubjects(value: unknown): string[] {
+// Subjek custom admin dwibahasa: { label (ID), labelEn (EN) }.
+// Format lama berupa string tetap diterima (labelEn diisi dari bawaan/label).
+export function sanitizeSubjects(value: unknown): ContactSubjectOption[] {
   const raw = Array.isArray(value) ? value : [];
   const seen = new Set<string>();
-  const out: string[] = [];
+  const out: ContactSubjectOption[] = [];
   for (const item of raw) {
-    const subject = cleanOneLine(item, 80);
-    const key = subject.toLowerCase();
-    if (subject.length < 3 || key === OTHER_SUBJECT.toLowerCase() || seen.has(key)) continue;
+    const obj = item && typeof item === 'object' ? (item as any) : null;
+    const label = cleanOneLine(obj ? obj.label : item, 80);
+    const key = label.toLowerCase();
+    if (label.length < 3 || key === OTHER_SUBJECT.toLowerCase() || key === OTHER_SUBJECT_EN.toLowerCase() || seen.has(key)) continue;
     seen.add(key);
-    out.push(subject);
+    const labelEnRaw = cleanOneLine(obj?.labelEn, 80);
+    out.push({ label, labelEn: labelEnRaw.length >= 3 ? labelEnRaw : defaultSubjectEn(label) });
     if (out.length >= 30) break;
   }
   return out;
 }
 
-async function loadSubjects(pool: any): Promise<{ subjects: string[]; customized: boolean }> {
+async function loadSubjects(pool: any): Promise<{ subjects: ContactSubjectOption[]; customized: boolean }> {
   try {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [SUBJECTS_KEY]);
     let data: any = r.rows[0]?.data;
@@ -143,10 +153,10 @@ async function loadSubjects(pool: any): Promise<{ subjects: string[]; customized
     const subjects = sanitizeSubjects(data?.subjects);
     if (subjects.length) return { subjects, customized: true };
   } catch { /* daftar bawaan tetap dipakai */ }
-  return { subjects: [...DEFAULT_CONTACT_SUBJECTS], customized: false };
+  return { subjects: DEFAULT_CONTACT_SUBJECTS.map((x) => ({ ...x })), customized: false };
 }
 
-async function saveSubjects(pool: any, subjects: string[]) {
+async function saveSubjects(pool: any, subjects: ContactSubjectOption[]) {
   await pool.query(
     `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
@@ -215,7 +225,7 @@ async function reserveTicket(pool: any) {
 
 async function createTicket(
   pool: any,
-  input: { name: string; email: string; subject: string; subjectOption?: string; customSubject?: string; message: string },
+  input: { name: string; email: string; subject: string; subjectEn?: string; subjectOption?: string; subjectOptionEn?: string; customSubject?: string; message: string },
   reserved?: TicketReservation,
 ): Promise<ContactTicket> {
   const now = new Date().toISOString();
@@ -224,7 +234,9 @@ async function createTicket(
     name: input.name,
     email: input.email,
     subject: input.subject,
+    subjectEn: input.subjectEn || input.subject,
     subjectOption: input.subjectOption || input.subject,
+    subjectOptionEn: input.subjectOptionEn || input.subjectEn || input.subject,
     customSubject: input.customSubject || '',
     message: input.message,
     status: 'pending' as ContactTicketStatus,
@@ -376,11 +388,63 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     message: { success: false, error: 'Terlalu banyak nomor tiket diminta. Tunggu beberapa menit lalu coba lagi.' },
   });
 
-  // Publik: daftar subjek pilihan (custom admin dari Supabase) + Lainnya.
+  const statusLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req: any) =>
+      `contact-status:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
+    message: { success: false, error: 'Terlalu banyak cek status. Tunggu beberapa menit lalu coba lagi.' },
+  });
+
+  // Publik: daftar subjek pilihan dwibahasa (custom admin dari Supabase) + Lainnya/Other.
   app.get('/api/contact/subjects', async (_req, res) => {
     const { subjects } = await loadSubjects(pool);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, subjects, otherSubject: OTHER_SUBJECT });
+    res.json({ success: true, subjects, otherSubject: OTHER_SUBJECT, otherSubjectEn: OTHER_SUBJECT_EN });
+  });
+
+  // Publik: user cek status tiket dengan nomor tiket + email pengirim.
+  // Email wajib cocok agar status/pesan orang lain tidak bisa diintip;
+  // jawaban gagal dibuat umum (anti tebak nomor).
+  app.post('/api/contact/tickets/status', statusLimiter, async (req, res) => {
+    try {
+      const ticketNumber = cleanOneLine(req.body?.ticketNumber, 20).toUpperCase();
+      const email = cleanOneLine(req.body?.email, 120).toLowerCase();
+      if (!/^PU-\d{6}$/.test(ticketNumber) || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Masukkan nomor tiket format PU-000001 dan email yang dipakai saat mengirim pesan.',
+        });
+      }
+      const store = await loadStore(pool);
+      const ticket = store.tickets.find(
+        (t) => t.ticketNumber.toUpperCase() === ticketNumber && String(t.email || '').toLowerCase() === email,
+      );
+      if (!ticket) {
+        return res.status(404).json({
+          success: false,
+          error: 'Tiket tidak ditemukan. Periksa nomor tiket dan email pengirimnya.',
+        });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        success: true,
+        ticket: {
+          ticketNumber: ticket.ticketNumber,
+          status: ticket.status,
+          subject: ticket.subject,
+          subjectEn: ticket.subjectEn || ticket.subject,
+          createdAt: ticket.createdAt,
+          updatedAt: ticket.updatedAt,
+          history: Array.isArray(ticket.history) ? ticket.history : [],
+        },
+      });
+    } catch (err) {
+      console.error('Check contact ticket status error:', err);
+      res.status(500).json({ success: false, error: 'Gagal cek status tiket. Coba lagi sebentar lagi.' });
+    }
   });
 
   // Publik: halaman kontak dibuka -> nomor tiket diterbitkan & terkunci.
@@ -422,16 +486,22 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         return res.status(400).json({ success: false, error: 'Format alamat email tidak valid.' });
       }
       const { subjects } = await loadSubjects(pool);
-      const matched = subjects.find((x) => x.toLowerCase() === subjectOptionRaw.toLowerCase());
-      const isOther = subjectOptionRaw.toLowerCase() === OTHER_SUBJECT.toLowerCase();
+      const matched = subjects.find(
+        (x) => x.label.toLowerCase() === subjectOptionRaw.toLowerCase()
+          || x.labelEn.toLowerCase() === subjectOptionRaw.toLowerCase(),
+      );
+      const isOther = subjectOptionRaw.toLowerCase() === OTHER_SUBJECT.toLowerCase()
+        || subjectOptionRaw.toLowerCase() === OTHER_SUBJECT_EN.toLowerCase();
       if (!matched && !isOther) {
         return res.status(400).json({ success: false, error: 'Pilih subjek dari daftar yang tersedia.' });
       }
       if (isOther && customSubject.length < 3) {
         return res.status(400).json({ success: false, error: 'Isi subjek lainnya minimal 3 karakter.' });
       }
-      const subjectOption = isOther ? OTHER_SUBJECT : (matched as string);
+      const subjectOption = isOther ? OTHER_SUBJECT : (matched as ContactSubjectOption).label;
+      const subjectOptionEn = isOther ? OTHER_SUBJECT_EN : (matched as ContactSubjectOption).labelEn;
       const subject = isOther ? `${OTHER_SUBJECT}: ${customSubject}` : subjectOption;
+      const subjectEn = isOther ? `${OTHER_SUBJECT_EN}: ${customSubject}` : subjectOptionEn;
       if (message.length < 10) {
         return res.status(400).json({
           success: false,
@@ -470,7 +540,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const ticket = await createTicket(
         pool,
-        { name, email, subject, subjectOption, customSubject: isOther ? customSubject : '', message },
+        { name, email, subject, subjectEn, subjectOption, subjectOptionEn, customSubject: isOther ? customSubject : '', message },
         reserved,
       );
       res.status(201).json({
@@ -502,7 +572,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       res.json({
         success: true, tickets, counts, statuses: CONTACT_TICKET_STATUSES,
         subjects: subjectInfo.subjects, subjectsCustomized: subjectInfo.customized,
-        defaultSubjects: DEFAULT_CONTACT_SUBJECTS, otherSubject: OTHER_SUBJECT,
+        defaultSubjects: DEFAULT_CONTACT_SUBJECTS, otherSubject: OTHER_SUBJECT, otherSubjectEn: OTHER_SUBJECT_EN,
         activeReservations: store.reservations.filter((x) => x.expiresAt > new Date().toISOString()).length,
       });
     } catch (err) {
@@ -541,8 +611,8 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       await saveSubjects(pool, subjects);
       res.json({
-        success: true, subjects, otherSubject: OTHER_SUBJECT,
-        message: 'Daftar subjek kontak diperbarui dan langsung berlaku di halaman kontak.',
+        success: true, subjects, otherSubject: OTHER_SUBJECT, otherSubjectEn: OTHER_SUBJECT_EN,
+        message: 'Daftar subjek kontak (ID & EN) diperbarui dan langsung berlaku di halaman kontak.',
       });
     } catch (err) {
       console.error('Admin save contact subjects error:', err);
