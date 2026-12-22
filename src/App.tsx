@@ -51,6 +51,7 @@ const AdminFAQs = lazy(() => import('./pages/admin/AdminFAQs').then((m) => ({ de
 const AdminCoupons = lazy(() => import('./pages/admin/AdminCoupons').then((m) => ({ default: m.AdminCoupons })));
 const AdminEmailCenter = lazy(() => import('./pages/admin/AdminEmailCenter').then((m) => ({ default: m.AdminEmailCenter })));
 const AdminErrorMonitor = lazy(() => import('./pages/admin/AdminErrorMonitor').then((m) => ({ default: m.AdminErrorMonitor })));
+const AdminLog = lazy(() => import('./pages/admin/AdminLog').then((m) => ({ default: m.AdminLog })));
 const AdminMaintenance = lazy(() => import('./pages/admin/AdminMaintenance').then((m) => ({ default: m.AdminMaintenance })));
 const AdminPayloadCMS = lazy(() => import('./pages/admin/AdminPayloadCMS').then((m) => ({ default: m.AdminPayloadCMS })));
 const AdminConnectionMonitor = lazy(() => import('./pages/admin/AdminConnectionMonitor').then((m) => ({ default: m.AdminConnectionMonitor })));
@@ -202,6 +203,7 @@ function AppRoutes() {
               <Route path="payments" element={<AdminPayments />} />
               <Route path="telegram" element={<AdminTelegram />} />
               <Route path="email" element={<AdminEmailCenter />} />
+              <Route path="log" element={<AdminLog />} />
               <Route path="error-monitor" element={<AdminErrorMonitor />} />
               <Route path="maintenance" element={<AdminMaintenance />} />
               <Route path="marketing" element={<AdminMarketing />} />

@@ -219,13 +219,21 @@ export const AdminAffiliate: React.FC = () => {
           affiliates.map((a: any) => (
             <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
               <span>
-                {a.email} · kode ajakan/ID JargonPayment {a.code} {a.codeLocked ? '🔒 terkunci' : '(belum terkunci)'} · referral level 1 {a.referrals} · {a.status}
+                {a.email} · ID afiliator {a.code} · WD JargonPayment {a.jargonPaymentId || '-'} {a.payoutLocked ? '🔒 terkunci' : '(pending)'} · referral level 1 {a.referrals} · {a.status}
+                {a.status === 'pending' && <span className="block text-[13px] text-amber-300">Menunggu persetujuan bukti JargonPayment</span>}
+                {a.status === 'pending' && a.proofImage && <a href={a.proofImage} target="_blank" rel="noreferrer" className="block mt-2"><img src={a.proofImage} alt={`Bukti JargonPayment ${a.code}`} className="max-h-40 rounded-lg border border-stone-700" /></a>}
                 <span className="block text-[13px] text-stone-400">
                   Saldo komisi: tersedia {rp(a.balance.available)} · masa tahan {rp(a.balance.pending)} · menunggu transfer {rp(a.balance.awaitingTransfer)} · sudah ditransfer {rp(a.balance.paid)}
                   {a.balance.deficit > 0 ? ` · defisit ${rp(a.balance.deficit)}` : ''}
                 </span>
               </span>
-              {a.status === 'active'
+              {a.status === 'pending' ? <span className="flex flex-wrap gap-2">
+                  {confirmBtn(`approve-proof-${a.code}`, 'Setujui bukti', 'bg-[#2563EB] hover:bg-[#1D4ED8]',
+                    () => act(`approve-proof-${a.code}`, `/api/admin/affiliate/${a.code}/status`, { status: 'active' }, 'Bukti disetujui, afiliator aktif.'))}
+                  {confirmBtn(`reject-proof-${a.code}`, 'Tolak', 'bg-red-600',
+                    () => act(`reject-proof-${a.code}`, `/api/admin/affiliate/${a.code}/status`, { status: 'rejected' }, 'Pengajuan ditolak, nomor J bebas diklaim pemilik sah.'))}
+                </span>
+              : a.status === 'active'
                 ? confirmBtn(`suspend-${a.code}`, 'Tangguhkan', 'bg-slate-700',
                     () => act(`suspend-${a.code}`, `/api/admin/affiliate/${a.code}/status`, { status: 'suspended' }, 'Afiliator ditangguhkan.'))
                 : <button className={`${btn} bg-emerald-600`} disabled={Boolean(busy)}

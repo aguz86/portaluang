@@ -118,8 +118,10 @@ import {
   clearResolvedErrorLogs,
   runScheduledDigestCheck,
   runAllIntegrationHealthChecks,
-  installGlobalErrorHooks
+  installGlobalErrorHooks,
+  sanitizeErrorText
 } from './server/errorMonitor';
+import { crawlAllPages } from './server/pageCrawler';
 import {
   getPayloadConfig,
   DEFAULT_CMS_SETTINGS,
@@ -4824,6 +4826,21 @@ mapConfusables('©₵Ɔ', 'c');
     }
   });
 
+
+  // Client error log (menu Log admin): halaman + pesan tersanitasi saja,
+  // tanpa header/cookie/token. Rate-limit global /api berlaku.
+  app.post('/api/client-error', async (req, res) => {
+    try {
+      const page = sanitizeErrorText(String(req.body?.page || '/'), 200);
+      const message = sanitizeErrorText(String(req.body?.message || 'client error'), 500);
+      await recordIntegrationError(pool, {
+        integration: 'server', severity: 'error',
+        action: `CLIENT ${page}`, message, skipEmailDispatch: true,
+      } as any);
+      res.json({ ok: true });
+    } catch { res.json({ ok: true }); }
+  });
+
   // API Routes: Admin Auto-Detect Error Monitor & Developer Email Reporter
   app.get('/api/admin/error-monitor', async (req, res) => {
     try {
@@ -9471,6 +9488,15 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       console.error('[Cron] Error running scheduled error digest:', e);
     }
   });
+
+
+  // Crawler halaman terjadwal: ping 58 halaman tiap 30 menit, hanya error
+  // dicatat ke menu Log admin (sekuensial, hemat RAM).
+  cron.schedule('*/30 * * * *', async () => {
+    try { await crawlAllPages(pool, PORT); }
+    catch (e) { console.error('[PageCrawler]', e); }
+  });
+  setTimeout(() => { crawlAllPages(pool, PORT).catch(() => null); }, 60_000);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Portal Uang server running on http://0.0.0.0:${PORT}`);

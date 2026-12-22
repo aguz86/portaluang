@@ -52,6 +52,7 @@ const ADMIN_NAV = [
   { path: '/admin/payments', label: 'Pembayaran (Duitku)', rail: 'Pembayaran', icon: <CreditCard className="w-5 h-5" /> },
   { path: '/admin/telegram', label: 'Telegram Bot', rail: 'Telegram', icon: <Send className="w-5 h-5" /> },
   { path: '/admin/email', label: 'Email & Broadcast', rail: 'Email', icon: <Mail className="w-5 h-5" /> },
+  { path: '/admin/log', label: 'Log', rail: 'Log', icon: <ShieldAlert className="w-5 h-5" /> },
   { path: '/admin/error-monitor', label: 'Monitor Error', rail: 'Error', icon: <ShieldAlert className="w-5 h-5" /> },
   { path: '/admin/maintenance', label: 'Maintenance & Kompensasi', rail: 'Kompensasi', icon: <Wrench className="w-5 h-5" /> },
   { path: '/admin/marketing', label: 'Marketing & Promo', rail: 'Marketing', icon: <Megaphone className="w-5 h-5" /> },

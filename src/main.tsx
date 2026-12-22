@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
+import { installClientErrorLog } from './utils/clientErrorLog';
+installClientErrorLog();
 import { initDeviceDetection } from './utils/device';
 import { syncSubscriptionPlans } from './utils/subscription';
 

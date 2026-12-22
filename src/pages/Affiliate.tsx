@@ -56,6 +56,8 @@ export default function Affiliate() {
   const [simResult, setSimResult] = useState<any>(null);
   const [msg, setMsg] = useState('');
   const [jargonPaymentId, setJargonPaymentId] = useState('');
+  const [proofImage, setProofImage] = useState('');
+  const [joinConfirmPin, setJoinConfirmPin] = useState('');
   const [amount, setAmount] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [confirm, setConfirm] = useState(false);
@@ -123,12 +125,13 @@ export default function Affiliate() {
   const login = async () => {
     if (busy) return;
     if (pin.length !== 6) { setMsg('PIN afiliator harus 6 digit angka.'); return; }
-    if (jargonPaymentId && !/^J\d{5}$/.test(jargonPaymentId)) { setMsg('Nomor akun JargonPayment harus format J diikuti 5 digit, contoh J00002.'); return; }
+    if (joinConfirmPin !== pin) { setMsg('Konfirmasi PIN afiliator tidak sama dengan PIN. Ulangi PIN yang sama persis.'); return; }
+    if (jargonPaymentId && (!/^J\d{5}$/.test(jargonPaymentId) || Number(jargonPaymentId.slice(1)) < 1 || Number(jargonPaymentId.slice(1)) > 10000)) { setMsg('Nomor akun JargonPayment harus format J diikuti 5 digit dari J00001 sampai J10000, contoh J00002.'); return; }
     setBusy('login'); setMsg('');
     try {
       const memberToken = localStorage.getItem('auraledger_auth_token') || '';
       const d = await apiJson('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(memberToken ? { Authorization: `Bearer ${memberToken}` } : {}) },
-        body: JSON.stringify({ email: email.trim(), pin, jargonPaymentId, deviceId: deviceId(), website: honeypot }) });
+        body: JSON.stringify({ email: email.trim(), pin, jargonPaymentId, proofImage, deviceId: deviceId(), website: honeypot }) });
       if (!d.success) { setMsg(d.error || 'Gagal masuk.'); return; }
       const emailKey = canonicalEmailKey(email);
       try { if (emailKey) sessionStorage.setItem(affiliateTokenKey(emailKey), d.token);
@@ -142,7 +145,7 @@ export default function Affiliate() {
 
   const payout = async () => {
     if (busy) return;
-    if (!data?.codeLocked) { setMsg('Kode ajakanmu belum terkunci ke nomor akun JargonPayment. Keluar lalu masuk lagi dan isi nomor itu sekali untuk menguncinya.'); return; }
+    if (!data?.codeLocked) { setMsg('ID afiliator PUxxxx belum dibuat sistem. Keluar lalu masuk lagi untuk dibuatkan.'); return; }
     if (!(Number(amount) >= 20000)) { setMsg('Nominal pencairan minimal Rp20.000.'); return; }
     if (confirmPin.length !== 6) { setMsg('Konfirmasi PIN afiliator harus 6 digit angka.'); return; }
     if (!confirm) { setMsg('Centang pernyataan bahwa tujuan pencairan dan nominal sudah benar.'); return; }
@@ -202,7 +205,7 @@ export default function Affiliate() {
 
   const simulate = async () => {
     if (busy) return;
-    if (!data?.codeLocked) { setMsg('Kode ajakanmu belum terkunci ke nomor akun JargonPayment. Keluar lalu masuk lagi dan isi nomor itu sekali untuk menguncinya.'); return; }
+    if (!data?.codeLocked) { setMsg('ID afiliator PUxxxx belum dibuat sistem. Keluar lalu masuk lagi untuk dibuatkan.'); return; }
     const simPeople = Number(simDownline); const simTimes = Number(simPeriods); const simAmount = Number(simPayout);
     if (!Number.isInteger(simPeople) || simPeople < 0 || simPeople > 100000) { setMsg('Jumlah orang yang kamu ajak harus angka bulat 0 sampai 100.000.'); return; }
     if (!Number.isInteger(simTimes) || simTimes < 1 || simTimes > 120) { setMsg('Berapa kali mereka membayar harus angka bulat 1 sampai 120.'); return; }
@@ -241,7 +244,7 @@ export default function Affiliate() {
             <li>Minimal pencairan <strong>Rp20.000</strong>. Contoh: paket 1 Tahun Rp349.000 memberi komisi Rp104.700 tiap perpanjangan.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
-            Komisi dikirim admin secara manual sebagai <strong>saldo JargonPayment</strong> ke nomor akun terkunci milikmu (J00001 sampai J10000), yang sama dengan kode ajakanmu. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).
+            Komisi dikirim admin secara manual sebagai <strong>saldo JargonPayment</strong> ke nomor akun JargonPayment tujuan WD terkunci milikmu (J00001 sampai J10000). Kode ajakanmu terpisah, format PUxxxx dari sistem. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).
           </div>
         </section>
         {!data ? (
@@ -291,13 +294,22 @@ export default function Affiliate() {
                       </button>
                     )}
                   </div>
-                  <p className="text-xs text-emerald-700">Sudah punya nomor akun JargonPayment? Batalkan pengalihan, lalu isi nomor itu dan PIN di bawah ini. Nomor itu menjadi kode ajakanmu dan langsung terkunci.</p>
+                  <p className="text-xs text-emerald-700">Sudah punya nomor akun JargonPayment? Batalkan pengalihan, lalu isi nomor tujuan WD itu dan PIN di bawah ini. ID afiliator PUxxxx dibuat sistem; nomor J terkunci sesudah admin menyetujui bukti.</p>
                 </div>
-                <label className="block text-sm font-semibold">Nomor akun JargonPayment = kode ajakanmu (terkunci)
+                <label className="block text-sm font-semibold">Nomor akun JargonPayment tujuan WD (terkunci sesudah admin approve)
                   <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J00002" maxLength={6} value={jargonPaymentId} onChange={(e) => setJargonPaymentId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ''))} />
                 </label>
                 <p className="text-xs text-slate-500">Sekali bergabung, kode terkunci dan tidak bisa diubah olehmu maupun admin. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
-                <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+                <label className="block text-sm font-semibold">PIN afiliator 6 digit
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+                </label>
+                <label className="block text-sm font-semibold">Konfirmasi PIN afiliator
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} placeholder="Ulangi PIN afiliator yang sama" value={joinConfirmPin} onChange={(e) => setJoinConfirmPin(e.target.value.replace(/\D/g, ''))} />
+                </label>
+                <label className="block text-sm font-semibold">Bukti screenshot profil JargonPayment (nomor J + email sama terlihat)
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > 675000) { setMsg('Bukti terlalu besar, maks ~675KB. Kecilkan screenshot dulu.'); return; } const r = new FileReader(); r.onload = () => setProofImage(String(r.result || '')); r.readAsDataURL(f); }} />
+                </label>
+                <p className="text-xs text-slate-500">Portal Uang tidak mengakses database JargonPayment. Bukti ini diperiksa admin manual; akun berstatus menunggu persetujuan, komisi & pencairan aktif sesudah disetujui. Afiliator lama yang sudah aktif boleh kosongkan.</p>
                 <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
                 <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
               </>
@@ -323,7 +335,7 @@ export default function Affiliate() {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
-              <div className="text-sm">Kode ajakan = nomor akun JargonPayment: <strong>{data.code}</strong> <span className="ml-1 rounded-full bg-slate-900 text-white text-xs font-bold px-2 py-0.5">🔒 Terkunci</span></div>
+              <div className="text-sm">ID afiliator / kode ajakan Portal Uang: <strong>{data.code}</strong> <span className="ml-1 rounded-full bg-slate-900 text-white text-xs font-bold px-2 py-0.5">🔒 Terkunci</span></div>
               <p className="text-xs text-slate-500">Tautan, QR, dan tujuan pencairan memakai kode terkunci yang sama.</p>
               <div className="flex gap-2"><input readOnly className="flex-1 min-w-0 border rounded-xl p-3 text-sm" value={link} />
                 <button type="button" className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
