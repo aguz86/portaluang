@@ -1,5 +1,5 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v7-pu-shield';
+const CACHE_NAME = 'portaluang-pwa-v8-premium-pu-shield';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

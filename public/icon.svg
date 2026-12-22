@@ -1,15 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Portal Uang PU shield logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Portal Uang premium PU shield logo">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1E3A8A"/>
+    <linearGradient id="shield" x1="8%" y1="0%" x2="92%" y2="100%">
+      <stop offset="0%" stop-color="#163A7D"/>
+      <stop offset="52%" stop-color="#0C2560"/>
+      <stop offset="100%" stop-color="#07173D"/>
     </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F0C66B"/>
+      <stop offset="100%" stop-color="#C9932F"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="28%" cy="12%" r="72%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity=".20"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity=".04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="shieldClip">
+      <path d="M256 34C306 60 362 76 418 86v154c0 110-68 188-162 238C162 428 94 350 94 240V86c56-10 112-26 162-52Z"/>
+    </clipPath>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- Modern shield -->
-  <path d="M256 44 408 100v152c0 98-62 168-152 216C166 420 104 350 104 252V100Z" fill="#FFFFFF"/>
-  <!-- Alphabet P -->
-  <path d="M168 344V168h42a50 50 0 0 1 0 100h-42" fill="none" stroke="#123B8F" stroke-width="37" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Alphabet U -->
-  <path d="M288 168v122a37 37 0 0 0 74 0V168" fill="none" stroke="#D97706" stroke-width="37" stroke-linecap="round"/>
+  <!-- Elegant shield, no generic app box -->
+  <path d="M256 34C306 60 362 76 418 86v154c0 110-68 188-162 238C162 428 94 350 94 240V86c56-10 112-26 162-52Z" fill="url(#shield)"/>
+  <rect width="512" height="512" fill="url(#sheen)" clip-path="url(#shieldClip)"/>
+  <!-- Fine gold inner keyline -->
+  <path d="M256 62c42 22 88 36 134 45v131c0 94-56 160-134 204C178 398 122 332 122 238V107c46-9 92-23 134-45Z" fill="none" stroke="url(#gold)" stroke-width="3" opacity=".9"/>
+  <!-- Refined PU monogram -->
+  <path d="M172 342V150h38a44 44 0 0 1 0 88h-38" fill="none" stroke="#FFFFFF" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M288 150v166a28 28 0 0 0 56 0V150" fill="none" stroke="url(#gold)" stroke-width="29" stroke-linecap="round"/>
 </svg>

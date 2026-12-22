@@ -52,37 +52,6 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
 
       const isComp = Boolean(invoiceData.isCompensation);
 
-      // Logo Portal Uang: alphabet PU di dalam shield modern (vektor,
-      // sama dengan public/icon.svg / favicon). Digambar di tengah atas.
-      (() => {
-        const cx = 210, top = 34, w = 54, h = 62;
-        const x0 = cx - w / 2;
-        doc.save();
-        doc.roundedRect(x0 - 5, top - 5, w + 10, h + 10, 12).fill('#1E3A8A');
-        doc
-          .moveTo(cx, top)
-          .lineTo(x0 + w, top + 8)
-          .lineTo(x0 + w, top + 31)
-          .bezierCurveTo(x0 + w, top + 47, cx + 14, top + 56, cx, top + h)
-          .bezierCurveTo(cx - 14, top + 56, x0, top + 47, x0, top + 31)
-          .lineTo(x0, top + 8)
-          .closePath()
-          .fill('#FFFFFF');
-        doc.lineWidth(4.4).lineCap('round').lineJoin('round');
-        // P (navy)
-        doc.strokeColor('#123B8F');
-        doc.moveTo(cx - 13, top + 44).lineTo(cx - 13, top + 18).lineTo(cx - 7, top + 18)
-          .bezierCurveTo(cx + 2, top + 18, cx + 2, top + 31, cx - 7, top + 31)
-          .lineTo(cx - 13, top + 31).stroke();
-        // U (gold)
-        doc.strokeColor('#D97706');
-        doc.moveTo(cx + 5, top + 18).lineTo(cx + 5, top + 36)
-          .bezierCurveTo(cx + 5, top + 46, cx + 16, top + 46, cx + 16, top + 36)
-          .lineTo(cx + 16, top + 18).stroke();
-        doc.restore();
-        doc.y = top + h + 16;
-      })();
-
       const rawStatus = String(invoiceData.status || invoiceData.resultCode || '').toUpperCase();
       const isPaid = isComp || ['SUCCESS', 'PAID', '00', 'LUNAS'].includes(rawStatus);
       const isExpired = ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus);
@@ -104,17 +73,35 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       doc.restore();
       doc.opacity(1);
 
-      // Header: logo Portal Uang (kotak biru, lengkung portal putih, koin emas).
+      // Header: logo Portal Uang premium — shield navy elegan tanpa kotak,
+      // keyline emas tipis, monogram PU putih-emas (sama dengan icon.svg).
       const lx = left;
-      const ly = 36;
-      doc.roundedRect(lx, ly, 44, 44, 10).fill('#2563EB');
+      const ly = 34;
       doc.save();
-      doc.lineWidth(4).strokeColor('#FFFFFF');
-      doc.path(`M ${lx + 10} ${ly + 34} A 13 13 0 0 1 ${lx + 34} ${ly + 34}`).stroke();
+      doc.translate(lx, ly).scale(40 / 512, 46 / 512);
+      doc.moveTo(256, 34)
+        .bezierCurveTo(306, 60, 362, 76, 418, 86).lineTo(418, 240)
+        .bezierCurveTo(418, 350, 350, 428, 256, 478)
+        .bezierCurveTo(162, 428, 94, 350, 94, 240).lineTo(94, 86)
+        .bezierCurveTo(150, 76, 206, 60, 256, 34).closePath().fill('#0C2560');
+      doc.lineWidth(4).strokeColor('#D9A441');
+      doc.moveTo(256, 62)
+        .bezierCurveTo(298, 84, 344, 98, 390, 107).lineTo(390, 238)
+        .bezierCurveTo(390, 332, 334, 398, 256, 442)
+        .bezierCurveTo(178, 398, 122, 332, 122, 238).lineTo(122, 107)
+        .bezierCurveTo(168, 98, 214, 84, 256, 62).closePath().stroke();
+      doc.lineWidth(29).lineCap('round').lineJoin('round');
+      doc.strokeColor('#FFFFFF');
+      doc.moveTo(172, 342).lineTo(172, 150).lineTo(210, 150)
+        .bezierCurveTo(248, 150, 254, 172, 254, 194)
+        .bezierCurveTo(254, 216, 248, 238, 210, 238).lineTo(172, 238).stroke();
+      doc.strokeColor('#E3B341');
+      doc.moveTo(288, 150).lineTo(288, 316)
+        .bezierCurveTo(288, 332, 300, 344, 316, 344)
+        .bezierCurveTo(332, 344, 344, 332, 344, 316).lineTo(344, 150).stroke();
       doc.restore();
-      doc.circle(lx + 33, ly + 12, 6).fill('#F59E0B');
-      doc.font('Helvetica-Bold').fontSize(17).fillColor('#0F172A').text('Portal Uang', lx + 54, ly + 2);
-      doc.font('Helvetica').fontSize(8.5).fillColor('#64748B').text('Uang tenang, keputusan jelas', lx + 54, ly + 23);
+      doc.font('Helvetica-Bold').fontSize(17).fillColor('#0F172A').text('Portal Uang', lx + 50, ly + 4);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#64748B').text('Uang tenang, keputusan jelas', lx + 50, ly + 25);
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#2563EB').text('INVOICE RESMI', left, ly + 2, { width, align: 'right' });
       doc.font('Helvetica-Bold').fontSize(9).fillColor(statusColor).text(statusLabel, left, ly + 16, { width, align: 'right' });
       doc.font('Helvetica').fontSize(8).fillColor('#64748B')
