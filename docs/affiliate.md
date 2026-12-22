@@ -1,8 +1,13 @@
 # Afiliasi Portal Uang — affiliate.portaluang.id
 
-Komisi 30% RECURRING dari pembayaran langganan yang terverifikasi callback Duitku:
-pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan,
-ke afiliator first-touch yang sama (atribusi tidak bisa diganti/dibajak kode lain).
+Komisi 30% RECURRING, HANYA LEVEL 1 (langsung), dari pembayaran langganan yang
+terverifikasi: pembayaran pertama dan setiap perpanjangan pengguna yang langsung
+diajak afiliator itu selama ia masih berlangganan, ke afiliator first-touch yang
+sama (atribusi tidak bisa diganti/dibajak kode lain). Tidak ada level 2 dst:
+pengguna yang diajak downline tidak memberi komisi ke afiliator di atasnya.
+Kode referral afiliator = user ID JargonPayment miliknya (J00001-J10000),
+autolock: sekali terikat tidak bisa diubah user maupun admin. Link dan QR
+referral memakai kode yang sama, pencairan juga masuk ke ID yang sama.
 Trial, kupon gratis, dan kompensasi tidak menghasilkan komisi.
 Saldo komisi afiliator terpisah total dari saldo/dompet member.
 
@@ -20,7 +25,8 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
 ## Flow
 
 - Afiliator login email member yang sama + PIN afiliator 6 digit, sesi terpisah 12 jam.
-- Link referral `https://portaluang.id/register?ref=KODE`, atribusi first-touch,
+- Link referral `https://portaluang.id/register?ref=J00002` (kode = user ID
+  JargonPayment afiliator, terkunci), atribusi first-touch level 1 saja,
   satu akun pembeli satu afiliator, self-referral ditolak.
 - Pembeli membayar langganan → callback Duitku terverifikasi → komisi 30%
   status masa tahan 14 hari → tersedia.
@@ -31,10 +37,14 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
   (`POST /api/affiliate/validate-email`, rate limit 10/15 menit per IP, jawaban hanya
   ya/tidak tanpa membocorkan daftar email; login afiliator tetap memeriksa ulang di
   server) → daftar JargonPayment di https://jargonpayment.com/register untuk mengambil ID
-  pencairan (format J00001 sampai J10000) → gabung afiliasi → komisi recurring 30%
+  JargonPayment (format J00001 sampai J10000) → gabung afiliasi dengan ID itu
+  (langsung jadi kode referral dan terkunci; afiliator lama kode acak mengikat
+  ID-nya sekali saat masuk lagi, atribusi lama ikut pindah) → komisi recurring
+  30% hanya level 1
   → pencairan ditransfer sebagai saldo JargonPayment setelah approval admin.
-- Pencairan: form ID pencairan JargonPayment `J` + 5 digit, rentang J00001 sampai
-  J10000 (contoh J00002), ID tidak boleh dobel, minimal Rp20.000,
+- Pencairan: ID otomatis sama dengan kode referral/user ID JargonPayment
+  terkunci afiliator (tidak diisi bebas, tidak bisa diganti, dipakai ulang di
+  setiap pencairan), minimal Rp20.000,
   konfirmasi ulang PIN + centang persetujuan → approval admin → komisi
   ditransfer sebagai saldo JargonPayment (ditransfer manual oleh admin, tidak
   ada transfer otomatis dari sistem ini). Saldo JargonPayment tersebut bisa

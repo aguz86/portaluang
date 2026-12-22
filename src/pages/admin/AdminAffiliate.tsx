@@ -53,7 +53,7 @@ export const AdminAffiliate: React.FC = () => {
         <h2 className="font-semibold mb-2">Afiliator</h2>
         {data.affiliates.map((a: any) => (
           <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
-            <span>{a.email} · {a.code} · referral {a.referrals} · komisi tersedia {rp(a.balance.available)} · {a.status}</span>
+            <span>{a.email} · kode referral/ID JargonPayment {a.code} {a.codeLocked ? '🔒 terkunci' : '(belum terkunci)'} · referral level 1 {a.referrals} · komisi tersedia {rp(a.balance.available)} · {a.status}</span>
             <button className="px-3 py-2 rounded-lg bg-slate-900 text-white"
               onClick={() => act(`/api/admin/affiliate/${a.code}/status`, { status: a.status === 'active' ? 'suspended' : 'active' })}>
               {a.status === 'active' ? 'Tangguhkan' : 'Aktifkan'}</button>

@@ -302,8 +302,8 @@ export default function Register() {
 
     const cleanRef = referralCode.trim().toUpperCase();
     if (cleanRef) {
-      if (!/^[A-Z0-9-]{4,20}$/.test(cleanRef)) {
-        setError("Format kode referral tidak valid. Kosongkan saja bila tidak punya kode, kolom ini tidak wajib.");
+      if (!/^J\d{5}$/.test(cleanRef)) {
+        setError("Kode referral adalah ID JargonPayment afiliator, format J diikuti 5 digit, contoh J00002. Kosongkan saja bila tidak punya kode, kolom ini tidak wajib.");
         return;
       }
       try {
@@ -580,11 +580,11 @@ export default function Register() {
                     } catch { setReferralMsg(""); }
                   }}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all uppercase"
-                  placeholder="Contoh: PUABC123 (boleh dikosongkan)"
+                  placeholder="Contoh: J00002 (boleh dikosongkan)"
                   autoComplete="off"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
-                  Punya kode dari teman atau afiliator? Isi di sini. Tidak punya? Kosongkan saja, pendaftaran tetap jalan.
+                  Punya kode dari afiliator? Kode referral sama dengan ID JargonPayment afiliator itu, contoh J00002. Tidak punya? Kosongkan saja, pendaftaran tetap jalan.
                 </div>
                 {referralMsg && (
                   <div className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>

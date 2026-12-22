@@ -31,18 +31,18 @@ export default function AffiliateFlowchart() {
           'Daftar Portal Uang terlebih dahulu hingga emailmu terdaftar.',
           'Verifikasi emailmu di halaman afiliator.',
           'Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.',
-          'Daftar di jargonpayment.com/register dan dapatkan ID pencairanmu (J00001 sampai J10000).',
-          'Bergabunglah sebagai afiliator dengan membuat PIN afiliator 6 digit.',
-          'Kamu akan mendapatkan tautan dan QR referral untuk dibagikan.',
+          'Daftar di jargonpayment.com/register dan dapatkan user ID JargonPayment milikmu (J00001 sampai J10000).',
+          'Bergabunglah sebagai afiliator dengan PIN 6 digit dan user ID JargonPayment itu. ID tersebut langsung menjadi kode referralmu dan terkunci, tidak bisa diubah.',
+          'Kamu akan mendapatkan tautan dan QR referral berkode sama dengan ID JargonPayment milikmu untuk dibagikan. Komisi 30% hanya level 1: hanya dari pengguna yang langsung kamu ajak, tidak ada level 2 dan seterusnya.',
         ]}
       />
       <Flow
         title="Alur pencairan komisi"
         steps={[
-          'Pengguna yang kamu ajak membayar atau memperpanjang langganan melalui tautan atau QR referralmu.',
+          'Pengguna yang langsung kamu ajak (level 1) membayar atau memperpanjang langganan melalui tautan atau QR referralmu. Pengguna yang diajak oleh downline-mu tidak memberi komisi kepadamu.',
           'Komisi berulang 30% masuk, lalu ditahan selama 14 hari.',
           'Setelah masa tahan berakhir, komisi masuk ke saldo yang siap dicairkan.',
-          'Ajukan pencairan dengan mengisi ID pencairan JargonPayment dan mengonfirmasi PIN. Pencairan minimum Rp20.000.',
+          'Ajukan pencairan dan konfirmasi PIN. ID pencairan otomatis sama dengan kode referral/user ID JargonPayment terkunci milikmu. Pencairan minimum Rp20.000.',
           'Admin memeriksa pengajuan dan memberikan persetujuan.',
           'Admin mentransfer komisi secara manual sebagai saldo JargonPayment.',
           'Saldo JargonPayment bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.',

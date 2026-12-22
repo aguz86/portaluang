@@ -6,8 +6,12 @@ import { loadSessionSettings } from './sessionSettings';
 import { checkLoginAttempt, recordLoginFailure, recordLoginSuccess, sleep as firewallSleep } from './loginFirewall';
 
 // Program afiliasi Portal Uang.
-// Komisi 30% RECURRING: berlaku di pembayaran pertama DAN setiap perpanjangan
-// downline selama ia masih berlangganan, ke afiliator first-touch yang sama.
+// Komisi 30% RECURRING, HANYA LEVEL 1 (langsung): berlaku di pembayaran pertama
+// DAN setiap perpanjangan pengguna yang langsung diajak afiliator itu, selama ia
+// masih berlangganan, ke afiliator first-touch yang sama. Tidak ada level 2 dst:
+// pengguna yang diajak oleh downline TIDAK memberi komisi ke afiliator di atasnya.
+// Kode referral afiliator = user ID JargonPayment miliknya (J00001-J10000),
+// autolock: sekali terikat tidak bisa diubah user maupun admin.
 // Komisi HANYA dari pembayaran langganan yang terverifikasi callback
 // Duitku (signature + nominal + order dikenal), bukan trial/kompensasi.
 // Saldo komisi afiliator disimpan terpisah total dari saldo/dompet member
@@ -73,13 +77,13 @@ function verifySession(token: string): string | null {
     return String(d.email || '').toLowerCase() || null;
   } catch { return null; }
 }
-const genCode = (store: Store) => {
-  for (let i = 0; i < 50; i++) {
-    const code = 'PU' + crypto.randomBytes(3).toString('hex').toUpperCase();
-    if (!Object.values(store.affiliates).some((a: any) => a.code === code)) return code;
-  }
-  return 'PU' + Date.now().toString(36).toUpperCase();
-};
+// Kode referral = user ID JargonPayment (J + 5 digit, J00001-J10000), autolock.
+export const normalizeJargonPaymentId = (v: any) => String(v || '').trim().toUpperCase();
+export const isValidJargonPaymentId = (v: string) =>
+  /^J\d{5}$/.test(v) && Number(v.slice(1)) >= 1 && Number(v.slice(1)) <= 10000;
+const codeTaken = (store: Store, code: string, exceptEmail = '') =>
+  Object.values(store.affiliates).some((a: any) =>
+    a.email !== exceptEmail && (a.code === code || a.jargonPaymentId === code));
 const commissionState = (c: any) =>
   c.status === 'pending' && new Date(c.availableAt).getTime() <= Date.now() ? 'available' : c.status;
 
@@ -118,7 +122,10 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
     );
     const now = new Date();
     const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
+    // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli
+    // (atribusi first-touch pembeli). Rantai ke atas (upline) tidak pernah ditelusuri.
     store.commissions.push({
+      level: 1,
       recurringCount: priorCount + 1,
       isRenewal: priorCount > 0,
       id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
@@ -173,8 +180,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     try {
       const code = String(req.query?.code || '').trim().toUpperCase();
       const email = String(req.query?.email || '').toLowerCase().trim();
-      if (!/^[A-Z0-9-]{4,20}$/.test(code))
-        return res.json({ success: true, valid: false, error: 'Format kode referral tidak valid.' });
+      if (!isValidJargonPaymentId(code))
+        return res.json({ success: true, valid: false, error: 'Kode referral adalah ID JargonPayment afiliator, format J diikuti 5 digit, contoh J00002.' });
       const store = await loadStore(pool);
       const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code && a.status === 'active');
       if (!affiliate) return res.json({ success: true, valid: false, error: 'Kode referral tidak ditemukan.' });
@@ -231,6 +238,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     try {
       const email = String(req.body?.email || '').toLowerCase().trim();
       const pin = String(req.body?.pin || '');
+      const jargonPaymentId = normalizeJargonPaymentId(req.body?.jargonPaymentId || req.body?.payoutId);
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !/^\d{6}$/.test(pin))
         return res.status(400).json({ success: false, error: 'Email member dan PIN afiliator 6 digit wajib diisi.' });
       const fw = await checkLoginAttempt('affiliate_pin', req, email);
@@ -243,13 +251,21 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const store = await loadStore(pool);
       let affiliate = store.affiliates[email];
       if (!affiliate) {
+        // Gabung baru: wajib user ID JargonPayment, langsung jadi kode referral dan terkunci.
+        if (!isValidJargonPaymentId(jargonPaymentId))
+          return res.status(400).json({ success: false, needJargonPaymentId: true,
+            error: 'Isi user ID JargonPayment milikmu (J00001 sampai J10000). ID ini menjadi kode referralmu dan terkunci, tidak bisa diubah.' });
+        if (codeTaken(store, jargonPaymentId))
+          return res.status(409).json({ success: false, error: 'ID JargonPayment ini sudah terikat ke afiliator lain.' });
         const salt = crypto.randomBytes(8).toString('hex');
         affiliate = store.affiliates[email] = {
-          email, code: genCode(store), status: 'active', createdAt: new Date().toISOString(),
+          email, code: jargonPaymentId, jargonPaymentId, codeLocked: true,
+          codeLockedAt: new Date().toISOString(),
+          status: 'active', createdAt: new Date().toISOString(),
           pinSalt: salt, pinHash: pinHash(pin, salt),
           ipHash: hashSignal(String(req.ip || '')), deviceHash: hashSignal(String(req.body?.deviceId || '')),
         };
-        audit(store, 'affiliate_joined', email, affiliate.code);
+        audit(store, 'affiliate_joined_code_locked', email, affiliate.code);
         await saveStore(pool, store);
       } else {
         const expected = pinHash(pin, affiliate.pinSalt);
@@ -261,10 +277,36 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         }
         if (affiliate.status !== 'active')
           return res.status(403).json({ success: false, error: 'Akun afiliator sedang ditangguhkan. Hubungi admin.' });
+        if (affiliate.codeLocked && isValidJargonPaymentId(affiliate.code)) {
+          // Autolock: kode yang sudah terkunci tidak bisa diganti, oleh siapa pun.
+          if (jargonPaymentId && jargonPaymentId !== affiliate.code)
+            return res.status(409).json({ success: false, codeLocked: true, code: affiliate.code,
+              error: `Kode referralmu sudah terkunci sama dengan user ID JargonPayment ${affiliate.code} dan tidak bisa diubah.` });
+          affiliate.jargonPaymentId = affiliate.code;
+        } else {
+          // Afiliator lama (kode acak lama): ikat sekali ke user ID JargonPayment, lalu terkunci.
+          if (!isValidJargonPaymentId(jargonPaymentId))
+            return res.status(400).json({ success: false, needJargonPaymentId: true,
+              error: 'Isi user ID JargonPayment milikmu (J00001 sampai J10000) sekali ini. ID ini menjadi kode referralmu dan langsung terkunci, tidak bisa diubah lagi.' });
+          if (codeTaken(store, jargonPaymentId, email))
+            return res.status(409).json({ success: false, error: 'ID JargonPayment ini sudah terikat ke afiliator lain.' });
+          const legacyCode = affiliate.code;
+          affiliate.legacyCode = legacyCode;
+          affiliate.code = jargonPaymentId;
+          affiliate.jargonPaymentId = jargonPaymentId;
+          affiliate.codeLocked = true;
+          affiliate.codeLockedAt = new Date().toISOString();
+          // Atribusi lama ikut pindah agar referral yang sudah ada tetap menghasilkan komisi level 1.
+          for (const attr of Object.values(store.attributions) as any[])
+            if (attr.affiliateEmail === email) attr.code = jargonPaymentId;
+          audit(store, 'affiliate_code_locked', email, `${legacyCode}->${jargonPaymentId}`);
+          await saveStore(pool, store);
+        }
       }
       await recordLoginSuccess('affiliate_pin', req, email);
       const sessCfg = await loadSessionSettings(pool);
-      res.json({ success: true, token: signSession(email, sessCfg.affiliateHours), code: affiliate.code });
+      res.json({ success: true, token: signSession(email, sessCfg.affiliateHours), code: affiliate.code,
+        jargonPaymentId: affiliate.jargonPaymentId || affiliate.code, codeLocked: true });
     } catch { res.status(500).json({ success: false, error: 'Gagal masuk dashboard afiliator.' }); }
   });
 
@@ -276,7 +318,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       .filter(([, v]: any) => v.affiliateEmail === req.affiliateEmail)
       .map(([buyer, v]: any) => ({ buyer: maskEmail(buyer), firstAt: v.firstAt }));
     res.json({
-      success: true, code: a.code, status: a.status, rate: AFFILIATE_COMMISSION_RATE,
+      success: true, code: a.code, jargonPaymentId: a.jargonPaymentId || a.code,
+      codeLocked: Boolean(a.codeLocked), level: 1, status: a.status, rate: AFFILIATE_COMMISSION_RATE,
       holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
       // Saldo KOMISI afiliator saja, terpisah dari saldo/dompet member.
       balance: affiliateBalances(store, req.affiliateEmail),
@@ -287,16 +330,14 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     });
   });
 
-  // Pencairan: form ID J + 5 digit, rentang J00001 sampai J10000 (contoh J00002),
-  // konfirmasi ulang PIN + persetujuan. ID tidak boleh dobel.
+  // Pencairan: ID selalu sama dengan kode referral/user ID JargonPayment yang
+  // terkunci (J00001-J10000), tidak diisi bebas dan tidak bisa diganti.
+  // Konfirmasi ulang PIN + persetujuan.
   app.post('/api/affiliate/payout', payoutLimiter, auth, async (req: any, res) => {
     try {
-      const payoutId = String(req.body?.payoutId || '').trim().toUpperCase();
+      const requestedId = normalizeJargonPaymentId(req.body?.payoutId || req.body?.jargonPaymentId);
       const amount = Math.round(Number(req.body?.amount));
       const pin = String(req.body?.pin || '');
-      const payoutNum = /^J\d{5}$/.test(payoutId) ? Number(payoutId.slice(1)) : 0;
-      if (payoutNum < 1 || payoutNum > 10000)
-        return res.status(400).json({ success: false, error: 'ID pencairan harus format J diikuti 5 digit, dari J00001 sampai J10000, contoh J00002.' });
       if (req.body?.confirm !== true)
         return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib dicentang.' });
       const fwPay = await checkLoginAttempt('affiliate_pin', req, req.affiliateEmail);
@@ -312,10 +353,15 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         return res.status(401).json({ success: false, error: 'Konfirmasi PIN salah.' });
       }
       await recordLoginSuccess('affiliate_pin', req, req.affiliateEmail);
+      const payoutId = normalizeJargonPaymentId(a.jargonPaymentId || a.code);
+      if (!a.codeLocked || !isValidJargonPaymentId(payoutId))
+        return res.status(400).json({ success: false, needJargonPaymentId: true,
+          error: 'Kode referralmu belum terkunci ke user ID JargonPayment. Keluar lalu masuk lagi dan isi ID JargonPayment milikmu sekali untuk menguncinya.' });
+      if (requestedId && requestedId !== payoutId)
+        return res.status(409).json({ success: false, codeLocked: true, code: payoutId,
+          error: `ID pencairan terkunci sama dengan kode referral/user ID JargonPayment ${payoutId} dan tidak bisa diganti.` });
       if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
         return res.status(400).json({ success: false, error: `Minimal pencairan Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
-      if (store.payouts.some((p) => p.payoutId === payoutId && p.status !== 'rejected'))
-        return res.status(409).json({ success: false, error: 'ID pencairan sudah dipakai.' });
       const { available } = affiliateBalances(store, req.affiliateEmail);
       if (amount > available)
         return res.status(400).json({ success: false, error: 'Saldo komisi tersedia tidak cukup (komisi masa tahan belum bisa dicairkan).' });
@@ -336,7 +382,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     const store = await loadStore(pool);
     const totalUsers = await countRegisteredUsers(pool);
     const affiliates = Object.values(store.affiliates).map((a: any) => ({
-      email: maskEmail(a.email), code: a.code, status: a.status, createdAt: a.createdAt,
+      email: maskEmail(a.email), code: a.code, jargonPaymentId: a.jargonPaymentId || a.code,
+      codeLocked: Boolean(a.codeLocked), status: a.status, createdAt: a.createdAt,
       referrals: Object.values(store.attributions).filter((v: any) => v.affiliateEmail === a.email).length,
       balance: affiliateBalances(store, a.email),
     }));
