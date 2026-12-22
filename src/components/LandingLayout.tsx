@@ -290,7 +290,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
             <p className="text-slate-500 text-sm leading-relaxed">
-              {customTagline || t('brand.tagline')}. Personal Finance OS yang membantu Anda mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
+              {customTagline || t('brand.tagline')}. Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
               <a href={`mailto:${site.contactEmail}`} className="flex items-center gap-2 hover:text-[#2563EB] transition-colors">
@@ -334,7 +334,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
         </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-400">
-          <span>&copy; {new Date().getFullYear()} {settings.appName}. Hak Cipta Dilindungi.</span>
+          <span>&copy; {new Date().getFullYear()} {settings.appName}. Seluruh hak cipta dilindungi.</span>
 
           {/* Theme Color Picker Strip in Footer */}
           <div className="flex flex-wrap items-center justify-center gap-1.5">

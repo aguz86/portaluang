@@ -31,7 +31,7 @@ export default function Contact() {
       return;
     }
     if (cleanMessage.length < 10) {
-      setError("Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan Anda.");
+      setError("Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan kamu.");
       return;
     }
 
@@ -54,7 +54,7 @@ export default function Contact() {
             </h1>
             <p className="text-base font-semibold text-[#2563EB]">{site.tagline}</p>
             <p className="text-slate-600 text-base leading-relaxed">
-              Punya pertanyaan, kendala teknis, atau saran pengembangan untuk {settings.appName}? Tim kami siap membantu Anda.
+              Punya pertanyaan, kendala teknis, atau saran pengembangan untuk {settings.appName}? Tim kami siap membantu kamu.
             </p>
           </div>
 
@@ -106,7 +106,7 @@ export default function Contact() {
               </div>
               <h2 className="text-xl font-extrabold text-slate-900">Pesan Terkirim</h2>
               <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
-                Terima kasih telah menghubungi {settings.appName}. Tim support kami akan meninjau pesan Anda dan membalas melalui email secepatnya.
+                Terima kasih telah menghubungi {settings.appName}. Tim bantuan kami akan meninjau pesanmu dan membalasnya melalui email sesegera mungkin.
               </p>
               <button
                 type="button"
@@ -136,7 +136,7 @@ export default function Contact() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Nama lengkap Anda"
+                  placeholder="Nama lengkap kamu"
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
                 />
               </div>
@@ -164,7 +164,7 @@ export default function Contact() {
                   required
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Tuliskan pertanyaan atau masukan Anda di sini..."
+                  placeholder="Tuliskan pertanyaan atau masukan kamu di sini..."
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3 text-slate-900 text-sm outline-none transition-all"
                 />
               </div>
