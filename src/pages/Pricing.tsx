@@ -51,14 +51,14 @@ export default function Pricing() {
                     <span className={isPopular ? "text-[#2563EB]" : "text-slate-500"}>
                       {isPopular ? "Paling Populer" : plan.discountText || (isTrial ? "Uji Coba 24 Jam" : plan.durationShort)}
                     </span>
-                    <span className="font-mono text-slate-400">{plan.durationShort}</span>
+                    <span className="font-mono text-slate-500">{plan.durationShort}</span>
                   </div>
 
                   <h2 className="text-xl font-extrabold text-slate-900 mb-2">{plan.name}</h2>
 
                   <div className="mb-4">
                     {plan.originalPrice && (
-                      <div className="text-xs text-slate-400 line-through tabular-nums">
+                      <div className="text-xs text-slate-500 line-through tabular-nums">
                         Rp {plan.originalPrice.toLocaleString("id-ID")}
                       </div>
                     )}
@@ -80,7 +80,7 @@ export default function Pricing() {
                   </p>
 
                   <div className="space-y-2 mb-6">
-                    <div className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">Fitur Utama:</div>
+                    <div className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">Fitur Utama:</div>
                     {plan.features.map((feature, i) => (
                       <div key={i} className="flex items-start gap-2 text-xs sm:text-sm text-slate-700">
                         <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />

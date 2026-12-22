@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
 import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
 import { LanguageToggle, useLanguage } from '../i18n';
+import { useUserTheme } from '../utils/theme';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
 const deviceId = () => {
@@ -13,6 +14,8 @@ const deviceId = () => {
 
 export default function Affiliate() {
   const { t, lang } = useLanguage();
+  const { themeMode, isDark } = useUserTheme();
+  const [busy, setBusy] = useState('');
   const [email, setEmail] = useState(() => {
     try { return JSON.parse(localStorage.getItem('auraledger_user_profile') || '{}').email || ''; } catch { return ''; }
   });
@@ -31,23 +34,33 @@ export default function Affiliate() {
   const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
   const [redirectCancelled, setRedirectCancelled] = useState(false);
 
+  const apiJson = async (url: string, init?: RequestInit) => {
+    const r = await fetch(url, init);
+    const d = await r.json().catch(() => ({}));
+    return d;
+  };
   const load = async (t = token) => {
     if (!t) return;
-    const r = await fetch('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
-    const d = await r.json();
-    if (d.success) setData(d); else { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
+    try {
+      const d = await apiJson('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
+      if (d.success) setData(d); else { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
+    } catch { setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
   };
   useEffect(() => { load(); }, []);
 
   const validateEmail = async () => {
-    setMsg('');
-    const r = await fetch('/api/affiliate/validate-email', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }) });
-    const d = await r.json();
+    if (busy) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setMsg('Format email belum benar. Contoh: nama@gmail.com'); return; }
+    setBusy('validate'); setMsg('');
+    try {
+    const d = await apiJson('/api/affiliate/validate-email', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() }) });
     setEmailChecked(true); setEmailOk(Boolean(d.registered));
     setMsg(d.message || d.error || 'Gagal memeriksa email.');
     if (d.registered) { setRedirectCancelled(false); setRedirectSeconds(3); }
     else setRedirectSeconds(null);
+    } catch { setMsg('Koneksi gagal saat memeriksa email. Coba lagi sebentar lagi.'); }
+    finally { setBusy(''); }
   };
 
   useEffect(() => {
@@ -58,22 +71,33 @@ export default function Affiliate() {
   }, [redirectSeconds, redirectCancelled]);
 
   const login = async () => {
-    setMsg('');
-    const r = await fetch('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, pin, deviceId: deviceId(), website: honeypot }) });
-    const d = await r.json();
-    if (!d.success) return setMsg(d.error || 'Gagal masuk.');
-    sessionStorage.setItem('affiliate_token', d.token); setToken(d.token); load(d.token);
+    if (busy) return;
+    if (pin.length !== 6) { setMsg('PIN afiliator harus 6 digit angka.'); return; }
+    setBusy('login'); setMsg('');
+    try {
+      const d = await apiJson('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), pin, deviceId: deviceId(), website: honeypot }) });
+      if (!d.success) { setMsg(d.error || 'Gagal masuk.'); return; }
+      sessionStorage.setItem('affiliate_token', d.token); setToken(d.token); await load(d.token);
+    } catch { setMsg('Koneksi gagal saat masuk. Coba lagi sebentar lagi.'); }
+    finally { setBusy(''); }
   };
 
   const payout = async () => {
-    setMsg('');
-    const r = await fetch('/api/affiliate/payout', { method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ payoutId, amount: Number(amount), pin: confirmPin, confirm, website: honeypot }) });
-    const d = await r.json();
-    setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.` : d.error);
-    if (d.success) load();
+    if (busy) return;
+    if (!/^J\d{5}$/.test(payoutId) || payoutId === 'J00000') { setMsg('ID pencairan harus format J diikuti 5 digit, contoh J00002.'); return; }
+    if (!(Number(amount) >= 20000)) { setMsg('Nominal pencairan minimal Rp20.000.'); return; }
+    if (confirmPin.length !== 6) { setMsg('Konfirmasi PIN afiliator harus 6 digit angka.'); return; }
+    if (!confirm) { setMsg('Centang pernyataan bahwa ID pencairan dan nominal sudah benar.'); return; }
+    setBusy('payout'); setMsg('');
+    try {
+      const d = await apiJson('/api/affiliate/payout', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ payoutId, amount: Number(amount), pin: confirmPin, confirm, website: honeypot }) });
+      setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.` : (d.error || 'Pencairan gagal diajukan.'));
+      if (d.success) { setConfirmPin(''); setConfirm(false); await load(); }
+    } catch { setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
+    finally { setBusy(''); }
   };
 
   const link = data ? `https://portaluang.id/register?ref=${data.code}` : '';
@@ -89,10 +113,20 @@ export default function Affiliate() {
     setMsg('QR referral berhasil diunduh.');
   };
   const promo = data ? `Kelola uang dengan lebih tenang bersama Portal Uang. Catat transaksi, jaga anggaran agar tidak terlampaui, dan pantau target tabungan dalam satu aplikasi. Daftar melalui tautan saya: ${link}` : '';
-  const copy = (t: string) => { navigator.clipboard?.writeText(t); setMsg('Tersalin.'); };
+  const copy = async (t: string) => {
+    try { await navigator.clipboard.writeText(t); setMsg('Tersalin.'); }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; }
+      document.body.removeChild(ta);
+      setMsg(ok ? 'Tersalin.' : 'Gagal menyalin otomatis. Salin manual teks di atas.');
+    }
+  };
 
   return (
-    <main className="min-h-screen bg-[#F4F7FC] p-4 sm:p-8">
+    <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 p-4 sm:p-6">
       <div className="max-w-3xl mx-auto space-y-4">
         <header className="sticky top-3 z-40 bg-white/95 backdrop-blur-md rounded-2xl p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3"><h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1><LanguageToggle className="shrink-0" /></div>
@@ -129,7 +163,7 @@ export default function Affiliate() {
               <li>Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
             </ol>
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
-            <button className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold" onClick={validateEmail}>Periksa email saya</button>
+            <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
             {emailChecked && !emailOk && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
                 Email ini belum terdaftar di Portal Uang, jadi kamu belum bisa bergabung sebagai afiliator.
@@ -170,13 +204,13 @@ export default function Affiliate() {
                 </div>
                 <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
                 <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-                <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={login}>Bergabung / masuk ke halaman afiliator</button>
+                <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
               </>
             )}
           </section>
         ) : (
           <>
-            <section className="grid grid-cols-3 gap-3">
+            <section className="grid grid-cols-1 min-[480px]:grid-cols-3 gap-3">
               {[[t('affiliate.available'), data.balance.available], [t('affiliate.pending'), data.balance.pending], [t('affiliate.paidOut'), data.balance.paid]].map(([label, v]: any) => (
                 <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
                   <div className="text-xs text-slate-500">{t('affiliate.balance')} · {label}</div>
@@ -190,7 +224,7 @@ export default function Affiliate() {
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
               <div className="text-sm">Kode referral: <strong>{data.code}</strong></div>
               <div className="flex gap-2"><input readOnly className="flex-1 border rounded-xl p-3 text-sm" value={link} />
-                <button className="px-4 rounded-xl bg-slate-900 text-white" onClick={() => copy(link)}>Salin tautan</button></div>
+                <button type="button" className="px-4 min-h-[44px] rounded-xl bg-slate-900 text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
               <textarea readOnly className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
               <button className="px-4 py-3 rounded-xl bg-slate-900 text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
               <div className="rounded-2xl border border-slate-200 p-4 flex flex-col items-center gap-3 text-center">
@@ -220,7 +254,7 @@ export default function Affiliate() {
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                 Saya memastikan ID pencairan dan nominal di atas sudah benar.</label>
-              <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={payout}>Ajukan Pencairan</button>
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={payout}>{busy === 'payout' ? 'Mengajukan…' : 'Ajukan Pencairan'}</button>
             </section>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm">

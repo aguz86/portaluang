@@ -68,7 +68,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     <div
       data-user-theme={themeMode}
       data-theme-dark={isDark ? 'true' : 'false'}
-      className="min-h-screen user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
+      className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
@@ -284,8 +284,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       <main className="flex-1 flex flex-col">{children}</main>
 
       {/* Unified Light Footer */}
-      <footer className="border-t border-slate-200/80 bg-white py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-8">
+      <footer className="border-t border-slate-200/80 bg-white py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-6">
           <div className="col-span-2 md:col-span-1">
             <div className="mb-3">
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
@@ -334,7 +334,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 pt-6 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <span>&copy; {new Date().getFullYear()} {settings.appName}. Seluruh hak cipta dilindungi.</span>
 
           {/* Theme Color Picker Strip in Footer */}

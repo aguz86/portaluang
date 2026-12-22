@@ -1141,3 +1141,48 @@ body { background-color: #F7F8FA; color: #0F172A; }
 @media (max-width: 640px) {
   .admin-shell :where(div, section, article, form).p-6 { padding: 1rem !important; }
 }
+
+/* ============================================================
+   landing-qc: Sam — gap antar box terlalu jauh, teks tidak
+   terbaca saat ganti tema. Scope hanya halaman publik
+   (landing, pricing, checkout, kontak, afiliasi) lewat
+   .landing-shell, dashboard/admin tidak disentuh.
+   ============================================================ */
+/* Gap antar box dirapatkan: 24-48px -> 16px, section lega -> ringkas */
+.landing-shell .gap-6, .landing-shell .gap-8, .landing-shell .gap-12 { gap: 1rem !important; }
+.landing-shell .space-y-6 > :not([hidden]) ~ :not([hidden]),
+.landing-shell .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem !important; }
+.landing-shell .mb-8, .landing-shell .mb-10 { margin-bottom: 1.25rem !important; }
+.landing-shell .mt-8, .landing-shell .mt-10 { margin-top: 1.25rem !important; }
+.landing-shell :where(div, section, article, form).p-6 { padding: 1.125rem !important; }
+.landing-shell :where(div, section, article).p-8 { padding: 1.25rem !important; }
+@media (min-width: 640px) {
+  .landing-shell :where(div, section, article).sm\:p-8 { padding: 1.5rem !important; }
+}
+/* Teks kecil 10-11px dinaikkan agar terbaca di semua tema */
+.landing-shell .text-\[10px\], .landing-shell .text-\[11px\] { font-size: 0.8125rem; line-height: 1.35; }
+/* Tema terang: teks redup slate-400/500 terlalu pucat di putih */
+.landing-shell:not([data-theme-dark="true"]) .text-slate-400 { color: #5B6B80 !important; }
+.landing-shell:not([data-theme-dark="true"]) .text-slate-500 { color: #475569 !important; }
+.landing-shell:not([data-theme-dark="true"]) input::placeholder,
+.landing-shell:not([data-theme-dark="true"]) textarea::placeholder { color: #64748B; opacity: 1; }
+/* Tema gelap: teks redup dinaikkan, pastel tidak menelan teks,
+   teks gelap di kartu pastel terang tetap terbaca */
+.landing-shell[data-theme-dark="true"] .text-slate-400,
+.landing-shell[data-theme-dark="true"] .text-slate-500 { color: #A8BACD !important; }
+.landing-shell[data-theme-dark="true"] .text-emerald-800,
+.landing-shell[data-theme-dark="true"] .text-emerald-900 { color: #6EE7B7 !important; }
+.landing-shell[data-theme-dark="true"] .text-amber-800,
+.landing-shell[data-theme-dark="true"] .text-amber-900 { color: #FCD34D !important; }
+.landing-shell[data-theme-dark="true"] .text-rose-800,
+.landing-shell[data-theme-dark="true"] .text-rose-900 { color: #FDA4AF !important; }
+.landing-shell[data-theme-dark="true"] input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+.landing-shell[data-theme-dark="true"] select,
+.landing-shell[data-theme-dark="true"] textarea {
+  background-color: var(--ut-surface-alt); color: var(--ut-ink); border-color: var(--ut-border);
+}
+.landing-shell[data-theme-dark="true"] input::placeholder,
+.landing-shell[data-theme-dark="true"] textarea::placeholder { color: #A8BACD; opacity: 1; }
+.landing-shell[data-theme-dark="true"] select option { color: #0F172A; background-color: #FFFFFF; }
+/* Tombol nonaktif tetap terbaca, bukan pudar hilang */
+.landing-shell button:disabled { cursor: not-allowed; }

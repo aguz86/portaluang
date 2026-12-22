@@ -264,7 +264,7 @@ export default function Home() {
       <RunningText />
 
       {/* 1. HERO SECTION */}
-      <section className="pt-10 pb-14 md:pt-16 md:pb-20 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
+      <section className="pt-8 pb-10 md:pt-12 md:pb-14 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           {/* Plain inline trust strip (no floating pill badge) */}
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-600 mb-5">
@@ -312,7 +312,7 @@ export default function Home() {
             </a>
           </div>
 
-          <p className="text-xs text-slate-500 font-medium mb-10">
+          <p className="text-xs text-slate-500 font-medium mb-6">
             Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa Kartu Kredit
           </p>
 
@@ -351,7 +351,7 @@ export default function Home() {
       </section>
 
       {/* 2. INTERACTIVE SAVINGS & PAYDAY SIMULATOR */}
-      <section id="calculator" className="py-12 md:py-16 border-b border-slate-200/80 bg-[#F4F7FC]">
+      <section id="calculator" className="py-8 md:py-10 border-b border-slate-200/80 bg-[#F4F7FC]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="p-5 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-[0_6px_28px_rgba(15,23,42,0.05)]">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-5 border-b border-slate-100">
@@ -495,7 +495,7 @@ export default function Home() {
       </section>
 
       {/* 3. ASYMMETRIC BENTO CAPABILITIES */}
-      <section id="features" className="py-12 md:py-16 bg-white border-b border-slate-200/80">
+      <section id="features" className="py-8 md:py-10 bg-white border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
             <div>
@@ -541,7 +541,7 @@ export default function Home() {
       </section>
 
       {/* 4. COMPARISON TABLE */}
-      <section id="comparison" className="py-12 md:py-16 bg-[#F4F7FC] border-b border-slate-200/80">
+      <section id="comparison" className="py-8 md:py-10 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
@@ -595,7 +595,7 @@ export default function Home() {
       </section>
 
       {/* 5. REAL USER REVIEWS (admin-moderated, realtime) */}
-      <section className="py-12 md:py-16 bg-[#F4F7FC] border-b border-slate-200/80">
+      <section className="py-8 md:py-10 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
@@ -623,7 +623,7 @@ export default function Home() {
       </section>
 
       {/* 6. FINAL CONVERSION BANNER (COBALT GRADIENT) */}
-      <section className="py-12 md:py-16 bg-white">
+      <section className="py-8 md:py-10 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-8 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight mb-3">

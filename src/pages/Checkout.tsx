@@ -520,7 +520,7 @@ export default function Checkout() {
   }, [isTrial, finalTotal, checkoutStep]);
 
   const createInvoiceForMethod = async (methodCode: string) => {
-    if (isTrial || finalTotal <= 0) return;
+    if (isTrial || finalTotal <= 0 || invoiceLoading) return;
 
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
     if (methodCode === "OV" && !normalizedPhone) {
@@ -851,7 +851,7 @@ export default function Checkout() {
 
   return (
     <LandingLayout>
-      <div className="flex-1 py-8 sm:py-12 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
+      <div className="flex-1 py-6 sm:py-8 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
         {/* Header Breadcrumb & Title */}
         <div className="mb-8">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1020,7 +1020,7 @@ export default function Checkout() {
         </div>
 
         {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
           {/* LEFT COLUMN: PLAN SUMMARY & TOTAL (5 Cols) */}
           <div className="lg:col-span-5 space-y-6">
             <div className="bg-white border border-slate-200/90 rounded-3xl p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)] relative overflow-hidden">
@@ -1417,7 +1417,8 @@ export default function Checkout() {
                         <button
                           type="button"
                           onClick={() => createInvoiceForMethod("OV")}
-                          className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                          disabled={invoiceLoading}
+                          className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                         >
                           <span>Buat Tagihan OVO</span>
                           <ArrowRight className="w-4 h-4" />
@@ -1460,6 +1461,7 @@ export default function Checkout() {
                             key={m.paymentMethod}
                             type="button"
                             onClick={() => createInvoiceForMethod(m.paymentMethod)}
+                            disabled={invoiceLoading}
                             title={m.paymentName}
                             className={`p-3.5 min-h-[104px] rounded-2xl border transition-all flex flex-col items-center justify-center gap-1.5 group ${
                               isSelectedMethod
