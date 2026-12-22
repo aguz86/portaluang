@@ -332,7 +332,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v11-qc-harga',
+      cacheVersion: 'portaluang-pwa-v12-pending-live',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });

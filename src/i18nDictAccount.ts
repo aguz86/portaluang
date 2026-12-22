@@ -108,7 +108,7 @@ export const accountDict: Record<string, string> = {
   '. Kamu tidak perlu memilih metode pembayaran.': '. You do not need to choose a payment method.',
   'Kamu tidak perlu memilih': 'You do not need to choose a',
   'metode pembayaran.': 'payment method.',
-  'Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp0).': 'A voucher is not needed for the Free Trial plan (Rp 0).',
+  'Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp 0).': 'A voucher is not needed for the Free Trial plan (Rp 0).',
   'Kupon berhasil digunakan! Diskon tambahan 20% diterapkan.': 'Voucher applied! An extra 20% discount has been applied.',
   'Kupon berhasil digunakan! Diskon tambahan 10% diterapkan.': 'Voucher applied! An extra 10% discount has been applied.',
   'Kupon berhasil digunakan! Potongan Rp 50.000 diterapkan.': 'Voucher applied! A Rp 50,000 discount has been applied.',

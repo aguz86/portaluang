@@ -723,7 +723,7 @@ export default function Checkout() {
     setVoucherSuccess("");
 
     if (isTrial) {
-      setVoucherError("Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp0).");
+      setVoucherError("Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp 0).");
       return;
     }
 
@@ -772,7 +772,7 @@ export default function Checkout() {
       }
       setDuitkuInvoice({
         merchantOrderId: claim.subscription.invoiceId || "TRIAL",
-        paymentMethodName: "Uji Coba Gratis (Rp0)",
+        paymentMethodName: "Uji Coba Gratis (Rp 0)",
         amount: 0,
       });
       setIsSuccess(true);
@@ -1395,8 +1395,8 @@ export default function Checkout() {
                   </div>
                   <div className="flex items-center gap-2 self-start sm:self-auto">
                     {methodsSyncedAt && (
-                      <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                        Diperbarui {methodsSyncedAt}
+                      <span className="whitespace-nowrap text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                        {`Diperbarui ${methodsSyncedAt}`}
                       </span>
                     )}
                     <button
@@ -2194,7 +2194,7 @@ export default function Checkout() {
                 <span className="text-slate-900 font-extrabold text-sm">
                   {invoicePayableTotal === 0
                     ? isTrial
-                      ? "Rp0 (Uji Coba Gratis)"
+                      ? "Rp 0 (Uji Coba Gratis)"
                       : "Rp 0 (Gratis via Kupon)"
                     : `Rp ${invoicePayableTotal.toLocaleString("id-ID")}`}
                 </span>

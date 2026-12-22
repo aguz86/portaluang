@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { jakartaMonthStr } from '../utils/format';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { BudgetGuard } from './BudgetGuard';
@@ -289,9 +289,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTabNavigate('profile', '/app/profile')}
+                  <Link
+                    to="/app/profile"
+                    onClick={() => setActiveTab('profile')}
                     aria-label={`Buka profil ${displayName}`}
                     className="col-span-2 justify-self-end min-h-11 min-w-11 w-fit max-w-full cursor-pointer rounded-2xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-right shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-sm transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1D4ED8] active:bg-white/25 sm:col-span-auto sm:ml-auto sm:max-w-64"
                     title={`${displayName} · ${userProfile.email} · Buka profil`}
@@ -302,7 +302,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="block truncate text-sm leading-tight text-blue-100/90">
                       {userProfile.email}
                     </span>
-                  </button>
+                  </Link>
                 </div>
               </div>
 
@@ -462,7 +462,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-blue-200 uppercase tracking-wider">
-                Anggaran Semua Uang Ada Tugasnya
+                Anggaran Bulanan Terencana
               </p>
               <p className="text-sm font-bold truncate mt-0.5">
                 {totalBudgetAssigned > 0

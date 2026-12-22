@@ -407,28 +407,28 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* STICKY TOP BAR (Mobile + Desktop) */}
       <header className="sticky top-0 z-30 min-h-14 sm:min-h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 lg:pl-64 no-print">
-        <div className="max-w-7xl mx-auto min-h-14 sm:min-h-16 py-2 px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5">
+        <div className="max-w-7xl mx-auto min-h-14 sm:min-h-16 py-2 px-3.5 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           {/* Left: logo + nama + jargon (mobile/tablet), judul halaman di layar lebih lebar */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-1 basis-56 items-center gap-3 min-w-[min(100%,14rem)]">
             <BrandLogo to="/app/dashboard" appName={settings.appName} className="lg:hidden" hideTagline />
-            <div className="min-w-0 hidden sm:block">
-              <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 leading-tight break-words">
+            <div className="min-w-0 flex-1 hidden sm:block">
+              <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 leading-tight [overflow-wrap:normal]">
                 {activePageMeta.title}
               </h1>
-              <p className="text-[11px] sm:text-xs text-slate-500 leading-snug break-words">
+              <p className="text-[11px] sm:text-xs text-slate-500 leading-snug [overflow-wrap:normal]">
                 {activePageMeta.subtitle}
               </p>
             </div>
           </div>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             {/* Ubah bahasa selalu tampil di header, termasuk mobile */}
             <LanguageToggle />
             {/* Zero-Based Pool Status */}
             <button
               onClick={() => navigate('/app/budget')}
-              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap tabular-nums ${
+              className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap tabular-nums ${
                 isBalancedZero
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
                   : unassignedCash > 0
@@ -636,8 +636,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {/* Desktop Profile Trigger */}
-            <button
-              onClick={() => navigate('/app/profile')}
+            <Link
+              to="/app/profile"
+              aria-label="Buka Profil"
               className="hidden lg:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition-colors"
               title="Profil & Langganan"
             >
@@ -645,7 +646,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {initials}
               </div>
               <span className="text-xs font-semibold text-slate-700 max-w-[96px] truncate">{firstName}</span>
-            </button>
+            </Link>
           </div>
         </div>
       </header>

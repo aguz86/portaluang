@@ -257,8 +257,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
             <div className="mb-3">
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
-            <p className="text-slate-500 text-sm leading-relaxed">
-              {(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
+            <p className="max-w-prose break-words text-slate-500 text-sm leading-relaxed">
+              {(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
               <a href={`mailto:${site.contactEmail}`} className="flex items-center gap-2 hover:text-[#2563EB] transition-colors">
