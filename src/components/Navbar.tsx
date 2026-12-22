@@ -82,6 +82,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
+  const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
   const normalizedTheme = normalizeThemeMode(themeMode);
@@ -99,6 +100,27 @@ export const Navbar: React.FC<NavbarProps> = ({
   const remaining = getRemainingTimeDisplay(sub.expiresAt);
   const firstName = (profile?.name || 'Member').trim().split(' ')[0] || 'Member';
   const initials = (profile?.name || 'PU').trim().slice(0, 2).toUpperCase();
+
+  // Bottom sheet "Lainnya": Escape menutup, scroll latar terkunci,
+  // fokus awal ke tombol tutup, dan sheet tertutup saat layar melebar ke desktop.
+  useEffect(() => {
+    if (!isMobileSheetOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    sheetCloseRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMobileSheetOpen(false);
+    };
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onMq = () => { if (mq.matches) setIsMobileSheetOpen(false); };
+    document.addEventListener('keydown', onKey);
+    mq.addEventListener('change', onMq);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+      mq.removeEventListener('change', onMq);
+    };
+  }, [isMobileSheetOpen]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -259,7 +281,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const activePageMeta = pageTitleMap.find((p) => currentPath.startsWith(p.prefix)) || pageTitleMap[0];
 
   const isBalancedZero = Math.abs(unassignedCash) < 1;
-  const isSheetModuleActive = mobileSheetModules.some((m) => currentPath.startsWith(m.path));
+  const isPathActive = (path: string) => currentPath === path || currentPath.startsWith(`${path}/`);
+  const isSheetModuleActive = mobileSheetModules.some((m) => isPathActive(m.path));
 
   return (
     <>
@@ -617,11 +640,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* MOBILE SLIDE-UP APP LAUNCHER BOTTOM SHEET */}
       {isMobileSheetOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end no-print">
-          <div
-            className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
+          <button
+            type="button"
+            aria-label={t('menu.closeMenu')}
+            className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs cursor-default"
             onClick={() => setIsMobileSheetOpen(false)}
           />
-          <div className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
+          <div id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label={t('menu.allMenus')} className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
             {/* Top Grab Handle */}
             <div className="flex justify-center mb-3">
               <div className="w-10 h-1.5 rounded-full bg-slate-300/80" />
@@ -629,16 +654,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="font-display font-bold text-base text-slate-900">Semua Menu Portal Uang</h3>
+                <h3 className="font-display font-bold text-base text-slate-900">{t('menu.allMenus')}</h3>
                 <p className="text-xs text-slate-500">
-                  {sub.planName} · Sisa {remaining.text}
+                  {sub.planName} · {t('menu.remaining')} {remaining.text}
                 </p>
               </div>
               <button
+                ref={sheetCloseRef}
                 type="button"
                 onClick={() => setIsMobileSheetOpen(false)}
                 className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0"
-                aria-label="Tutup Menu"
+                aria-label={t('menu.closeMenu')}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -648,7 +674,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="mb-5 p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Mode Warna Tampilan</span>
+                <span>{t('menu.themeMode')}</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {CURATED_THEMES.map((t) => {
@@ -657,6 +683,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       key={t.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => setThemeMode(t.id)}
                       className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
                         selected
@@ -681,11 +708,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="grid grid-cols-4 gap-x-1.5 gap-y-2.5 mb-4">
               {mobileSheetModules.map((mod) => {
                 const IconComp = mod.icon;
-                const active = currentPath.startsWith(mod.path);
+                const active = isPathActive(mod.path);
                 return (
                   <button
                     key={mod.path}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       setIsMobileSheetOpen(false);
                       navigate(mod.path);
@@ -699,7 +727,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <IconComp className="w-5 h-5" />
                     <span className="text-[11px] leading-tight font-semibold text-center break-words max-w-full">{mod.label}</span>
                     {mod.badge && (
-                      <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                      <>
+                        <span aria-hidden="true" className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
+                        <span className="sr-only">{t('menu.dueBills')}</span>
+                      </>
                     )}
                   </button>
                 );
@@ -726,7 +757,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2"
               >
                 <Download className="w-4 h-4 text-[#2563EB]" />
-                <span>Cadangkan Data</span>
+                <span>{t('menu.backup')}</span>
               </button>
               {onOpenInstallModal && !isStandalone ? (
                 <button
@@ -738,7 +769,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="col-span-2 min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Zap className="w-4 h-4" />
-                  <span>Pasang App (PWA)</span>
+                  <span>{t('menu.installApp')}</span>
                 </button>
               ) : (
                 <button
@@ -750,7 +781,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="col-span-2 min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>Tanya Penasihat AI</span>
+                  <span>{t('menu.aiAdvisor')}</span>
                 </button>
               )}
             </div>
@@ -760,14 +791,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* MOBILE FIXED BOTTOM NAVIGATION BAR (With Elevated Center Quick-Add FAB) */}
       <nav
-        aria-label="Navigasi Mobile"
+        aria-label={t('menu.mobileNav')}
         className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)] no-print"
       >
         <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-[68px] px-1.5">
           <Link
             to="/app/dashboard"
+            aria-current={isPathActive('/app/dashboard') ? 'page' : undefined}
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/dashboard') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
+              isPathActive('/app/dashboard') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <LayoutDashboard className="w-5 h-5" />
@@ -776,8 +808,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <Link
             to="/app/transactions"
+            aria-current={isPathActive('/app/transactions') ? 'page' : undefined}
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/transactions') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
+              isPathActive('/app/transactions') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <ReceiptText className="w-5 h-5" />
@@ -789,8 +822,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={onOpenQuickAdd}
               className="-mt-7 w-14 h-14 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] hover:from-[#1D4ED8] hover:to-[#1E40AF] text-white shadow-[0_8px_20px_rgba(37,99,235,0.38)] ring-4 ring-[#F4F7FC] flex items-center justify-center transition-transform active:scale-95"
-              title="Catat Transaksi Cepat"
-              aria-label="Catat Transaksi"
+              title={t('menu.quickRecord')}
+              aria-label={t('menu.quickRecord')}
             >
               <Plus className="w-6 h-6 stroke-[2.5]" />
             </button>
@@ -798,8 +831,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <Link
             to="/app/budget"
+            aria-current={isPathActive('/app/budget') ? 'page' : undefined}
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/budget') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
+              isPathActive('/app/budget') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <Calculator className="w-5 h-5" />
@@ -812,7 +846,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
               isMobileSheetOpen || isSheetModuleActive ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
-            aria-label="Menu Lainnya"
+            aria-label={t('menu.moreMenu')}
+            aria-haspopup="dialog"
+            aria-expanded={isMobileSheetOpen}
+            aria-controls="mobile-more-sheet"
           >
             <LayoutGrid className="w-5 h-5" />
             <span>{t('menu.more')}</span>
