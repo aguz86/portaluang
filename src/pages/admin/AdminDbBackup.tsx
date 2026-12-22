@@ -12,7 +12,14 @@ import {
   XCircle,
 } from 'lucide-react';
 
-type BackupSchedule = 'off' | 'daily' | 'weekly';
+type BackupSchedule = 'off' | 'every30m' | 'daily' | 'weekly';
+
+const SCHEDULE_LABEL: Record<BackupSchedule, string> = {
+  every30m: 'Setiap 30 menit',
+  daily: 'Harian, 02.00 WIB',
+  weekly: 'Mingguan, Senin 02.00 WIB',
+  off: 'Mati',
+};
 
 type BackupSettings = {
   autoEnabled: boolean;
@@ -68,9 +75,9 @@ export const AdminDbBackup: React.FC = () => {
   const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [autoEnabled, setAutoEnabled] = useState(false);
-  const [schedule, setSchedule] = useState<BackupSchedule>('daily');
-  const [retention, setRetention] = useState(7);
+  const [autoEnabled, setAutoEnabled] = useState(true);
+  const [schedule, setSchedule] = useState<BackupSchedule>('every30m');
+  const [retention, setRetention] = useState(12);
   const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
   const [restoreConfirm, setRestoreConfirm] = useState('');
   const [restoring, setRestoring] = useState(false);
@@ -90,8 +97,8 @@ export const AdminDbBackup: React.FC = () => {
       setDbConnected(data.dbConnected !== false);
       if (data.maxRetention) setMaxRetention(data.maxRetention);
       setAutoEnabled(Boolean(data.settings?.autoEnabled));
-      setSchedule(data.settings?.schedule || 'daily');
-      setRetention(Number(data.settings?.retention) || 7);
+      setSchedule(data.settings?.schedule || 'every30m');
+      setRetention(Number(data.settings?.retention) || 12);
     } catch (e: any) {
       setError(e.message || 'Gagal memuat status backup.');
     } finally {
@@ -139,7 +146,7 @@ export const AdminDbBackup: React.FC = () => {
       if (!data.success) throw new Error(data.error || 'Gagal menyimpan jadwal backup.');
       setNotice(
         data.settings.autoEnabled
-          ? `Backup otomatis aktif (${data.settings.schedule === 'weekly' ? 'mingguan, Senin' : 'harian'} pukul 02.00 WIB). Berikutnya ${formatTime(data.settings.nextRunAt)}.`
+          ? `Autobackup aktif: ${SCHEDULE_LABEL[data.settings.schedule as BackupSchedule] || data.settings.schedule}. Berikutnya ${formatTime(data.settings.nextRunAt)}.`
           : 'Backup otomatis dimatikan. Backup manual tetap bisa dijalankan kapan saja.',
       );
       await load();
@@ -164,7 +171,7 @@ export const AdminDbBackup: React.FC = () => {
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Restore gagal.');
       setNotice(
-        `Restore selesai: ${data.restoredRows} baris data user dipulihkan. Backup pengaman kondisi sebelum restore tersimpan di riwayat.`,
+        `Restore selesai: ${data.restoredRows} baris database dipulihkan. Backup pengaman kondisi sebelum restore tersimpan di riwayat.`,
       );
       setRestoreTarget(null);
       setRestoreConfirm('');
@@ -206,8 +213,9 @@ export const AdminDbBackup: React.FC = () => {
             <DatabaseBackup className="w-6 h-6 text-emerald-400" /> Backup Database
           </h1>
           <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-            Backup data user ke Supabase, manual atau otomatis. Halaman ini hanya menampilkan
-            statistik total, tidak pernah saldo atau data per user.
+            Seluruh database tersimpan di Supabase dan dibackup otomatis setiap 30 menit
+            (kredensial admin, secret 2FA, dan kode OTP tidak ikut tersalin). Halaman ini
+            hanya menampilkan statistik total, tidak pernah saldo atau data per user.
           </p>
         </div>
         <button
@@ -265,12 +273,10 @@ export const AdminDbBackup: React.FC = () => {
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-xs uppercase tracking-wide text-slate-400">Jadwal otomatis</p>
           <p className="mt-2 font-semibold text-white">
-            {settings?.autoEnabled
-              ? settings.schedule === 'weekly' ? 'Mingguan, Senin 02.00 WIB' : 'Harian, 02.00 WIB'
-              : 'Mati'}
+            {settings?.autoEnabled ? SCHEDULE_LABEL[settings.schedule] : 'Mati'}
           </p>
           <p className="mt-1 text-sm text-slate-400">
-            {settings?.autoEnabled ? `Berikutnya ${formatTime(settings.nextRunAt)}` : 'Aktifkan di bawah bila perlu'}
+            {settings?.autoEnabled ? `Berikutnya ${formatTime(settings.nextRunAt)}` : 'Nyalakan autobackup 30 menit di bawah'}
           </p>
         </div>
       </div>
@@ -304,6 +310,7 @@ export const AdminDbBackup: React.FC = () => {
               onChange={(e) => setSchedule(e.target.value as BackupSchedule)}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
             >
+              <option value="every30m">Setiap 30 menit (bawaan)</option>
               <option value="daily">Harian, 02.00 WIB</option>
               <option value="weekly">Mingguan, Senin 02.00 WIB</option>
               <option value="off">Mati</option>
@@ -422,7 +429,7 @@ export const AdminDbBackup: React.FC = () => {
               <AlertTriangle className="w-5 h-5 text-amber-400" /> Konfirmasi Restore
             </h2>
             <p className="text-sm text-slate-300">
-              Data user akan dikembalikan ke kondisi backup {formatTime(restoreTarget.createdAt)}
+              Database akan dikembalikan ke kondisi backup {formatTime(restoreTarget.createdAt)}
               {' '}({restoreTarget.userCount} user, {restoreTarget.rowCount} baris). Perubahan user
               setelah waktu itu akan tertimpa. Sebelum restore, sistem otomatis membuat backup
               pengaman kondisi saat ini.

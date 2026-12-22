@@ -68,6 +68,7 @@ import {
   looksLikeRecoveryCode,
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
+import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
   extractSenderEmailAddress,
@@ -118,6 +119,17 @@ console.log(
   `[ENV Check] cwd=${process.cwd()} | .env=${fs.existsSync(envFilePath) ? 'FOUND' : 'MISSING'} | DB=${Boolean((process.env.DATABASE_URL || '').trim())} | DUITKU=${Boolean((process.env.DUITKU_PRODUCTION_MERCHANT_CODE || process.env.DUITKU_SANDBOX_MERCHANT_CODE || process.env.DUITKU_MERCHANT_CODE || '').trim() && (process.env.DUITKU_PRODUCTION_API_KEY || process.env.DUITKU_SANDBOX_API_KEY || process.env.DUITKU_API_KEY || '').trim())} (${getDuitkuEnvFromServer().toUpperCase()}) | TG=${Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim())} | AI=${Boolean((process.env.OPENROUTER_API_KEY || process.env.GEMINI_API_KEY || '').trim())}`
 );
 
+// Semua database persisten Portal Uang wajib di Supabase lewat
+// DATABASE_URL (tabel app_state). Shim memori di bawah HANYA untuk
+// pengembangan lokal membaca data kosong; di production tanpa
+// DATABASE_URL, tulis API penting ditolak 503 (fail-closed) agar tidak
+// ada data yang diam-diam hanya tinggal di memori proses lalu hilang
+// saat restart. Status jujur tampil di /api/health dan menu admin
+// Backup Database.
+const DB_CONFIGURED = Boolean((process.env.DATABASE_URL || '').trim());
+if (!DB_CONFIGURED) {
+  console.warn('[DB] DATABASE_URL Supabase belum terpasang: data persisten TIDAK tersimpan, tulis API penting ditolak 503 sampai DATABASE_URL dipasang lalu redeploy.');
+}
 const appStateDb = new Map();
 
 let pool: any = null;
@@ -243,6 +255,7 @@ async function startServer() {
 
   // Install global auto-error-detection hooks across integrations, email gateway, and runtime
   installGlobalErrorHooks(pool);
+  initLoginFirewall(pool);
 
   // Trust first proxy for Rate Limiting to work correctly behind reverse proxies
   app.set('trust proxy', 1);
@@ -253,6 +266,27 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+  // Fail-closed tanpa Supabase: permintaan tulis /api ditolak 503,
+  // kecuali yang memang tidak menyimpan data persisten (login admin
+  // untuk melihat status, tanya AI). Callback pembayaran dan webhook
+  // Telegram ikut ditolak agar pengirim mengulang, bukan hilang diam-diam.
+  const DB_WRITE_ALLOWLIST = [
+    '/api/admin/login',
+    '/api/admin/session-check',
+    '/api/ai-insights',
+  ];
+  app.use((req, res, next) => {
+    if (DB_CONFIGURED) return next();
+    if (!req.path.startsWith('/api/')) return next();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (DB_WRITE_ALLOWLIST.includes(req.path)) return next();
+    return res.status(503).json({
+      success: false,
+      error: 'Database Supabase belum terhubung (DATABASE_URL belum terpasang), jadi data belum bisa disimpan permanen. Pasang DATABASE_URL di Environment Variables lalu redeploy.',
+      database: 'not_configured',
+    });
+  });
 
   // Application firewall (level app, Rp0): method sah saja, URL wajar,
   // scanner kasar ditolak di /api. Callback Duitku/Telegram dan user sah
@@ -410,6 +444,7 @@ async function startServer() {
   });
   app.use('/api/auth/send-otp', otpLimiter);
   app.use('/api/auth/verify-otp', otpLimiter);
+  app.use('/api/auth/reset-password', otpLimiter);
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -494,7 +529,15 @@ async function startServer() {
 
   // API Route: Health check
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', app: 'Portal Uang Server' });
+    // Status jujur: app hidup, tetapi tanpa DATABASE_URL data persisten
+    // tidak tersimpan di Supabase dan tulis penting ditolak 503.
+    res.json({
+      status: 'ok',
+      app: 'Portal Uang Server',
+      database: DB_CONFIGURED ? 'supabase' : 'not_configured',
+      persistent: DB_CONFIGURED,
+      autoBackupMinutes: 30,
+    });
   });
 
   // API Route: Marketing Settings (Public)
@@ -826,10 +869,17 @@ async function startServer() {
   // Admin Authentication
   app.post('/api/admin/login', async (req, res) => {
     try {
+      const fw = await checkLoginAttempt('admin', req, String(req.body?.email || ''));
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
       const clientIps = extractClientIps(req);
       const whitelist = await loadWhitelistState();
       if (!isClientIpAllowed(clientIps, whitelist)) {
         console.warn(`[Admin Login Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
+        const f = await recordLoginFailure('admin', req, String(req.body?.email || ''), 'ip_not_whitelisted');
+        await firewallSleep(f.delayMs);
         return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
       }
 
@@ -859,6 +909,8 @@ async function startServer() {
       }
 
       if (!credentialsValid) {
+        const f = await recordLoginFailure('admin', req, cleanEmail, 'bad_credentials');
+        await firewallSleep(f.delayMs);
         return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
       }
 
@@ -877,11 +929,13 @@ async function startServer() {
           });
         }
         // Admin lama: tidak terkunci, banner enrollment tampil di dashboard.
+        await recordLoginSuccess('admin', req, cleanEmail);
         return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: false });
       }
 
       const code = String(twoFactor || '');
       if (verifyTotpCode(totp.secret, code)) {
+        await recordLoginSuccess('admin', req, cleanEmail);
         return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true });
       }
       // Kode pemulihan sekali pakai (hanya untuk secret dari enrollment DB).
@@ -893,9 +947,12 @@ async function startServer() {
           hashes[idx].usedAt = new Date().toISOString();
           state.recoveryCodeHashes = hashes;
           await saveAppState('admin_2fa', state);
+          await recordLoginSuccess('admin', req, cleanEmail);
           return res.json({ success: true, token: ADMIN_AUTH_TOKEN, totpEnabled: true, usedRecoveryCode: true });
         }
       }
+      const f2 = await recordLoginFailure('admin', req, cleanEmail, 'bad_2fa');
+      await firewallSleep(f2.delayMs);
       return res.status(401).json({ success: false, error: 'Kode 2FA tidak valid. Masukkan kode 6 digit dari aplikasi Authenticator atau kode pemulihan.' });
     } catch (err: any) {
       console.error('Login error:', err);
@@ -937,6 +994,17 @@ async function startServer() {
     } catch {
       res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid });
     }
+  });
+
+  // Firewall login: audit percobaan + kunci aktif + buka kunci manual.
+  // Di belakang adminAuthMiddleware global; audit tidak memuat password/PIN/OTP.
+  app.get('/api/admin/login-firewall', async (_req, res) => {
+    res.json({ success: true, ...loginFirewallStatus(), audit: await readLoginAudit() });
+  });
+  app.post('/api/admin/login-firewall/unlock', async (req, res) => {
+    const scope = ['admin', 'user', 'affiliate_pin'].includes(req.body?.scope) ? req.body.scope : 'user';
+    const removed = unlockLogin(scope, String(req.body?.email || ''), String(req.body?.ip || '') || undefined);
+    res.json({ success: true, removed, message: removed ? 'Kunci login dibuka.' : 'Tidak ada kunci aktif untuk email itu.' });
   });
 
   // Status + QR enrollment 2FA untuk admin yang sudah login. Bila 2FA sudah
@@ -2883,6 +2951,11 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Alamat email tidak valid.' });
       }
 
+      const fwSend = await checkLoginAttempt('user', req, cleanEmail);
+      if (fwSend.blocked) {
+        if (fwSend.retryAfterSec) res.setHeader('Retry-After', String(fwSend.retryAfterSec));
+        return res.status(fwSend.status).json({ success: false, error: fwSend.error, retryAfterSec: fwSend.retryAfterSec });
+      }
       const validPurpose = purpose === 'reset_password' ? 'reset_password' : 'register';
       const emailCfg = await getEmailConfig(pool);
       if (!isEmailConfigured(emailCfg)) {
@@ -2954,6 +3027,11 @@ async function startServer() {
       if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
         return res.status(400).json({ success: false, error: 'Masukkan kode OTP 6 digit yang valid.' });
       }
+      const fwVerify = await checkLoginAttempt('user', req, cleanEmail);
+      if (fwVerify.blocked) {
+        if (fwVerify.retryAfterSec) res.setHeader('Retry-After', String(fwVerify.retryAfterSec));
+        return res.status(fwVerify.status).json({ success: false, error: fwVerify.error, retryAfterSec: fwVerify.retryAfterSec });
+      }
 
       const otpKey = `otp_${validPurpose}_${cleanEmail}`;
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [otpKey]);
@@ -2979,11 +3057,14 @@ async function startServer() {
           `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
           [otpKey, JSON.stringify(record)]
         );
+        const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
+        await firewallSleep(fOtp.delayMs);
         return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali emailmu.' });
       }
 
       record.used = true;
       record.verifiedAt = Date.now();
+      await recordLoginSuccess('user', req, cleanEmail);
       await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
         [otpKey, JSON.stringify(record)]
@@ -3007,6 +3088,11 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru wajib diisi.' });
       }
 
+      const fwReset = await checkLoginAttempt('user', req, cleanEmail);
+      if (fwReset.blocked) {
+        if (fwReset.retryAfterSec) res.setHeader('Retry-After', String(fwReset.retryAfterSec));
+        return res.status(fwReset.status).json({ success: false, error: fwReset.error, retryAfterSec: fwReset.retryAfterSec });
+      }
       const otpKey = `otp_reset_password_${cleanEmail}`;
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [otpKey]);
       if (existingRes.rows.length === 0 || !existingRes.rows[0].data) {
@@ -3021,8 +3107,11 @@ async function startServer() {
       const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:reset_password:${cleanOtp}`).digest('hex');
       const isMatch = crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.hash));
       if (!isMatch) {
+        const fReset = await recordLoginFailure('user', req, cleanEmail, 'bad_otp_reset');
+        await firewallSleep(fReset.delayMs);
         return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
       }
+      await recordLoginSuccess('user', req, cleanEmail);
 
       record.used = true;
       await pool.query(

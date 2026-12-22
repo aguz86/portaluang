@@ -1,16 +1,16 @@
 import crypto from 'crypto';
 import type express from 'express';
 
-// Backup database user Portal Uang ke Supabase (app_state yang sama).
+// Backup SELURUH database Portal Uang ke Supabase (app_state yang sama).
 //
-// Cakupan backup HANYA data user:
-//   - baris sync per user (id = email user)
-//   - baris profil user (id = user_profile_<email>)
-//   - kunci terkait user: subscriptions, user_reviews, affiliate_system,
-//     contact_tickets
-// TIDAK ikut: admin_auth_credentials, otp_*, global_settings,
-// marketing_settings, CMS/konten, dan kunci backup itu sendiri, agar
-// kredensial/secret tidak pernah tersalin ke backup.
+// Semua data server persisten tinggal di tabel app_state Supabase lewat
+// DATABASE_URL: data sync/profil user, langganan, pembayaran Duitku,
+// afiliasi, tiket kontak, ulasan, kupon, artikel/FAQ/CMS, banner,
+// pengaturan situs/global, log kompensasi/broadcast/error, whitelist IP.
+// Cakupan backup = semua baris app_state KECUALI yang memuat kredensial:
+// admin_auth_credentials, admin_2fa, otp_*, dan kunci backup itu sendiri.
+// Field secret di baris pengaturan (global_settings/marketing_settings/
+// cms_settings) dibuang dari salinan backup agar tidak pernah tersalin.
 //
 // Penyimpanan di Supabase app_state:
 //   - `db_backup_settings` : jadwal auto, retensi, status terakhir
@@ -19,26 +19,47 @@ import type express from 'express';
 // Tampilan admin hanya menerima metadata total (jumlah user, jumlah
 // baris, ukuran, checksum) — tidak pernah saldo/data per user.
 //
-// Jadwal auto berjalan di dalam proses server (cek tiap 15 menit,
-// target 02.00 WIB harian atau Senin 02.00 WIB mingguan). Restore
-// TIDAK pernah otomatis: wajib konfirmasi teks "PULIHKAN" dari admin,
-// dan sebelum restore dibuat backup pengaman kondisi saat ini.
-// Retensi terbatas (bawaan 7, maks 14) agar tetap Rp0 di Supabase free.
+// Autobackup bawaan SETIAP 30 MENIT (perintah Sam 2026-12-22), aktif
+// tanpa perlu dinyalakan admin; admin tetap bisa mengubah/mematikan di
+// menu Backup Database. Penjadwal cek tiap 60 detik dan MELEWATI giliran
+// bila backup/restore sebelumnya masih berjalan (tidak bertumpuk/antre).
+// Restore TIDAK pernah otomatis: wajib konfirmasi teks "PULIHKAN" dari
+// admin, dan sebelum restore dibuat backup pengaman kondisi saat ini.
+// Retensi terbatas (bawaan 12 = 6 jam riwayat, maks 14) agar tetap Rp0
+// di Supabase free; backup lama dihapus otomatis.
 
 const SETTINGS_KEY = 'db_backup_settings';
 const INDEX_KEY = 'db_backup_index';
 const PAYLOAD_PREFIX = 'db_backup_';
 const MAX_RETENTION = 14;
-const DEFAULT_RETENTION = 7;
+const DEFAULT_RETENTION = 12;
+const SETTINGS_VERSION = 2;
+export const AUTO_BACKUP_INTERVAL_MINUTES = 30;
 const MAX_BACKUP_BYTES = 25 * 1024 * 1024; // jaga kuota Supabase free
 const RESTORE_CONFIRM_TEXT = 'PULIHKAN';
 
-const USER_KEYS = ['subscriptions', 'user_reviews', 'affiliate_system', 'contact_tickets'];
+// Baris yang tidak pernah masuk backup: kredensial admin, secret 2FA,
+// kode OTP, dan backup itu sendiri.
+const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa']);
+const isExcludedRowId = (id: string): boolean =>
+  EXCLUDED_KEYS.has(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX);
+// Baris pengaturan yang mungkin memuat field secret versi lama.
+const SETTINGS_KEYS = new Set(['global_settings', 'marketing_settings', 'cms_settings']);
+const SECRET_FIELD = /(password|passwd|secret|token|api[-_]?key|smtp[-_]?pass|private[-_]?key)/i;
+const sanitizeRowData = (id: string, data: any): any => {
+  if (!SETTINGS_KEYS.has(id) || !data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const copy = { ...data };
+  for (const key of Object.keys(copy)) {
+    if (SECRET_FIELD.test(key)) delete copy[key];
+  }
+  return copy;
+};
 
-export type BackupSchedule = 'off' | 'daily' | 'weekly';
+export type BackupSchedule = 'off' | 'every30m' | 'daily' | 'weekly';
 export type BackupTrigger = 'manual' | 'auto' | 'pre-restore';
 
 export type BackupSettings = {
+  version: number;
   autoEnabled: boolean;
   schedule: BackupSchedule;
   retention: number;
@@ -61,8 +82,9 @@ export type BackupMeta = {
 };
 
 const DEFAULT_SETTINGS: BackupSettings = {
-  autoEnabled: false,
-  schedule: 'daily',
+  version: SETTINGS_VERSION,
+  autoEnabled: true,
+  schedule: 'every30m',
   retention: DEFAULT_RETENTION,
   lastRunAt: null,
   lastStatus: null,
@@ -86,10 +108,7 @@ const safeError = (err: any): string =>
     .replace(/(password|secret|token)\s*[:=]\s*[^\s,;]+/gi, '$1=[disembunyikan]')
     .slice(0, 300);
 
-const isUserRowId = (id: string): boolean =>
-  USER_KEYS.includes(id) ||
-  id.startsWith('user_profile_') ||
-  (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && !id.startsWith('otp_'));
+const isBackupRowId = (id: string): boolean => Boolean(id) && !isExcludedRowId(id);
 
 const emailOfRowId = (id: string): string | null => {
   if (id.startsWith('user_profile_')) return id.slice('user_profile_'.length).toLowerCase();
@@ -100,6 +119,11 @@ const emailOfRowId = (id: string): string | null => {
 // Jadwal berikutnya pukul 02.00 WIB (UTC+7 tetap, tanpa DST).
 export function computeNextRun(schedule: BackupSchedule, from = new Date()): string | null {
   if (schedule === 'off') return null;
+  if (schedule === 'every30m') {
+    // Batas :00/:30 berikutnya, stabil antar restart server.
+    const step = AUTO_BACKUP_INTERVAL_MINUTES * 60 * 1000;
+    return new Date(Math.floor(from.getTime() / step) * step + step).toISOString();
+  }
   const WIB_MS = 7 * 60 * 60 * 1000;
   const wibNow = new Date(from.getTime() + WIB_MS);
   const target = new Date(Date.UTC(
@@ -120,11 +144,18 @@ export function computeNextRun(schedule: BackupSchedule, from = new Date()): str
 async function loadSettings(pool: any): Promise<BackupSettings> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [SETTINGS_KEY]);
   const raw = parseJson(r.rows[0]?.data) || {};
-  const schedule: BackupSchedule = ['off', 'daily', 'weekly'].includes(raw.schedule)
-    ? raw.schedule
-    : DEFAULT_SETTINGS.schedule;
+  // Migrasi sekali: pengaturan lama (harian/mingguan, sering mati) atau
+  // belum pernah disimpan -> autobackup setiap 30 menit aktif. Sesudah
+  // versi ini tersimpan, pilihan admin berikutnya dihormati apa adanya.
+  const migrated = Number(raw.version) < SETTINGS_VERSION;
+  const schedule: BackupSchedule = migrated
+    ? 'every30m'
+    : ['off', 'every30m', 'daily', 'weekly'].includes(raw.schedule)
+      ? raw.schedule
+      : DEFAULT_SETTINGS.schedule;
   const settings: BackupSettings = {
-    autoEnabled: raw.autoEnabled === true && schedule !== 'off',
+    version: SETTINGS_VERSION,
+    autoEnabled: migrated ? true : raw.autoEnabled === true && schedule !== 'off',
     schedule,
     retention: Math.min(MAX_RETENTION, Math.max(1, Number(raw.retention) || DEFAULT_RETENTION)),
     lastRunAt: raw.lastRunAt || null,
@@ -136,6 +167,11 @@ async function loadSettings(pool: any): Promise<BackupSettings> {
     settings.nextRunAt = computeNextRun(settings.schedule);
   }
   if (!settings.autoEnabled) settings.nextRunAt = null;
+  if (migrated && hasRealDb()) {
+    // Simpan hasil migrasi agar pilihan admin sesudahnya tidak tertimpa.
+    settings.nextRunAt = computeNextRun(settings.schedule);
+    try { await saveSettings(pool, settings); } catch { /* coba lagi tick berikut */ }
+  }
   return settings;
 }
 
@@ -165,12 +201,19 @@ async function saveIndex(pool: any, backups: BackupMeta[]) {
 }
 
 // Mutex: backup/restore/hapus tidak boleh berjalan bersamaan.
+// `busy` dipakai penjadwal: giliran autobackup DILEWATI (bukan diantrekan)
+// bila proses sebelumnya masih berjalan, jadi tidak pernah bertumpuk.
 let mutex: Promise<unknown> = Promise.resolve();
+let busy = false;
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = mutex.then(fn, fn);
+  const run = mutex.then(async () => {
+    busy = true;
+    try { return await fn(); } finally { busy = false; }
+  });
   mutex = run.catch(() => {});
   return run;
 }
+export const isDbBackupBusy = (): boolean => busy;
 
 async function pruneBackups(pool: any, retention: number, keepIds = new Set<string>()): Promise<BackupMeta[]> {
   const index = await loadIndex(pool);
@@ -197,15 +240,10 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
   const id = `${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomUUID().slice(0, 8)}`;
   const createdAt = new Date().toISOString();
   try {
-    const r = await pool.query(
-      `SELECT id, data FROM app_state
-       WHERE id LIKE '%@%' OR id LIKE 'user_profile_%' OR id = ANY($1::text[])
-       ORDER BY id`,
-      [USER_KEYS],
-    );
+    const r = await pool.query('SELECT id, data FROM app_state ORDER BY id');
     const rows = (r.rows || [])
-      .map((row: any) => ({ id: String(row.id), data: parseJson(row.data) }))
-      .filter((row: any) => isUserRowId(row.id) && !row.id.startsWith(PAYLOAD_PREFIX));
+      .map((row: any) => ({ id: String(row.id), data: sanitizeRowData(String(row.id), parseJson(row.data)) }))
+      .filter((row: any) => isBackupRowId(row.id));
     const payload = { id, createdAt, trigger, rows };
     const serialized = JSON.stringify(payload);
     const sizeBytes = Buffer.byteLength(serialized, 'utf8');
@@ -267,10 +305,10 @@ async function restoreBackup(pool: any, backupId: string): Promise<{ restoredRow
     throw new Error('Backup tidak ditemukan atau isinya rusak. Restore dibatalkan, data saat ini tidak diubah.');
   }
   const rows = payload.rows
-    .map((row: any) => ({ id: String(row?.id || ''), data: row?.data ?? null }))
-    .filter((row: any) => isUserRowId(row.id) && !row.id.startsWith(PAYLOAD_PREFIX));
+    .map((row: any) => ({ id: String(row?.id || ''), data: sanitizeRowData(String(row?.id || ''), row?.data ?? null) }))
+    .filter((row: any) => isBackupRowId(row.id));
   if (!rows.length) {
-    throw new Error('Backup ini tidak berisi baris data user yang sah. Restore dibatalkan.');
+    throw new Error('Backup ini tidak berisi baris database yang sah. Restore dibatalkan.');
   }
   // Backup pengaman kondisi saat ini dulu, agar restore bisa dibatalkan
   // dengan memulihkan backup pengaman tersebut.
@@ -296,6 +334,9 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
       res.json({
         success: true,
         dbConnected: hasRealDb(),
+        storage: hasRealDb() ? 'supabase' : 'not_configured',
+        autoIntervalMinutes: AUTO_BACKUP_INTERVAL_MINUTES,
+        busy,
         settings,
         backups,
         restoreConfirmText: RESTORE_CONFIRM_TEXT,
@@ -308,6 +349,9 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
   });
 
   app.post('/api/admin/db-backup/run', async (_req, res) => {
+    if (busy) {
+      return res.status(409).json({ success: false, error: 'Backup/restore sebelumnya masih berjalan. Tunggu selesai, tidak dibuat antrean bertumpuk.' });
+    }
     try {
       const meta = await withLock(() => runBackup(pool, 'manual'));
       res.json({ success: true, backup: meta });
@@ -324,9 +368,9 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
           error: 'DATABASE_URL Supabase belum terpasang, jadwal backup tidak bisa disimpan permanen.',
         });
       }
-      const schedule: BackupSchedule = ['off', 'daily', 'weekly'].includes(req.body?.schedule)
+      const schedule: BackupSchedule = ['off', 'every30m', 'daily', 'weekly'].includes(req.body?.schedule)
         ? req.body.schedule
-        : 'daily';
+        : 'every30m';
       const autoEnabled = req.body?.autoEnabled === true && schedule !== 'off';
       const retention = Math.min(
         MAX_RETENTION,
@@ -336,6 +380,7 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
         const prev = await loadSettings(pool);
         const next: BackupSettings = {
           ...prev,
+          version: SETTINGS_VERSION,
           autoEnabled,
           schedule,
           retention,
@@ -388,19 +433,29 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
     }
   });
 
-  // Penjadwal auto di dalam proses: cek tiap 15 menit apakah jadwal
-  // 02.00 WIB sudah lewat. Tanpa DATABASE_URL tidak melakukan apa pun.
-  const timer = setInterval(async () => {
+  // Penjadwal autobackup di dalam proses: cek tiap 60 detik. Bawaan
+  // setiap 30 menit; giliran dilewati bila proses sebelumnya masih
+  // berjalan (tidak bertumpuk). Backup pertama jalan segera sesudah
+  // server naik bila belum pernah ada, agar deploy baru langsung punya
+  // cadangan. Tanpa DATABASE_URL tidak melakukan apa pun (status jujur
+  // di menu admin + /api/health).
+  const tick = async () => {
     try {
-      if (!hasRealDb()) return;
+      if (!hasRealDb() || busy) return;
       const settings = await loadSettings(pool);
-      if (!settings.autoEnabled || !settings.nextRunAt) return;
-      if (new Date(settings.nextRunAt).getTime() > Date.now()) return;
+      if (!settings.autoEnabled) return;
+      const due = !settings.lastRunAt
+        || !settings.nextRunAt
+        || new Date(settings.nextRunAt).getTime() <= Date.now();
+      if (!due || busy) return;
       await withLock(() => runBackup(pool, 'auto'));
-      console.log('[DB Backup] Backup otomatis selesai.');
+      console.log('[DB Backup] Autobackup selesai.');
     } catch (err: any) {
-      console.error('[DB Backup] Backup otomatis gagal:', safeError(err));
+      console.error('[DB Backup] Autobackup gagal:', safeError(err));
     }
-  }, 15 * 60 * 1000);
+  };
+  const firstTimer = setTimeout(tick, 20 * 1000);
+  const timer = setInterval(tick, 60 * 1000);
+  if (typeof (firstTimer as any).unref === 'function') (firstTimer as any).unref();
   if (typeof (timer as any).unref === 'function') (timer as any).unref();
 }
