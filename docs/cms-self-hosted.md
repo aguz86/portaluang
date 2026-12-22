@@ -99,9 +99,16 @@ tidak dikelola CMS dipertahankan saat publish.
   animasi tetap jalan dan metadata komentarnya tidak dibersihkan.
 - Editor blok menyerialkan ke Markdown yang sama, termasuk blok kolom
   (2-3 kolom, menumpuk di HP) dan blok galeri (maks 24 gambar dengan
-  keterangan). Kolom/galeri disimpan sebagai penanda `cms-columns`/
+  keterangan). Tiap kolom berisi blok bersarang (paragraf, subjudul,
+  daftar, kutipan, gambar, galeri, garis; maks 24 blok anak per kolom,
+  naik/turun/duplikat/hapus per anak), jadi gambar dan galeri bisa hidup
+  di dalam kolom lewat unggah/crop/resize aman yang sama. Kolom di dalam
+  kolom tidak ditawarkan dan kedalaman bersarang dibatasi saat
+  parse/serialisasi. Kolom/galeri disimpan sebagai penanda `cms-columns`/
   `cms-gallery` dan dirender SafeMarkdown dengan layout aman; class lain
-  dari konten tidak diteruskan. Drag-and-drop urutan blok memakai HTML5
+  dari konten tidak diteruskan, teks blok tidak bisa menyuntikkan div
+  layout sendiri, dan URL gambar blok/galeri hanya internal `/...` atau
+  `https://` tanpa kredensial. Drag-and-drop urutan blok memakai HTML5
   drag (desktop), di layar sentuh pakai tombol naik/turun.
 - Crop gambar aman di browser sebelum unggah (rasio Bebas/1:1/4:3/16:9/
   3:4/21:9, zoom, seret untuk menggeser) untuk blok gambar, galeri satu

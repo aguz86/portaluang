@@ -73,21 +73,74 @@ const blankEntry = (collection: Collection): CmsEntry => ({
 // server, riwayat versi, dan publish tidak berubah formatnya.
 type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code' | 'columns' | 'gallery';
 interface GalleryItem { url: string; alt: string; caption: string }
-interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string; columns?: string[]; images?: GalleryItem[] }
+interface CmsBlock { id: string; type: BlockType; text: string; alt?: string; url?: string; columns?: string[]; columnBlocks?: CmsBlock[][]; images?: GalleryItem[] }
+
+// Blok anak yang boleh bersarang di dalam kolom. Kolom di dalam kolom dan
+// kode tidak ditawarkan agar layout tetap rapi dan tidak rekursif tanpa
+// batas; galeri/gambar di dalam kolom tetap lewat unggah aman yang sama.
+const NESTED_BLOCK_TYPES: BlockType[] = ['paragraph', 'subheading', 'list', 'quote', 'image', 'gallery', 'divider'];
+const MAX_NESTED_DEPTH = 2;
+const MAX_CHILD_BLOCKS = 24;
 
 const BLOCK_LABELS: Record<BlockType, string> = {
   paragraph: 'Paragraf', heading: 'Judul', subheading: 'Subjudul', quote: 'Kutipan',
   list: 'Daftar', image: 'Gambar', divider: 'Garis pemisah', code: 'Kode',
   columns: 'Kolom', gallery: 'Galeri',
 };
+const defaultColumnBlocks = (): CmsBlock[][] => [
+  [newBlock('subheading', 'Kolom pertama'), newBlock('paragraph', 'Tulis isi kolom pertama...')],
+  [newBlock('subheading', 'Kolom kedua'), newBlock('paragraph', 'Tulis isi kolom kedua...')],
+];
 const newBlock = (type: BlockType = 'paragraph', text = ''): CmsBlock => ({
   id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
   type, text, alt: '', url: '',
   columns: type === 'columns' ? ['### Kolom pertama\nTulis isi kolom pertama...', '### Kolom kedua\nTulis isi kolom kedua...'] : undefined,
+  columnBlocks: type === 'columns' ? defaultColumnBlocks() : undefined,
   images: type === 'gallery' ? [] : undefined,
 });
 
-function parseBlocks(content: string): CmsBlock[] {
+// Duplikat dalam: blok anak kolom/galeri ikut tersalin dengan id baru,
+// bukan berbagi referensi dengan blok asal.
+function cloneBlock(block: CmsBlock): CmsBlock {
+  return {
+    ...block,
+    id: newBlock(block.type).id,
+    columns: block.columns ? [...block.columns] : undefined,
+    columnBlocks: block.columnBlocks ? block.columnBlocks.map((children) => children.map(cloneBlock)) : undefined,
+    images: block.images ? block.images.map((item) => ({ ...item })) : undefined,
+  };
+}
+
+// Ambil isi <div class="..."> dengan menghitung kedalaman div, supaya
+// kolom yang berisi galeri (div bersarang) tidak terpotong di </div>
+// pertama seperti regex non-greedy lama.
+function extractDivInners(html: string, className: string): string[] {
+  const inners: string[] = [];
+  const openRe = new RegExp(`<div class="${className}">`, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = openRe.exec(html)) !== null) {
+    let depth = 1;
+    let cursor = openRe.lastIndex;
+    const tagRe = /<div\b[^>]*>|<\/div>/g;
+    tagRe.lastIndex = cursor;
+    let tag: RegExpExecArray | null;
+    let innerEnd = -1;
+    while ((tag = tagRe.exec(html)) !== null) {
+      if (tag[0].startsWith('</')) {
+        depth -= 1;
+        if (depth === 0) { innerEnd = tag.index; cursor = tagRe.lastIndex; break; }
+      } else {
+        depth += 1;
+      }
+    }
+    if (innerEnd < 0) break;
+    inners.push(html.slice(openRe.lastIndex, innerEnd).trim());
+    openRe.lastIndex = cursor;
+  }
+  return inners;
+}
+
+function parseBlocks(content: string, depth = 0): CmsBlock[] {
   const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: CmsBlock[] = [];
   let i = 0;
@@ -111,17 +164,27 @@ function parseBlocks(content: string): CmsBlock[] {
         i += 1;
       }
       const html = buf.join('\n');
-      if (layoutOpen[1] === 'columns') {
-        const cols = [...html.matchAll(/<div class="cms-col">([\s\S]*?)<\/div>/g)].map((m) => m[1].trim());
-        blocks.push({ ...newBlock('columns'), columns: cols.length >= 2 ? cols.slice(0, 3) : [html, ''] });
-      } else {
-        const items = [...html.matchAll(/<div class="cms-gallery-item">([\s\S]*?)<\/div>/g)].map((m) => {
-          const inner = m[1].trim();
+      if (layoutOpen[1] === 'columns' && depth < MAX_NESTED_DEPTH) {
+        const cols = extractDivInners(html, 'cms-col').slice(0, 3);
+        const columnBlocks = (cols.length >= 2 ? cols : [html, '']).map((col) =>
+          parseBlocks(col, depth + 1).slice(0, MAX_CHILD_BLOCKS));
+        blocks.push({
+          ...newBlock('columns'),
+          columns: cols.length >= 2 ? cols : [html, ''],
+          columnBlocks,
+        });
+      } else if (layoutOpen[1] === 'gallery') {
+        const items = extractDivInners(html, 'cms-gallery-item').map((innerRaw) => {
+          const inner = innerRaw.trim();
           const img = inner.match(/!\[([^\]]*)\]\(([^)\s]+)\)/);
           const caption = inner.replace(/!\[[^\]]*\]\([^)]+\)/, '').trim();
           return { url: img ? img[2] : '', alt: img ? img[1] : '', caption };
         }).filter((item) => item.url);
         blocks.push({ ...newBlock('gallery'), images: items });
+      } else {
+        // Kolom bersarang melewati batas kedalaman: pertahankan sebagai
+        // paragraf teks biasa, jangan rekursi tanpa batas.
+        blocks.push(newBlock('paragraph', html.replace(/<\/?div\b[^>]*>/gi, '').trim()));
       }
       continue;
     }
@@ -149,32 +212,60 @@ function parseBlocks(content: string): CmsBlock[] {
   return blocks.length ? blocks : [newBlock('paragraph')];
 }
 
-function serializeBlocks(blocks: CmsBlock[]): string {
+// URL gambar blok/galeri hanya internal /... (bukan //host) atau https
+// tanpa kredensial. URL lain dibuang saat serialisasi, sejalan dengan
+// SafeMarkdown yang menolak URL tidak aman saat render.
+function safeCmsImageUrl(raw: string | undefined): string {
+  const url = String(raw || '').trim();
+  if (!url || /\s/.test(url)) return '';
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) return url;
+  } catch { /* bukan URL sah */ }
+  return '';
+}
+
+function serializeBlocks(blocks: CmsBlock[], depth = 0): string {
   return blocks.map((block) => {
-    const text = block.text.trim();
+    // Teks blok tidak boleh menyuntikkan penanda layout div sendiri;
+    // satu-satunya div di hasil adalah cms-columns/cms-col/cms-gallery
+    // yang dibuat serialisasi ini. Blok kode dikecualikan (contoh kode).
+    const text = block.type === 'code'
+      ? block.text.trim()
+      : block.text
+        .replace(/<\/?div\b[^>]*>/gi, '')
+        // Gambar Markdown di dalam teks dengan URL tidak aman dibuang,
+        // sisakan teks alternatifnya saja.
+        .replace(/!\[([^\]]*)\]\(([^()\s]+(?:\([^)]*\))?[^()\s]*)\)/g, (whole, alt, url) =>
+          safeCmsImageUrl(url) ? whole : String(alt || ''))
+        .trim();
     switch (block.type) {
       case 'heading': return text ? `## ${text.replace(/\s*\n\s*/g, ' ')}` : '';
       case 'subheading': return text ? `### ${text.replace(/\s*\n\s*/g, ' ')}` : '';
       case 'quote': return text ? text.split('\n').map((line) => `> ${line}`).join('\n') : '';
       case 'list': return text ? text.split('\n').filter(Boolean).map((line) => (/^([-*]|\d+[.)])\s+/.test(line.trim()) ? line.trim() : `- ${line.trim()}`)).join('\n') : '';
       case 'image': {
-        const url = String(block.url || '').trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
+        const url = safeCmsImageUrl(block.url).replace(/\(/g, '%28').replace(/\)/g, '%29');
         const alt = String(block.alt || '').replace(/[\[\]]/g, '').trim();
         return url ? `![${alt}](${url})` : '';
       }
       case 'columns': {
-        const cols = (block.columns || []).map((col) => col.trim()).filter(Boolean).slice(0, 3);
+        if (depth >= MAX_NESTED_DEPTH) return text;
+        const cols = block.columnBlocks && block.columnBlocks.length >= 2
+          ? block.columnBlocks.slice(0, 3).map((children) => serializeBlocks(children.slice(0, MAX_CHILD_BLOCKS), depth + 1))
+          : (block.columns || []).map((col) => col.replace(/<\/?div\b[^>]*>/gi, '').trim()).slice(0, 3);
         if (cols.length < 2) return cols[0] || '';
-        const inner = cols.map((col) => `<div class="cms-col">\n\n${col}\n\n</div>`).join('\n\n');
+        const inner = cols.map((col) => `<div class="cms-col">\n\n${col || '&nbsp;'}\n\n</div>`).join('\n\n');
         return `<div class="cms-columns cms-columns-${cols.length}">\n\n${inner}\n\n</div>`;
       }
       case 'gallery': {
-        const items = (block.images || []).filter((item) => item.url.trim()).slice(0, 24);
+        const items = (block.images || []).filter((item) => safeCmsImageUrl(item.url)).slice(0, 24);
         if (!items.length) return '';
         const inner = items.map((item) => {
-          const url = item.url.trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
+          const url = safeCmsImageUrl(item.url).replace(/\(/g, '%28').replace(/\)/g, '%29');
           const alt = String(item.alt || '').replace(/[\[\]]/g, '').trim();
-          const caption = String(item.caption || '').replace(/\s*\n\s*/g, ' ').trim();
+          const caption = String(item.caption || '').replace(/[<>]/g, '').replace(/\s*\n\s*/g, ' ').trim();
           return `<div class="cms-gallery-item">\n\n![${alt}](${url})${caption ? `\n\n${caption}` : ''}\n\n</div>`;
         }).join('\n\n');
         return `<div class="cms-gallery">\n\n${inner}\n\n</div>`;
@@ -543,6 +634,29 @@ export const AdminPayloadCMS: React.FC = () => {
     update({ content: serializeBlocks(next) });
   };
   const patchBlock = (id: string, patch: Partial<CmsBlock>) => updateBlocks(blocks.map((block) => (block.id === id ? { ...block, ...patch } : block)));
+
+  // Blok bersarang di dalam kolom: semua perubahan anak melewati sini agar
+  // field columns (cadangan teks) dan content selalu ikut tersinkron.
+  const setColumnBlocks = (blockId: string, nextCols: CmsBlock[][]) => {
+    patchBlock(blockId, {
+      columnBlocks: nextCols,
+      columns: nextCols.map((children) => serializeBlocks(children)),
+    });
+  };
+  const updateChildren = (blockId: string, colIndex: number, nextChildren: CmsBlock[]) => {
+    const parent = blocks.find((block) => block.id === blockId);
+    if (!parent) return;
+    const cols = (parent.columnBlocks && parent.columnBlocks.length >= 2
+      ? parent.columnBlocks
+      : (parent.columns || ['', '']).map((col) => parseBlocks(col, 1))).map((children, idx) =>
+      idx === colIndex ? nextChildren.slice(0, MAX_CHILD_BLOCKS) : children);
+    setColumnBlocks(blockId, cols);
+  };
+  const patchChild = (blockId: string, colIndex: number, childId: string, patch: Partial<CmsBlock>) => {
+    const parent = blocks.find((block) => block.id === blockId);
+    const children = parent?.columnBlocks?.[colIndex] || [];
+    updateChildren(blockId, colIndex, children.map((child) => (child.id === childId ? { ...child, ...patch } : child)));
+  };
   const moveBlock = (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= blocks.length) return;
@@ -702,6 +816,71 @@ export const AdminPayloadCMS: React.FC = () => {
       setMessage({ type: 'success', text: `${created.length} gambar masuk ke galeri. Isi keterangan bila perlu, lalu simpan draf.` });
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke galeri.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // Unggah gambar/galeri bersarang di dalam kolom. Jalur unggah, crop,
+  // resize, dan validasi server sama persis dengan blok gambar/galeri
+  // tingkat atas; hanya tempat menaruh URL hasilnya yang berbeda.
+  const uploadNestedImage = async (blockId: string, colIndex: number, childId: string, file: File | undefined) => {
+    if (!file) return;
+    setBusy(`upload-nested-${childId}`);
+    setMessage(null);
+    try {
+      const uploaded = await uploadImageFile(file);
+      setBlocks((prev) => {
+        const next = prev.map((block) => {
+          if (block.id !== blockId || !block.columnBlocks) return block;
+          const columnBlocks = block.columnBlocks.map((children, idx) => (idx === colIndex
+            ? children.map((child) => (child.id === childId
+              ? { ...child, type: 'image' as BlockType, url: uploaded.url, alt: child.alt || altFromFileName(uploaded.fileName) }
+              : child))
+            : children));
+          return { ...block, columnBlocks, columns: columnBlocks.map((children) => serializeBlocks(children)) };
+        });
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${uploaded.message}${uploaded.note} Gambar masuk ke blok di dalam kolom. Simpan draf untuk menyimpannya.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke kolom.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const uploadNestedGallery = async (blockId: string, colIndex: number, childId: string, files: File[]) => {
+    const images = files.filter(isImageFile);
+    if (!images.length) {
+      setMessage({ type: 'error', text: 'Tidak ada gambar yang didukung. Unggah PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.' });
+      return;
+    }
+    setBusy(`upload-nested-${childId}`);
+    setMessage(null);
+    try {
+      const created: GalleryItem[] = [];
+      for (const file of images.slice(0, 24)) {
+        const uploaded = await uploadImageFile(file, images.length === 1);
+        created.push({ url: uploaded.url, alt: altFromFileName(uploaded.fileName), caption: '' });
+      }
+      setBlocks((prev) => {
+        const next = prev.map((block) => {
+          if (block.id !== blockId || !block.columnBlocks) return block;
+          const columnBlocks = block.columnBlocks.map((children, idx) => (idx === colIndex
+            ? children.map((child) => (child.id === childId
+              ? { ...child, type: 'gallery' as BlockType, images: [...(child.images || []), ...created].slice(0, 24) }
+              : child))
+            : children));
+          return { ...block, columnBlocks, columns: columnBlocks.map((children) => serializeBlocks(children)) };
+        });
+        update({ content: serializeBlocks(next) });
+        return next;
+      });
+      setMessage({ type: 'success', text: `${created.length} gambar masuk ke galeri di dalam kolom. Isi keterangan bila perlu, lalu simpan draf.` });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar ke galeri kolom.' });
     } finally {
       setBusy('');
     }
@@ -1095,14 +1274,14 @@ export const AdminPayloadCMS: React.FC = () => {
                             >
                               <GripVertical className="w-4 h-4" />
                             </span>
-                            <select value={block.type} onChange={(e) => patchBlock(block.id, { type: e.target.value as BlockType })} className="bg-stone-900 border border-stone-800 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-200">
+                            <select value={block.type} onChange={(e) => { const type = e.target.value as BlockType; patchBlock(block.id, { type, columnBlocks: type === 'columns' ? (block.columnBlocks && block.columnBlocks.length >= 2 ? block.columnBlocks : defaultColumnBlocks()) : block.columnBlocks, images: type === 'gallery' ? (block.images || []) : block.images }); }} className="bg-stone-900 border border-stone-800 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-200">
                               {(Object.keys(BLOCK_LABELS) as BlockType[]).map((type) => <option key={type} value={type}>{BLOCK_LABELS[type]}</option>)}
                             </select>
                             <span className="text-xs text-stone-600">Blok {index + 1}</span>
                             <div className="ml-auto flex gap-1">
                               <button type="button" title="Naikkan blok" disabled={index === 0} onClick={() => moveBlock(index, -1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowUp className="w-4 h-4" /></button>
                               <button type="button" title="Turunkan blok" disabled={index === blocks.length - 1} onClick={() => moveBlock(index, 1)} className="p-2 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowDown className="w-4 h-4" /></button>
-                              <button type="button" title="Duplikat blok" onClick={() => updateBlocks([...blocks.slice(0, index + 1), { ...block, id: newBlock(block.type).id, columns: block.columns ? [...block.columns] : undefined, images: block.images ? block.images.map((item) => ({ ...item })) : undefined }, ...blocks.slice(index + 1)])} className="p-2 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-4 h-4" /></button>
+                              <button type="button" title="Duplikat blok" onClick={() => updateBlocks([...blocks.slice(0, index + 1), cloneBlock(block), ...blocks.slice(index + 1)])} className="p-2 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-4 h-4" /></button>
                               <button type="button" title="Hapus blok" onClick={() => updateBlocks(blocks.length > 1 ? blocks.filter((item) => item.id !== block.id) : [newBlock('paragraph')])} className="p-2 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-4 h-4" /></button>
                             </div>
                           </div>
@@ -1130,24 +1309,122 @@ export const AdminPayloadCMS: React.FC = () => {
                             <div className="space-y-2">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-xs font-bold text-stone-300">Jumlah kolom</span>
-                                {[2, 3].map((count) => (
-                                  <button key={count} type="button"
-                                    onClick={() => {
-                                      const cols = [...(block.columns || ['', ''])];
-                                      while (cols.length < count) cols.push(`### Kolom ${cols.length + 1}\nTulis isi kolom...`);
-                                      patchBlock(block.id, { columns: cols.slice(0, count) });
-                                    }}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${(block.columns || []).length === count ? 'bg-amber-500 text-stone-950 border-amber-500' : 'border-stone-700 text-stone-200'}`}>
-                                    {count} kolom
-                                  </button>
-                                ))}
-                                <span className="text-xs text-stone-500">Di HP kolom menumpuk rapi, di layar lebar berdampingan.</span>
+                                {[2, 3].map((count) => {
+                                  const currentCols = block.columnBlocks && block.columnBlocks.length >= 2
+                                    ? block.columnBlocks
+                                    : (block.columns || ['', '']).map((col) => parseBlocks(col, 1));
+                                  return (
+                                    <button key={count} type="button"
+                                      onClick={() => {
+                                        const cols = currentCols.map((children) => [...children]);
+                                        while (cols.length < count) cols.push([newBlock('subheading', `Kolom ${cols.length + 1}`), newBlock('paragraph', 'Tulis isi kolom...')]);
+                                        setColumnBlocks(block.id, cols.slice(0, count));
+                                      }}
+                                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${currentCols.length === count ? 'bg-amber-500 text-stone-950 border-amber-500' : 'border-stone-700 text-stone-200'}`}>
+                                      {count} kolom
+                                    </button>
+                                  );
+                                })}
+                                <span className="text-xs text-stone-500">Tiap kolom berisi blok bersarang. Di HP kolom menumpuk rapi, di layar lebar berdampingan.</span>
                               </div>
-                              <div className={`grid grid-cols-1 gap-2 ${(block.columns || []).length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
-                                {(block.columns || ['', '']).map((col, colIndex) => (
-                                  <textarea key={colIndex} value={col} rows={6}
-                                    onChange={(e) => patchBlock(block.id, { columns: (block.columns || []).map((item, idx) => (idx === colIndex ? e.target.value : item)) })}
-                                    className={`${inputCls} leading-relaxed`} placeholder={`Isi kolom ${colIndex + 1} (Markdown: ### judul, - daftar, **tebal**)`} />
+                              <div className={`grid grid-cols-1 gap-2 ${(block.columnBlocks || block.columns || []).length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+                                {(block.columnBlocks && block.columnBlocks.length >= 2
+                                  ? block.columnBlocks
+                                  : (block.columns || ['', '']).map((col) => parseBlocks(col, 1))
+                                ).map((children, colIndex) => (
+                                  <div key={colIndex} className="rounded-xl border border-stone-800 bg-stone-900/60 p-2 space-y-2 min-w-0">
+                                    <div className="text-xs font-black uppercase tracking-wide text-amber-300">Kolom {colIndex + 1}</div>
+                                    {children.map((child, childIndex) => (
+                                      <div key={child.id} className="rounded-lg border border-stone-800 bg-stone-950 p-2 space-y-2">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <select
+                                            value={NESTED_BLOCK_TYPES.includes(child.type) ? child.type : 'paragraph'}
+                                            onChange={(e) => {
+                                              const type = e.target.value as BlockType;
+                                              patchChild(block.id, colIndex, child.id, { type, images: type === 'gallery' ? (child.images || []) : child.images });
+                                            }}
+                                            className="bg-stone-900 border border-stone-800 rounded-lg px-2 py-1.5 text-xs font-bold text-stone-200"
+                                            aria-label={`Jenis blok anak ${childIndex + 1} kolom ${colIndex + 1}`}
+                                          >
+                                            {NESTED_BLOCK_TYPES.map((type) => <option key={type} value={type}>{BLOCK_LABELS[type]}</option>)}
+                                          </select>
+                                          <span className="text-[11px] text-stone-600">Anak {childIndex + 1}</span>
+                                          <div className="ml-auto flex gap-1">
+                                            <button type="button" title="Naikkan blok anak" disabled={childIndex === 0} onClick={() => { const next = [...children]; [next[childIndex - 1], next[childIndex]] = [next[childIndex], next[childIndex - 1]]; updateChildren(block.id, colIndex, next); }} className="p-1.5 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowUp className="w-3.5 h-3.5" /></button>
+                                            <button type="button" title="Turunkan blok anak" disabled={childIndex === children.length - 1} onClick={() => { const next = [...children]; [next[childIndex + 1], next[childIndex]] = [next[childIndex], next[childIndex + 1]]; updateChildren(block.id, colIndex, next); }} className="p-1.5 rounded-lg border border-stone-800 text-stone-300 disabled:opacity-40"><ArrowDown className="w-3.5 h-3.5" /></button>
+                                            <button type="button" title="Duplikat blok anak" onClick={() => updateChildren(block.id, colIndex, [...children.slice(0, childIndex + 1), cloneBlock(child), ...children.slice(childIndex + 1)])} className="p-1.5 rounded-lg border border-stone-800 text-stone-300"><Copy className="w-3.5 h-3.5" /></button>
+                                            <button type="button" title="Hapus blok anak" onClick={() => updateChildren(block.id, colIndex, children.length > 1 ? children.filter((item) => item.id !== child.id) : [newBlock('paragraph')])} className="p-1.5 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-3.5 h-3.5" /></button>
+                                          </div>
+                                        </div>
+                                        {child.type === 'divider' ? (
+                                          <div className="py-2"><div className="border-t border-stone-700" /></div>
+                                        ) : child.type === 'image' ? (
+                                          <div className="space-y-2">
+                                            <label className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-stone-700 hover:border-amber-500/50 hover:bg-stone-900 px-3 py-4 text-center cursor-pointer transition">
+                                              {busy === `upload-nested-${child.id}` ? <Loader2 className="w-5 h-5 animate-spin text-amber-300" /> : <Upload className="w-5 h-5 text-amber-300" />}
+                                              <span className="text-xs font-bold text-stone-200">{busy === `upload-nested-${child.id}` ? 'Mengunggah gambar ke kolom...' : 'Unggah gambar ke kolom ini'}</span>
+                                              <span className="text-[11px] text-stone-500">Crop/resize aman, tersimpan Supabase, tampil publik sesudah diterbitkan.</span>
+                                              <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadNestedImage(block.id, colIndex, child.id, e.target.files?.[0]); e.target.value = ''; }} />
+                                            </label>
+                                            <input value={child.url || ''} onChange={(e) => patchChild(block.id, colIndex, child.id, { url: e.target.value })} className={inputCls} placeholder="URL gambar /api/cms/media/... atau https://..." />
+                                            <input value={child.alt || ''} onChange={(e) => patchChild(block.id, colIndex, child.id, { alt: e.target.value })} className={inputCls} placeholder="Teks alternatif gambar" />
+                                            {child.url ? <BlockImagePreview url={child.url} alt={child.alt || ''} /> : null}
+                                          </div>
+                                        ) : child.type === 'gallery' ? (
+                                          <div className="space-y-2">
+                                            <label className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-stone-700 hover:border-amber-500/50 hover:bg-stone-900 px-3 py-4 text-center cursor-pointer transition">
+                                              {busy === `upload-nested-${child.id}` ? <Loader2 className="w-5 h-5 animate-spin text-amber-300" /> : <LayoutGrid className="w-5 h-5 text-amber-300" />}
+                                              <span className="text-xs font-bold text-stone-200">{busy === `upload-nested-${child.id}` ? 'Mengunggah galeri kolom...' : 'Unggah gambar ke galeri kolom'}</span>
+                                              <span className="text-[11px] text-stone-500">Bisa banyak sekaligus (maks 24). Satu gambar dibuka crop aman dulu.</span>
+                                              <input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadNestedGallery(block.id, colIndex, child.id, Array.from(e.target.files || [])); e.target.value = ''; }} />
+                                            </label>
+                                            {(child.images || []).length === 0 ? (
+                                              <p className="text-[11px] text-stone-500">Galeri kolom masih kosong.</p>
+                                            ) : (
+                                              <div className="space-y-2">
+                                                {(child.images || []).map((item, itemIndex) => (
+                                                  <div key={`${item.url}-${itemIndex}`} className="rounded-lg border border-stone-800 bg-stone-900 p-2 space-y-2">
+                                                    <BlockImagePreview url={item.url} alt={item.alt} />
+                                                    <input value={item.alt} onChange={(e) => patchChild(block.id, colIndex, child.id, { images: (child.images || []).map((it, idx) => (idx === itemIndex ? { ...it, alt: e.target.value } : it)) })} className={inputCls} placeholder="Teks alternatif" />
+                                                    <input value={item.caption} onChange={(e) => patchChild(block.id, colIndex, child.id, { images: (child.images || []).map((it, idx) => (idx === itemIndex ? { ...it, caption: e.target.value } : it)) })} className={inputCls} placeholder="Keterangan gambar (opsional)" />
+                                                    <div className="flex gap-1">
+                                                      <button type="button" title="Geser ke kiri" disabled={itemIndex === 0} onClick={() => { const imgs = [...(child.images || [])]; [imgs[itemIndex - 1], imgs[itemIndex]] = [imgs[itemIndex], imgs[itemIndex - 1]]; patchChild(block.id, colIndex, child.id, { images: imgs }); }} className="p-1.5 rounded-lg border border-stone-700 text-stone-300 disabled:opacity-40"><ArrowUp className="w-3.5 h-3.5 -rotate-90" /></button>
+                                                      <button type="button" title="Geser ke kanan" disabled={itemIndex === (child.images || []).length - 1} onClick={() => { const imgs = [...(child.images || [])]; [imgs[itemIndex + 1], imgs[itemIndex]] = [imgs[itemIndex], imgs[itemIndex + 1]]; patchChild(block.id, colIndex, child.id, { images: imgs }); }} className="p-1.5 rounded-lg border border-stone-700 text-stone-300 disabled:opacity-40"><ArrowDown className="w-3.5 h-3.5 -rotate-90" /></button>
+                                                      <button type="button" title="Hapus dari galeri kolom" onClick={() => patchChild(block.id, colIndex, child.id, { images: (child.images || []).filter((_, idx) => idx !== itemIndex) })} className="ml-auto p-1.5 rounded-lg border border-rose-500/30 text-rose-300"><Trash2 className="w-3.5 h-3.5" /></button>
+                                                    </div>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            )}
+                                          </div>
+                                        ) : child.type === 'subheading' || child.type === 'heading' ? (
+                                          <input value={child.text} onChange={(e) => patchChild(block.id, colIndex, child.id, { text: e.target.value })} className={`${inputCls} font-bold`} placeholder="Subjudul kolom" />
+                                        ) : (
+                                          <textarea
+                                            value={child.text}
+                                            onChange={(e) => patchChild(block.id, colIndex, child.id, { text: e.target.value })}
+                                            rows={child.type === 'paragraph' ? 3 : Math.max(2, Math.min(8, child.text.split('\n').length + 1))}
+                                            className={`${inputCls} leading-relaxed`}
+                                            placeholder={child.type === 'list' ? '- Poin pertama\n- Poin kedua' : child.type === 'quote' ? 'Tulis kutipan...' : 'Tulis paragraf kolom...'}
+                                          />
+                                        )}
+                                      </div>
+                                    ))}
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {([
+                                        ['paragraph', Type, 'Paragraf'], ['subheading', Heading2, 'Subjudul'],
+                                        ['list', List, 'Daftar'], ['quote', Quote, 'Kutipan'],
+                                        ['image', ImageIcon, 'Gambar'], ['gallery', LayoutGrid, 'Galeri'],
+                                        ['divider', Minus, 'Garis'],
+                                      ] as Array<[BlockType, any, string]>).map(([type, Icon, label]) => (
+                                        <button key={type} type="button" disabled={children.length >= MAX_CHILD_BLOCKS}
+                                          onClick={() => updateChildren(block.id, colIndex, [...children, newBlock(type, type === 'list' ? '- ' : '')])}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-700 text-stone-200 text-[11px] font-bold hover:bg-stone-800 disabled:opacity-40">
+                                          <Plus className="w-3 h-3" /><Icon className="w-3 h-3" />{label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
                                 ))}
                               </div>
                             </div>

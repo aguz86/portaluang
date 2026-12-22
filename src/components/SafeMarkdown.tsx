@@ -125,16 +125,16 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
             }
             if (cls.includes('cms-gallery-item')) {
               return (
-                <div className={`rounded-2xl border overflow-hidden ${isLight ? 'border-slate-200 bg-white' : 'border-stone-800 bg-stone-900'} [&_img]:my-0 [&_img]:rounded-none [&_img]:border-0 [&_img]:w-full [&_img]:h-44 [&_img]:object-cover [&_p]:px-3 [&_p]:py-2 [&_p]:text-[13px] [&_p]:leading-snug`}>
+                <div className={`rounded-2xl border overflow-hidden ${isLight ? 'border-slate-200 bg-white' : 'border-stone-800 bg-stone-900'} [&_img]:my-0 [&_img]:rounded-none [&_img]:border-0 [&_img]:w-full [&_img]:h-36 sm:[&_img]:h-44 [&_img]:object-cover [&_p]:px-3 [&_p]:py-2 [&_p]:text-[13px] [&_p]:leading-snug`}>
                   {dChildren}
                 </div>
               );
             }
             if (cls.includes('cms-gallery')) {
-              return <div className="grid grid-cols-2 md:grid-cols-3 gap-3 my-5">{dChildren}</div>;
+              return <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 my-5 min-w-0">{dChildren}</div>;
             }
             if (cls.includes('cms-col')) {
-              return <div className={`rounded-2xl border p-4 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-stone-800 bg-stone-900/60'} [&>*:first-child]:mt-0 [&>*:last-child]:mb-0`}>{dChildren}</div>;
+              return <div className={`rounded-2xl border p-4 min-w-0 break-words ${isLight ? 'border-slate-200 bg-slate-50' : 'border-stone-800 bg-stone-900/60'} [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>div]:my-3 [&_img]:max-w-full`}>{dChildren}</div>;
             }
             return <div>{dChildren}</div>;
           },
