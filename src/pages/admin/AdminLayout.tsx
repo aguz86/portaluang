@@ -25,6 +25,7 @@ import {
   Activity,
   Loader2,
   Star,
+  GalleryHorizontal,
 } from 'lucide-react';
 
 const ADMIN_NAV = [
@@ -34,6 +35,7 @@ const ADMIN_NAV = [
   { path: '/admin/users', label: 'Pengguna', icon: <Users className="w-5 h-5" /> },
   { path: '/admin/reviews', label: 'Review Pengguna', icon: <Star className="w-5 h-5" /> },
   { path: '/admin/affiliate', label: 'Manajemen Afiliasi', icon: <Megaphone className="w-5 h-5" /> },
+  { path: '/admin/banners', label: 'Banner Beranda', icon: <GalleryHorizontal className="w-5 h-5" /> },
   { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },
@@ -157,10 +159,28 @@ export const AdminLayout: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Mobile Header */}
-        <header className="h-16 border-b border-stone-800 bg-stone-900 flex items-center px-4 md:hidden">
-          <span className="font-extrabold text-lg tracking-tight text-stone-100">
-            Admin<span className="text-rose-500">Panel</span>
-          </span>
+        <header className="border-b border-stone-800 bg-stone-900 md:hidden">
+          <div className="h-14 flex items-center justify-between px-4">
+            <span className="font-extrabold text-lg tracking-tight text-stone-100">
+              Admin<span className="text-rose-500">Panel</span>
+            </span>
+            <button onClick={handleLogout} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
+              <LogOut className="w-4 h-4" /> Keluar
+            </button>
+          </div>
+          <nav aria-label="Menu admin" className="flex gap-1.5 overflow-x-auto px-3 pb-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {ADMIN_NAV.map((item) => (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold ${
+                  location.pathname === item.path ? 'bg-rose-500 text-stone-950' : 'bg-stone-800 text-stone-300'
+                }`}
+              >
+                {item.icon}<span>{item.label}</span>
+              </Link>
+            ))}
+          </nav>
         </header>
 
         {/* Scrollable Content */}

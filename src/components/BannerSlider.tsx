@@ -1,0 +1,216 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ChevronLeft, ChevronRight, Megaphone } from 'lucide-react';
+
+export type BannerColor = 'biru' | 'zamrud' | 'ungu' | 'kuning' | 'merah-muda' | 'toska' | 'slate';
+export type BannerPlacement = 'both' | 'landing' | 'dashboard';
+
+export interface HomeBanner {
+  id: string;
+  title: string;
+  text: string;
+  ctaLabel: string;
+  link: string;
+  color: BannerColor;
+  placement: BannerPlacement;
+  active: boolean;
+  order: number;
+}
+
+export const BANNER_COLOR_OPTIONS: { value: BannerColor; label: string; swatch: string }[] = [
+  { value: 'biru', label: 'Biru', swatch: 'bg-blue-600' },
+  { value: 'zamrud', label: 'Zamrud', swatch: 'bg-emerald-600' },
+  { value: 'ungu', label: 'Ungu', swatch: 'bg-violet-600' },
+  { value: 'kuning', label: 'Kuning Tua', swatch: 'bg-amber-600' },
+  { value: 'merah-muda', label: 'Merah Muda', swatch: 'bg-pink-600' },
+  { value: 'toska', label: 'Toska', swatch: 'bg-teal-600' },
+  { value: 'slate', label: 'Hitam Slate', swatch: 'bg-slate-700' },
+];
+
+// Warna matching konsep clean: satu hue per banner, teks putih kontras,
+// aksen lembut hanya dekorasi lingkaran CSS (tanpa gambar/hotlink).
+const COLOR_CLASSES: Record<BannerColor, string> = {
+  biru: 'from-blue-700 to-blue-500',
+  zamrud: 'from-emerald-700 to-emerald-500',
+  ungu: 'from-violet-700 to-violet-500',
+  kuning: 'from-amber-700 to-amber-500',
+  'merah-muda': 'from-pink-700 to-pink-500',
+  toska: 'from-teal-700 to-teal-500',
+  slate: 'from-slate-800 to-slate-600',
+};
+
+// Cadangan hanya bila server tidak terjangkau. Bila admin menonaktifkan
+// semua banner, API mengembalikan daftar kosong dan slider disembunyikan.
+const FALLBACK_BANNERS: HomeBanner[] = [
+  {
+    id: 'banner-afiliasi', title: 'Program Afiliasi 30% Recurring',
+    text: 'Ajak teman pakai Portal Uang, komisi masuk tiap mereka perpanjang.',
+    ctaLabel: 'Lihat Program', link: '/program-afiliasi', color: 'zamrud',
+    placement: 'both', active: true, order: 1,
+  },
+  {
+    id: 'banner-visi-misi', title: 'Uang Tenang, Keputusan Jelas',
+    text: 'Kenali visi misi Portal Uang dan cara kami membantu kamu tidak melewati anggaran.',
+    ctaLabel: 'Baca Visi Misi', link: '/visi-misi', color: 'biru',
+    placement: 'both', active: true, order: 2,
+  },
+];
+
+interface BannerSliderProps {
+  placement: 'landing' | 'dashboard';
+  /** Pratinjau admin: pakai daftar ini, tanpa mengambil dari server. */
+  previewBanners?: HomeBanner[];
+  className?: string;
+}
+
+export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBanners, className = '' }) => {
+  const [banners, setBanners] = useState<HomeBanner[]>(previewBanners ?? []);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const touchX = useRef<number | null>(null);
+
+  const load = useCallback(async () => {
+    if (previewBanners) return;
+    try {
+      const res = await fetch(`/api/banners?placement=${placement}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data?.success || !Array.isArray(data.banners)) throw new Error('banner');
+      setBanners(data.banners);
+    } catch {
+      setBanners((prev) => (prev.length ? prev : FALLBACK_BANNERS));
+    }
+  }, [placement, previewBanners]);
+
+  useEffect(() => {
+    if (previewBanners) { setBanners(previewBanners); return; }
+    load();
+    // Realtime ringan: perubahan admin tampil tanpa reload.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 20000);
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };
+  }, [load, previewBanners]);
+
+  const visible = banners
+    .filter((b) => b.active && (b.placement === 'both' || b.placement === placement))
+    .sort((a, b) => a.order - b.order);
+  const count = visible.length;
+  const safeIndex = count ? Math.min(index, count - 1) : 0;
+
+  useEffect(() => { if (index !== safeIndex) setIndex(safeIndex); }, [index, safeIndex]);
+
+  useEffect(() => {
+    if (count < 2 || paused) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % count), 5000);
+    return () => clearInterval(timer);
+  }, [count, paused]);
+
+  if (!count) return null;
+
+  const go = (next: number) => setIndex(((next % count) + count) % count);
+
+  return (
+    <section
+      aria-roledescription="carousel"
+      aria-label="Info Portal Uang"
+      className={`relative ${className}`}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      onTouchStart={(e) => { touchX.current = e.touches[0]?.clientX ?? null; setPaused(true); }}
+      onTouchEnd={(e) => {
+        const start = touchX.current;
+        const end = e.changedTouches[0]?.clientX;
+        touchX.current = null;
+        setPaused(false);
+        if (start === null || end === undefined || Math.abs(end - start) < 40) return;
+        go(safeIndex + (end < start ? 1 : -1));
+      }}
+    >
+      <div className="overflow-hidden rounded-3xl shadow-[0_6px_24px_rgba(15,23,42,0.10)]">
+        <div
+          className="flex transition-transform duration-500 ease-out motion-reduce:transition-none"
+          style={{ transform: `translateX(-${safeIndex * 100}%)` }}
+        >
+          {visible.map((banner, i) => {
+            const isExternal = /^https:\/\//i.test(banner.link);
+            const cta = banner.link && banner.ctaLabel ? (
+              isExternal ? (
+                <a
+                  href={banner.link} target="_blank" rel="noopener noreferrer"
+                  tabIndex={i === safeIndex ? 0 : -1}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
+                >
+                  {banner.ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+                </a>
+              ) : (
+                <Link
+                  to={banner.link}
+                  tabIndex={i === safeIndex ? 0 : -1}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
+                >
+                  {banner.ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              )
+            ) : null;
+            return (
+              <article
+                key={banner.id}
+                aria-hidden={i !== safeIndex}
+                className={`relative min-h-[112px] w-full shrink-0 overflow-hidden bg-gradient-to-br px-4 py-4 text-white sm:min-h-[120px] sm:px-6 ${COLOR_CLASSES[banner.color] || COLOR_CLASSES.biru}`}
+              >
+                <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/15" />
+                <div aria-hidden className="pointer-events-none absolute -bottom-12 right-16 h-24 w-24 rounded-full bg-white/10" />
+                <div className="relative flex items-center gap-3 sm:gap-4">
+                  <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/20 min-[380px]:flex">
+                    <Megaphone className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{banner.title}</h2>
+                    {banner.text && (
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{banner.text}</p>
+                    )}
+                  </div>
+                  {cta && <div className="shrink-0">{cta}</div>}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {count > 1 && (
+        <>
+          <div className="mt-1.5 flex items-center justify-center gap-1">
+            {visible.map((banner, i) => (
+              <button
+                key={banner.id}
+                type="button"
+                aria-label={`Banner ${i + 1}: ${banner.title}`}
+                aria-current={i === safeIndex}
+                onClick={() => go(i)}
+                className="flex min-h-[28px] items-center px-1"
+              >
+                <span className={`h-1.5 rounded-full transition-all ${i === safeIndex ? 'w-6 bg-[#2563EB]' : 'w-1.5 bg-slate-300'}`} />
+              </button>
+            ))}
+          </div>
+          <button
+            type="button" aria-label="Banner sebelumnya" onClick={() => go(safeIndex - 1)}
+            className="absolute left-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button" aria-label="Banner berikutnya" onClick={() => go(safeIndex + 1)}
+            className="absolute right-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </>
+      )}
+    </section>
+  );
+};

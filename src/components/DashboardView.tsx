@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { BudgetGuard } from './BudgetGuard';
+import { BannerSlider } from './BannerSlider';
 import { useLanguage } from '../i18n';
 import {
   TrendingUp,
@@ -256,6 +257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5 lg:space-y-6 animate-fadeIn">
+      <BannerSlider placement="dashboard" />
       {/* Top Hero Row: Cobalt Balance Card + Quick Services Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Royal Cobalt Hero Balance Card */}

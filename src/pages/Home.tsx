@@ -3,6 +3,7 @@ import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { safeParseJson } from "../utils/safeFetch";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
+import { BannerSlider } from "../components/BannerSlider";
 import {
   ArrowRight,
   Zap,
@@ -240,6 +241,12 @@ export default function Home() {
               );
             })}
           </div>
+        </div>
+      </section>
+
+      <section className="bg-[#F4F7FC] px-4 pt-5 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-5xl">
+          <BannerSlider placement="landing" />
         </div>
       </section>
 

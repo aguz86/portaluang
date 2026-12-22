@@ -49,6 +49,7 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
+import { registerBannerRoutes } from './server/banners';
 import {
   getEmailConfig,
   extractSenderEmailAddress,
@@ -674,6 +675,7 @@ async function startServer() {
   });
 
   registerAffiliateRoutes(app, pool);
+  registerBannerRoutes(app, pool);
 
   // Verify current admin Bearer token is still valid
   app.get('/api/admin/session-check', (_req, res) => {
