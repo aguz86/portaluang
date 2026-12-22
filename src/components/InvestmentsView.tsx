@@ -3,6 +3,14 @@ import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, gen
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { safeParseJson } from '../utils/safeFetch';
 import {
+  CATEGORY_RULES,
+  SHARES_PER_LOT,
+  beiTickSize,
+  isValidBeiPrice,
+  roundToBeiTick,
+  validateInvestmentInput,
+} from '../utils/investmentRules';
+import {
   TrendingUp,
   Plus,
   ArrowDownCircle,
@@ -182,6 +190,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     const mult = getMultiplier(category);
     const qty = parseFloat(quantity) || 0;
     const px = parseRpInput(averageBuyPrice) || 0;
+    const ruleError = validateInvestmentInput(category, qty, px, 'buy');
+    if (ruleError) {
+      showToast(ruleError);
+      return;
+    }
     const totalValue = qty * px * mult;
 
     if (totalValue > 0 && !addAccountId) {
@@ -259,6 +272,12 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
     const inv = investments.find((i) => i.id === txTargetId);
     if (!inv) return;
+
+    const ruleError = validateInvestmentInput(inv.category, qty, px, txType);
+    if (ruleError) {
+      showToast(ruleError);
+      return;
+    }
 
     const mult = getMultiplier(inv.category);
     const totalTransactionValue = qty * px * mult;
@@ -468,11 +487,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   onChange={handleCategoryChange}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 >
-                  <option value="saham">Saham</option>
-                  <option value="reksadana">Reksadana</option>
+                  <option value="saham">Saham BEI</option>
+                  <option value="reksadana">Reksa Dana</option>
                   <option value="obligasi">Obligasi/SBN</option>
                   <option value="logam_mulia">Logam Mulia (Emas/Perak)</option>
                 </select>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs leading-relaxed text-amber-900">
+                {CATEGORY_RULES[category].education}
               </div>
 
               {category === 'logam_mulia' ? (
@@ -606,13 +629,37 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.0001"
+                    step={CATEGORY_RULES[category].quantityStep}
+                    min={CATEGORY_RULES[category].quantityMin}
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
-                    placeholder="0"
+                    placeholder={category === 'saham' ? 'Minimal 1 lot' : '0'}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
+                  {category === 'saham' && (
+                    <div className="mt-2">
+                      <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                        Atau isi lembar (kelipatan 100)
+                      </label>
+                      <input
+                        type="number"
+                        step={SHARES_PER_LOT}
+                        min={SHARES_PER_LOT}
+                        value={quantity ? String(Math.round((parseFloat(quantity) || 0) * SHARES_PER_LOT)) : ''}
+                        onChange={(e) => {
+                          const shares = parseFloat(e.target.value) || 0;
+                          setQuantity(shares ? String(shares / SHARES_PER_LOT) : '');
+                        }}
+                        placeholder="100 lembar = 1 lot"
+                        className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {(parseFloat(quantity) || 0).toLocaleString('id-ID')} lot ={' '}
+                        {Math.round((parseFloat(quantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -628,6 +675,26 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                     required
                   />
+                  {category === 'saham' && parseRpInput(averageBuyPrice) > 0 && (
+                    <div className="mt-1.5 text-[11px] leading-relaxed">
+                      {isValidBeiPrice(parseRpInput(averageBuyPrice)) ? (
+                        <span className="text-emerald-600 font-semibold">
+                          Harga sah, kelipatan fraksi Rp{beiTickSize(parseRpInput(averageBuyPrice))}.
+                        </span>
+                      ) : (
+                        <span className="text-rose-600">
+                          Harga harus kelipatan Rp{beiTickSize(parseRpInput(averageBuyPrice))}.{' '}
+                          <button
+                            type="button"
+                            onClick={() => setAverageBuyPrice(formatRpInput(String(roundToBeiTick(parseRpInput(averageBuyPrice)))))}
+                            className="font-bold underline"
+                          >
+                            Bulatkan ke Rp{roundToBeiTick(parseRpInput(averageBuyPrice)).toLocaleString('id-ID')}
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -845,6 +912,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </div>
 
                 <form onSubmit={handleTransaction} className="p-5 space-y-4">
+                  {targetInv && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs leading-relaxed text-amber-900">
+                      {CATEGORY_RULES[targetInv.category].education}
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                       Pilih Rekening {txType === 'buy' ? 'Sumber Dana' : 'Tujuan Dana'}
@@ -879,7 +951,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     </div>
                     <input
                       type="number"
-                      step="0.0001"
+                      step={targetInv ? CATEGORY_RULES[targetInv.category].quantityStep : '0.0001'}
+                      min={targetInv ? CATEGORY_RULES[targetInv.category].quantityMin : undefined}
                       max={txType === 'sell' && targetInv ? targetInv.quantity : undefined}
                       value={txQuantity}
                       onChange={(e) => setTxQuantity(e.target.value)}
@@ -887,6 +960,29 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                       autoFocus
                       required
                     />
+                    {isStock && (
+                      <div className="mt-2">
+                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          Atau isi lembar (kelipatan 100)
+                        </label>
+                        <input
+                          type="number"
+                          step={SHARES_PER_LOT}
+                          min={SHARES_PER_LOT}
+                          value={txQuantity ? String(Math.round((parseFloat(txQuantity) || 0) * SHARES_PER_LOT)) : ''}
+                          onChange={(e) => {
+                            const shares = parseFloat(e.target.value) || 0;
+                            setTxQuantity(shares ? String(shares / SHARES_PER_LOT) : '');
+                          }}
+                          placeholder="100 lembar = 1 lot"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-[#2563EB]"
+                        />
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          {(parseFloat(txQuantity) || 0).toLocaleString('id-ID')} lot ={' '}
+                          {Math.round((parseFloat(txQuantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -901,6 +997,26 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                       required
                     />
+                    {isStock && parseRpInput(txPrice) > 0 && (
+                      <div className="mt-1.5 text-[11px] leading-relaxed">
+                        {isValidBeiPrice(parseRpInput(txPrice)) ? (
+                          <span className="text-emerald-600 font-semibold">
+                            Harga sah, kelipatan fraksi Rp{beiTickSize(parseRpInput(txPrice))}.
+                          </span>
+                        ) : (
+                          <span className="text-rose-600">
+                            Harga harus kelipatan Rp{beiTickSize(parseRpInput(txPrice))}.{' '}
+                            <button
+                              type="button"
+                              onClick={() => setTxPrice(formatRpInput(String(roundToBeiTick(parseRpInput(txPrice)))))}
+                              className="font-bold underline"
+                            >
+                              Bulatkan ke Rp{roundToBeiTick(parseRpInput(txPrice)).toLocaleString('id-ID')}
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {txQuantity && txPrice && (
