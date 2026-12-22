@@ -2020,9 +2020,9 @@ export default function Checkout() {
                       Menampilkan metode pembayaran aman yang aktif untuk Portal Uang.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <div className="flex w-full min-w-0 flex-wrap items-center gap-2 self-start sm:w-auto sm:self-auto">
                     {methodsSyncedAt && (
-                      <span className="whitespace-nowrap text-xs font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                      <span className="min-w-0 flex-1 break-words text-center text-xs font-mono leading-snug text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg sm:flex-none">
                         {`Diperbarui ${methodsSyncedAt}`}
                       </span>
                     )}
@@ -2030,7 +2030,7 @@ export default function Checkout() {
                       type="button"
                       onClick={() => setMethodsReloadKey((k) => k + 1)}
                       disabled={methodsLoading}
-                      className="inline-flex items-center gap-1.5 min-h-[44px] text-[13px] font-bold text-slate-700 hover:text-[#2563EB] bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition-colors"
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 min-h-[44px] text-[13px] font-bold text-slate-700 hover:text-[#2563EB] bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition-colors"
                       title="Perbarui status metode pembayaran Portal Uang"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${methodsLoading ? "animate-spin" : ""}`} />

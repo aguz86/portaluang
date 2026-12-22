@@ -2569,3 +2569,35 @@ td a, th a {
   text-underline-offset: 3px;
 }
 td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-decoration-thickness: 2px; }
+
+/* ============================================================
+   design-uiux-pro v6 (QC sesudah deploy live 188aef4):
+   bawaan warna TETAP biru sekarang (#2563EB/#1D4ED8,
+   landing Clean), hero h1 TIDAK disentuh/dikecilkan, font
+   YaHei saja, tema per user tidak bocor, admin gelap tidak
+   disentuh. Basis design v5 utuh + append ekor.
+   ============================================================ */
+
+/* Celah v2-v5: varian 200/300 warna status/netral belum
+   naik kontras (v2/v3 baru 400/500, v5 baru stone/gray/
+   zinc/neutral 300/400). Di putih emerald-300 1.52,
+   amber-300 1.44, rose-300 1.89, cyan-300 1.45,
+   stone-200 1.26, slate-200 1.23, yellow-200 1.16 — gagal
+   teks kecil, padahal text-stone-200 dipakai 130x,
+   amber-300 41x, emerald-300 37x, rose-300 32x,
+   cyan-300 23x di src. Naik ke 700/500 yang sama dengan
+   lapis sebelumnya (4.80-7.58). Scope permukaan terang +
+   tema terang + landing main saja; badge admin/kartu gelap
+   (bg-*-500/10-20 + text-*-300) tidak ikut digelapkan. */
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50, .bg-cyan-50, .bg-stone-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50, .bg-yellow-50) :is(.text-emerald-200, .text-emerald-300, .text-green-200, .text-green-300),
+.landing-shell main :is(.text-emerald-200, .text-emerald-300, .text-green-200, .text-green-300) { color: #047857; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50, .bg-cyan-50, .bg-stone-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50, .bg-yellow-50) :is(.text-amber-200, .text-amber-300, .text-yellow-200, .text-orange-200, .text-orange-300),
+.landing-shell main :is(.text-amber-200, .text-amber-300, .text-yellow-200, .text-orange-200, .text-orange-300) { color: #B45309; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-emerald-50, .bg-amber-50, .bg-rose-50, .bg-blue-50, .bg-cyan-50, .bg-stone-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50, .bg-yellow-50) :is(.text-rose-200, .text-rose-300, .text-red-200, .text-red-300),
+.landing-shell main :is(.text-rose-200, .text-rose-300, .text-red-200, .text-red-300) { color: #BE123C; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-cyan-50, .bg-teal-50, .bg-sky-50, .bg-blue-50) :is(.text-cyan-200, .text-cyan-300, .text-teal-200, .text-teal-300),
+.landing-shell main :is(.text-cyan-200, .text-cyan-300, .text-teal-200, .text-teal-300) { color: #0E7490; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-stone-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50) :is(.text-stone-200, .text-gray-200, .text-zinc-200, .text-neutral-200),
+.landing-shell main :is(.text-stone-200, .text-gray-200, .text-zinc-200, .text-neutral-200) { color: #78716C; }
+.user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50) :is(.text-slate-200),
+.landing-shell main .text-slate-200 { color: #475569; }
