@@ -154,7 +154,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                 <a
                   href={banner.link} target="_blank" rel="noopener noreferrer"
                   tabIndex={i === safeIndex ? 0 : -1}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
                   {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
                 </a>
@@ -162,7 +162,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                 <Link
                   to={banner.link}
                   tabIndex={i === safeIndex ? 0 : -1}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
                   {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
@@ -204,7 +204,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                 aria-label={`Banner ${i + 1}: ${trField(banner.title, banner.titleEn)}`}
                 aria-current={i === safeIndex}
                 onClick={() => go(i)}
-                className="flex min-h-[28px] items-center px-1"
+                className="flex min-h-[44px] min-w-[32px] items-center justify-center px-1"
               >
                 <span className={`h-1.5 rounded-full transition-all ${i === safeIndex ? 'w-6 bg-[#2563EB]' : 'w-1.5 bg-slate-300'}`} />
               </button>

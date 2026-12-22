@@ -493,7 +493,7 @@ export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '
           type="button"
           onClick={() => setLanguage(code)}
           aria-pressed={lang === code}
-          className={`min-h-[36px] min-w-[38px] sm:min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
           {code.toUpperCase()}
         </button>

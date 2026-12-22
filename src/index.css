@@ -707,16 +707,35 @@ button, input, select, textarea {
   }
 }
 
-/* mobile-360-safeguards: no horizontal scroll, readable text, comfy tap targets */
+/* mobile-360-safeguards: no horizontal scroll, readable text, comfy tap targets.
+   Audit 360px (render nyata): dokumen tidak melebar, tetapi safeguard lama
+   kalah dari utility min-h-[36px]/min-h-[28px] sehingga tombol bahasa,
+   CTA banner, titik banner, dan chip nominal hanya 28-36px. Selektor
+   [class] menaikkan spesifisitas di atas satu utility tanpa !important. */
 html, body { max-width: 100%; overflow-x: hidden; }
 body { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 img, video, canvas, svg { max-width: 100%; }
+img, video { height: auto; }
 table { max-width: 100%; }
+pre { max-width: 100%; overflow-x: auto; }
 @media (max-width: 640px) {
-  button, a, [role="button"] { min-height: 44px; }
+  button[class], a[class], [role="button"][class] { min-height: 44px; }
+  /* Tombol ikon saja (mata kata sandi, tutup, panah) lebar sentuh 44px */
+  button[aria-label], button[title], button.absolute[class] { min-width: 44px; }
   input, select, textarea { font-size: 16px; max-width: 100%; min-height: 48px; }
-  input[type="checkbox"], input[type="radio"] { min-height: 0; }
-  h1 { overflow-wrap: anywhere; }
+  input[type="checkbox"], input[type="radio"],
+  input[type="range"], input[type="color"], input[type="file"] { min-height: 0; }
+  h1, h2, h3 { overflow-wrap: anywhere; }
+  /* Email/URL panjang tidak mendorong layout keluar 360px */
+  p, li, td, th { overflow-wrap: anywhere; }
+  /* Link teks inline (footer, daftar/masuk): area sentuh membesar lewat
+     padding vertikal tanpa membuat footer memanjang secara visual */
+  footer li a, p a, li a,
+  div.text-center > a:not([class*="flex"]):not([class*="block"]) { padding-block: 12px; }
+  footer li a { padding-inline: 8px; margin-inline: -8px; }
+  a[href^="mailto:"], a[href^="tel:"] {
+    display: inline-flex; align-items: center; min-height: 44px;
+  }
 }
 
 /* fintech-mobile: e-wallet style bottom-sheet popups, instantly visible */
@@ -754,7 +773,8 @@ div.fixed.inset-0 > form {
     padding: 0 !important;
     animation: overlayIn 0.16s ease-out both;
   }
-  div.fixed.inset-0 > div:not(.absolute) {
+  div.fixed.inset-0 > div:not(.absolute),
+  div.fixed.inset-0 > form {
     width: 100% !important;
     max-width: 100vw !important;
     max-height: calc(100dvh - max(0.75rem, env(safe-area-inset-top))) !important;
@@ -1121,140 +1141,3 @@ body { background-color: #F7F8FA; color: #0F172A; }
 @media (max-width: 640px) {
   .admin-shell :where(div, section, article, form).p-6 { padding: 1rem !important; }
 }
-
-/* ============================================================
-   qc2-dashboard-gap-contrast: Sam reported boxes too far apart
-   and unreadable text after switching themes. Dashboard shell
-   only (landing/admin untouched): tighter gaps/padding, every
-   semantic + decorative text color mapped per light/dark, popup
-   action bar follows the theme surface instead of hard white.
-   ============================================================ */
-.member-portal-shell { color-scheme: light; }
-.member-portal-shell[data-theme-dark="true"] { color-scheme: dark; }
-
-/* Gap antar box rapat: 24-32px -> 16-20px, padding kartu ikut rapat */
-.member-portal-shell .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem !important; }
-.member-portal-shell .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem !important; }
-.member-portal-shell .space-y-10 > :not([hidden]) ~ :not([hidden]),
-.member-portal-shell .space-y-12 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem !important; }
-.member-portal-shell .gap-6 { gap: 1rem !important; }
-.member-portal-shell .gap-8 { gap: 1.25rem !important; }
-.member-portal-shell .p-6 { padding: 1.25rem !important; }
-.member-portal-shell .p-8 { padding: 1.5rem !important; }
-.member-portal-shell .p-10,
-.member-portal-shell .p-12 { padding: 1.75rem !important; }
-.member-portal-shell .mb-6 { margin-bottom: 1rem !important; }
-.member-portal-shell .mb-8 { margin-bottom: 1.25rem !important; }
-.member-portal-shell .mt-12 { margin-top: 1.5rem !important; }
-.member-portal-shell #main-app-container { padding-top: 1rem !important; }
-@media (min-width: 640px) {
-  .member-portal-shell .sm\:p-6 { padding: 1.25rem !important; }
-  .member-portal-shell .sm\:p-8 { padding: 1.5rem !important; }
-  .member-portal-shell .sm\:space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem !important; }
-  .member-portal-shell #main-app-container { padding-top: 1.25rem !important; }
-}
-
-/* Popup: bar Batal/Simpan mengikuti surface tema (sebelumnya putih
-   hardcoded, teks terang tema gelap tidak terbaca di atasnya) */
-.user-theme-scope .sheet-actions {
-  background: var(--ut-elevated) !important;
-  color: var(--ut-ink);
-}
-
-/* Teks muted diperkuat di semua tema terang */
-.member-portal-shell[data-user-theme="clean"],
-.member-portal-shell[data-user-theme="fintech_light"] { --ut-ink-muted: #52637A; --ut-chart-tick: #52637A; }
-.member-portal-shell[data-user-theme="wealth_elite"] { --ut-ink-muted: #5F564C; --ut-chart-tick: #5F564C; }
-.member-portal-shell[data-user-theme="neobrutalism"] { --ut-ink-muted: #4A4A4A; --ut-chart-tick: #404040; }
-.member-portal-shell:not([data-theme-dark="true"]) .text-slate-300,
-.member-portal-shell:not([data-theme-dark="true"]) .text-slate-400 { color: #52637A !important; }
-.member-portal-shell[data-theme-dark="true"] .text-slate-300 { color: #CBD5E1 !important; }
-
-/* Makna warna lengkap 400-900: pemasukan hijau, pengeluaran merah,
-   peringatan kuning tua, terbaca terang maupun gelap */
-.user-theme-scope .text-emerald-400, .user-theme-scope .text-emerald-500,
-.user-theme-scope .text-emerald-800, .user-theme-scope .text-green-400,
-.user-theme-scope .text-green-500, .user-theme-scope .text-green-800 { color: var(--ut-income) !important; }
-.user-theme-scope .text-rose-400, .user-theme-scope .text-rose-500,
-.user-theme-scope .text-rose-800, .user-theme-scope .text-red-300,
-.user-theme-scope .text-red-400, .user-theme-scope .text-red-500,
-.user-theme-scope .text-red-800 { color: var(--ut-expense) !important; }
-.user-theme-scope .text-amber-400, .user-theme-scope .text-amber-500,
-.user-theme-scope .text-amber-800, .user-theme-scope .text-amber-900,
-.user-theme-scope .text-yellow-500, .user-theme-scope .text-yellow-800,
-.user-theme-scope .text-yellow-900, .user-theme-scope .text-orange-600,
-.user-theme-scope .text-orange-700 { color: var(--ut-warning) !important; }
-.user-theme-scope .bg-green-50, .user-theme-scope .bg-green-100,
-.user-theme-scope .bg-emerald-50\/70 { background-color: var(--ut-income-soft) !important; }
-.user-theme-scope .bg-red-50, .user-theme-scope .bg-red-100,
-.user-theme-scope .bg-rose-50\/70 { background-color: var(--ut-expense-soft) !important; }
-.user-theme-scope .bg-yellow-50, .user-theme-scope .bg-yellow-100,
-.user-theme-scope .bg-orange-50 { background-color: var(--ut-warning-soft) !important; }
-
-/* Warna dekoratif di tema gelap: versi terang, tidak tenggelam */
-.member-portal-shell[data-theme-dark="true"] .text-blue-500,
-.member-portal-shell[data-theme-dark="true"] .text-blue-600,
-.member-portal-shell[data-theme-dark="true"] .text-blue-700,
-.member-portal-shell[data-theme-dark="true"] .text-blue-800,
-.member-portal-shell[data-theme-dark="true"] .text-blue-900,
-.member-portal-shell[data-theme-dark="true"] .text-sky-500,
-.member-portal-shell[data-theme-dark="true"] .text-sky-600,
-.member-portal-shell[data-theme-dark="true"] .text-sky-700,
-.member-portal-shell[data-theme-dark="true"] .text-cyan-500,
-.member-portal-shell[data-theme-dark="true"] .text-cyan-600,
-.member-portal-shell[data-theme-dark="true"] .text-cyan-700,
-.member-portal-shell[data-theme-dark="true"] .text-cyan-800 { color: #7DD3FC !important; }
-.member-portal-shell[data-theme-dark="true"] .text-indigo-500,
-.member-portal-shell[data-theme-dark="true"] .text-indigo-600,
-.member-portal-shell[data-theme-dark="true"] .text-indigo-700,
-.member-portal-shell[data-theme-dark="true"] .text-violet-500,
-.member-portal-shell[data-theme-dark="true"] .text-violet-600,
-.member-portal-shell[data-theme-dark="true"] .text-purple-500,
-.member-portal-shell[data-theme-dark="true"] .text-purple-600,
-.member-portal-shell[data-theme-dark="true"] .text-fuchsia-500,
-.member-portal-shell[data-theme-dark="true"] .text-fuchsia-600 { color: #C4B5FD !important; }
-.member-portal-shell[data-theme-dark="true"] .text-teal-500,
-.member-portal-shell[data-theme-dark="true"] .text-teal-600,
-.member-portal-shell[data-theme-dark="true"] .text-teal-700 { color: #5EEAD4 !important; }
-.member-portal-shell[data-theme-dark="true"] .text-pink-500,
-.member-portal-shell[data-theme-dark="true"] .text-pink-600 { color: #FDA4AF !important; }
-.member-portal-shell[data-theme-dark="true"] .text-orange-500 { color: #FDBA74 !important; }
-
-/* Latar pastel di tema gelap: tint gelap senada, teks terang terbaca */
-.member-portal-shell[data-theme-dark="true"] .bg-pink-50,
-.member-portal-shell[data-theme-dark="true"] .bg-pink-100 { background-color: rgba(236, 72, 153, 0.16) !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-orange-50,
-.member-portal-shell[data-theme-dark="true"] .bg-orange-100 { background-color: rgba(249, 115, 22, 0.16) !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-fuchsia-50,
-.member-portal-shell[data-theme-dark="true"] .bg-purple-50,
-.member-portal-shell[data-theme-dark="true"] .bg-purple-100,
-.member-portal-shell[data-theme-dark="true"] .bg-violet-100 { background-color: rgba(168, 85, 247, 0.16) !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-teal-50,
-.member-portal-shell[data-theme-dark="true"] .bg-teal-100 { background-color: rgba(20, 184, 166, 0.16) !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-cyan-50,
-.member-portal-shell[data-theme-dark="true"] .bg-cyan-100 { background-color: rgba(6, 182, 212, 0.16) !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-yellow-50,
-.member-portal-shell[data-theme-dark="true"] .bg-yellow-100 { background-color: var(--ut-warning-soft) !important; }
-
-/* Tombol gelap di tema gelap tidak menyatu dengan latar */
-.member-portal-shell[data-theme-dark="true"] .bg-slate-900,
-.member-portal-shell[data-theme-dark="true"] .bg-slate-800 { background-color: #2A3A55 !important; }
-.member-portal-shell[data-theme-dark="true"] .hover\:bg-slate-800:hover,
-.member-portal-shell[data-theme-dark="true"] .hover\:bg-slate-700:hover { background-color: #35496B !important; }
-.member-portal-shell[data-theme-dark="true"] .bg-slate-700 { background-color: #35496B !important; }
-
-/* Border/ring/divide mengikuti tema di semua mode */
-.member-portal-shell .border-slate-300 { border-color: var(--ut-border) !important; }
-.member-portal-shell .ring-slate-300 { --tw-ring-color: var(--ut-border) !important; }
-.member-portal-shell .divide-slate-300 > :not([hidden]) ~ :not([hidden]) { border-color: var(--ut-border-soft) !important; }
-
-/* Input/select/textarea + placeholder terbaca semua tema/aksen */
-.member-portal-shell input::placeholder,
-.member-portal-shell textarea::placeholder { color: var(--ut-ink-muted) !important; opacity: 1; }
-.member-portal-shell select option { color: var(--ut-ink); background-color: var(--ut-elevated); }
-.member-portal-shell[data-user-theme="neobrutalism"] input,
-.member-portal-shell[data-user-theme="neobrutalism"] select,
-.member-portal-shell[data-user-theme="neobrutalism"] textarea { border-color: #1A1A1A !important; }
-
-/* Tombol nonaktif tetap terbaca, kursor jelas */
-.member-portal-shell button:disabled { opacity: 0.65 !important; cursor: not-allowed; }
