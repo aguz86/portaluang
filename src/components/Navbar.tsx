@@ -631,7 +631,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
             onClick={() => setIsMobileSheetOpen(false)}
           />
-          <div className="relative bg-white border-t border-slate-200 rounded-t-3xl px-4 pt-3 pb-6 max-h-[84vh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
+          <div className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
             {/* Top Grab Handle */}
             <div className="flex justify-center mb-3">
               <div className="w-10 h-1.5 rounded-full bg-slate-300/80" />
@@ -647,7 +647,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={() => setIsMobileSheetOpen(false)}
-                className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600"
+                className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0"
                 aria-label="Tutup Menu"
               >
                 <X className="w-5 h-5" />
@@ -660,7 +660,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>Mode Warna Tampilan</span>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {CURATED_THEMES.map((t) => {
                   const selected = normalizedTheme === t.id;
                   return (
@@ -688,7 +688,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* All Modules Grid */}
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 mb-4">
+            <div className="grid grid-cols-4 gap-x-1.5 gap-y-2.5 mb-4">
               {mobileSheetModules.map((mod) => {
                 const IconComp = mod.icon;
                 const active = currentPath.startsWith(mod.path);
@@ -707,7 +707,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     }`}
                   >
                     <IconComp className="w-5 h-5" />
-                    <span className="text-[11px] font-semibold truncate max-w-full">{mod.label}</span>
+                    <span className="text-[11px] leading-tight font-semibold text-center break-words max-w-full">{mod.label}</span>
                     {mod.badge && (
                       <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
                     )}
@@ -762,13 +762,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* MOBILE FIXED BOTTOM NAVIGATION BAR (With Elevated Center Quick-Add FAB) */}
       <nav
         aria-label="Navigasi Mobile"
-        className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-white/95 backdrop-blur-md border-t border-slate-200/80 pb-[env(safe-area-inset-bottom)] no-print"
+        className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)] no-print"
       >
-        <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-16 px-2">
+        <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-[68px] px-1.5">
           <Link
             to="/app/dashboard"
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/dashboard') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/dashboard') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <LayoutDashboard className="w-5 h-5" />
@@ -777,8 +777,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <Link
             to="/app/transactions"
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/transactions') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/transactions') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <ReceiptText className="w-5 h-5" />
@@ -799,8 +799,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <Link
             to="/app/budget"
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              currentPath.startsWith('/app/budget') ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              currentPath.startsWith('/app/budget') ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
             <Calculator className="w-5 h-5" />
@@ -810,8 +810,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => setIsMobileSheetOpen((v) => !v)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-              isMobileSheetOpen || isSheetModuleActive ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+            className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              isMobileSheetOpen || isSheetModuleActive ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
             aria-label="Menu Lainnya"
           >

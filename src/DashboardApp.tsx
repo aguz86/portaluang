@@ -60,7 +60,7 @@ import { InstallAppModal } from './components/InstallAppModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { safeParseJson } from './utils/safeFetch';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
-import { getStoredThemeMode, getThemeMeta, normalizeThemeMode, persistThemeMode } from './utils/theme';
+import { accentCssVars, getStoredAccent, getStoredThemeMode, getThemeMeta, normalizeAccent, normalizeThemeMode, persistAccent, persistThemeMode } from './utils/theme';
 
 const LOCAL_STORAGE_KEY = 'auraledger_state_v1';
 
@@ -229,13 +229,21 @@ export default function DashboardApp() {
     navigate(target);
   };
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() =>
-    savedState?.themeMode ? normalizeThemeMode(savedState.themeMode) : getStoredThemeMode()
+    getStoredThemeMode(getUserId())
   );
   const setThemeMode = React.useCallback((next: ThemeMode) => {
-    const normalized = persistThemeMode(next);
+    const normalized = persistThemeMode(next, getUserId());
     setThemeModeState(normalized);
   }, []);
   const activeThemeMeta = getThemeMeta(themeMode);
+  const [accentColor, setAccentColorState] = useState<string>(() =>
+    getStoredAccent(getUserId()).id
+  );
+  const setAccentColor = React.useCallback((next: string) => {
+    const accent = persistAccent(next, getUserId());
+    setAccentColorState(accent.id);
+  }, []);
+  const activeAccent = normalizeAccent(accentColor);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -273,8 +281,9 @@ export default function DashboardApp() {
   const applyServerStateSnapshot = React.useCallback((s: any, updatedAt?: string) => {
     skipNextCloudPushRef.current = true;
     const syncedTheme = normalizeThemeMode(s.themeMode);
-    persistThemeMode(syncedTheme);
+    persistThemeMode(syncedTheme, getUserId());
     setThemeModeState(syncedTheme);
+    if (s.accentColor) setAccentColorState(normalizeAccent(s.accentColor).id);
     setAccounts(ensureUniqueIds(s.accounts || INITIAL_ACCOUNTS, "acc"));
     setBudgetCategories(ensureUniqueIds(s.budgetCategories || INITIAL_BUDGET_CATEGORIES, "cat"));
     setBills(ensureUniqueIds(s.bills || INITIAL_BILLS, "bill"));
@@ -391,6 +400,7 @@ export default function DashboardApp() {
   useEffect(() => {
     const fullState = {
       themeMode,
+      accentColor,
       accounts,
       budgetCategories,
       bills,
@@ -424,7 +434,7 @@ export default function DashboardApp() {
     } catch (e) {
       console.error('Failed to save state to localStorage:', e);
     }
-  }, [themeMode, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings]);
+  }, [themeMode, accentColor, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings]);
 
   // Zero-Based Unassigned Pool calculation
   const totalPlannedIncome = budgetCategories
@@ -964,6 +974,8 @@ export default function DashboardApp() {
     <div
       data-user-theme={activeThemeMeta.id}
       data-theme-dark={activeThemeMeta.isDark ? 'true' : 'false'}
+      data-accent={activeAccent.id}
+      style={accentCssVars(activeAccent)}
       className="min-h-screen user-theme-scope member-portal-shell bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
       {/* Navigation Shell */}
@@ -1176,6 +1188,8 @@ export default function DashboardApp() {
             isStandalone={pwa.isStandalone}
             themeMode={themeMode}
             setThemeMode={setThemeMode}
+            accentColor={accentColor}
+            setAccentColor={setAccentColor}
           />
         } />
 
@@ -1183,7 +1197,7 @@ export default function DashboardApp() {
           <GuideView setActiveTab={handleSetActiveTab} onLoadSampleData={handleLoadSampleData} />
         } />
       
-        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} />} />
+        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} accentColor={accentColor} setAccentColor={setAccentColor} />} />
         <Route path="billing/checkout" element={<BillingCheckoutView />} />
         <Route path="billing/success" element={<BillingSuccessView />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />

@@ -245,7 +245,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Top Hero Row: Cobalt Balance Card + Quick Services Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Royal Cobalt Hero Balance Card */}
-        <div className="lg:col-span-7 relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(37,99,235,0.22)]">
+        <div className="lg:col-span-7 relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(37,99,235,0.22)]">
           {/* Subtle Ambient Highlights */}
           <div className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
           <div className="pointer-events-none absolute -bottom-24 -left-12 w-56 h-56 rounded-full bg-sky-400/15 blur-2xl" />
@@ -260,14 +260,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
                 </div>
                 <div className="mt-2 flex items-center gap-3">
-                  <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display">
+                  <h2 className="text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-all">
                     {maskVal(netWorth)}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setHideBalances(!hideBalances)}
                     aria-label={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
-                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors shrink-0"
+                    className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors shrink-0"
                   >
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -291,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {/* Assets & Monthly Cashflow Summary */}
-            <div className="grid grid-cols-3 gap-3 py-3 px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3 py-3 px-3 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
               <div className="min-w-0">
                 <p className="text-[11px] text-blue-100/80 font-medium">Total Aset</p>
                 <p className="text-xs sm:text-sm font-bold text-white tabular-nums truncate mt-0.5">
@@ -317,7 +317,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenQuickAdd}
-                className="flex flex-col items-center gap-2 group"
+                className="flex min-h-[72px] flex-col items-center justify-center gap-2 group"
               >
                 <span className="w-12 h-12 rounded-full bg-white text-[#1D4ED8] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
                   <Plus className="w-5 h-5 stroke-[2.5]" />
@@ -328,7 +328,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('accounts_debt', '/app/accounts')}
-                className="flex flex-col items-center gap-2 group"
+                className="flex min-h-[72px] flex-col items-center justify-center gap-2 group"
               >
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Wallet className="w-5 h-5" />
@@ -339,7 +339,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('zero_based', '/app/budget')}
-                className="flex flex-col items-center gap-2 group"
+                className="flex min-h-[72px] flex-col items-center justify-center gap-2 group"
               >
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Calculator className="w-5 h-5" />
@@ -350,7 +350,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('reports', '/app/reports')}
-                className="flex flex-col items-center gap-2 group"
+                className="flex min-h-[72px] flex-col items-center justify-center gap-2 group"
               >
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <BarChart3 className="w-5 h-5" />
@@ -362,7 +362,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Layanan & Modul Grid Card (Right 5 Cols) */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-[1.75rem] p-4 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -379,7 +379,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-4 gap-x-1 gap-y-2 sm:gap-2.5">
               {shortcutModules.map((mod) => {
                 const Icon = mod.icon;
                 return (
@@ -390,14 +390,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       if (mod.action) mod.action();
                       else if (mod.path) navigate(mod.path);
                     }}
-                    className="flex flex-col items-center gap-1.5 py-2.5 px-1 rounded-2xl hover:bg-slate-50 transition-colors group"
+                    className="flex min-h-[76px] flex-col items-center justify-start gap-1.5 py-2.5 px-0.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors group"
                   >
                     <div
-                      className={`w-11 h-11 rounded-2xl ${mod.bg} ${mod.text} flex items-center justify-center group-hover:scale-105 transition-transform`}
+                      className={`w-12 h-12 rounded-2xl ${mod.bg} ${mod.text} flex items-center justify-center group-hover:scale-105 transition-transform shrink-0`}
                     >
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-[11px] font-semibold text-slate-700 truncate max-w-full">
+                    <span className="text-[11px] leading-tight font-semibold text-slate-700 text-center break-words max-w-full">
                       {mod.label}
                     </span>
                   </button>
@@ -653,7 +653,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Right 5 Cols: Category Donut Breakdown */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-[1.75rem] p-4 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900">Ringkasan Pengeluaran</h3>
             <p className="text-xs text-slate-500">Distribusi kategori pengeluaran bulan ini</p>
@@ -810,7 +810,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Bills & Sinking Funds Quick Tracker */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-5">
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-[1.75rem] p-4 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-5">
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-bold text-slate-900">Tagihan Mendatang</h3>

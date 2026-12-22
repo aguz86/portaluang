@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NotificationSettings, ThemeMode } from '../types';
-import { CURATED_THEMES, normalizeThemeMode } from '../utils/theme';
+import { ACCENT_COLORS, CURATED_THEMES, normalizeAccent, normalizeThemeMode } from '../utils/theme';
 import {
   Settings,
   BellRing,
@@ -33,6 +33,8 @@ interface SettingsViewProps {
   onOpenInstallModal?: () => void;
   themeMode?: ThemeMode;
   setThemeMode?: (theme: ThemeMode) => void;
+  accentColor?: string;
+  setAccentColor?: (accent: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -42,8 +44,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   userId: propUserId,
   onOpenInstallModal,
   isStandalone = false,
-  themeMode = 'fintech_light',
+  themeMode = 'clean',
   setThemeMode,
+  accentColor = 'blue',
+  setAccentColor,
 }) => {
   const normalizedTheme = normalizeThemeMode(themeMode);
   const [localSettings, setLocalSettings] = useState<NotificationSettings>(settings);
@@ -204,15 +208,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Palette className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-base">Mode Warna &amp; Kenyamanan Visual</h3>
+                <h3 className="font-bold text-slate-900 text-base">Tema &amp; Warna Aksen</h3>
                 <p className="text-xs text-slate-500">
-                  Kurangi silau warna putih berlebih dengan pilihan palet lembut atau mode gelap modern.
+                  Pilih tema total, lalu warna aksen. Rekomendasi kami Clean: paling bersih dan mudah dibaca.
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             {CURATED_THEMES.map((t) => {
               const selected = normalizedTheme === t.id;
               return (
@@ -221,7 +225,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   onClick={() => {
                     setThemeMode(t.id);
-                    showToast(`Mode warna diubah ke ${t.name}`);
+                    showToast(`Tema diubah ke ${t.name}`);
                   }}
                   className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
                     selected
@@ -249,8 +253,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 truncate">{t.name}</div>
-                      <div className="text-[11px] text-slate-500 truncate">{t.description}</div>
+                      <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                        {t.name}
+                        {t.recommended && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Rekomendasi</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] leading-snug text-slate-500">{t.description}</div>
                     </div>
                     {selected && (
                       <span className="w-5 h-5 rounded-full bg-[#2563EB] text-white flex items-center justify-center shrink-0">
@@ -262,6 +271,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+
+          {setAccentColor && (
+            <div className="pt-1">
+              <div className="text-xs font-bold text-slate-900 mb-1">Warna Aksen</div>
+              <p className="text-[11px] text-slate-500 mb-3">Berlaku untuk tombol, menu aktif, dan kartu saldo. Semua pilihan kontrasnya aman dan tetap terbaca.</p>
+              <div className="flex flex-wrap gap-2.5">
+                {ACCENT_COLORS.map((a) => {
+                  const selected = normalizeAccent(accentColor).id === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => { setAccentColor(a.id); showToast(`Warna aksen diubah ke ${a.name}`); }}
+                      aria-label={`Warna aksen ${a.name}`}
+                      aria-pressed={selected}
+                      className={`min-h-[52px] flex items-center gap-2 pl-2 pr-3 py-2 rounded-2xl border text-xs font-semibold transition-all ${selected ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white' : 'border-slate-200 bg-slate-50 hover:border-slate-400'}`}
+                    >
+                      <span className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ backgroundColor: a.value }}>
+                        {selected && <Check className="w-4 h-4 stroke-[3]" />}
+                      </span>
+                      {a.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

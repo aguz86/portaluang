@@ -137,6 +137,8 @@ export interface Investment {
 
 
 export type ThemeMode = 
+  | 'clean'
+  | 'neobrutalism'
   | 'fintech_light'
   | 'fintech_dark'
   | 'amber_dark'

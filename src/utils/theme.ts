@@ -1,7 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { ThemeMode } from '../types';
 
-export type CuratedThemeId = 'fintech_light' | 'wealth_elite' | 'fintech_dark' | 'aurora_finance';
+export type CuratedThemeId = 'clean' | 'neobrutalism' | 'fintech_light' | 'wealth_elite' | 'fintech_dark' | 'aurora_finance';
 
 export interface ThemeMeta {
   id: CuratedThemeId;
@@ -9,6 +9,7 @@ export interface ThemeMeta {
   shortName: string;
   description: string;
   isDark: boolean;
+  recommended?: boolean;
   swatches: {
     canvas: string;
     card: string;
@@ -18,6 +19,23 @@ export interface ThemeMeta {
 }
 
 export const CURATED_THEMES: ThemeMeta[] = [
+  {
+    id: 'clean',
+    name: 'Clean',
+    shortName: 'Clean',
+    description: 'Putih bersih, teks kontras, paling mudah dibaca',
+    isDark: false,
+    recommended: true,
+    swatches: { canvas: '#F6F7F9', card: '#FFFFFF', accent: '#2563EB', ink: '#0F172A' },
+  },
+  {
+    id: 'neobrutalism',
+    name: 'Neobrutalism',
+    shortName: 'Brutal',
+    description: 'Border tegas, bayangan keras, berani tapi terbaca',
+    isDark: false,
+    swatches: { canvas: '#FFF6E5', card: '#FFFFFF', accent: '#2563EB', ink: '#111111' },
+  },
   {
     id: 'fintech_light',
     name: 'Slate Mist',
@@ -86,6 +104,10 @@ export function normalizeThemeMode(raw?: string | null): CuratedThemeId {
       return 'aurora_finance';
     case 'wealth_elite':
       return 'wealth_elite';
+    case 'neobrutalism':
+      return 'neobrutalism';
+    case 'clean':
+      return 'clean';
     case 'fintech_light':
     case 'wordpress_blue':
     case 'retro_pixel':
@@ -99,33 +121,78 @@ export function getThemeMeta(mode?: ThemeMode | string | null): ThemeMeta {
   return CURATED_THEMES.find((t) => t.id === id) || CURATED_THEMES[0];
 }
 
-export function getStoredThemeMode(): CuratedThemeId {
-  if (typeof window === 'undefined') return 'fintech_light';
+/* Tema tersimpan PER USER: kunci localStorage membawa userId, dan state sync
+   server juga per user (/api/sync/<userId>). Tanpa userId = scope landing
+   publik saja, tidak pernah membaca/menulis pilihan user mana pun.
+   Tidak ada penulisan tema/aksen ke global_settings. */
+export function themeStorageKey(userId?: string | null): string {
+  return userId ? `${THEME_STORAGE_KEY}:${userId}` : `${THEME_STORAGE_KEY}:landing`;
+}
+export function getStoredThemeMode(userId?: string | null): CuratedThemeId {
+  if (typeof window === 'undefined') return 'clean';
   try {
-    const direct = localStorage.getItem(THEME_STORAGE_KEY);
+    const direct = localStorage.getItem(themeStorageKey(userId));
     if (direct) return normalizeThemeMode(direct);
-    const savedStateRaw = localStorage.getItem('auraledger_state_v1');
-    if (savedStateRaw) {
-      const parsed = JSON.parse(savedStateRaw);
-      if (parsed?.themeMode) return normalizeThemeMode(parsed.themeMode);
-    }
   } catch {
     // ignore storage errors
   }
-  return 'fintech_light';
+  return 'clean';
 }
 
-export function persistThemeMode(mode: ThemeMode | string): CuratedThemeId {
+export function persistThemeMode(mode: ThemeMode | string, userId?: string | null): CuratedThemeId {
   const normalized = normalizeThemeMode(mode);
   if (typeof window !== 'undefined') {
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, normalized);
-      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: normalized }));
+      localStorage.setItem(themeStorageKey(userId), normalized);
+      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { mode: normalized, scope: userId || 'landing' } }));
     } catch {
       // ignore storage errors
     }
   }
   return normalized;
+}
+
+
+export interface AccentColor { id: string; name: string; value: string; hover: string; soft: string; ink: string; }
+/* Kontras aman: semua aksen cukup gelap untuk teks putih di tombol dan teks di latar terang. */
+export const ACCENT_COLORS: AccentColor[] = [
+  { id: 'blue', name: 'Biru', value: '#2563EB', hover: '#1D4ED8', soft: 'rgba(37,99,235,0.11)', ink: '#1D4ED8' },
+  { id: 'emerald', name: 'Zamrud', value: '#047857', hover: '#065F46', soft: 'rgba(4,120,87,0.12)', ink: '#047857' },
+  { id: 'violet', name: 'Ungu', value: '#6D28D9', hover: '#5B21B6', soft: 'rgba(109,40,217,0.12)', ink: '#6D28D9' },
+  { id: 'rose', name: 'Merah Muda', value: '#BE123C', hover: '#9F1239', soft: 'rgba(190,18,60,0.11)', ink: '#BE123C' },
+  { id: 'amber', name: 'Kuning Tua', value: '#B45309', hover: '#92400E', soft: 'rgba(180,83,9,0.13)', ink: '#B45309' },
+  { id: 'teal', name: 'Toska', value: '#0F766E', hover: '#115E59', soft: 'rgba(15,118,110,0.12)', ink: '#0F766E' },
+  { id: 'slate', name: 'Hitam Slate', value: '#1E293B', hover: '#0F172A', soft: 'rgba(30,41,59,0.10)', ink: '#1E293B' },
+];
+export const ACCENT_STORAGE_KEY = 'auraledger_accent_color';
+const ACCENT_CHANGE_EVENT = 'auraledger-accent-change';
+export function normalizeAccent(raw?: string | null): AccentColor {
+  return ACCENT_COLORS.find((a) => a.id === raw) || ACCENT_COLORS[0];
+}
+export function getStoredAccent(userId?: string | null): AccentColor {
+  if (typeof window === 'undefined') return ACCENT_COLORS[0];
+  try {
+    const key = userId ? `${ACCENT_STORAGE_KEY}:${userId}` : ACCENT_STORAGE_KEY;
+    return normalizeAccent(localStorage.getItem(key));
+  } catch { return ACCENT_COLORS[0]; }
+}
+export function persistAccent(id: string, userId?: string | null): AccentColor {
+  const accent = normalizeAccent(id);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(userId ? `${ACCENT_STORAGE_KEY}:${userId}` : `${ACCENT_STORAGE_KEY}:landing`, accent.id);
+      window.dispatchEvent(new CustomEvent(ACCENT_CHANGE_EVENT, { detail: accent.id }));
+    } catch { /* ignore */ }
+  }
+  return accent;
+}
+export function accentCssVars(accent: AccentColor): React.CSSProperties {
+  return {
+    ['--ut-accent' as any]: accent.value,
+    ['--ut-accent-hover' as any]: accent.hover,
+    ['--ut-accent-soft' as any]: accent.soft,
+    ['--ut-accent-ink' as any]: accent.ink,
+  };
 }
 
 export function useUserTheme() {
@@ -138,15 +205,13 @@ export function useUserTheme() {
 
   useEffect(() => {
     const handleEvent = (e: Event) => {
-      const custom = e as CustomEvent<CuratedThemeId>;
-      if (custom.detail) {
-        setThemeModeState(normalizeThemeMode(custom.detail));
-      } else {
-        setThemeModeState(getStoredThemeMode());
+      const custom = e as CustomEvent<{ mode: CuratedThemeId; scope: string }>;
+      if (custom.detail?.scope === 'landing') {
+        setThemeModeState(normalizeThemeMode(custom.detail.mode));
       }
     };
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === THEME_STORAGE_KEY && e.newValue) {
+      if (e.key === themeStorageKey() && e.newValue) {
         setThemeModeState(normalizeThemeMode(e.newValue));
       }
     };
