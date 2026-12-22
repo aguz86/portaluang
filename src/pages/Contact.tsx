@@ -1,25 +1,40 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SocialIcons } from "../components/SocialIcons";
 import { useSiteSettings } from "../hooks/useSiteSettings";
-import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle } from "lucide-react";
+import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket } from "lucide-react";
 
 export default function Contact() {
   const { settings } = useGlobalSettings();
   const site = useSiteSettings();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
+  const [website, setWebsite] = useState(""); // honeypot anti bot, tidak ditampilkan
   const [error, setError] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [ticketNumber, setTicketNumber] = useState("");
+  const [copied, setCopied] = useState(false);
+  const submitted = Boolean(ticketNumber);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Pengguna yang sudah masuk tidak perlu mengetik ulang nama dan email.
+  useEffect(() => {
+    try {
+      const profile = JSON.parse(localStorage.getItem("auraledger_user_profile") || "{}");
+      if (profile.name) setName((prev) => prev || String(profile.name));
+      if (profile.email) setEmail((prev) => prev || String(profile.email));
+    } catch { /* profil lokal tidak terbaca, form tetap kosong */ }
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
     const cleanName = name.trim();
     const cleanEmail = email.trim();
+    const cleanSubject = subject.trim();
     const cleanMessage = message.trim();
 
     if (cleanName.length < 2) {
@@ -30,15 +45,48 @@ export default function Contact() {
       setError("Format alamat email tidak valid.");
       return;
     }
+    if (cleanSubject.length < 3) {
+      setError("Subjek minimal 3 karakter, contoh: Kendala pembayaran.");
+      return;
+    }
     if (cleanMessage.length < 10) {
       setError("Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan kamu.");
       return;
     }
 
-    setSubmitted(true);
-    setName("");
-    setEmail("");
-    setMessage("");
+    setSending(true);
+    try {
+      const res = await fetch("/api/contact/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cleanName,
+          email: cleanEmail,
+          subject: cleanSubject,
+          message: cleanMessage,
+          website,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.ticket?.ticketNumber) {
+        throw new Error(data.error || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
+      }
+      setTicketNumber(data.ticket.ticketNumber);
+      setSubject("");
+      setMessage("");
+      setCopied(false);
+    } catch (err: any) {
+      setError(err.message || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const copyTicket = async () => {
+    try {
+      await navigator.clipboard.writeText(ticketNumber);
+      setCopied(true);
+    } catch { /* clipboard ditolak browser, nomor tetap terlihat */ }
   };
 
   return (
@@ -105,12 +153,34 @@ export default function Contact() {
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <h2 className="text-xl font-extrabold text-slate-900">Pesan Terkirim</h2>
+              <div className="max-w-sm mx-auto rounded-2xl border border-blue-200 bg-blue-50 px-4 py-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1.5">
+                  <Ticket className="w-4 h-4 text-[#2563EB]" /> Nomor Tiket Kamu
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <span className="font-mono text-2xl font-extrabold tracking-wide text-slate-900">{ticketNumber}</span>
+                  <button
+                    type="button"
+                    onClick={copyTicket}
+                    aria-label="Salin nomor tiket"
+                    className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl bg-white border border-blue-200 text-[#2563EB] hover:bg-blue-100 transition-colors"
+                  >
+                    {copied ? <Check className="w-5 h-5 text-emerald-600" /> : <Copy className="w-5 h-5" />}
+                  </button>
+                </div>
+                <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold px-3 py-1">
+                  Status: Pending (Menunggu)
+                </span>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Simpan nomor tiket ini. Sebutkan nomornya saat menghubungi kami lagi agar pesanmu cepat ditemukan.
+                </p>
+              </div>
               <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
                 Terima kasih telah menghubungi {settings.appName}. Tim bantuan kami akan meninjau pesanmu dan membalasnya melalui email sesegera mungkin.
               </p>
               <button
                 type="button"
-                onClick={() => setSubmitted(false)}
+                onClick={() => setTicketNumber("")}
                 className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
               >
                 Kirim Pesan Lainnya
@@ -157,11 +227,27 @@ export default function Contact() {
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                  Subjek
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Contoh: Kendala pembayaran"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Pesan
                 </label>
                 <textarea
                   rows={4}
                   required
+                  maxLength={2000}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Tuliskan pertanyaan atau masukan kamu di sini..."
@@ -169,13 +255,29 @@ export default function Contact() {
                 />
               </div>
 
+              {/* Honeypot anti bot: manusia tidak melihat dan tidak mengisi ini. */}
+              <input
+                type="text"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                className="hidden"
+              />
+
               <button
                 type="submit"
-                className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm shadow-sm shadow-blue-600/20"
+                disabled={sending}
+                className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm shadow-sm shadow-blue-600/20"
               >
-                <Send className="w-4 h-4" />
-                <span>Kirim Pesan</span>
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                <span>{sending ? "Mengirim…" : "Kirim Pesan"}</span>
               </button>
+              <p className="text-xs text-slate-500 text-center leading-relaxed">
+                Setelah terkirim, kamu langsung mendapat nomor tiket otomatis sebagai bukti pesan diterima.
+              </p>
             </form>
           )}
         </div>

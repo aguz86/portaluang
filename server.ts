@@ -51,6 +51,7 @@ import {
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
+import { registerContactTicketRoutes } from './server/contactTickets';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import {
   getEmailConfig,
@@ -679,6 +680,7 @@ async function startServer() {
   registerAffiliateRoutes(app, pool);
   registerBannerRoutes(app, pool);
   registerSiteSettingsRoutes(app, pool);
+  registerContactTicketRoutes(app, pool);
 
   // Verify current admin Bearer token is still valid
   app.get('/api/admin/session-check', (_req, res) => {
@@ -763,7 +765,7 @@ async function startServer() {
       const count = approved.length;
       const average = count ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / count) * 10) / 10 : 0;
       res.json({ success: true, count, average, reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
-    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
+    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat review' }); }
   });
   app.post('/api/reviews', async (req, res) => {
     try {
@@ -771,10 +773,10 @@ async function startServer() {
       const rating = Number(req.body?.rating);
       const text = String(req.body?.text || '').trim();
       if (!email.includes('@') || !(rating >= 1 && rating <= 5) || text.length < 10 || text.length > 500) {
-        return res.status(400).json({ success: false, error: 'Penilaian 1–5 dan ulasan sepanjang 10–500 karakter wajib diisi.' });
+        return res.status(400).json({ success: false, error: 'Rating 1-5 dan review 10-500 karakter wajib diisi.' });
       }
       const profileRes = await pool.query('SELECT id, data FROM app_state WHERE id = $1 OR id = $2', ['user_profile_' + email, email]);
-      if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang dapat mengirim ulasan.' });
+      if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang bisa mengirim review.' });
       const profileRow = profileRes.rows.find((r: any) => String(r.id).startsWith('user_profile_')) || profileRes.rows[0];
       const pd: any = typeof profileRow.data === 'string' ? JSON.parse(profileRow.data) : profileRow.data;
       const name = String(pd?.name || pd?.profile?.name || pd?.userProfile?.name || email.split('@')[0]).slice(0, 60);
@@ -785,11 +787,11 @@ async function startServer() {
       else reviews.push({ id: crypto.randomUUID(), email, name, rating, text, status: 'pending', createdAt: now });
       await saveReviews(reviews);
       res.json({ success: true, status: 'pending', message: 'Review terkirim dan menunggu moderasi admin.' });
-    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim ulasan.' }); }
+    } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim review' }); }
   });
   app.get('/api/admin/reviews', async (_req, res) => {
     try { res.json({ success: true, reviews: (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))) }); }
-    catch { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
+    catch { res.status(500).json({ success: false, error: 'Gagal memuat review' }); }
   });
   app.post('/api/admin/reviews/:id/moderate', async (req, res) => {
     try {
@@ -797,11 +799,11 @@ async function startServer() {
       if (!status) return res.status(400).json({ success: false, error: 'Status tidak valid' });
       const reviews = await loadReviews();
       const review = reviews.find((r: any) => r.id === req.params.id);
-      if (!review) return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
+      if (!review) return res.status(404).json({ success: false, error: 'Review tidak ditemukan' });
       review.status = status; review.moderatedAt = new Date().toISOString();
       await saveReviews(reviews);
       res.json({ success: true, status });
-    } catch { res.status(500).json({ success: false, error: 'Gagal meninjau ulasan.' }); }
+    } catch { res.status(500).json({ success: false, error: 'Gagal moderasi review' }); }
   });
 
   // API Route: Public Settings (for Pixel, App config, and AI Personality)
@@ -911,12 +913,12 @@ async function startServer() {
         title: d.maintenanceTitle || 'Sistem Sedang Dalam Pemeliharaan',
         message:
           d.maintenanceMessage ||
-          'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat dan stabil. Data keuanganmu tetap aman.',
+          'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan Anda tetap aman.',
         estimatedEnd: d.maintenanceEstimatedEnd || '',
         compensationBannerEnabled: Boolean(d.compensationBannerEnabled),
         compensationBannerText:
           d.compensationBannerText ||
-          'Sebagai bentuk apresiasi atas kesabaranmu selama pemeliharaan, seluruh pengguna aktif berhak menerima tambahan masa langganan sebagai kompensasi.',
+          'Sebagai bentuk apresiasi atas kesabaran Anda selama maintenance, seluruh pengguna aktif berhak menerima kompensasi tambahan masa langganan.',
         updatedAt: d.maintenanceUpdatedAt || null,
       };
 
@@ -932,7 +934,7 @@ async function startServer() {
         aiTone: d.aiTone || 'professional_supportive',
         aiSystemPrompt: d.aiSystemPrompt || '',
         heroTitle1: d.heroTitle1 || 'Tinggalkan Spreadsheet Rumit.',
-        heroTitle2Prefix: d.heroTitle2Prefix || 'Kuasai uangmu dengan ',
+        heroTitle2Prefix: d.heroTitle2Prefix || 'Kuasai Uang Anda dengan ',
         heroSubtitle:
           d.heroSubtitle ||
           'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
@@ -1065,32 +1067,32 @@ async function startServer() {
   // agar yang tampil live selalu skema dan alur resmi JargonPayment Sam, tanpa
   // mengubah data tersimpan.
   const AFFILIATE_SCHEME_NOTE =
-    'Skema resmi program afiliasi Portal Uang: komisi berulang 30% dari pembayaran ' +
-    'pertama dan setiap perpanjangan langganan pengguna yang kamu ajak selama ia tetap berlangganan. Komisi ditahan selama ' +
-    '14 hari. Pencairan minimum Rp20.000 ke saldo e-wallet JargonPayment menggunakan ID ' +
-    'pencairan J00001 sampai J10000 setelah disetujui admin.';
+    'Skema resmi program afiliasi Portal Uang: komisi 30% recurring dari pembayaran ' +
+    'pertama dan setiap perpanjangan downline selama ia masih berlangganan, masa tahan ' +
+    '14 hari, minimal pencairan Rp20.000 ke saldo e-wallet JargonPayment memakai ID ' +
+    'pencairan J00001 sampai J10000 setelah approval admin.';
   const AFFILIATE_FLOW_NOTE =
-    'Alur pendaftaran afiliator: 1) Daftar Portal Uang. 2) Verifikasi email terdaftar ' +
-    'di halaman afiliator. 3) Setelah email terverifikasi, tombol Daftar JargonPayment muncul. ' +
-    '4) Daftar di jargonpayment.com/register. 5) Dapatkan ID pencairan J00001 sampai J10000. ' +
-    '6) Bergabung sebagai afiliator. 7) Kamu mendapatkan tautan dan QR referral.\n' +
-    'Alur pencairan komisi: 1) Pengguna yang kamu ajak membayar atau memperpanjang langganan. ' +
-    '2) Komisi berulang 30% ditahan selama 14 hari. 3) Setelah tersedia, pencairan minimum ' +
-    'Rp20.000. 4) Isi ID pencairan dan konfirmasi PIN. 5) Admin memberikan persetujuan. ' +
-    '6) Komisi masuk ke saldo e-wallet JargonPayment.';
+    'Alur pendaftaran afiliasi: 1) Daftar Portal Uang. 2) Validasi email terdaftar ' +
+    'di halaman afiliator. 3) Email tervalidasi, tombol Daftar JargonPayment muncul. ' +
+    '4) Daftar di jargonpayment.com/register. 5) Ambil ID pencairan J00001 sampai J10000. ' +
+    '6) Gabung afiliasi. 7) Kamu dapat link dan QR referral.\n' +
+    'Alur pencairan komisi: 1) Downline membayar atau memperpanjang langganan. ' +
+    '2) Komisi 30% recurring masuk masa tahan 14 hari. 3) Saldo tersedia, minimal ' +
+    'pencairan Rp20.000. 4) Isi form ID pencairan dan konfirmasi PIN. 5) Approval ' +
+    'admin. 6) Komisi masuk saldo e-wallet JargonPayment.';
   const sanitizeAffiliateSchemeText = (text: string): string => {
     if (!/afiliasi|affiliate|referral|downline/i.test(text)) return text;
     let out = text
       .replace(/komisi\s+15\s*%\s*(dari\s+)?pembayaran pertama/gi,
-        'komisi berulang 30% dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang kamu ajak selama ia tetap berlangganan')
+        'komisi 30% recurring dari pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan')
       .replace(/15\s*%\s*(dari\s+)?pembayaran pertama/gi,
-        '30% berulang dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang kamu ajak selama ia tetap berlangganan')
-      .replace(/komisi\s+15\s*%/gi, 'komisi berulang 30%')
+        '30% recurring dari pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan')
+      .replace(/komisi\s+15\s*%/gi, 'komisi 30% recurring')
       .replace(/[^.\n]*bonus[^.\n]*Rp\s?25\.000[^.\n]*(\.|$)/gi, '')
       .replace(/[^.\n]*Rp\s?25\.000[^.\n]*5\s*referral[^.\n]*(\.|$)/gi, '')
       // Flowchart lama generik: langkah salin link referral diganti alur resmi.
       .replace(/[^.\n]*salin link referral[^.\n]*(\.|$)/gi,
-        'Daftar Portal Uang, verifikasi email terdaftar, lalu setelah tombol Daftar JargonPayment muncul, daftar di jargonpayment.com/register, dapatkan ID pencairan J00001 sampai J10000, bergabung sebagai afiliator, dan terima tautan serta QR referral.')
+        'Daftar Portal Uang, validasi email terdaftar, tombol Daftar JargonPayment muncul, daftar di jargonpayment.com/register, ambil ID pencairan J00001 sampai J10000, gabung afiliasi, lalu kamu dapat link dan QR referral.')
       // Tujuan pencairan lama rekening/e-wallet diganti saldo e-wallet JargonPayment.
       .replace(/rekening\s*(bank\s*)?(\/|atau|dan)\s*e-?wallet/gi, 'saldo e-wallet JargonPayment')
       .replace(/e-?wallet\s*(\/|atau|dan)\s*rekening(\s*bank)?/gi, 'saldo e-wallet JargonPayment')
@@ -1098,11 +1100,11 @@ async function startServer() {
         '$1 ke saldo e-wallet JargonPayment')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    if (!/30\s*%\s*(recurring|berulang)|berulang\s+30\s*%/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
+    if (!/30\s*%\s*recurring/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
     else if (!/masa tahan 14 hari/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
     // Konten artikel/panduan (bukan judul/ringkasan pendek) yang belum memuat alur
     // JargonPayment ditambahi flowchart resmi pendaftaran dan pencairan.
-    if (out.length > 200 && (!/(validasi|verifikasi) email/i.test(out) || !/J00001/i.test(out))) {
+    if (out.length > 200 && (!/validasi email/i.test(out) || !/J00001/i.test(out))) {
       out = `${out}\n\n${AFFILIATE_FLOW_NOTE}`;
     }
     return out;
@@ -2252,7 +2254,7 @@ async function startServer() {
     try {
       const { recipients, subject, title, body, ctaText, ctaUrl, category } = req.body || {};
       if (!Array.isArray(recipients) || recipients.length === 0) {
-        return res.status(400).json({ success: false, error: 'Pilih setidaknya satu akun penerima pada daftar.' });
+        return res.status(400).json({ success: false, error: 'Pilih minimal 1 akun penerima pada checklist.' });
       }
       if (!subject || !String(subject).trim() || !body || !String(body).trim()) {
         return res.status(400).json({ success: false, error: 'Subjek dan isi pesan email wajib diisi.' });
@@ -2596,7 +2598,7 @@ async function startServer() {
           `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
           [otpKey, JSON.stringify(record)]
         );
-        return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali emailmu.' });
+        return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali email Anda.' });
       }
 
       record.used = true;
@@ -2773,12 +2775,12 @@ async function startServer() {
           maintenanceTitle: d.maintenanceTitle || 'Sistem Sedang Dalam Pemeliharaan',
           maintenanceMessage:
             d.maintenanceMessage ||
-            'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat dan stabil. Data keuanganmu tetap aman.',
+            'Kami sedang melakukan pemeliharaan dan peningkatan server agar layanan semakin cepat & stabil. Data keuangan Anda tetap aman.',
           maintenanceEstimatedEnd: d.maintenanceEstimatedEnd || '',
           compensationBannerEnabled: Boolean(d.compensationBannerEnabled),
           compensationBannerText:
             d.compensationBannerText ||
-            'Sebagai bentuk apresiasi atas kesabaranmu selama pemeliharaan, seluruh pengguna aktif berhak menerima tambahan masa langganan sebagai kompensasi.',
+            'Sebagai bentuk apresiasi atas kesabaran Anda selama maintenance, seluruh pengguna aktif berhak menerima kompensasi tambahan masa langganan.',
           maintenanceUpdatedAt: d.maintenanceUpdatedAt || null,
         },
         users,
@@ -3063,10 +3065,10 @@ async function startServer() {
             });
             const tgText =
               `🎁 *KOMPENSASI LANGGANAN +${bonusDays} HARI*\n\n` +
-              `Halo ${profile.name || 'Sahabat Portal Uang'}, masa aktif langgananmu ditambah *+${bonusDays} Hari*.\n` +
+              `Halo ${profile.name || 'Sahabat Portal Uang'}, masa aktif langganan Anda ditambah *+${bonusDays} Hari*.\n` +
               `• Keterangan: ${cleanReason}\n` +
               `• Aktif hingga: *${expDisplay}*\n` +
-              (createInvoice ? `• Nomor tagihan: \`${invoiceNumber}\` (Rp 0 / Lunas)` : '');
+              (createInvoice ? `• No. Invoice: \`${invoiceNumber}\` (Rp 0 / Lunas)` : '');
 
             const tgResp = await fetch(`https://api.telegram.org/bot${botInfo.token}/sendMessage`, {
               method: 'POST',
@@ -3216,7 +3218,7 @@ async function startServer() {
 
       const txEmail = String(tx.email || tx.userId || '').toLowerCase();
       if (!isAdmin && (!queryEmail || txEmail !== queryEmail)) {
-        return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
+        return res.status(403).json({ success: false, error: 'Akses invoice ditolak.' });
       }
 
       const pdfBuffer = await generateInvoicePDFBuffer(tx);
@@ -3224,7 +3226,7 @@ async function startServer() {
       res.setHeader('Content-Disposition', `attachment; filename="Invoice_${tx.merchantOrderId}.pdf"`);
       res.send(pdfBuffer);
     } catch (err: any) {
-      res.status(500).json({ success: false, error: 'Gagal membuat PDF tagihan.' });
+      res.status(500).json({ success: false, error: 'Gagal membuat PDF invoice.' });
     }
   });
 
@@ -3263,13 +3265,13 @@ async function startServer() {
       
       response = "🤖 **[Mode Algoritma Cerdas]**\n\n";
       if (debtAccounts.length === 0) {
-        response += "Kabar baik! Berdasarkan data yang ada, kamu tidak memiliki catatan utang. Tetap jaga arus uangmu dan fokuslah memperbesar tabungan serta investasi.";
+        response += "Selamat! Dari data yang ada, Kamu tidak memiliki catatan hutang. Tetap jaga kesehatan arus kas dan fokus perbesar tabungan investasi.";
       } else {
         let totalDebt = debtAccounts.reduce((acc: number, curr: any) => acc + Math.abs(Number(curr.balance || 0)), 0);
-        response += `Berdasarkan perhitungan sistem, total kewajiban utangmu saat ini adalah **Rp ${totalDebt.toLocaleString('id-ID')}**.\n\n`;
+        response += `Berdasarkan kalkulasi sistem, total kewajiban hutang Kamu saat ini adalah **Rp ${totalDebt.toLocaleString('id-ID')}**.\n\n`;
         response += "**Rekomendasi Strategi Pelunasan:**\n";
-        response += "- **Metode Snowball:** Jika kamu membutuhkan motivasi, lunasi utang dengan nominal terkecil terlebih dahulu. Setelah lunas, gunakan dana cicilannya untuk membayar utang berikutnya.\n";
-        response += "- **Metode Avalanche:** Jika kamu ingin menghemat total bunga, urutkan utang berdasarkan suku bunga tertinggi dan lunasi yang tertinggi terlebih dahulu.\n";
+        response += "- **Metode Snowball:** Jika Kamu butuh motivasi psikologis, lunasi hutang dengan nominal terkecil lebih dulu. Begitu lunas, gunakan uang cicilannya untuk menggempur hutang berikutnya.\n";
+        response += "- **Metode Avalanche:** Jika Kamu ingin menghemat total bunga (paling matematis), urutkan hutang berdasarkan suku bunga tertinggi dan lunasi lebih dulu.\n";
       }
     } else if (mode === 'parse_statement') {
       response = `[      \n  {"date": "2026-08-01", "payee": "Mode Ekstraksi Offline", "amount": 0, "category": "Lainnya", "type": "expense", "notes": "Sistem sedang dalam mode algoritma karena limit AI tercapai. Mohon catat transaksi secara manual."}\n]`;
@@ -3307,7 +3309,7 @@ async function startServer() {
       if (userUsage >= DAILY_LIMIT) {
         return res.status(429).json({
           success: false, 
-          error: `Batas harian tercapai (${DAILY_LIMIT}/${DAILY_LIMIT}). Akun Gmail kamu (${userId}) sudah mencapai batas. Kamu belum dapat menggunakan penasihat AI lagi hingga besok.`
+          error: `Limit harian tercapai (${DAILY_LIMIT}/${DAILY_LIMIT}). Akun Gmail Anda (${userId}) sudah mencapai batas. Anda tidak bisa menggunakan penasihat AI sampai besok.`
         });
       }
       
@@ -3368,7 +3370,7 @@ async function startServer() {
 
       let systemInstruction = `Anda adalah ${currentAiName}, ${currentAiRole} berpengalaman di dalam aplikasi keuangan Portal Uang.
 ${toneInstruction}
-Topik utama: anggaran Semua Uang Ada Tugasnya, pembagian gaji bulanan, strategi melunasi utang dari saldo terkecil atau bunga terbesar, tabungan tujuan (mudik, pajak, servis), serta pertumbuhan kekayaan bersih.
+Topik utama: penganggaran berbasis nol (Zero-Based Budgeting), alokasi gaji bulanan, stratei pelunasan hutang (Snowball vs Avalanche), pos sinking fund (mudik, pajak, servis), serta pertumbuhan kekayaan bersih.
 ${customSystemPrompt ? `Instruksi khusus tambahan dari admin:\n${customSystemPrompt}\n` : ''}
 Format jawaban WAJIB rapi dan enak dibaca di HP:
 ✅ Checklist/icon di awal tiap baris poin (✅ 📌 ⚠️ 💡), satu poin per baris.
@@ -3396,10 +3398,10 @@ Berikan:
 Hasilkan array JSON objek yang valid dengan kunci: "date" (YYYY-MM-DD), "payee", "amount" (angka nominal Rupiah), "category", "type" ('expense'|'income'), "notes".
 Kembalikan HANYA JSON mentah tanpa komentar tambahan atau tanda backtick markdown di luar JSON.`;
       } else if (mode === 'debt_strategy') {
-        prompt = `Analisis kewajiban utang berikut dan evaluasi strategi pelunasan dari saldo terkecil dibandingkan bunga terbesar:
+        prompt = `Analisis kewajiban hutang berikut dan evaluasi strategi pelunasan Snowball vs Avalanche:
 ${JSON.stringify(payload, null, 2)}
 
-Pertanyaan/Konteks pengguna: ${userPrompt || 'Bagaimana cara melunasi utang ini dengan cepat dan bunga yang paling hemat?'}
+Pertanyaan/Konteks pengguna: ${userPrompt || 'Bagaimana cara melunasi hutang ini paling cepat dengan bunga paling hemat?'}
 Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matematika dan motivasi psikologis dalam Bahasa Indonesia.`;
       } else {
         prompt = `Pertanyaan pengguna: ${userPrompt}\n\nKonteks gambaran umum keuangan: ${JSON.stringify(payload || {}, null, 2)}`;
@@ -3703,7 +3705,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           totalActive: result.methods.length,
           methods: result.methods,
           warning: result.methods.length === 0
-            ? 'Belum ada kanal pembayaran yang aktif, atau seluruh kanal sedang mengalami gangguan.'
+            ? 'Belum ada kanal pembayaran yang diaktifkan atau seluruh kanal sedang mengalami gangguan di Dashboard Duitku Anda.'
             : undefined,
         });
       }
@@ -3944,7 +3946,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         if (!config.sandboxWhitelist.includes(userEmail)) {
           return res.status(403).json({ 
             success: false, 
-            error: 'Sistem pembayaran sedang dalam mode uji coba internal. Akun emailmu belum diizinkan mencoba transaksi ini.' 
+            error: 'Sistem pembayaran sedang dalam mode uji coba (Sandbox) internal. Akun email Anda belum diizinkan (whitelisted) untuk mencoba transaksi ini.' 
           });
         }
       }
@@ -3981,7 +3983,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
           pendingInvoice: existingPending,
-          error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId} • ${existingPending.paymentMethodName}). Selesaikan pembayaran tersebut atau tunggu hingga masa berlakunya berakhir sebelum membuat tagihan baru.`,
+          error: `Anda masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId} • ${existingPending.paymentMethodName}). Selesaikan pembayaran tersebut atau tunggu hingga masa berlakunya berakhir (expired) sebelum membuat order baru.`,
         });
       }
 
@@ -4004,7 +4006,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           return res.status(400).json({
             success: false,
             refreshMethods: true,
-            error: `Metode pembayaran ${channelInfo.name} (${channelCode}) sedang tidak aktif atau mengalami gangguan. Silakan pilih metode pembayaran lain yang tersedia.`,
+            error: `Metode pembayaran ${channelInfo.name} (${channelCode}) sedang tidak aktif di Dashboard Duitku Anda atau sedang mengalami gangguan/pemeliharaan. Silakan pilih metode pembayaran lain yang tersedia.`,
           });
         }
         if (activeMatch.paymentName && !paymentMethodName) {
@@ -4416,7 +4418,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
           pendingInvoice: existingPending,
-          error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
+          error: `Anda masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga kedaluwarsa sebelum membuat order baru.`,
         });
       }
 
