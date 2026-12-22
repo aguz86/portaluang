@@ -156,11 +156,40 @@ function inferPaymentType(
   return "va";
 }
 
+const DUMMY_PHONE_NUMBERS = new Set([
+  "08123456789",
+  "081234567890",
+  "08111111111",
+  "081111111111",
+  "08000000000",
+  "080000000000",
+  "08999999999",
+  "089999999999",
+]);
+
+function isSequentialPhoneDigits(value: string): boolean {
+  if (value.length < 8) return false;
+  let ascending = true;
+  let descending = true;
+  for (let i = 1; i < value.length; i += 1) {
+    const previous = Number(value[i - 1]);
+    const current = Number(value[i]);
+    if (current !== (previous + 1) % 10) ascending = false;
+    if (current !== (previous + 9) % 10) descending = false;
+  }
+  return ascending || descending;
+}
+
 function normalizePhoneClient(rawPhone: string): string {
-  const digits = String(rawPhone || "").replace(/\D/g, "");
-  if (!digits) return "";
-  if (digits.startsWith("62")) return "0" + digits.slice(2);
-  if (digits.startsWith("8")) return "0" + digits;
+  const raw = String(rawPhone || "").trim();
+  if (!raw || /[^\d+\s().-]/.test(raw)) return "";
+  let digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("62")) digits = "0" + digits.slice(2);
+  else if (digits.startsWith("8")) digits = "0" + digits;
+  if (!/^08[1-9]\d{7,10}$/.test(digits)) return "";
+  if (DUMMY_PHONE_NUMBERS.has(digits)) return "";
+  if (/^(\d)\1+$/.test(digits.slice(2))) return "";
+  if (isSequentialPhoneDigits(digits.slice(2))) return "";
   return digits;
 }
 
@@ -484,9 +513,9 @@ export default function Checkout() {
     if (isTrial || finalTotal <= 0) return;
 
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
-    if (methodCode === "OV" && normalizedPhone.length < 10) {
+    if (methodCode === "OV" && !normalizedPhone) {
       setPaymentMethod("OV");
-      setPhoneError("Masukkan nomor ponsel yang terdaftar di akun OVO milikmu (contoh: 081234567890).");
+      setPhoneError("Masukkan nomor ponsel Indonesia yang terdaftar di akun OVO milikmu. Nomor contoh atau dummy tidak dapat digunakan.");
       setTimeout(() => {
         phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 60);
@@ -516,7 +545,7 @@ export default function Checkout() {
           paymentMethodName: selectedMethodObj?.paymentName,
           email: userProfile.email || "user@portaluang.id",
           customerName: userProfile.name || "Pengguna Portal Uang",
-          phoneNumber: normalizedPhone || undefined,
+          ...(normalizedPhone ? { phoneNumber: normalizedPhone } : {}),
           affiliateCode: localStorage.getItem('pu_affiliate_ref') || '',
         }),
       });
@@ -1365,7 +1394,7 @@ export default function Checkout() {
                             setEwalletPhone(e.target.value);
                             setPhoneError("");
                           }}
-                          placeholder="Contoh: 081234567890"
+                          placeholder="08xxxxxxxxxx"
                           className="flex-1 min-h-[42px] bg-white border border-slate-300 focus:border-[#2563EB] rounded-xl px-4 py-2 text-xs text-slate-900 outline-none"
                         />
                         <button

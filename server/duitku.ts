@@ -58,16 +58,51 @@ export function isTransactionExpired(tx: Pick<DuitkuTransaction, 'expiresAt' | '
   return Number.isFinite(expiryMs) && nowMs >= expiryMs;
 }
 
-export function normalizeIndonesianPhone(rawPhone?: string, fallback = '08123456789'): string {
-  const digits = String(rawPhone || '').replace(/\D/g, '');
-  if (!digits) return fallback;
-  let normalized = digits;
-  if (normalized.startsWith('62')) {
-    normalized = '0' + normalized.slice(2);
-  } else if (normalized.startsWith('8')) {
-    normalized = '0' + normalized;
+const DUMMY_INDONESIAN_PHONES = new Set([
+  '08123456789',
+  '081234567890',
+  '08111111111',
+  '081111111111',
+  '08000000000',
+  '080000000000',
+  '08999999999',
+  '089999999999',
+]);
+
+function isSequentialDigits(value: string): boolean {
+  if (value.length < 8) return false;
+  let ascending = true;
+  let descending = true;
+  for (let i = 1; i < value.length; i += 1) {
+    const previous = Number(value[i - 1]);
+    const current = Number(value[i]);
+    if (current !== (previous + 1) % 10) ascending = false;
+    if (current !== (previous + 9) % 10) descending = false;
   }
-  return normalized.slice(0, 15) || fallback;
+  return ascending || descending;
+}
+
+export function validateIndonesianMobilePhone(rawPhone?: string): string | null {
+  const raw = String(rawPhone || '').trim();
+  if (!raw || /[^\d+\s().-]/.test(raw)) return null;
+
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('62')) {
+    digits = `0${digits.slice(2)}`;
+  } else if (digits.startsWith('8')) {
+    digits = `0${digits}`;
+  }
+
+  // Indonesian mobile numbers use the 08 prefix and are 10-13 digits long.
+  if (!/^08[1-9]\d{7,10}$/.test(digits)) return null;
+  if (DUMMY_INDONESIAN_PHONES.has(digits)) return null;
+  if (/^(\d)\1+$/.test(digits.slice(2))) return null;
+  if (isSequentialDigits(digits.slice(2))) return null;
+  return digits;
+}
+
+export function normalizeIndonesianPhone(rawPhone?: string): string {
+  return validateIndonesianMobilePhone(rawPhone) || '';
 }
 
 export function getDuitkuEnvFromServer(): 'sandbox' | 'production' {
