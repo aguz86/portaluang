@@ -28,7 +28,7 @@ export default function Pricing() {
             Transparan, Fleksibel, Tanpa Biaya Tersembunyi
           </h1>
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto">
-            Pilih paket langganan yang paling tepat untuk kamu. Pengguna baru dapat menguji coba seluruh fitur lengkap dengan Uji Coba Gratis 24 jam.
+            Semua paket membuka fitur yang sama. Bedanya hanya lama masa aktifnya.
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default function Pricing() {
                     <span className={isPopular ? "text-[#2563EB]" : "text-slate-500"}>
                       {isTrial ? "Gratis" : plan.discountText || plan.badge || "Paket Berlangganan"}
                     </span>
-                    <span className="font-mono text-slate-500">{isPopular ? "Paling Populer" : plan.durationShort}</span>
+                    {isPopular && <span className="font-mono text-slate-500">Paling Populer</span>}
                   </div>
 
                   <h2 className="text-xl font-extrabold text-slate-900 mb-2">{plan.name}</h2>
@@ -83,7 +83,6 @@ export default function Pricing() {
                   </p>
 
                   <div className="space-y-2 mb-6">
-                    <div className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">Fitur utama</div>
                     {plan.features.map((feature, i) => (
                       <div key={i} className="flex items-start gap-2 text-xs sm:text-sm text-slate-700">
                         <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
@@ -120,10 +119,9 @@ export default function Pricing() {
           <div className="w-12 h-12 shrink-0 rounded-2xl bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center mx-auto md:mx-0">
             <Shield className="w-6 h-6" />
           </div>
-          <h3 className="text-xl font-bold text-slate-900 mb-2">Bagaimana Cara Kerja Masa Aktif Langganan?</h3>
+          <h3 className="text-xl font-bold text-slate-900 mb-2">Masa aktif tidak hangus saat memperpanjang</h3>
           <p className="text-sm text-slate-600 leading-relaxed md:flex-1">
-            Setiap paket memiliki durasi aktif yang dihitung presisi sejak pendaftaran atau perpanjangan. Untuk paket{" "}
-            <strong className="text-slate-900">Uji Coba Gratis 24 Jam</strong>, kamu memiliki waktu 24 jam penuh mencoba seluruh fitur sebelum memutuskan naik paket ke paket Bulanan, 6 Bulan, atau 1 Tahun.
+            Masa aktif dihitung sejak pembayaran terverifikasi. Jika memperpanjang sebelum habis, sisa masa aktifmu tetap ditambahkan, tidak hangus.
           </p>
           <Link
             to={planHref(getSavedSelectedPlan() || "monthly")}

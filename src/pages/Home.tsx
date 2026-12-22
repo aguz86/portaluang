@@ -275,8 +275,8 @@ export default function Home() {
                 ))}
               </div>
               <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} ulasan pengguna</span>
-            </>) : <span>Ulasan asli pengguna akan tampil di sini setelah ditinjau admin</span>}
-            <span className="text-slate-300">&bull;</span>
+              <span className="text-slate-300">&bull;</span>
+            </> ) : null}
             <span>{userCount === null ? "…" : userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
           </div>
 
@@ -291,7 +291,7 @@ export default function Home() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-6">
-            Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">anggaran bulanan yang terencana</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
+            Cegah pengeluaran melewati rencana dengan <strong className="text-slate-900 font-semibold">anggaran bulanan yang terencana</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">

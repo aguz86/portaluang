@@ -6388,6 +6388,69 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     });
   });
 
+
+  // SEO prerender meta publik: judul, deskripsi, canonical, Open Graph,
+  // Twitter Card, robots, dan isi awal halaman dibuat server per route,
+  // supaya crawler/pratinjau tautan tidak menerima meta beranda untuk semua
+  // halaman. React mengganti isi awal ini saat aplikasi termuat.
+  const SEO_PUBLIC: Record<string, { title: string; description: string; heading: string }> = {
+    '/': { title: 'Portal Uang — Catat dan Atur Uang Pribadi dengan Tenang', description: 'Portal Uang membantu mencatat pemasukan dan pengeluaran, menjaga anggaran bulanan, mengingat tagihan, menabung untuk tujuan, dan melihat kekayaan bersih dalam satu aplikasi ringan.', heading: 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan, kuasai laporan keuanganmu dengan Portal Uang.' },
+    '/features': { title: 'Fitur Portal Uang — Anggaran, Tagihan, Tabungan, dan Foto Struk', description: 'Lihat fitur Portal Uang: catat transaksi, anggaran bulanan, pengingat tagihan, tabungan untuk tujuan, investasi, laporan, dan foto struk lewat Telegram.', heading: 'Fitur Portal Uang untuk mengatur uang tanpa ribet' },
+    '/pricing': { title: 'Harga Portal Uang — Uji Coba Gratis 24 Jam', description: 'Pilih paket Portal Uang dengan harga jelas tanpa biaya tersembunyi. Pengguna baru bisa uji coba gratis 24 jam tanpa kartu kredit.', heading: 'Harga Portal Uang yang jelas, tanpa biaya tersembunyi' },
+    '/program-afiliasi': { title: 'Program Afiliasi Portal Uang — Komisi 30% Satu Tingkat', description: 'Ajak orang memakai Portal Uang dan terima komisi 30% dari orang yang langsung kamu ajak, setiap mereka membayar dan memperpanjang langganan.', heading: 'Program afiliasi Portal Uang dengan komisi 30%' },
+    '/visi-misi': { title: 'Visi dan Misi Portal Uang', description: 'Visi Portal Uang: uang yang tenang, keputusan yang jelas. Membantu pengguna menghindari belanja berlebihan dan mengatur uang dengan sadar.', heading: 'Visi dan misi Portal Uang' },
+    '/about': { title: 'Tentang Portal Uang', description: 'Portal Uang adalah aplikasi pengatur uang pribadi yang ringan, tanpa iklan, dan mudah dipakai di ponsel maupun komputer.', heading: 'Tentang Portal Uang' },
+    '/faq': { title: 'Tanya Jawab Portal Uang', description: 'Jawaban pertanyaan umum tentang Portal Uang: uji coba gratis, harga, pembayaran, keamanan data, dan cara memulai.', heading: 'Tanya jawab Portal Uang' },
+    '/blog': { title: 'Blog Portal Uang — Panduan Mengatur Uang', description: 'Panduan praktis mengatur uang pribadi: anggaran, tabungan, utang, tagihan, dan kebiasaan keuangan yang sehat.', heading: 'Blog dan panduan Portal Uang' },
+    '/contact': { title: 'Hubungi Portal Uang', description: 'Hubungi tim Portal Uang untuk pertanyaan akun, pembayaran, langganan, atau saran fitur. Setiap pesan mendapat nomor tiket.', heading: 'Hubungi Portal Uang' },
+    '/legal/privacy': { title: 'Kebijakan Privasi Portal Uang', description: 'Cara Portal Uang mengumpulkan, memakai, dan melindungi data pengguna.', heading: 'Kebijakan privasi Portal Uang' },
+    '/legal/terms': { title: 'Syarat dan Ketentuan Portal Uang', description: 'Syarat memakai layanan Portal Uang, termasuk langganan, pembayaran, dan program afiliasi.', heading: 'Syarat dan ketentuan Portal Uang' },
+    '/landing/pro': { title: 'Portal Uang Pro — Semua Fitur Terbuka', description: 'Portal Uang Pro membuka semua fitur pengatur uang pribadi: anggaran, laporan, investasi, asisten AI, dan bot Telegram.', heading: 'Portal Uang Pro' },
+  };
+  const SEO_NOINDEX_PREFIXES = ['/app', '/admin', '/checkout', '/login', '/register', '/forgot-password', '/verify-email', '/affiliate'];
+  const seoEscape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const renderSeoHtml = (template: string, reqPath: string): { html: string; status: number } => {
+    const cleanPath = reqPath.length > 1 ? reqPath.replace(/\/+$/, '') : reqPath;
+    const page = SEO_PUBLIC[cleanPath];
+    const noindex = !page && SEO_NOINDEX_PREFIXES.some((pre) => cleanPath === pre || cleanPath.startsWith(pre + '/'));
+    const knownPrivate = noindex;
+    const title = page?.title || (knownPrivate ? 'Portal Uang' : 'Halaman Tidak Ditemukan — Portal Uang');
+    const description = page?.description || 'Portal Uang membantu mencatat dan mengatur uang pribadi dengan tenang.';
+    const canonical = 'https://portaluang.id' + (page ? (cleanPath === '/' ? '/' : cleanPath) : '/');
+    const robots = page ? 'index,follow' : 'noindex,nofollow';
+    let html = template
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${seoEscape(title)}</title>`)
+      .replace(/\s*<meta name="description"[^>]*>/i, '')
+      .replace(/\s*<meta name="robots"[^>]*>/i, '')
+      .replace(/\s*<meta property="og:[^"]*"[^>]*>/gi, '')
+      .replace(/\s*<meta name="twitter:[^"]*"[^>]*>/gi, '')
+      .replace(/\s*<link rel="canonical"[^>]*>/i, '');
+    const jsonLd = page ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebPage', name: title, description, url: canonical, isPartOf: { '@type': 'WebSite', name: 'Portal Uang', url: 'https://portaluang.id/' } })}</script>` : '';
+    const meta = [
+      `<meta name="description" content="${seoEscape(description)}" />`,
+      `<meta name="robots" content="${robots}" />`,
+      `<link rel="canonical" href="${canonical}" />`,
+      `<meta property="og:type" content="website" />`,
+      `<meta property="og:site_name" content="Portal Uang" />`,
+      `<meta property="og:locale" content="id_ID" />`,
+      `<meta property="og:title" content="${seoEscape(title)}" />`,
+      `<meta property="og:description" content="${seoEscape(description)}" />`,
+      `<meta property="og:url" content="${canonical}" />`,
+      `<meta property="og:image" content="https://portaluang.id/icon-512.png" />`,
+      `<meta name="twitter:card" content="summary" />`,
+      `<meta name="twitter:title" content="${seoEscape(title)}" />`,
+      `<meta name="twitter:description" content="${seoEscape(description)}" />`,
+      `<meta name="twitter:image" content="https://portaluang.id/icon-512.png" />`,
+      jsonLd,
+    ].join('\n    ');
+    html = html.replace('</head>', `    ${meta}\n  </head>`);
+    if (page) {
+      const shell = `<main style="max-width:720px;margin:0 auto;padding:48px 20px;font-family:system-ui,sans-serif;color:#0f172a"><p style="font-weight:800;color:#2563eb">Portal Uang</p><h1 style="font-size:32px;line-height:1.25">${seoEscape(page.heading)}</h1><p style="line-height:1.7;color:#475569">${seoEscape(description)}</p><nav style="display:flex;gap:16px;flex-wrap:wrap"><a href="/features">Fitur</a><a href="/pricing">Harga</a><a href="/blog">Blog</a><a href="/faq">Tanya Jawab</a><a href="/contact">Hubungi Kami</a></nav></main>`;
+      html = html.replace('<div id="root"></div>', `<div id="root">${shell}</div>`);
+    }
+    return { html, status: page || knownPrivate ? 200 : 404 };
+  };
+
   // Vite middleware setup
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
@@ -6402,7 +6465,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       try {
         let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
         template = await vite.transformIndexHtml(url, template);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+        const seo = renderSeoHtml(template, req.path);
+        res.status(seo.status).set({ 'Content-Type': 'text/html' }).end(seo.html);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
         next(e);
@@ -6436,7 +6500,12 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(404).json({ success: false, error: 'Tidak ditemukan.' });
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distPath, 'index.html'));
+      try {
+        const seo = renderSeoHtml(fs.readFileSync(path.join(distPath, 'index.html'), 'utf-8'), req.path);
+        res.status(seo.status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seo.html);
+      } catch {
+        res.sendFile(path.join(distPath, 'index.html'));
+      }
     });
   }
 
