@@ -53,6 +53,7 @@ import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
+import { registerCmsStudioRoutes } from './server/cmsStudio';
 import {
   normalizeIp as normalizeAdminIp,
   parseIpRule,
@@ -925,6 +926,7 @@ async function startServer() {
   registerSiteSettingsRoutes(app, pool);
   registerContactTicketRoutes(app, pool);
   registerDbBackupRoutes(app, pool);
+  registerCmsStudioRoutes(app, pool, inspectPayloadForMaliciousContent);
 
   // Verify current admin Bearer token is still valid. totpEnabled=false
   // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
