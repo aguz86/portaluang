@@ -518,7 +518,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <button
                   type="button"
                   onClick={() => handleDownloadInvoicePdf(paymentHistory[0].invoiceId)}
-                  className="text-xs text-[#2563EB] font-semibold hover:underline inline-flex items-center gap-1"
+                  className="min-h-[44px] px-3 rounded-xl bg-blue-50 text-xs text-[#1D4ED8] font-bold inline-flex items-center gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Unduh Invois Terbaru</span>
@@ -526,7 +526,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               )}
             </div>
 
-            <div className="overflow-x-auto">
+            {paymentHistory.length === 0 && (
+              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-3">Belum ada riwayat pembayaran atau invois.</p>
+            )}
+            {/* Kartu invois mobile: tanpa geser tabel */}
+            <div className="space-y-3 sm:hidden">
+              {paymentHistory.map((payment, i) => {
+                const isComp = Boolean(payment.isCompensation || payment.status === 'compensation' || String(payment.invoiceId || '').startsWith('INV-COMP'));
+                return (
+                  <div key={payment.invoiceId || i} className="border border-slate-200 rounded-2xl p-4 space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 text-sm break-words">{payment.planName}</div>
+                        <div className="font-mono text-[11px] text-slate-500 break-all">{payment.invoiceId || payment.id}</div>
+                        <div className="text-[11px] text-slate-500">{payment.date}</div>
+                      </div>
+                      <PaymentStatusBadge status={isComp ? 'compensation' : payment.status} className="uppercase shrink-0" />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-bold tabular-nums text-slate-900">{isComp ? 'Rp 0 (Kompensasi)' : payment.amount === 0 ? 'Rp 0 (Uji Coba)' : `Rp ${payment.amount.toLocaleString('id-ID')}`}</span>
+                      <button type="button" onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
+                        className="min-h-[44px] px-4 rounded-xl bg-blue-50 text-[#1D4ED8] text-xs font-bold inline-flex items-center gap-1.5" title="Unduh PDF Tagihan">
+                        <Download className="w-4 h-4" /> Unduh PDF
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-blue-50 text-[#1E3A8A] text-[13px] uppercase tracking-wide border-b-2 border-blue-200">
@@ -547,7 +575,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                     );
                     return (
                       <tr key={payment.invoiceId || i} className="text-slate-700 hover:bg-slate-50 transition-colors">
-                        <td className="py-3 px-3 font-mono text-xs text-slate-700">{payment.invoiceId || payment.id}</td>
+                        <td className="py-3 px-3 font-mono text-xs text-slate-700 break-all">{payment.invoiceId || payment.id}</td>
                         <td className="py-3 px-3 whitespace-nowrap text-slate-500">{payment.date}</td>
                         <td className="py-3 px-3">
                           <div className={`font-semibold flex items-center gap-1.5 ${isComp ? 'text-emerald-600' : 'text-slate-900'}`}>
@@ -572,7 +600,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           <button
                             type="button"
                             onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[#2563EB] text-[11px] font-bold transition-colors"
+                            className="inline-flex min-h-[44px] items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[#1D4ED8] text-[11px] font-bold transition-colors"
                             title="Unduh PDF Tagihan"
                           >
                             <Download className="w-3 h-3" />

@@ -647,7 +647,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const notifications = React.useMemo(() => {
     const notifs: {
-      id: number;
+      id: string;
       title: string;
       desc: string;
       type: 'danger' | 'warning' | 'info';
@@ -657,7 +657,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     }[] = [];
     const today = new Date();
     const reminderDays = notificationSettings?.dueReminderDays || 3;
-    let notifId = 1;
+    const monthKey = `${today.getFullYear()}-${today.getMonth() + 1}`;
 
     const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
@@ -670,7 +670,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       if (diffDays <= reminderDays && diffDays >= 0) {
         notifs.push({
-          id: notifId++,
+          id: `bill:${bill.id}:${monthKey}:${diffDays === 0 ? 'today' : 'soon'}:${bill.amount}`,
           title: diffDays === 0 ? 'Jatuh Tempo Hari Ini' : 'Waktunya Bayar',
           desc: `Tagihan ${bill.name} sebesar Rp ${bill.amount.toLocaleString('id-ID')} jatuh tempo ${diffDays === 0 ? 'hari ini' : `dalam ${diffDays} hari`}.`,
           type: diffDays === 0 ? 'danger' : 'warning',
@@ -681,7 +681,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       } else if (diffDays < 0) {
         const lateDays = Math.abs(diffDays);
         notifs.push({
-          id: notifId++,
+          id: `bill:${bill.id}:${monthKey}:overdue:${bill.amount}`,
           title: 'Tagihan Terlewat',
           desc: `Tagihan ${bill.name} sebesar Rp ${bill.amount.toLocaleString('id-ID')} telah lewat jatuh tempo (Telat ${lateDays} hari).`,
           type: 'danger',
@@ -700,7 +700,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       if (spent > cat.planned && cat.planned > 0) {
         notifs.push({
-          id: notifId++,
+          id: `budget:${cat.id}:${monthKey}:${Math.floor((spent / cat.planned) * 10)}`,
           title: 'Anggaran Melebihi Batas',
           desc: `Kategori ${cat.name} telah mencapai ${Math.round((spent / cat.planned) * 100)}% dari rencana.`,
           type: 'danger',
@@ -713,7 +713,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
     if (remaining.isUrgent) {
       notifs.push({
-        id: notifId++,
+        id: `sub:${sub.planName}:${remaining.text}`,
         title: 'Masa Aktif Paket',
         desc: `Paket ${sub.planName} tersisa ${remaining.text}. Perpanjang agar akses tetap lancar.`,
         type: 'info',
@@ -723,8 +723,29 @@ export const Navbar: React.FC<NavbarProps> = ({
       });
     }
 
-    return notifs;
+    // Dedupe: id stabil sama / judul+isi sama hanya tampil sekali.
+    const seen = new Set<string>();
+    return notifs.filter((n) => {
+      const k = `${n.id}|${n.title}|${n.desc}`.toLowerCase();
+      const k2 = `${n.title}|${n.desc}`.toLowerCase();
+      if (seen.has(k) || seen.has(k2)) return false;
+      seen.add(k); seen.add(k2);
+      return true;
+    });
   }, [bills, transactions, budgetCategories, notificationSettings, remaining.isUrgent, remaining.text, sub.planName]);
+
+  const notifReadKey = `portaluang_notif_read:${(getUserProfile().email || 'anon').toLowerCase()}`;
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem(notifReadKey) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; }
+  });
+  const markNotifsRead = (ids: string[]) => {
+    setReadNotifIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids])).slice(-200);
+      try { localStorage.setItem(notifReadKey, JSON.stringify(next)); } catch { /* abaikan */ }
+      return next;
+    });
+  };
+  const unreadCount = notifications.filter((n) => !readNotifIds.includes(n.id)).length;
 
   const navSections: {
     title: string;
@@ -1120,11 +1141,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-controls="notifications-panel" 
                 className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
                 title="Notifikasi"
-                aria-label="Notifikasi"
+                aria-label={unreadCount > 0 ? `Notifikasi, ${unreadCount} belum dibaca` : 'Notifikasi'}
               >
                 <Bell className="w-[18px] h-[18px]" />
-                {notifications.length > 0 && (
-                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white" aria-label={`${unreadCount} notifikasi belum dibaca`}>{unreadCount > 9 ? '9+' : unreadCount}</span>
                 )}
               </button>
 
@@ -1142,10 +1163,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                         Notifikasi
                       </h3>
                       <div className="flex items-center gap-2">
-                        {notifications.length > 0 && (
-                          <span className="text-[11px] font-semibold text-rose-600">
-                            {notifications.length} perlu dicek
-                          </span>
+                        {unreadCount > 0 && (
+                          <span className="text-[11px] font-semibold text-rose-600">{unreadCount} belum dibaca</span>
+                        )}
+                        {unreadCount > 0 && (
+                          <button type="button" onClick={() => markNotifsRead(notifications.map((n) => n.id))}
+                            className="min-h-[44px] px-2.5 rounded-xl bg-blue-50 text-[#1D4ED8] text-[11px] font-bold">
+                            Tandai semua dibaca
+                          </button>
                         )}
                         <button
                           onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; }}
@@ -1167,8 +1192,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <button
                             type="button"
                             key={notif.id}
-                            className="w-full text-left p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer"
+                            className={`w-full min-h-[44px] text-left p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer ${readNotifIds.includes(notif.id) ? 'opacity-60' : ''}`}
                             onClick={() => {
+                              markNotifsRead([notif.id]);
                               setIsNotificationsOpen(false);
                               dropdownOpenRef.current = isThemeMenuOpen;
                               if (notif.path) navigate(notif.path);
@@ -1178,7 +1204,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               {notif.icon}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">{notif.title}</div>
+                              <div className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">{!readNotifIds.includes(notif.id) && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" aria-label="Belum dibaca" />}{notif.title}</div>
                               <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">{notif.desc}</p>
                               <div className="text-[10px] font-semibold text-slate-400 mt-1">{notif.time}</div>
                             </div>

@@ -41,6 +41,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
   const [editingBill, setEditingBill] = useState<Bill | null>(null);
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [autoPay, setAutoPay] = useState(true);
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   useEffect(() => {
     if (!accounts.some((a) => a.id === accountId)) setAccountId(accounts[0]?.id || '');
@@ -50,7 +51,16 @@ export const BillsView: React.FC<BillsViewProps> = ({
   const totalPaidAmount = bills.filter((b) => b.isPaid).reduce((sum, b) => sum + b.amount, 0);
   const percentPaid = totalBillAmount > 0 ? Math.round((totalPaidAmount / totalBillAmount) * 100) : 0;
 
-  const sortedBills = [...bills].sort((a, b) => a.dueDate - b.dueDate);
+  const now = new Date();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const firstOffset = (new Date(now.getFullYear(), now.getMonth(), 1).getDay() + 6) % 7; // Senin dulu
+  const clampDay = (d: number) => Math.min(Math.max(1, d || 1), daysInMonth);
+  const billsByDay = new Map<number, Bill[]>();
+  bills.forEach((b) => { const d = clampDay(b.dueDate); billsByDay.set(d, [...(billsByDay.get(d) || []), b]); });
+  const sortedBills = [...bills]
+    .filter((b) => selectedDay === null || clampDay(b.dueDate) === selectedDay)
+    .sort((a, b) => a.dueDate - b.dueDate);
+  const monthLabel = now.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
 
   const openEditBill = (bill: Bill) => {
     setEditingBill(bill);
@@ -108,7 +118,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <button
             type="button"
             onClick={() => { setEditingBill(null); setName(''); setAmount('250.000'); setDueDate('15'); setCategory('Listrik, Air & Internet'); setAutoPay(true); setIsAdding(!isAdding); }}
-            className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>Tambah Tagihan</span>
@@ -144,7 +154,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 type="button"
                 onClick={closeBillForm}
                 aria-label="Tutup"
-                className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -234,7 +244,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
+                  disabled={!name.trim() || parseRpInput(amount) <= 0}
+                  className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {editingBill ? 'Simpan Perubahan' : 'Simpan Tagihan'}
                 </button>
@@ -244,6 +255,49 @@ export const BillsView: React.FC<BillsViewProps> = ({
         </div>
       )}
 
+      {/* Kalender Tagihan */}
+      <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold text-slate-900 text-base capitalize">Kalender · {monthLabel}</h3>
+          {selectedDay !== null && (
+            <button type="button" onClick={() => setSelectedDay(null)} className="min-h-[44px] px-3 rounded-xl bg-blue-50 text-[#1D4ED8] text-xs font-bold">
+              Tampilkan semua tagihan
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-500" aria-hidden="true">
+          {['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map((d) => <div key={d} className="py-1">{d}</div>)}
+        </div>
+        <div className="grid grid-cols-7 gap-1" role="group" aria-label={`Kalender tagihan ${monthLabel}`}>
+          {Array.from({ length: firstOffset }).map((_, i) => <div key={`x${i}`} />)}
+          {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
+            const dayBills = billsByDay.get(day) || [];
+            const unpaid = dayBills.filter((b) => !b.isPaid);
+            const overdue = unpaid.length > 0 && day < now.getDate();
+            const isToday = day === now.getDate();
+            return (
+              <button key={day} type="button" aria-pressed={selectedDay === day}
+                aria-label={`Tanggal ${day}${dayBills.length ? `, ${dayBills.length} tagihan: ${dayBills.map((b) => b.name).join(', ')}` : ', tidak ada tagihan'}`}
+                onClick={() => setSelectedDay(selectedDay === day ? null : day)}
+                className={`min-h-[44px] rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-0.5 transition-colors ${selectedDay === day ? 'bg-[#2563EB] text-white' : isToday ? 'bg-blue-50 text-[#1D4ED8] ring-1 ring-[#2563EB]' : 'text-slate-700 hover:bg-slate-50'}`}>
+                <span>{day}</span>
+                {dayBills.length > 0 && (
+                  <span className="flex gap-0.5" aria-hidden="true">
+                    {dayBills.slice(0, 3).map((b) => (
+                      <span key={b.id} className={`w-1.5 h-1.5 rounded-full ${selectedDay === day ? 'bg-white' : b.isPaid ? 'bg-emerald-500' : overdue ? 'bg-rose-500' : 'bg-[#2563EB]'}`} />
+                    ))}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-slate-500">Ketuk tanggal untuk menyaring tagihan hari itu. Titik biru belum lunas, hijau lunas, merah telat.</p>
+        {selectedDay !== null && sortedBills.length === 0 && (
+          <p className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5">Tidak ada tagihan tanggal {selectedDay}. Ketuk “Tampilkan semua tagihan” untuk kembali.</p>
+        )}
+      </div>
+
       {/* Bill Matrix Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {sortedBills.map((bill) => {
@@ -251,7 +305,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
           const today = new Date();
           const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-          const dueMidnight = new Date(today.getFullYear(), today.getMonth(), bill.dueDate);
+          const dueMidnight = new Date(today.getFullYear(), today.getMonth(), Math.min(bill.dueDate, new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()));
           const diffTime = dueMidnight.getTime() - todayMidnight.getTime();
           const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
           const isOverdue = !bill.isPaid && diffDays < 0;
@@ -310,7 +364,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 {bill.isPaid ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <div className="flex-1 min-h-[44px] py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200">
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                         <span>Lunas & Selesai</span>
                       </div>
@@ -326,7 +380,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteBill(bill.id)}
-                        className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                        className="min-w-[44px] min-h-[44px] text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                         title="Hapus Tagihan"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -336,7 +390,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onRefundPaid(bill.id)}
-                      className="w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
+                      className="w-full min-h-[44px] py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
                       title="Batalkan pelunasan tagihan dan kembalikan dana ke rekening sumber"
                     >
                       <RotateCcw className="w-3.5 h-3.5 shrink-0" />
@@ -348,7 +402,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onTogglePaid(bill.id)}
-                      className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                      className={`flex-1 min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                         isOverdue
                           ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
                           : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm shadow-blue-600/20'
@@ -370,7 +424,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteBill(bill.id)}
-                      className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                      className="min-w-[44px] min-h-[44px] text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                       title="Hapus Tagihan"
                     >
                       <Trash2 className="w-4 h-4" />
