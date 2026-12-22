@@ -38,6 +38,14 @@ const chatLangPreferences = new Map<string, 'id' | 'en'>();
 const botMessageLog = new Map<string, { id: number; at: number }[]>();
 const scheduledDeletions: { chatId: string; messageId: number; dueAt: number }[] = [];
 const autoCleanChats = new Map<string, boolean>();
+// Idempotency: Telegram retries webhooks and users double-tap. Processed
+// update_ids persist in bot state; in-flight claims stop concurrent dupes.
+const processedUpdateIds = new Map<number, number>();
+const inFlightUpdateIds = new Set<number>();
+const recentMoneyActions = new Map<string, number>();
+const MONEY_DOUBLE_TAP_MS = 8000;
+const deterministicTxId = (prefix: string, seed: string) =>
+  `${prefix}-${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 20)}`;
 
 // Displayed bot commands: user essentials only. Admin work stays in the web
 // admin dashboard; no admin feature is exposed to regular Telegram users.
@@ -46,6 +54,7 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'menu', description: 'Menu utama / main menu' },
   { command: 'ringkasan', description: 'Ringkasan saldo & arus kas / summary' },
   { command: 'transaksi', description: 'Riwayat transaksi / transaction history' },
+  { command: 'investasi', description: 'Portofolio investasi / investment portfolio' },
   { command: 'pengingat', description: 'Pengingat & auto-bersih chat / reminders' },
   { command: 'status', description: 'Status akun, paket & bahasa / status' },
   { command: 'ai', description: 'Penasihat keuangan AI / AI advisor' },
@@ -221,6 +230,10 @@ const MAIN_MENU_KEYBOARD = {
       { text: '🧾 Transaksi', callback_data: 'menu:transaksi' },
     ],
     [
+      { text: '📈 Investasi', callback_data: 'menu:investasi' },
+      { text: '🐷 Tabungan', callback_data: 'menu:tabungan' },
+    ],
+    [
       { text: '🧹 Pengaturan Chat', callback_data: 'menu:pengingat' },
       { text: '👤 Profil & Paket', callback_data: 'menu:profil' },
     ],
@@ -274,6 +287,7 @@ const guideText = (lang: BotLang, _withMenu = true) =>
       `✅ /menu — main menu\n` +
       `✅ /ringkasan — balance &amp; cash flow\n` +
       `✅ /transaksi — latest history\n` +
+      `✅ /investasi — investment portfolio\n` +
       `✅ /pengingat — reminders &amp; optional 30-minute chat auto-clean\n` +
       `✅ /ai — AI financial advisor\n` +
       `✅ /status — link, plan, notification &amp; language status\n` +
@@ -289,6 +303,7 @@ const guideText = (lang: BotLang, _withMenu = true) =>
       `✅ /menu — menu utama\n` +
       `✅ /ringkasan — saldo &amp; arus kas\n` +
       `✅ /transaksi — riwayat terbaru\n` +
+      `✅ /investasi — portofolio investasi\n` +
       `✅ /pengingat — pengingat &amp; auto-bersih chat 30 menit (opsional)\n` +
       `✅ /ai — penasihat keuangan AI\n` +
       `✅ /status — status keterhubungan, paket, notifikasi &amp; bahasa\n` +
@@ -308,6 +323,10 @@ const mainMenuKeyboard = (lang: BotLang) =>
           [
             { text: '📊 Summary', callback_data: 'menu:ringkasan' },
             { text: '🧾 Transactions', callback_data: 'menu:transaksi' },
+          ],
+          [
+            { text: '📈 Investments', callback_data: 'menu:investasi' },
+            { text: '🐷 Savings', callback_data: 'menu:tabungan' },
           ],
           [
             { text: '🧹 Chat Settings', callback_data: 'menu:pengingat' },
@@ -415,6 +434,9 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       [...recentReceiptKeys.entries()].map(([k, v]) => [k, Object.fromEntries(v)])
     ),
     receiptScanAttempts: Object.fromEntries(receiptScanAttempts),
+    processedUpdateIds: Object.fromEntries(
+      [...processedUpdateIds.entries()].filter(([, at]) => Date.now() - at < 24 * 60 * 60 * 1000).slice(-2000)
+    ),
   });
 
   const persistBotStateNow = (): Promise<void> => {
@@ -488,6 +510,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
                   .map(([k, exp]) => [k, Number(exp)] as [string, number])
               ));
             }
+          }
+          for (const [uid, at] of Object.entries<any>(data.processedUpdateIds || {})) {
+            const n = Number(uid);
+            if (Number.isFinite(n) && now - Number(at) < 24 * 60 * 60 * 1000) processedUpdateIds.set(n, Number(at));
           }
           for (const [chatId, attempts] of Object.entries<any>(data.receiptScanAttempts || {})) {
             if (!receiptScanAttempts.has(chatId) && Array.isArray(attempts)) {
@@ -1365,7 +1391,14 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
       const finalCategory = matchedCatObj?.name || fallbackCat?.name || (txType === 'income' ? 'Pemasukan Lainnya' : 'Lainnya');
 
       const targetAccount = pickPrimaryAssetAccount(u.accounts);
-      const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+      if (!targetAccount) {
+        await sendReply(token, chatId, t(lang,
+          '⚠️ Belum ada rekening/dompet di akunmu, jadi draft struk tidak dibuat. Tambahkan rekening dulu di website, lalu kirim ulang foto struk.',
+          '⚠️ No account/wallet exists yet, so no receipt draft was created. Add an account on the website first, then resend the receipt photo.'),
+          { inline_keyboard: [backRow(lang)] });
+        return;
+      }
+      const txId = deterministicTxId('tx-receipt', `${chatId}:${dedupeKey || photoMessageId || ''}:${amount}:${validDate}`);
       const subcategory = String(parsed.suggestedSubcategory || '').replace(/[<>]/g, '').trim().slice(0, 40);
       const newTx = {
         id: txId,
@@ -1374,7 +1407,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         type: txType,
         category: finalCategory,
         subcategory: subcategory || undefined,
-        accountId: targetAccount?.id || 'acc-1',
+        accountId: targetAccount.id,
         payee,
         notes: `${t(lang, '[Struk Bot]', '[Receipt Bot]')} ${String(parsed.notes || t(lang, 'Dicatat dari foto struk', 'Recorded from receipt photo')).replace(/[<>]/g, '').trim()}`.slice(0, 200),
         status: 'cleared',
@@ -1389,7 +1422,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
       const draft: ReceiptDraft = {
         userId, tx: newTx, notes: String(parsed.notes || '-'),
         expiresAt: Date.now() + 10 * 60 * 1000,
-        accountName: targetAccount?.name || t(lang, 'Rekening Utama', 'Main Account'),
+        accountName: targetAccount.name,
         categoryAgreed: false, categories, subOptions: [], photoMessageId, lang, dedupeKey,
       };
       pendingReceiptDrafts.set(chatId, draft);
@@ -1511,6 +1544,24 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
     try {
       const update = req.body;
       await loadBotState();
+      // Claim update_id synchronously after load: duplicate webhook retries
+      // or concurrent redelivery never run money actions twice.
+      const updateId = Number(update?.update_id);
+      if (Number.isFinite(updateId) && updateId > 0) {
+        if (processedUpdateIds.has(updateId) || inFlightUpdateIds.has(updateId)) {
+          return res.status(200).json({ ok: true, duplicate: true });
+        }
+        inFlightUpdateIds.add(updateId);
+        const origJson = res.json.bind(res);
+        (res as any).json = (body: any) => {
+          inFlightUpdateIds.delete(updateId);
+          if (!(res as any).__botHandlerError) {
+            processedUpdateIds.set(updateId, Date.now());
+            schedulePersistBotState();
+          }
+          return origJson(body);
+        };
+      }
       const botInfo = await getTelegramBotInfo();
       const appBaseUrl = getConfiguredAppBaseUrl(req);
 
@@ -1878,10 +1929,15 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             await editOrSendReply(botInfo.token, chatId, messageId, v.text, v.markup);
             return res.status(200).json({ ok: true });
           }
-          const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+          const txId = deterministicTxId('tx-bill', `${chatId}:${cqId}:${bill.id}`);
           const todayStr = getTodayWibStr();
           const amt = Number(bill.amount || 0);
-          const billAccountId = bill.accountId || pickPrimaryAssetAccount(u.accounts)?.id || 'acc-1';
+          const billAccountId = bill.accountId || pickPrimaryAssetAccount(u.accounts)?.id;
+          if (!billAccountId || !u.accounts.some((a: any) => a.id === billAccountId)) {
+            const v = buildTagihanView(u);
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang, `⚠️ Rekening sumber tagihan tidak ditemukan. Tidak ada yang diubah.\n\n`, `⚠️ Bill source account not found. Nothing was changed.\n\n`) + v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
           u.transactions = [
             {
               id: txId,
@@ -1986,7 +2042,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
 
         if (action === 'sfdep' && arg1 && arg2) {
           const lang = botLang(linked.userData);
-          const depositAmt = Math.max(0, Number(arg2));
+          const depositAmt = [50000, 100000, 250000, 500000].includes(Number(arg2)) ? Number(arg2) : 0;
           const u = ensureUserDataShape(linked.userData);
           const fund = u.sinkingFunds.find((f: any) => f.id === arg1);
           const primaryAcc = pickPrimaryAssetAccount(u.accounts);
@@ -1997,7 +2053,17 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
                       `⚠️ Balance of <b>${escapeHtml(primaryAcc.name)}</b> (${formatRp(primaryAcc.balance, lang)}) is not enough for a ${formatRp(depositAmt, lang)} deposit. Nothing was changed.\n\n`) + v.text, v.markup);
             return res.status(200).json({ ok: true });
           }
-          if (fund && depositAmt > 0) {
+          const sfTxId = deterministicTxId('tx-sfdep', `${chatId}:${cqId}:${arg1}:${depositAmt}`);
+          const sfTapKey = `${chatId}:${arg1}:${depositAmt}`;
+          const sfLastTap = recentMoneyActions.get(sfTapKey) || 0;
+          if (fund && depositAmt > 0 && (!primaryAcc || u.transactions.some((row: any) => row.id === sfTxId) || Date.now() - sfLastTap < MONEY_DOUBLE_TAP_MS)) {
+            const v = buildTabunganView(u);
+            await editOrSendReply(botInfo.token, chatId, messageId,
+              t(lang, `ℹ️ Setoran tidak diproses dobel atau rekening sumber tidak ada. Tidak ada yang diubah.\n\n`, `ℹ️ Deposit not processed twice or source account missing. Nothing was changed.\n\n`) + v.text, v.markup);
+            return res.status(200).json({ ok: true });
+          }
+          if (fund && depositAmt > 0 && primaryAcc) {
+            recentMoneyActions.set(sfTapKey, Date.now());
             const todayStr = getTodayWibStr();
             u.sinkingFunds = u.sinkingFunds.map((f: any) =>
               f.id === fund.id ? { ...f, currentAmount: Number(f.currentAmount || 0) + depositAmt } : f
@@ -2009,12 +2075,12 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             }
             u.transactions = [
               {
-                id: `tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                id: sfTxId,
                 date: todayStr,
                 amount: depositAmt,
                 type: 'sinking_fund',
                 category: fund.category || t(lang, 'Tabungan', 'Savings'),
-                accountId: primaryAcc?.id || 'acc-1',
+                accountId: primaryAcc.id,
                 payee: t(lang, `Setoran Tabungan: ${fund.name}`, `Savings Deposit: ${fund.name}`),
                 notes: t(lang, `Setoran target tabungan via Bot Telegram`, `Savings goal deposit via Telegram Bot`),
                 status: 'cleared',
@@ -2073,7 +2139,13 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
                 t(lang, `ℹ️ Eksekusi gajian hari ini sudah pernah dijalankan, jadi tidak dicatat dobel.\n\n`, `ℹ️ Today's payday execution already ran, so it was not recorded twice.\n\n`) + v.text, v.markup);
               return res.status(200).json({ ok: true });
             }
-            if (totalIncome > 0) {
+            if (totalIncome > 0 && !primaryAcc) {
+              const v = buildGajianView(u);
+              await editOrSendReply(botInfo.token, chatId, messageId,
+                t(lang, `⚠️ Rekening utama tidak ditemukan. Gajian tidak dicatat.\n\n`, `⚠️ Main account not found. Payday was not recorded.\n\n`) + v.text, v.markup);
+              return res.status(200).json({ ok: true });
+            }
+            if (totalIncome > 0 && primaryAcc) {
               const newTxs: any[] = [
                 {
                   id: paydayTxId,
@@ -2081,7 +2153,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
                   amount: totalIncome,
                   type: 'income',
                   category: t(lang, 'Gaji Utama', 'Primary Salary'),
-                  accountId: primaryAcc?.id || 'acc-1',
+                  accountId: primaryAcc.id,
                   payee: t(lang, 'Gaji Masuk', 'Payday Direct Deposit'),
                   notes: t(lang, 'Eksekusi alokasi gajian via Bot Telegram', 'Payday allocation executed via Telegram Bot'),
                   status: 'cleared',
@@ -2090,12 +2162,12 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
               u.paydayConfig.rules.forEach((rule: any, idx: number) => {
                 const ruleAmt = rule.type === 'fixed' ? Number(rule.value || 0) : Math.round(totalIncome * (Number(rule.value || 0) / 100));
                 newTxs.push({
-                  id: `tx-${Date.now()}-r${idx}`,
+                  id: `tx-payday-${todayStr}-r${idx}`,
                   date: todayStr,
                   amount: ruleAmt,
                   type: 'transfer',
                   category: rule.categoryName,
-                  accountId: primaryAcc?.id || 'acc-1',
+                  accountId: primaryAcc.id,
                   payee: t(lang, `Aturan Gajian: ${rule.categoryName}`, `Payday Rule: ${rule.categoryName}`),
                   notes: t(lang, 'Alokasi otomatis payday via Bot', 'Automatic payday allocation via Bot'),
                   status: 'cleared',
@@ -2697,6 +2769,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
       );
       return res.status(200).json({ ok: true });
     } catch (err: any) {
+      (res as any).__botHandlerError = true;
       console.error('Telegram Pemberitahuan Otomatis Handler Error:', err);
       if (!res.headersSent) {
         res.status(200).json({ ok: true });

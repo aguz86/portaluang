@@ -45,6 +45,12 @@ export interface BlogPost {
   readingTime?: number;
   seoTitle?: string;
   seoDescription?: string;
+  titleEn?: string;
+  excerptEn?: string;
+  contentEn?: string;
+  categoryEn?: string;
+  seoTitleEn?: string;
+  seoDescriptionEn?: string;
   createdAt: string;
   updatedAt?: string;
   status: 'draft' | 'published';
@@ -543,6 +549,20 @@ export const AdminPosts: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="rounded-xl border border-stone-800 bg-stone-950 p-4 space-y-4">
+            <div className="text-xs font-black uppercase tracking-wide text-amber-400">Versi Inggris (EN) — kosong = tampil versi Indonesia</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Judul EN</label>
+                <input type="text" value={currentPost.titleEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, titleEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none" placeholder="English title" /></div>
+              <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Kategori EN</label>
+                <input type="text" value={currentPost.categoryEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, categoryEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none" placeholder="English category" /></div>
+            </div>
+            <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Ringkasan EN</label>
+              <textarea value={currentPost.excerptEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, excerptEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none resize-none h-20" placeholder="English excerpt" /></div>
+            <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Konten EN (Markdown)</label>
+              <textarea value={currentPost.contentEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, contentEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-rose-500 focus:outline-none font-mono text-sm resize-y h-48" placeholder="English content" /></div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-stone-800">

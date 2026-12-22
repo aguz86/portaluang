@@ -251,7 +251,7 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
     }
     if (coupon.discountType === 'percentage') discount = Math.round(plan.price * Math.min(100, coupon.discountValue) / 100);
     else if (coupon.discountType === 'fixed') discount = Math.min(coupon.discountValue, plan.price);
-    else bonusDays = coupon.discountValue;
+    else bonusDays = Math.min(3650, Math.max(0, int(coupon.discountValue)));
   }
   return {
     ok: true, plan: publicPlan(plan), coupon: coupon ? {

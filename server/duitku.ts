@@ -50,6 +50,11 @@ export interface DuitkuTransaction {
   env?: 'sandbox' | 'production' | 'compensation';
   isCompensation?: boolean;
   bonusDays?: number;
+  planDurationDays?: number;
+  couponCode?: string;
+  planPriceSnapshot?: number;
+  couponDiscountSnapshot?: number;
+  prorateDiscountSnapshot?: number;
   reason?: string;
   newExpiresAt?: string;
   affiliateCode?: string;

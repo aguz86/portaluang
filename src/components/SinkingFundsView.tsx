@@ -172,7 +172,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
               <button
                 type="button"
                 onClick={closeFundForm}
-                className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                aria-label="Tutup"
+                className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>

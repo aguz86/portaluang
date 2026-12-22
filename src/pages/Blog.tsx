@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
-import { Loader2, Calendar, ArrowLeft, Search, Clock, User, BookOpen } from "lucide-react";
+import { Loader2, Calendar, ArrowLeft, Search, Clock, User, BookOpen, X } from "lucide-react";
 import type { BlogPost } from "./admin/AdminPosts";
 import { isSafeUrl } from "../utils/security";
 import { safeParseJson } from "../utils/safeFetch";
+import { useLanguage } from "../i18n";
 
 
 const DEFAULT_POSTS: BlogPost[] = [
@@ -15,6 +16,10 @@ const DEFAULT_POSTS: BlogPost[] = [
     excerpt: "Cara sederhana membagi penghasilan ke kebutuhan, tagihan, tabungan, dan investasi sebelum bulan dimulai.",
     category: "Anggaran", author: "Portal Uang", status: "published", readingTime: 4,
     createdAt: "2026-12-22T00:00:00.000Z",
+    titleEn: "Planned Budgeting: Every Rupiah Has a Job",
+    excerptEn: "A simple way to split your income across needs, bills, savings, and investments before the month begins.",
+    categoryEn: "Budgeting",
+    contentEn: "## Start with real income\n\nRecord the income that actually arrives, then give every rupiah a job: essentials, bills, savings goals, and investments.\n\n## Check what is still unallocated\n\nThe target is simple: unallocated money close to Rp0, not because it was spent, but because everything is planned.\n\n## Review once a week\n\nLook at categories that went over plan, move allocations deliberately, and do not wait until month-end to be surprised.",
     content: "## Mulai dari penghasilan nyata\n\nCatat penghasilan yang benar-benar masuk, lalu beri tugas ke setiap rupiah: kebutuhan pokok, tagihan, tabungan untuk tujuanmu, dan investasi.\n\n## Periksa sisa yang belum dialokasi\n\nTargetnya sederhana: uang yang belum dialokasi mendekati Rp0, bukan karena habis dibelanjakan, tetapi karena semua sudah direncanakan.\n\n## Tinjau seminggu sekali\n\nLihat pos yang melewati rencana, pindahkan alokasi dengan sadar, dan jangan menunggu akhir bulan untuk terkejut.",
   },
   {
@@ -23,6 +28,10 @@ const DEFAULT_POSTS: BlogPost[] = [
     excerpt: "Kirim foto struk ke bot Telegram, periksa kategori yang disarankan, lalu simpan setelah kamu setuju.",
     category: "Panduan", author: "Portal Uang", status: "published", readingTime: 3,
     createdAt: "2026-12-21T00:00:00.000Z",
+    titleEn: "Record Transactions from a Receipt Photo Without Long Typing",
+    excerptEn: "Send a receipt photo to the Telegram bot, check the suggested category, then save after you agree.",
+    categoryEn: "Guide",
+    contentEn: "## Send a clear photo\n\nMake sure the total, date, and store name are readable. A blurry photo makes the reading less accurate.\n\n## Check before saving\n\nPortal Uang shows a draft transaction and category. You can approve it, change the category, or cancel. Nothing is saved until you confirm.\n\n## Protect your privacy\n\nNever send a photo showing a card number, PIN, or OTP code.",
     content: "## Kirim foto yang jelas\n\nPastikan total, tanggal, dan nama toko terbaca. Foto yang buram membuat hasil bacaan kurang tepat.\n\n## Periksa sebelum simpan\n\nPortal Uang menampilkan draf transaksi dan kategori. Kamu bisa menyetujui, mengganti kategori, atau membatalkan. Transaksi hanya tersimpan setelah kamu konfirmasi.\n\n## Jaga privasi\n\nJangan kirim foto yang memuat nomor kartu, PIN, atau kode OTP.",
   },
   {
@@ -31,36 +40,46 @@ const DEFAULT_POSTS: BlogPost[] = [
     excerpt: "Mulai dari target kecil yang realistis, pisahkan tabungannya, dan naikkan bertahap setiap gajian.",
     category: "Tabungan", author: "Portal Uang", status: "published", readingTime: 4,
     createdAt: "2026-12-20T00:00:00.000Z",
+    titleEn: "Building an Emergency Fund, Slowly",
+    excerptEn: "Start with a small realistic target, keep it separate, and raise it gradually every payday.",
+    categoryEn: "Savings",
+    contentEn: "## Set the first target\n\nIt does not have to be big right away. The first target can be one month of living costs, then grow step by step.\n\n## Keep it apart from daily money\n\nCreate a dedicated savings goal so the emergency fund does not mix with spending.\n\n## Automate it after payday\n\nSet it aside at the start, not from what is left. Small regular amounts beat large rare intentions.",
     content: "## Tentukan target pertama\n\nTidak harus langsung besar. Target pertama bisa biaya hidup satu bulan, lalu naik bertahap.\n\n## Pisahkan dari uang harian\n\nBuat target tabungan khusus agar dana darurat tidak tercampur belanja.\n\n## Otomatiskan setelah gajian\n\nSisihkan di awal, bukan menunggu sisa. Jumlah kecil yang rutin lebih kuat daripada niat besar yang jarang jalan.",
   },
 ];
 
 export default function Blog() {
+  const { lang } = useLanguage();
+  const pick = (idText?: string, enText?: string) =>
+    lang === "en" && enText?.trim() ? enText : idText || "";
   const [posts, setPosts] = useState<BlogPost[]>(DEFAULT_POSTS);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [postsLoaded, setPostsLoaded] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("SEMUA");
+  const [selectedCategory, setSelectedCategory] = useState("Semua");
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
-    fetch("/api/posts")
-      .then((res) => safeParseJson(res))
-      .then((data) => {
-        if (data.success && data.data) {
-          const published = data.data.filter((p: BlogPost) => p.status === "published");
-          published.sort(
-            (a: BlogPost, b: BlogPost) =>
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-          // Data admin/CMS menggantikan bawaan; bila server kosong,
-          // artikel bawaan tetap tampil (tidak ada halaman kosong).
-          if (published.length > 0) setPosts(published);
-        }
-        setLoading(false);
-      })
-      .catch(() => {
-        setLoading(false);
-      });
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const data = await safeParseJson(await fetch("/api/posts", { cache: "no-store" }));
+        if (cancelled || !data.success || !Array.isArray(data.data)) return;
+        const published = data.data.filter((post: BlogPost) => post.status === "published");
+        published.sort((a: BlogPost, b: BlogPost) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Realtime admin/CMS: daftar dan artikel terbuka mengikuti server.
+        // Bila server kosong, artikel bawaan tetap tampil.
+        if (published.length > 0) setPosts((prev) => JSON.stringify(prev) === JSON.stringify(published) ? prev : published);
+      } catch { /* pertahankan artikel terakhir saat koneksi gagal */ }
+      finally { if (!cancelled) { setLoading(false); setPostsLoaded(true); } }
+    };
+    void load();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 30000);
+    const onFocus = () => { void load(); };
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
 
   const activeSlug = searchParams.get("slug");
@@ -70,7 +89,7 @@ export default function Blog() {
   );
 
   const categories = useMemo(() => {
-    const cats = new Set<string>(["SEMUA"]);
+    const cats = new Set<string>(["Semua"]);
     posts.forEach((p) => {
       if (p.category) cats.add(p.category);
     });
@@ -79,11 +98,13 @@ export default function Blog() {
 
   const filteredPosts = useMemo(() => {
     return posts.filter((p) => {
-      const matchCat = selectedCategory === "SEMUA" || p.category === selectedCategory;
+      const matchCat = selectedCategory === "Semua" || p.category === selectedCategory;
       const q = searchTerm.trim().toLowerCase();
       const matchSearch =
         !q ||
         p.title.toLowerCase().includes(q) ||
+        (p.titleEn || "").toLowerCase().includes(q) ||
+        (p.excerptEn || "").toLowerCase().includes(q) ||
         (p.excerpt || "").toLowerCase().includes(q) ||
         (p.category || "").toLowerCase().includes(q);
       return matchCat && matchSearch;
@@ -91,8 +112,9 @@ export default function Blog() {
   }, [posts, selectedCategory, searchTerm]);
 
   const tocHeadings = useMemo(() => {
-    if (!activePost?.content) return [];
-    return activePost.content
+    const tocContent = activePost ? pick(activePost.content, activePost.contentEn) : "";
+    if (!tocContent) return [];
+    return tocContent
       .split("\n")
       .map((line) => {
         const m = line.match(/^(#{2,3})\s+(.+)/);
@@ -106,7 +128,7 @@ export default function Blog() {
         return { level: m[1].length, text, id };
       })
       .filter(Boolean) as Array<{ level: number; text: string; id: string }>;
-  }, [activePost?.content]);
+  }, [activePost, lang]);
 
   const openPost = (post: BlogPost) => {
     setSearchParams({ slug: post.slug || post.id });
@@ -123,6 +145,12 @@ export default function Blog() {
       <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 w-full">
         {!activePost ? (
           <>
+            {activeSlug && postsLoaded && (
+              <div className="mb-8 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="alert">
+                Artikel yang kamu buka tidak ditemukan. Tautannya mungkin rusak atau artikelnya sudah dipindah.{' '}
+                <button type="button" onClick={closePost} className="font-bold underline underline-offset-2">Lihat semua artikel</button>
+              </div>
+            )}
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
@@ -138,15 +166,23 @@ export default function Blog() {
               <div className="relative w-full md:w-72">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
+                  type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") setSearchTerm(""); }}
                   placeholder="Cari artikel atau topik..."
-                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-sm"
+                  aria-label="Cari artikel"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-sm"
                 />
+                {searchTerm && (
+                  <button type="button" aria-label="Hapus pencarian" onClick={() => setSearchTerm("")} className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
 
+            <p className="sr-only" role="status" aria-live="polite">{filteredPosts.length} artikel ditampilkan</p>
             {categories.length > 1 && (
               <div className="flex flex-wrap gap-2 mb-8">
                 {categories.map((cat) => (
@@ -154,7 +190,8 @@ export default function Blog() {
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    aria-pressed={selectedCategory === cat}
+                    className={`min-h-[44px] px-4 py-1.5 rounded-xl text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${
                       selectedCategory === cat
                         ? "bg-[#2563EB] text-white shadow-sm shadow-blue-600/20"
                         : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900"
@@ -172,23 +209,30 @@ export default function Blog() {
               </div>
             ) : filteredPosts.length === 0 ? (
               <div className="text-center py-16 bg-white rounded-3xl border border-slate-200/90 shadow-sm">
-                <h3 className="text-xl font-bold text-slate-800 mb-2">Belum ada artikel</h3>
+                <h3 className="text-xl font-bold text-slate-800 mb-2">{searchTerm || selectedCategory !== "Semua" ? "Artikel tidak ditemukan" : "Belum ada artikel"}</h3>
                 <p className="text-slate-500 text-sm">
-                  Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti.
+                  {searchTerm || selectedCategory !== "Semua" ? "Coba kata kunci atau kategori lain." : "Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti."}
                 </p>
+                {(searchTerm || selectedCategory !== "Semua") && (
+                  <button type="button" onClick={() => { setSearchTerm(""); setSelectedCategory("Semua"); }} className="mt-5 min-h-[44px] px-5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">
+                    Tampilkan semua artikel
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredPosts.map((post) => (
-                  <div
+                  <Link
                     key={post.id}
-                    className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:border-blue-300 hover:shadow-[0_8px_24px_rgba(37,99,235,0.08)] shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all flex flex-col cursor-pointer group"
-                    onClick={() => openPost(post)}
+                    to={`/blog?slug=${encodeURIComponent(post.slug || post.id)}`}
+                    aria-label={`Baca artikel: ${pick(post.title, post.titleEn)}`}
+                    onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                    className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:border-blue-300 hover:shadow-[0_8px_24px_rgba(37,99,235,0.08)] shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all flex flex-col group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {post.coverImage && isSafeUrl(post.coverImage) && (
                       <img
                         src={post.coverImage}
-                        alt={post.title}
+                        alt={pick(post.title, post.titleEn)}
                         loading="lazy"
                         className="w-full h-44 object-cover border-b border-slate-100"
                       />
@@ -197,7 +241,7 @@ export default function Blog() {
                       <div className="flex items-center justify-between gap-2 text-slate-400 text-xs mb-3">
                         <span className="inline-flex items-center gap-1.5">
                           <Calendar className="w-3.5 h-3.5" />
-                          {new Date(post.createdAt).toLocaleDateString("id-ID", {
+                          {new Date(post.createdAt).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", {
                             year: "numeric",
                             month: "short",
                             day: "numeric",
@@ -205,27 +249,27 @@ export default function Blog() {
                         </span>
                         {post.readingTime && (
                           <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
-                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} mnt baca
+                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} menit baca
                           </span>
                         )}
                       </div>
                       {post.category && (
-                        <span className="inline-block w-fit px-2 py-0.5 rounded-md bg-blue-50 border border-blue-100 text-[10px] font-bold uppercase tracking-wider text-[#2563EB] mb-2">
-                          {post.category}
+                        <span className="inline-block w-fit px-2 py-0.5 rounded-md bg-blue-50 border border-blue-100 text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
+                          {pick(post.category, post.categoryEn)}
                         </span>
                       )}
                       <h2 className="text-lg font-extrabold text-slate-900 mb-2 line-clamp-2 group-hover:text-[#2563EB] transition-colors">
-                        {post.title}
+                        {pick(post.title, post.titleEn)}
                       </h2>
                       <p className="text-sm text-slate-600 mb-5 line-clamp-3 flex-1">
-                        {post.excerpt || post.content.replace(/[#*_`]/g, "").substring(0, 150) + "..."}
+                        {pick(post.excerpt, post.excerptEn) || pick(post.content, post.contentEn).replace(/[#*_`]/g, "").substring(0, 150) + "..."}
                       </p>
 
                       <div className="text-[#2563EB] font-bold text-sm mt-auto">
                         Baca selengkapnya &rarr;
                       </div>
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
@@ -236,7 +280,7 @@ export default function Blog() {
               <button
                 type="button"
                 onClick={closePost}
-                className="inline-flex items-center gap-2 text-slate-500 hover:text-[#2563EB] transition-colors mb-7 font-semibold text-sm min-h-[36px]"
+                className="inline-flex items-center gap-2 text-slate-500 hover:text-[#2563EB] transition-colors mb-7 font-semibold text-sm min-h-[44px]"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Kembali ke Semua Artikel
@@ -245,7 +289,7 @@ export default function Blog() {
               {activePost.coverImage && isSafeUrl(activePost.coverImage) && (
                 <img
                   src={activePost.coverImage}
-                  alt={activePost.title}
+                  alt={pick(activePost.title, activePost.titleEn)}
                   className="w-full max-h-96 object-cover rounded-2xl border border-slate-200 mb-8"
                 />
               )}
@@ -254,12 +298,12 @@ export default function Blog() {
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-medium mb-3">
                   {activePost.category && (
                     <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] font-bold uppercase">
-                      {activePost.category}
+                      {pick(activePost.category, activePost.categoryEn)}
                     </span>
                   )}
                   <span className="inline-flex items-center gap-1.5 text-slate-600">
                     <Calendar className="w-4 h-4 text-[#2563EB]" />
-                    {new Date(activePost.createdAt).toLocaleDateString("id-ID", {
+                    {new Date(activePost.createdAt).toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", {
                       year: "numeric",
                       month: "long",
                       day: "numeric",
@@ -277,12 +321,12 @@ export default function Blog() {
                   )}
                 </div>
                 <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 leading-tight tracking-tight">
-                  {activePost.title}
+                  {pick(activePost.title, activePost.titleEn)}
                 </h1>
               </div>
 
               <div className="prose prose-slate lg:prose-lg max-w-none prose-headings:text-slate-900 prose-a:text-[#2563EB] prose-strong:text-slate-900">
-                <SafeMarkdown theme="light">{activePost.content}</SafeMarkdown>
+                <SafeMarkdown theme="light">{pick(activePost.content, activePost.contentEn)}</SafeMarkdown>
               </div>
             </article>
 
@@ -298,8 +342,8 @@ export default function Blog() {
                       <a
                         key={`${h.id}-${i}`}
                         href={`#${h.id}`}
-                        className={`block text-slate-600 hover:text-[#2563EB] transition-colors py-1 ${
-                          h.level === 3 ? "pl-3 text-[11px]" : "font-semibold"
+                        className={`flex min-h-[44px] items-center text-slate-600 hover:text-[#2563EB] transition-colors py-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                          h.level === 3 ? "pl-3 text-xs" : "font-semibold"
                         }`}
                       >
                         {h.text}

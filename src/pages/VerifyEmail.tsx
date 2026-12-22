@@ -17,10 +17,10 @@ export default function VerifyEmail() {
   return (
     <LandingLayout>
       <div className="flex-1 flex items-center justify-center py-12 sm:py-16 px-4">
-        <div className="bg-white border border-slate-200/90 p-7 sm:p-8 rounded-3xl w-full max-w-md shadow-[0_8px_30px_rgba(15,23,42,0.06)] text-center">
+        <div aria-live="polite" className="bg-white border border-slate-200/90 p-7 sm:p-8 rounded-3xl w-full max-w-md shadow-[0_8px_30px_rgba(15,23,42,0.06)] text-center">
           {status === "loading" && (
             <div className="flex flex-col items-center">
-              <Loader2 className="w-12 h-12 text-[#2563EB] animate-spin mb-4" />
+              <Loader2 aria-hidden="true" className="w-12 h-12 text-[#2563EB] animate-spin mb-4" />
               <h1 className="text-2xl font-extrabold text-slate-900 mb-2">Memverifikasi Email...</h1>
               <p className="text-slate-500 text-sm">Mohon tunggu sebentar.</p>
             </div>

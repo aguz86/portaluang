@@ -126,8 +126,9 @@ export default function Register() {
   }, [isTrialUsedForEmail, selectedPlanId]);
 
   const criteria = {
-    length: password.length > 0 && password.length <= 8,
+    length: password.length >= 8 && password.length <= 64,
     uppercase: /[A-Z]/.test(password),
+    lowercase: /[a-z]/.test(password),
     number: /\d/.test(password),
     special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password),
   };
@@ -279,8 +280,8 @@ export default function Register() {
       return;
     }
 
-    if (!email.toLowerCase().endsWith("@gmail.com")) {
-      setError("Pendaftaran hanya diizinkan menggunakan akun @gmail.com");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError("Masukkan alamat email yang valid.");
       return;
     }
 
@@ -341,7 +342,7 @@ export default function Register() {
         </div>
 
         {error && (
-          <div className="max-w-3xl mx-auto mb-6 bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-2xl text-sm font-medium flex items-center gap-3">
+          <div role="alert" className="max-w-3xl mx-auto mb-6 bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-2xl text-sm font-medium flex items-center gap-3">
             <X className="w-5 h-5 shrink-0 text-rose-500" />
             <span>{error}</span>
           </div>
@@ -374,6 +375,8 @@ export default function Register() {
                   <button
                     key={plan.id}
                     type="button"
+                    aria-pressed={isSelected}
+                    aria-label={`${plan.name}, ${plan.durationLabel}${isTrialDisabled ? ", uji coba sudah diklaim" : ""}`}
                     onClick={() => handleSelectPlan(plan.id)}
                     disabled={isTrialDisabled}
                     className={`relative p-5 rounded-2xl transition-all flex flex-col justify-between text-left border ${
@@ -516,11 +519,14 @@ export default function Register() {
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                <label htmlFor="register-name" className="block text-sm font-bold text-slate-700 mb-1.5">
                   Nama Lengkap <span className="text-rose-500">*</span>
                 </label>
                 <input
                   ref={nameInputRef}
+                  id="register-name"
+                  name="name"
+                  autoComplete="name"
                   type="text"
                   required
                   value={name}
@@ -531,28 +537,34 @@ export default function Register() {
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">
-                  Email Akun Gmail <span className="text-rose-500">*</span>
+                <label htmlFor="register-email" className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Email Akun <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="register-email"
+                  name="email"
+                  autoComplete="email"
+                  inputMode="email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                  placeholder="nama.kamu@gmail.com"
+                  placeholder="nama.kamu@email.com"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
-                  * Pendaftaran wajib menggunakan akun berakhiran{" "}
-                  <strong className="text-[#2563EB]">@gmail.com</strong>
+                  Gunakan email aktif yang bisa menerima kode verifikasi (OTP).
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                <label htmlFor="register-city" className="block text-sm font-bold text-slate-700 mb-1.5">
                   Kota Domisili <span className="text-rose-500">*</span>
                 </label>
                 <input
+                  id="register-city"
+                  name="city"
+                  autoComplete="address-level2"
                   type="text"
                   required
                   value={city}
@@ -563,10 +575,12 @@ export default function Register() {
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                <label htmlFor="register-referral" className="block text-sm font-bold text-slate-700 mb-1.5">
                   Kode Referral <span className="text-slate-400 font-medium">(tidak wajib)</span>
                 </label>
                 <input
+                  id="register-referral"
+                  name="referralCode"
                   type="text"
                   value={referralCode}
                   onChange={(e) => { setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "")); setReferralMsg(""); }}
@@ -587,31 +601,37 @@ export default function Register() {
                   Punya kode dari afiliator? Kode referral sama dengan ID JargonPayment afiliator itu, contoh J00002. Tidak punya? Kosongkan saja, pendaftaran tetap jalan.
                 </div>
                 {referralMsg && (
-                  <div className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>
+                  <div role="status" className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>
                 )}
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1.5">
-                  Password <span className="text-rose-500">*</span>
+                <label htmlFor="register-password" className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Kata Sandi <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <input
+                    id="register-password"
+                    name="password"
+                    autoComplete="new-password"
                     type={showPassword ? "text" : "password"}
                     required
-                    maxLength={8}
+                    minLength={8}
+                    maxLength={64}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       setError("");
                     }}
                     className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-11 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                    placeholder="Maks 8 karakter, angka, huruf besar, spesial"
+                    placeholder="8-64 karakter, huruf besar/kecil, angka, spesial"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1.5 rounded-lg"
+                    aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                    aria-pressed={showPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -664,7 +684,7 @@ export default function Register() {
                     ) : (
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
-                    <span>Maksimal 8 karakter</span>
+                    <span>8-64 karakter</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
@@ -677,6 +697,18 @@ export default function Register() {
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     <span>Huruf kapital (A-Z)</span>
+                  </div>
+<div
+                    className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
+                      criteria.lowercase ? "bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/80" : "bg-slate-50 text-slate-500 border border-slate-100"
+                    }`}
+                  >
+                    {criteria.lowercase ? (
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <X className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                    <span>Huruf kecil (a-z)</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
@@ -727,36 +759,36 @@ export default function Register() {
 
       {/* Email OTP Verification Modal */}
       {otpModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-6 sm:p-8 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onKeyDown={(e) => { if (e.key === "Escape") setOtpModalOpen(false); }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="register-otp-title" className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-6 sm:p-8 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
                   <KeyRound className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">Verifikasi Email OTP</h3>
+                  <h3 id="register-otp-title" className="text-lg font-extrabold text-slate-900">Verifikasi Email OTP</h3>
                   <p className="text-xs text-slate-500">Keamanan pendaftaran akun</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setOtpModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label="Tutup verifikasi OTP" data-modal-close
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {otpInfo && (
-              <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-start gap-2">
+              <div role="status" className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-start gap-2">
                 <Mail className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
                 <span>{otpInfo}</span>
               </div>
             )}
 
             {otpError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+              <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
                 <X className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{otpError}</span>
               </div>
@@ -764,10 +796,14 @@ export default function Register() {
 
             <form onSubmit={handleVerifyOtp} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                <label htmlFor="register-otp" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
                   Masukkan 6 Digit Kode verifikasi (OTP)
                 </label>
                 <input
+                  id="register-otp"
+                  name="otp"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
                   type="text"
                   inputMode="numeric"
                   maxLength={6}
@@ -795,7 +831,7 @@ export default function Register() {
                 type="button"
                 disabled={resendCooldown > 0 || otpLoading}
                 onClick={requestRegisterOtp}
-                className="text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400"
+                className="min-h-[44px] px-2 text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400"
               >
                 {resendCooldown > 0 ? `Kirim Ulang (${resendCooldown}s)` : "Kirim Ulang OTP"}
               </button>

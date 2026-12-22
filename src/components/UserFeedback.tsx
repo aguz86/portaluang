@@ -121,7 +121,7 @@ export const UserFeedbackHost: React.FC = () => {
     <>
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-3 bottom-20 z-[120] flex flex-col items-stretch gap-2 sm:left-auto sm:right-5 sm:bottom-5 sm:w-[380px]"
+        className="pointer-events-none fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[120] flex max-h-[45dvh] flex-col items-stretch gap-2 overflow-y-auto sm:left-auto sm:right-5 sm:bottom-24 sm:w-[380px]"
       >
         {toasts.map((toast) => (
           <div

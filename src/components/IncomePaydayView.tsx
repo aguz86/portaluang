@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PaydayConfig, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { DollarSign, Play, CheckCircle2, ArrowRight } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 
 interface IncomePaydayViewProps {
   paydayConfig: PaydayConfig;
@@ -19,6 +20,7 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
   const [frequency, setFrequency] = useState(paydayConfig.frequency);
   const [executedSuccess, setExecutedSuccess] = useState(false);
   const [formError, setFormError] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const executingRef = useRef(false);
 
   // Ikuti data terbaru dari server/import, jangan timpa dengan form basi.
@@ -48,7 +50,12 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
       setFormError('Nominal gaji harus lebih dari Rp 0 sebelum dieksekusi.');
       return;
     }
-    if (!window.confirm(`Catat gaji ${formatRupiah(expectedIncome)} sekarang? Klik ulang akan mencatat gaji lagi, jadi pastikan gaji memang sudah cair.`)) return;
+    setFormError('');
+    setConfirmOpen(true);
+  };
+
+  const executeDistribution = () => {
+    if (executingRef.current) return;
     executingRef.current = true;
     setFormError('');
     onExecutePayday(expectedIncome);
@@ -201,6 +208,16 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
           })}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmOpen}
+        title="Catat gaji sekarang?"
+        message={`Gaji ${formatRupiah(expectedIncome)} akan dicatat dan dibagi sesuai aturan di bawah. Klik ulang akan mencatat gaji lagi, jadi pastikan gaji memang sudah cair.`}
+        confirmLabel="Ya, catat gaji"
+        tone="primary"
+        onConfirm={executeDistribution}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 };

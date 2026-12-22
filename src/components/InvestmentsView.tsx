@@ -616,6 +616,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         setTickerQuery(e.target.value);
                         setTicker(e.target.value);
                       }}
+                      role="combobox"
+                      aria-expanded={showTickerDropdown}
+                      aria-controls="ticker-listbox"
+                      aria-autocomplete="list"
+                      onKeyDown={(e) => { if (e.key === 'Escape') setShowTickerDropdown(false); }}
                       onFocus={() => {
                         if (tickerResults.length > 0) setShowTickerDropdown(true);
                       }}
@@ -629,34 +634,36 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   </div>
 
                   {showTickerDropdown && tickerResults.length === 0 && !isSearchingTicker && tickerQuery.trim().length >= 2 && (
-                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl p-3">
+                    <div role="listbox" className="absolute left-0 right-0 z-50 mt-1 max-h-[50dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
                       <p className="text-xs text-slate-600">{tickerSearchNote || 'Tidak ada saran ticker untuk pencarian ini.'}</p>
                       <button
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleSelectTicker({ symbol: tickerQuery.trim().toUpperCase().endsWith('.JK') || category !== 'saham' ? tickerQuery.trim().toUpperCase() : `${tickerQuery.trim().toUpperCase()}.JK`, shortname: tickerQuery.trim().toUpperCase() })}
-                        className="mt-2 w-full text-left px-3 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-[#2563EB]"
+                        className="mt-2 min-h-[44px] w-full rounded-lg bg-slate-50 px-3 py-2 text-left text-sm font-semibold text-[#2563EB] hover:bg-slate-100"
                       >
                         Pakai kode manual: {tickerQuery.trim().toUpperCase()}
                       </button>
                     </div>
                   )}
                   {showTickerDropdown && tickerResults.length > 0 && (
-                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto">
+                    <div id="ticker-listbox" role="listbox" aria-label="Saran ticker" className="absolute left-0 right-0 z-50 mt-1 max-h-[50dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
                       {tickerResults.map((res, i) => (
                         <button
                           key={i}
                           type="button"
+                          role="option"
+                          aria-selected={ticker === res.symbol}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => handleSelectTicker(res)}
-                          className="w-full text-left px-4 py-3 hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors"
+                          className="min-h-[44px] w-full border-b border-slate-100 px-4 py-3 text-left transition-colors last:border-0 hover:bg-slate-50 focus:bg-slate-50"
                         >
                           <div className="flex justify-between items-center gap-3">
                             <span className="flex items-center gap-2.5 min-w-0">
                               <TickerBadge ticker={res.symbol} name={res.shortname} size="sm" />
                               <span className="font-bold text-[#2563EB] font-mono text-sm">{res.symbol}</span>
                             </span>
-                            <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-500">
+                            <span className="shrink-0 rounded bg-slate-100 px-2 py-1 text-xs text-slate-600">
                               {res.exchange}
                             </span>
                           </div>

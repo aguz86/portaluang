@@ -131,7 +131,7 @@ export const AdminCoupons: React.FC = () => {
           </p>
         </div>
         {!isEditing && (
-          <button onClick={handleAdd} className="px-4 py-2 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
+          <button onClick={handleAdd} className="min-h-[44px] px-4 py-2 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
             <Plus className="w-4 h-4" /> Kupon Baru
           </button>
         )}
@@ -143,7 +143,7 @@ export const AdminCoupons: React.FC = () => {
             <h2 className="text-xl font-bold text-stone-100">
               {coupons.find(c => c.id === editForm.id) ? 'Edit Kupon' : 'Buat Kupon Baru'}
             </h2>
-            <button type="button" onClick={() => setIsEditing(false)} className="p-2 text-stone-400 hover:text-stone-100"><X className="w-5 h-5"/></button>
+            <button type="button" aria-label="Tutup editor kupon" onClick={() => setIsEditing(false)} className="flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-stone-100"><X className="w-5 h-5"/></button>
           </div>
           
           <form onSubmit={handleSave} className="space-y-4">
@@ -229,10 +229,10 @@ export const AdminCoupons: React.FC = () => {
             </div>
 
             <div className="pt-4 flex justify-end gap-3 border-t border-stone-800 mt-6">
-              <button type="button" onClick={() => setIsEditing(false)} className="px-6 py-2.5 rounded-xl border border-stone-700 text-stone-300 text-sm font-medium hover:bg-stone-800 transition-colors">
+              <button type="button" onClick={() => setIsEditing(false)} className="min-h-[44px] px-6 py-2.5 rounded-xl border border-stone-700 text-stone-300 text-sm font-medium hover:bg-stone-800 transition-colors">
                 Batal
               </button>
-              <button type="submit" className="px-6 py-2.5 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors">
+              <button type="submit" className="min-h-[44px] px-6 py-2.5 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors">
                 <Save className="w-4 h-4"/> Simpan Kupon
               </button>
             </div>
@@ -242,9 +242,9 @@ export const AdminCoupons: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {coupons.map((coupon) => (
             <div key={coupon.id} className="bg-stone-900 border border-stone-800 rounded-2xl p-6 relative group overflow-hidden">
-               <div className="absolute top-0 right-0 p-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                 <button onClick={() => handleEdit(coupon)} className="p-1.5 bg-stone-800 hover:bg-stone-700 text-rose-500 rounded-lg"><Edit2 className="w-4 h-4" /></button>
-                 <button onClick={() => handleDelete(coupon.id)} className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded-lg"><Trash2 className="w-4 h-4" /></button>
+               <div className="absolute top-0 right-0 z-10 flex gap-1 p-2 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
+                 <button type="button" aria-label={`Ubah kupon ${coupon.code}`} onClick={() => handleEdit(coupon)} className="flex min-h-[44px] min-w-[44px] items-center justify-center bg-stone-800 hover:bg-stone-700 text-rose-400 rounded-xl"><Edit2 className="w-5 h-5" /></button>
+                 <button type="button" aria-label={`Hapus kupon ${coupon.code}`} onClick={() => handleDelete(coupon.id)} className="flex min-h-[44px] min-w-[44px] items-center justify-center bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl"><Trash2 className="w-5 h-5" /></button>
                </div>
                
                <div className="flex items-center gap-3 mb-4">

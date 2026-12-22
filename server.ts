@@ -641,6 +641,13 @@ async function startServer() {
   for (const p of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/reset-password', '/api/auth/register', '/api/auth/login', '/api/auth/change-password', '/api/auth/profile']) {
     app.use(p, authIpLimiter);
   }
+  // Quote kupon adalah oracle validitas kode: batasi tebakan per IP+email.
+  const quoteLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `quote:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
+    message: { success: false, error: 'Terlalu banyak pemeriksaan kupon. Silakan coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/pricing/quote', quoteLimiter);
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -2182,17 +2189,24 @@ async function startServer() {
       const authoritative = await getAuthoritativeSubscription(pool, email);
       const sub: any = authoritative.subscription;
       const oldPlan = plans.find((p: any) => p.id === sub?.planId);
-      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && oldPlan?.price > 0) {
+      // Prorata hanya untuk ganti paket (upgrade). Perpanjang paket sama
+      // tidak dapat diskon prorata karena sisa hari tetap ditambah penuh
+      // saat aktivasi; tanpa aturan ini user bayar 20% berulang dan
+      // menumpuk masa aktif bertahun-tahun.
+      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && sub.planId !== q.plan.id && (sub.price > 0 || oldPlan?.price > 0)) {
         const remainingMs = new Date(sub.expiresAt).getTime() - Date.now();
         if (remainingMs > 0) {
           const remainingDays = Math.ceil(remainingMs / 86400000);
-          const dailyRate = oldPlan.price / Math.max(1, oldPlan.durationDays || 30);
+          const paidPrice = sub.price > 0 ? sub.price : oldPlan.price;
+          const paidDuration = Math.max(1, sub.planDurationDays || sub.durationDays || oldPlan?.durationDays || 30);
+          const dailyRate = paidPrice / paidDuration;
           const cap = Math.floor(Math.max(0, q.price - q.discount) * 0.8);
           prorateDiscount = Math.min(Math.floor(dailyRate * remainingDays), cap);
         }
       }
     }
-    return { ...q, planId: q.plan.id, prorateDiscount,
+    return { ...q, planId: q.plan.id, planDurationDays: q.plan.durationDays,
+      totalDurationDays: q.plan.durationDays + (q.bonusDays || 0), prorateDiscount,
       total: Math.max(0, q.price - q.discount - prorateDiscount),
       summary: pricingSummary(plans, coupons), updatedAt };
   }
@@ -2202,7 +2216,10 @@ async function startServer() {
       const email = normalizeEmail(req.body?.email || '');
       if (!email || !isValidEmail(email))
         return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      const access = await checkUserAccess(pool, req, email, { allowUnclaimed: true });
+      // Token wajib sama seperti checkout: tanpa ini siapa pun bisa
+      // memakai email orang lain untuk membaca prorata (sisa langganan)
+      // dan menguji validitas kupon atas nama email tersebut.
+      const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const q: any = await computeCheckoutQuote({ planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew) });
       res.setHeader('Cache-Control', 'no-store');
@@ -2289,6 +2306,12 @@ async function startServer() {
           if (n.discountType === 'percentage' && (n.discountValue < 1 || n.discountValue > 100))
             return abortPricing({ status: 400, error: `Diskon persen kupon ${n.code} harus 1 sampai 100.` });
           if (n.discountValue < 1) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
+          if (n.discountType === 'duration' && n.discountValue > 3650)
+            return abortPricing({ status: 400, error: `Bonus hari kupon ${n.code} maksimal 3650 hari.` });
+          const untilMs = new Date(String(n.validUntil).length <= 10 ? `${n.validUntil}T23:59:59.999+07:00` : n.validUntil).getTime();
+          if (!Number.isFinite(untilMs)) return abortPricing({ status: 400, error: `Tanggal akhir kupon ${n.code} tidak valid.` });
+          if (n.validFrom && (!Number.isFinite(new Date(n.validFrom).getTime()) || new Date(n.validFrom).getTime() > untilMs))
+            return abortPricing({ status: 400, error: `Tanggal mulai kupon ${n.code} harus sebelum tanggal akhir.` });
           const dup = ctx.coupons.find((c) => c.code === n.code && c.id !== n.id);
           if (dup) return abortPricing({ status: 409, error: `Kode kupon ${n.code} sudah ada.` });
           const idx = ctx.coupons.findIndex((c) => c.id === n.id);
@@ -2327,6 +2350,10 @@ async function startServer() {
         if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
         if (incoming.id !== 'free_trial' && !(incoming.price > 0))
           return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
+        const rawDuration = Math.floor(Number(raw?.durationDays));
+        if (raw?.durationDays !== undefined && (!Number.isFinite(rawDuration) || rawDuration < 1 || rawDuration > 3650))
+          return abortPricing({ status: 400, error: 'Durasi paket harus 1 sampai 3650 hari.' });
+        if (incoming.id === 'free_trial') { incoming.durationDays = 1; incoming.durationHours = 24; incoming.price = 0; }
         const committed = (prev ? prev.soldCount : 0) + (prev ? planReservedCount(prev) : 0);
         if (incoming.quota !== null && incoming.quota < committed)
           return abortPricing({ status: 409, error: `Kuota paket minimal ${committed} karena sudah terjual/tereservasi.` });
@@ -2367,6 +2394,16 @@ async function startServer() {
         for (const row of rows) {
           const n = normalizePlan(row, prevById.get(String(row?.id || '').toLowerCase()));
           if (!n.id) continue;
+          if (n.id !== 'free_trial' && !(n.price > 0))
+            return abortPricing({ status: 400, error: `Harga paket ${n.id} wajib lebih dari Rp0.` });
+          const rowDuration = Math.floor(Number(row?.durationDays));
+          if (row?.durationDays !== undefined && (!Number.isFinite(rowDuration) || rowDuration < 1 || rowDuration > 3650))
+            return abortPricing({ status: 400, error: `Durasi paket ${n.id} harus 1 sampai 3650 hari.` });
+          if (n.id === 'free_trial') { n.durationDays = 1; n.durationHours = 24; n.price = 0; }
+          const prevQuota = prevById.get(n.id);
+          const committedQuota = (prevQuota ? prevQuota.soldCount : 0) + (prevQuota ? planReservedCount(prevQuota) : 0);
+          if (n.quota !== null && n.quota < committedQuota)
+            return abortPricing({ status: 409, error: `Kuota paket ${n.id} minimal ${committedQuota} karena sudah terjual/tereservasi.` });
           const prev = prevById.get(n.id);
           const saved = { ...n, soldCount: prev ? prev.soldCount : n.soldCount, reservations: prev?.reservations || [] };
           const idx = ctx.plans.findIndex((p) => p.id === n.id);
@@ -5206,13 +5243,30 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     // bertanda tangan, atau kupon Rp0 sekali per email. Selain itu tolak.
     if (!['duitku_callback', 'duitku_status', 'free_coupon'].includes(source)) return null;
     if (tx.status !== 'SUCCESS') return null;
-    if (!(PAID_PLAN_IDS as readonly string[]).includes(String(tx.planId))) return null;
+    const txPlanId = String(tx.planId || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(txPlanId) || txPlanId === 'free_trial') return null;
     if (source !== 'free_coupon' && !(Number(tx.amount) > 0)) return null;
     if (source === 'free_coupon' && Number(tx.amount) !== 0) return null;
     try {
       const rawIdentifier = String(tx.email || tx.userId || '').trim().toLowerCase();
       const userKey = rawIdentifier.startsWith('user_profile_') ? rawIdentifier : `user_profile_${rawIdentifier}`;
-      const durationDays = tx.planId === 'annual' ? 365 : tx.planId === 'semi_annual' ? 180 : 30;
+      // Durasi mengikuti paket admin saat invoice dibuat (snapshot di tx),
+      // bukan hardcoded per planId. Transaksi lama tanpa snapshot membaca
+      // durasi paket Supabase hari ini, terakhir fallback durasi inti.
+      const snapshotDays = Math.floor(Number(tx.planDurationDays));
+      let planDurationDays = Number.isFinite(snapshotDays) && snapshotDays >= 1 && snapshotDays <= 3650 ? snapshotDays : 0;
+      let pricingPlanName = '';
+      if (!planDurationDays) {
+        const { plans } = await loadPricing(pool).catch(() => ({ plans: [] as any[] }));
+        const pricingPlan = plans.find((p: any) => p.id === txPlanId && p.id !== 'free_trial' && p.price > 0);
+        if (pricingPlan) { planDurationDays = pricingPlan.durationDays; pricingPlanName = pricingPlan.name; }
+      }
+      if (!planDurationDays && (PAID_PLAN_IDS as readonly string[]).includes(txPlanId)) {
+        planDurationDays = txPlanId === 'annual' ? 365 : txPlanId === 'semi_annual' ? 180 : 30;
+      }
+      if (!planDurationDays) return null;
+      const bonusDays = Math.min(3650, Math.max(0, Math.floor(Number(tx.bonusDays) || 0)));
+      const durationDays = planDurationDays + bonusDays;
       const now = new Date();
 
       const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userKey]);
@@ -5235,16 +5289,22 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         userData?.subscription?.planId &&
         userData.subscription.planId !== 'free_trial'
       );
-      const baseDate = isExistingPaidActive && existingExpiry ? existingExpiry : now;
+      // Bila ada diskon prorata, sisa hari lama sudah ditukar jadi
+      // potongan harga: masa aktif baru mulai dari sekarang, bukan
+      // ditambah di atas sisa lama (dobel untung).
+      const hadProrateDiscount = Number((tx as any).prorateDiscountSnapshot || 0) > 0;
+      const baseDate = isExistingPaidActive && existingExpiry && !hadProrateDiscount ? existingExpiry : now;
       const expiresAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
       userData.email = userData.email || tx.email;
       userData.name = userData.name || tx.customerName || 'Portal Uang Member';
       userData.subscription = {
-        planId: tx.planId,
-        planName: tx.planName,
+        planId: txPlanId,
+        planName: tx.planName || pricingPlanName || 'Paket Langganan',
         price: tx.amount,
         durationDays,
+        planDurationDays,
+        ...(bonusDays > 0 ? { bonusDays, couponCode: tx.couponCode || undefined } : {}),
         startDate: now.toISOString(),
         expiresAt,
         status: 'active',
@@ -5712,8 +5772,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const tx: DuitkuTransaction = {
         merchantOrderId,
         reference,
-        planId,
-        planName: planName || 'Paket Langganan',
+        planId: quote.plan.id,
+        planName: quote.plan.name || planName || 'Paket Langganan',
+        planDurationDays: quote.plan.durationDays,
         amount: payableAmount,
         paymentMethod: channelCode,
         paymentMethodName: channelInfo.name,
@@ -5978,8 +6039,14 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const tx: DuitkuTransaction = {
         merchantOrderId,
         reference: `COUPON-${cleanVoucher}`,
-        planId,
-        planName: planName || 'Paket Bulanan',
+        planId: freeQuote.plan.id,
+        planName: freeQuote.plan.name || planName || 'Paket Bulanan',
+        planDurationDays: freeQuote.plan.durationDays,
+        couponCode: cleanVoucher,
+        planPriceSnapshot: freeQuote.price,
+        couponDiscountSnapshot: freeQuote.discount,
+        prorateDiscountSnapshot: freeQuote.prorateDiscount,
+        bonusDays: freeQuote.bonusDays || undefined,
         amount: 0,
         paymentMethod: 'COUPON',
         paymentMethodName: `Kupon Promo (${cleanVoucher} - Rp 0)`,

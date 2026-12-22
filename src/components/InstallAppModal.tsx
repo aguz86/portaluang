@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Download,
   Smartphone,
@@ -20,6 +20,14 @@ interface InstallAppModalProps {
 }
 
 export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }) => {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pwa.showModal) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [pwa.showModal, onClose]);
   if (!pwa.showModal) return null;
 
   const { platform, browser, promptInstall, hasDeferredPrompt } = pwa;
@@ -39,7 +47,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="install-app-title">
       {/* Modal Container */}
       <div className="bg-white border border-slate-200/80 rounded-t-[2rem] sm:rounded-3xl max-w-lg w-full max-h-[92dvh] sm:max-h-[85vh] flex flex-col shadow-[0_20px_50px_rgba(15,23,42,0.16)] relative overflow-hidden" onClick={(e) => e.stopPropagation()}>
 
@@ -63,7 +71,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">Pasang Portal Uang</h3>
+                <h3 id="install-app-title" className="text-base sm:text-lg font-bold text-slate-900 leading-tight">Pasang Portal Uang</h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-[#1D4ED8] border border-blue-200/70 shrink-0">
                   App PWA
                 </span>
@@ -75,9 +83,12 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
           </div>
 
           <button
+            ref={closeRef}
+            type="button"
             onClick={onClose}
-            className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
-            aria-label="Tutup Modal"
+            data-modal-close
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+            aria-label="Tutup modal pasang aplikasi"
           >
             <X className="w-5 h-5" />
           </button>

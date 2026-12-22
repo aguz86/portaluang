@@ -14,6 +14,11 @@ export const AdminAffiliate: React.FC = () => {
   const [busy, setBusy] = useState('');
   const [confirmKey, setConfirmKey] = useState('');
   const [reference, setReference] = useState<Record<string, string>>({});
+  const [pricing, setPricing] = useState<any[]>([]);
+  const [simPlan, setSimPlan] = useState('annual');
+  const [simDownline, setSimDownline] = useState('10');
+  const [simPeriods, setSimPeriods] = useState('1');
+  const [search, setSearch] = useState('');
   const loading = useRef(false);
   const hasData = useRef(false);
 
@@ -26,6 +31,15 @@ export const AdminAffiliate: React.FC = () => {
     if (loading.current) return;
     loading.current = true;
     try {
+      // Harga paket realtime admin/Supabase untuk simulasi komisi (sumber sama
+      // dengan halaman Harga/checkout/artikel afiliasi), ikut polling 15 detik.
+      fetch('/api/pricing', { cache: 'no-store' })
+        .then(async (pr) => (pr.ok ? pr.json().catch(() => ({})) : {}))
+        .then((pd) => {
+          const list = Array.isArray(pd.plans) ? pd.plans : Array.isArray(pd.data) ? pd.data : [];
+          if (list.length) setPricing(list.filter((p: any) => p?.id !== 'free_trial' && Number(p?.price) > 0));
+        })
+        .catch(() => { /* simulasi memakai data harga terakhir */ });
       const r = await fetch('/api/admin/affiliate', { headers: headers(), cache: 'no-store' });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.success) {
@@ -88,7 +102,13 @@ export const AdminAffiliate: React.FC = () => {
   const s = data.stats;
   const payoutRank = (p: any) =>
     p.status === 'pending' ? 0 : p.transferStatus === 'awaiting_transfer' ? 1 : p.transferStatus === 'transfer_failed' ? 2 : 3;
-  const payouts = [...data.payouts].sort((a: any, b: any) => payoutRank(a) - payoutRank(b));
+  const q = search.trim().toLowerCase();
+  const matchQ = (...fields: any[]) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q));
+  const payouts = [...data.payouts]
+    .filter((p: any) => matchQ(p.payoutId, p.affiliateEmail, p.status, p.transferStatus))
+    .sort((a: any, b: any) => payoutRank(a) - payoutRank(b)).slice(0, 50);
+  const affiliates = data.affiliates.filter((a: any) => matchQ(a.email, a.code, a.status)).slice(0, 50);
+  const commissions = data.commissions.filter((c: any) => matchQ(c.affiliateEmail, c.buyerEmail, c.planId, c.status)).slice(0, 50);
 
   return (
     <div className="p-4 sm:p-6 space-y-4">
@@ -104,19 +124,58 @@ export const AdminAffiliate: React.FC = () => {
       </div>
       <p className="text-sm text-stone-400">Privasi user dijaga: email ditampilkan tersamar, halaman ini hanya statistik agregat dan saldo komisi afiliator untuk pencairan. Saldo dompet member per user tidak ditampilkan.</p>
       {msg && <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-sm" role="status">{msg}</div>}
+      <input className="min-h-11 w-full rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm" placeholder="Cari email tersamar, kode ajakan, ID pencairan, paket, atau status..." value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Cari data afiliasi" />
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[['Total user', s.totalUsers], ['Total afiliator', s.totalAffiliates], ['Total referral', s.totalReferrals],
           ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)],
           ['Menunggu transfer', s.awaitingTransferPayouts ?? 0], ['Nominal menunggu transfer', rp(s.awaitingTransferAmount ?? 0)], ['Komisi antre retry', s.commissionOutboxPending ?? 0]]
           .map(([label, v]: any) => (
             <div key={label} className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
-              <div className="text-xs text-stone-400">{label}</div><div className="font-bold tabular-nums">{v}</div>
+              <div className="text-[13px] text-stone-400">{label}</div><div className="font-bold tabular-nums">{v}</div>
             </div>))}
+      </section>
+
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4 space-y-3">
+        <h2 className="font-semibold">Simulasi komisi dari harga realtime</h2>
+        <p className="text-sm text-stone-400">Harga mengikuti Paket Langganan admin/Supabase dan diperbarui tiap 15 detik. Simulasi saja: tidak menulis database, tidak membuat komisi atau pencairan, komisi hanya level 1 (30%).</p>
+        {pricing.length === 0 ? <p className="text-sm text-stone-400">Harga paket belum terbaca. Coba Perbarui sekarang.</p> : (<>
+          <div className="flex flex-wrap gap-2 text-sm">
+            {pricing.map((p: any) => (
+              <span key={p.id} className="rounded-full border border-stone-700 px-3 py-1.5 tabular-nums">
+                {p.name || p.id}: {rp(Number(p.price))} → komisi {rp(Math.floor(Number(p.price) * 0.3))}
+                {p.available === false || p.isActive === false ? ' · tidak tersedia' : ''}
+                {p.remainingQuota !== null && p.remainingQuota !== undefined ? ` · sisa kuota ${p.remainingQuota}` : ''}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-3 text-sm">
+            <label className="space-y-1"><span className="block text-[13px] text-stone-400">Paket</span>
+              <select className="min-h-11 rounded-lg bg-stone-950 border border-stone-700 px-3" value={simPlan} onChange={(e) => setSimPlan(e.target.value)}>
+                {pricing.map((p: any) => <option key={p.id} value={p.id}>{p.name || p.id} — {rp(Number(p.price))}</option>)}
+              </select></label>
+            <label className="space-y-1"><span className="block text-[13px] text-stone-400">Orang langsung (level 1)</span>
+              <input className="min-h-11 w-28 rounded-lg bg-stone-950 border border-stone-700 px-3 tabular-nums" inputMode="numeric" value={simDownline} onChange={(e) => setSimDownline(e.target.value.replace(/[^\d]/g, '').slice(0, 6))} /></label>
+            <label className="space-y-1"><span className="block text-[13px] text-stone-400">Kali perpanjangan</span>
+              <input className="min-h-11 w-28 rounded-lg bg-stone-950 border border-stone-700 px-3 tabular-nums" inputMode="numeric" value={simPeriods} onChange={(e) => setSimPeriods(e.target.value.replace(/[^\d]/g, '').slice(0, 3))} /></label>
+            {(() => {
+              const plan = pricing.find((p: any) => p.id === simPlan) || pricing[0];
+              const perPayment = Math.floor(Number(plan?.price || 0) * 0.3);
+              const people = Math.min(100000, Math.max(0, Math.floor(Number(simDownline) || 0)));
+              const periods = Math.min(120, Math.max(1, Math.floor(Number(simPeriods) || 1)));
+              const planUnavailable = plan?.available === false || plan?.isActive === false || plan?.remainingQuota === 0;
+              return <p className="tabular-nums font-semibold text-emerald-300">
+                Komisi {rp(perPayment)} per orang × {people} orang × {periods} perpanjangan = {rp(perPayment * people * periods)}
+                {planUnavailable && <span className="block text-[13px] font-semibold text-amber-300">Paket ini sedang tidak tersedia/kuota habis, angka di atas hanya simulasi bila paket dibuka lagi.</span>}
+                <span className="block text-[13px] font-normal text-stone-400">Level 2 dan seterusnya Rp0. Komisi asli masuk masa tahan 14 hari setelah pembayaran terverifikasi.</span>
+              </p>;
+            })()}
+          </div>
+        </>)}
       </section>
 
       <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Approval pencairan</h2>
-        {payouts.length === 0 ? <p className="text-sm text-stone-400">Belum ada pencairan.</p> :
+        {payouts.length === 0 ? <p className="text-sm text-stone-400">{q ? 'Tidak ada pencairan yang cocok dengan pencarian.' : 'Belum ada pencairan.'}</p> :
           payouts.map((p: any) => (
             <div key={p.id} className="border-b border-stone-800 py-2 text-sm space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -125,14 +184,14 @@ export const AdminAffiliate: React.FC = () => {
                   <PaymentStatusBadge status={p.transferStatus === 'transferred' ? 'approved' : p.status} label={p.transferStatus === 'transferred' ? 'Sudah Ditransfer' : p.transferStatus === 'awaiting_transfer' ? 'Disetujui, Menunggu Transfer' : p.transferStatus === 'transfer_failed' ? 'Transfer Gagal' : p.status === 'rejected' ? 'Ditolak' : p.status === 'pending' ? 'Menunggu Persetujuan' : undefined} />
                 </span>
                 {p.status === 'pending' && <span className="flex flex-wrap gap-2">
-                  <button className={`${btn} bg-emerald-600`} disabled={Boolean(busy)}
-                    onClick={() => act(`approve-${p.id}`, `/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' }, 'Pencairan disetujui. Transfer saldo JargonPayment lalu tandai sudah ditransfer.')}>Approve</button>
+                  {confirmBtn(`approve-${p.id}`, 'Approve', 'bg-emerald-600',
+                    () => act(`approve-${p.id}`, `/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' }, 'Pencairan disetujui. Transfer saldo JargonPayment lalu tandai sudah ditransfer.'))}
                   {confirmBtn(`reject-${p.id}`, 'Tolak', 'bg-red-600',
                     () => act(`reject-${p.id}`, `/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'rejected' }, 'Pencairan ditolak, saldo komisi kembali tersedia.'))}
                 </span>}
               </div>
-              {p.transferReference && <p className="text-xs text-stone-400">Referensi transfer: {p.transferReference} · {wib(p.transferredAt)}</p>}
-              {p.transferStatus === 'transfer_failed' && p.transferNote && <p className="text-xs text-amber-300">Catatan gagal: {p.transferNote} · {wib(p.transferUpdatedAt)}</p>}
+              {p.transferReference && <p className="text-[13px] text-stone-400">Referensi transfer: {p.transferReference} · {wib(p.transferredAt)}</p>}
+              {p.transferStatus === 'transfer_failed' && p.transferNote && <p className="text-[13px] text-amber-300">Catatan gagal: {p.transferNote} · {wib(p.transferUpdatedAt)}</p>}
               {p.status === 'approved' && p.transferStatus !== 'transferred' && (
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -142,12 +201,11 @@ export const AdminAffiliate: React.FC = () => {
                     onChange={(e) => setReference((prev) => ({ ...prev, [p.id]: e.target.value }))}
                     aria-label={`Referensi transfer ${p.payoutId}`}
                   />
-                  <button className={`${btn} bg-emerald-600`} disabled={Boolean(busy)}
-                    onClick={() => {
-                      const ref = (reference[p.id] || '').trim();
-                      if (ref.length < 3) { setMsg('Isi referensi/bukti transfer dulu sebelum menandai sudah ditransfer.'); return; }
-                      act(`transfer-${p.id}`, `/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transferred', reference: ref }, 'Pencairan ditandai sudah ditransfer.');
-                    }}>Tandai Sudah Ditransfer</button>
+                  {confirmBtn(`transfer-${p.id}`, 'Tandai Sudah Ditransfer', 'bg-emerald-600', () => {
+                    const ref = (reference[p.id] || '').trim();
+                    if (ref.length < 3) { setMsg('Isi referensi/bukti transfer dulu sebelum menandai sudah ditransfer.'); return; }
+                    act(`transfer-${p.id}`, `/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transferred', reference: ref }, 'Pencairan ditandai sudah ditransfer.');
+                  })}
                   {confirmBtn(`tfail-${p.id}`, 'Transfer Gagal', 'bg-amber-600',
                     () => act(`tfail-${p.id}`, `/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transfer_failed', reference: (reference[p.id] || '').trim() }, 'Ditandai transfer gagal. Saldo tetap tertahan, coba transfer lagi.'))}
                 </div>
@@ -157,12 +215,12 @@ export const AdminAffiliate: React.FC = () => {
 
       <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Afiliator</h2>
-        {data.affiliates.length === 0 ? <p className="text-sm text-stone-400">Belum ada afiliator.</p> :
-          data.affiliates.map((a: any) => (
+        {affiliates.length === 0 ? <p className="text-sm text-stone-400">{q ? 'Tidak ada afiliator yang cocok dengan pencarian.' : 'Belum ada afiliator.'}</p> :
+          affiliates.map((a: any) => (
             <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
               <span>
                 {a.email} · kode ajakan/ID JargonPayment {a.code} {a.codeLocked ? '🔒 terkunci' : '(belum terkunci)'} · referral level 1 {a.referrals} · {a.status}
-                <span className="block text-xs text-stone-400">
+                <span className="block text-[13px] text-stone-400">
                   Saldo komisi: tersedia {rp(a.balance.available)} · masa tahan {rp(a.balance.pending)} · menunggu transfer {rp(a.balance.awaitingTransfer)} · sudah ditransfer {rp(a.balance.paid)}
                   {a.balance.deficit > 0 ? ` · defisit ${rp(a.balance.deficit)}` : ''}
                 </span>
@@ -177,8 +235,8 @@ export const AdminAffiliate: React.FC = () => {
 
       <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
         <h2 className="font-semibold mb-2">Komisi &amp; anti-fraud</h2>
-        {data.commissions.length === 0 ? <p className="text-sm text-stone-400">Belum ada komisi.</p> :
-          data.commissions.map((c: any) => (
+        {commissions.length === 0 ? <p className="text-sm text-stone-400">{q ? 'Tidak ada komisi yang cocok dengan pencarian.' : 'Belum ada komisi.'}</p> :
+          commissions.map((c: any) => (
             <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">
               <span>{c.affiliateEmail} dari {c.buyerEmail} · {c.planId} · {rp(c.commission)} · {c.status} · {wib(c.createdAt)}</span>
               {['flagged', 'pending'].includes(c.status) && <span className="flex flex-wrap gap-2">
@@ -194,7 +252,7 @@ export const AdminAffiliate: React.FC = () => {
         <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
           <h2 className="font-semibold mb-2">Catatan aktivitas terakhir</h2>
           {data.audit.slice(0, 15).map((a: any, i: number) => (
-            <div key={i} className="border-b border-stone-800 py-1.5 text-xs text-stone-400">
+            <div key={i} className="border-b border-stone-800 py-1.5 text-[13px] text-stone-400">
               {wib(a.at)} · {a.action} · {a.actor} · {a.detail}
             </div>))}
         </section>

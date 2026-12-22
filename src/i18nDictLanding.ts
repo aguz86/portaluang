@@ -356,6 +356,7 @@ export const landingDict: Record<string, string> = {
   'Kontak': 'Contact',
   'Mode Warna': 'Color Mode',
   'Mulai Uji Coba': 'Start Trial',
+  'Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.': 'A personal finance app to manage budgets, bills, investments, and net worth neatly.',
   'Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.': 'A Personal Finance OS that helps you manage budgets, bills, investments, and net worth neatly.',
   'Produk': 'Product',
   'Fitur': 'Features',

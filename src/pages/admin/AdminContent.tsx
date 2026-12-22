@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import { adminPrompt } from '../../components/admin/AdminFeedback';
 import {
   Save,
@@ -78,6 +79,15 @@ export const AdminContent: React.FC = () => {
   const [selectedGuideIdx, setSelectedGuideIdx] = useState<number>(0);
   const [loadingGuides, setLoadingGuides] = useState(false);
   const [savingGuides, setSavingGuides] = useState(false);
+  // Realtime aman editor: baseline = versi server terakhir yang diketahui.
+  const [serverChanged, setServerChanged] = useState(false);
+  const baselineRef = useRef<{ title: string; content: string }>({ title: '', content: '' });
+  const guidesBaselineRef = useRef('');
+  const pendingServerRef = useRef<{ title: string; content: string } | { guides: EditableGuide[] } | null>(null);
+  const stateRef = useRef({ sectionTab, activePage, title, content, guides, loading, loadingGuides, saving, savingGuides });
+  stateRef.current = { sectionTab, activePage, title, content, guides, loading, loadingGuides, saving, savingGuides };
+  const pageDirty = title !== baselineRef.current.title || content !== baselineRef.current.content;
+  const guidesDirty = guidesBaselineRef.current !== '' && JSON.stringify(guides) !== guidesBaselineRef.current;
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
@@ -123,6 +133,9 @@ export const AdminContent: React.FC = () => {
       const data = await contentRes.json();
       const loadedTitle = data.success && data.data ? data.data.title || '' : '';
       const loadedContent = data.success && data.data ? data.data.content || '' : '';
+      baselineRef.current = { title: loadedTitle, content: loadedContent };
+      setServerChanged(false);
+      pendingServerRef.current = null;
       setTitle(loadedTitle);
       setContent(loadedContent);
       setPageSource(data.source === 'payload' ? 'payload' : 'local');
@@ -151,20 +164,28 @@ export const AdminContent: React.FC = () => {
     }
   };
 
+  const applyGuides = (list: EditableGuide[], keepSelection = false) => {
+    guidesBaselineRef.current = JSON.stringify(list);
+    setServerChanged(false);
+    pendingServerRef.current = null;
+    setGuides(list);
+    if (keepSelection) setSelectedGuideIdx((i) => Math.min(i, Math.max(0, list.length - 1)));
+  };
+
   const fetchGuides = async () => {
     setLoadingGuides(true);
     try {
       const res = await fetch('/api/guides');
       const data = await res.json();
       if (data.success && Array.isArray(data.data) && data.data.length > 0) {
-        setGuides(
+        applyGuides(
           data.data.map((g: any) => ({
             ...g,
             markdownContent: g.markdownContent || (Array.isArray(g.content) ? g.content.join('\n\n') : ''),
           }))
         );
       } else {
-        setGuides(
+        applyGuides(
           GUIDE_CHAPTERS.map((ch) => ({
             ...ch,
             markdownContent: ch.content.join('\n\n'),
@@ -174,7 +195,7 @@ export const AdminContent: React.FC = () => {
       }
       setSelectedGuideIdx(0);
     } catch {
-      setGuides(
+      applyGuides(
         GUIDE_CHAPTERS.map((ch) => ({
           ...ch,
           markdownContent: ch.content.join('\n\n'),
@@ -268,6 +289,72 @@ export const AdminContent: React.FC = () => {
     }
   };
 
+  // Polling realtime: versi server baru dimuat otomatis hanya bila editor
+  // bersih; bila admin sedang mengedit, tampilkan banner pilihan agar
+  // ketikan tidak pernah tertimpa diam-diam.
+  const checkServerChanges = useCallback(async () => {
+    const st = stateRef.current;
+    if (st.loading || st.loadingGuides || st.saving || st.savingGuides) return false;
+    try {
+      if (st.sectionTab === 'pages') {
+        const [contentRes, revRes] = await Promise.all([
+          fetch(`/api/content/${st.activePage}`, { cache: 'no-store' }),
+          fetch(`/api/admin/content/${st.activePage}/revisions`, {
+            headers: { Authorization: `Bearer ${getToken()}` },
+            cache: 'no-store',
+          }),
+        ]);
+        const data = await contentRes.json();
+        const serverTitle = data.success && data.data ? data.data.title || '' : '';
+        const serverContent = data.success && data.data ? data.data.content || '' : '';
+        if (revRes.ok) {
+          const revData = await revRes.json();
+          if (revData.success && Array.isArray(revData.data)) setRevisions(revData.data);
+        }
+        if (serverTitle === baselineRef.current.title && serverContent === baselineRef.current.content) return true;
+        const dirty = st.title !== baselineRef.current.title || st.content !== baselineRef.current.content;
+        if (dirty) { pendingServerRef.current = { title: serverTitle, content: serverContent }; setServerChanged(true); return true; }
+        baselineRef.current = { title: serverTitle, content: serverContent };
+        setTitle(serverTitle);
+        setContent(serverContent);
+        setPageSource(data.source === 'payload' ? 'payload' : 'local');
+        return true;
+      }
+      const res = await fetch('/api/guides', { cache: 'no-store' });
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.data) || data.data.length === 0) return true;
+      const serverGuides: EditableGuide[] = data.data.map((g: any) => ({
+        ...g,
+        markdownContent: g.markdownContent || (Array.isArray(g.content) ? g.content.join('\n\n') : ''),
+      }));
+      const serverJson = JSON.stringify(serverGuides);
+      if (serverJson === guidesBaselineRef.current) return true;
+      const dirty = guidesBaselineRef.current !== '' && JSON.stringify(st.guides) !== guidesBaselineRef.current;
+      if (dirty) { pendingServerRef.current = { guides: serverGuides }; setServerChanged(true); return true; }
+      applyGuides(serverGuides, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const { lastUpdated, refreshing, refreshNow, intervalSeconds } = useAdminRealtime(checkServerChanges, 20000);
+
+  const loadServerVersion = () => {
+    const pending = pendingServerRef.current;
+    setServerChanged(false);
+    pendingServerRef.current = null;
+    if (pending && 'guides' in pending) { applyGuides(pending.guides, true); return; }
+    if (pending) {
+      baselineRef.current = pending;
+      setTitle(pending.title);
+      setContent(pending.content);
+      return;
+    }
+    if (sectionTab === 'pages') void fetchContent(activePage);
+    else void fetchGuides();
+  };
+
   const insertText = (before: string, after: string = '') => {
     const textarea = document.getElementById('content-textarea') as HTMLTextAreaElement;
     if (!textarea) return;
@@ -315,7 +402,7 @@ export const AdminContent: React.FC = () => {
           <button
             type="button"
             onClick={() => setSectionTab('pages')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
               sectionTab === 'pages' ? 'bg-rose-500 text-stone-950' : 'bg-stone-900 border border-stone-800 text-stone-300'
             }`}
           >
@@ -324,7 +411,7 @@ export const AdminContent: React.FC = () => {
           <button
             type="button"
             onClick={() => setSectionTab('guides')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 ${
               sectionTab === 'guides' ? 'bg-amber-500 text-stone-950' : 'bg-stone-900 border border-stone-800 text-stone-300'
             }`}
           >
@@ -333,7 +420,7 @@ export const AdminContent: React.FC = () => {
           </button>
           <Link
             to="/admin/cms"
-            className="px-3.5 py-2 rounded-xl bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <Layers className="w-3.5 h-3.5 text-amber-400" />
             Payload CMS
@@ -354,6 +441,22 @@ export const AdminContent: React.FC = () => {
         </div>
       )}
 
+      <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={() => void refreshNow(true)} intervalSeconds={intervalSeconds} />
+
+      {(pageDirty || guidesDirty) && (
+        <p className="text-xs font-bold text-amber-300">Ada perubahan belum tersimpan ke server — polling realtime tidak akan menimpa ketikanmu.</p>
+      )}
+
+      {serverChanged && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm flex flex-wrap items-center justify-between gap-3" role="alert">
+          <span>Ada perubahan baru di server untuk {sectionTab === 'pages' ? 'halaman ini' : 'panduan ini'}. Drafmu tetap aman.</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={loadServerVersion} className="min-h-[44px] px-3 py-1.5 rounded-lg bg-amber-500 text-stone-950 font-bold">Muat versi server</button>
+            <button type="button" onClick={() => setServerChanged(false)} className="min-h-[44px] px-3 py-1.5 rounded-lg bg-stone-900 text-stone-200 font-bold">Tetap edit drafku</button>
+          </div>
+        </div>
+      )}
+
       {sectionTab === 'pages' ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -362,7 +465,7 @@ export const AdminContent: React.FC = () => {
                 <button
                   key={page.id}
                   onClick={() => setActivePage(page.id)}
-                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  className={`min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     activePage === page.id
                       ? 'bg-rose-500 text-stone-950 shadow-md'
                       : 'bg-stone-900 border border-stone-800 text-stone-300 hover:bg-stone-800'
@@ -446,7 +549,7 @@ export const AdminContent: React.FC = () => {
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-stone-200 truncate">{rev.title || '(Tanpa Judul)'}</div>
-                      <div className="text-[11px] text-stone-500">
+                      <div className="text-xs text-stone-500">
                         {new Date(rev.savedAt).toLocaleString('id-ID')}
                       </div>
                     </div>
@@ -480,7 +583,7 @@ export const AdminContent: React.FC = () => {
                     <label className="block text-xs font-medium text-stone-400 uppercase tracking-wider">
                       Judul Halaman
                     </label>
-                    <div className="flex items-center gap-2 text-[11px] text-stone-400">
+                    <div className="flex items-center gap-2 text-xs text-stone-400">
                       <Clock className="w-3 h-3 text-amber-400" />
                       <span>{wordCount} kata</span>
                       {lastAutosaved && <span className="text-emerald-400">• Autosave {lastAutosaved}</span>}
@@ -498,19 +601,19 @@ export const AdminContent: React.FC = () => {
                     Konten Halaman (Markdown + Tabel GFM)
                   </label>
                   <div className="flex flex-wrap gap-1 mb-2 bg-stone-950 border border-stone-800 p-1.5 rounded-lg">
-                    <button type="button" onClick={() => insertText('\n## ')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading2 className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('\n### ')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading3 className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('**', '**')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Bold className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('_', '_')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Italic className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('\n> ')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Quote className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n## ')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Judul besar" title="Judul besar"><Heading2 className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n### ')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Subjudul" title="Subjudul"><Heading3 className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('**', '**')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Tebal" title="Tebal"><Bold className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('_', '_')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Miring" title="Miring"><Italic className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n> ')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Kutipan" title="Kutipan"><Quote className="w-4 h-4" /></button>
                     <div className="w-px h-6 bg-stone-800 mx-1 self-center" />
-                    <button type="button" onClick={() => insertText('[', '](https://)')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><LinkIcon className="w-4 h-4" /></button>
-                    <button type="button" onClick={insertImagePrompt} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ImageIcon className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('[', '](https://)')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Sisipkan tautan" title="Sisipkan tautan"><LinkIcon className="w-4 h-4" /></button>
+                    <button type="button" onClick={insertImagePrompt} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Sisipkan gambar" title="Sisipkan gambar"><ImageIcon className="w-4 h-4" /></button>
                     <div className="w-px h-6 bg-stone-800 mx-1 self-center" />
-                    <button type="button" onClick={() => insertText('\n- ')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><List className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('\n1. ')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ListOrdered className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('\n| Kolom 1 | Kolom 2 |\n| --- | --- |\n| Isi 1 | Isi 2 |\n')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Table className="w-4 h-4" /></button>
-                    <button type="button" onClick={() => insertText('`', '`')} className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Code className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n- ')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Daftar poin" title="Daftar poin"><List className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n1. ')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Daftar bernomor" title="Daftar bernomor"><ListOrdered className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('\n| Kolom 1 | Kolom 2 |\n| --- | --- |\n| Isi 1 | Isi 2 |\n')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Sisipkan tabel" title="Sisipkan tabel"><Table className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => insertText('`', '`')} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded" aria-label="Kode" title="Kode"><Code className="w-4 h-4" /></button>
                   </div>
                   <textarea
                     id="content-textarea"
@@ -596,7 +699,7 @@ export const AdminContent: React.FC = () => {
                         : 'bg-stone-950 border-stone-800 text-stone-300 hover:border-stone-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] text-stone-400 font-mono mb-1">
+                    <div className="flex items-center justify-between text-xs text-stone-400 font-mono mb-1">
                       <span>BAB {g.chapterNumber} • {g.category}</span>
                       {g.source === 'payload' && <span className="text-amber-400 font-bold">PAYLOAD</span>}
                     </div>

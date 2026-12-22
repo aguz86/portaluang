@@ -220,9 +220,10 @@ export function simulateAffiliateLevel1(input: {
   };
   const downlineLevel1 = clampInt(input.downlineLevel1, 0, 100000, 0);
   const periods = clampInt(input.periods, 1, 120, 1);
-  const planId = AFFILIATE_PLAN_PRICES[String(input.planId)] ? String(input.planId) : 'annual';
+  const planId = PAID_PLANS.has(String(input.planId)) ? String(input.planId) : '';
+  const planValid = Boolean(planId);
   const suppliedPrice = Math.floor(Number(input.planPrice));
-  const planPrice = Number.isFinite(suppliedPrice) && suppliedPrice > 0 ? Math.min(suppliedPrice, 1000000000) : AFFILIATE_PLAN_PRICES[planId];
+  const planPrice = !planValid ? 0 : (Number.isFinite(suppliedPrice) && suppliedPrice > 0 ? Math.min(suppliedPrice, 1000000000) : AFFILIATE_PLAN_PRICES[planId]);
   const commissionPerPayment = Math.floor(planPrice * AFFILIATE_COMMISSION_RATE);
   const commissionPerPeriod = commissionPerPayment * downlineLevel1;
   const totalCommission = commissionPerPeriod * periods;
@@ -240,11 +241,11 @@ export function simulateAffiliateLevel1(input: {
   return {
     simulation: true, level: 1, rate: AFFILIATE_COMMISSION_RATE,
     downlineLevel1, downlineLevel2Commission: 0,
-    planId, planPrice, periods,
+    planId, planValid, planPrice, periods,
     commissionPerPayment, commissionPerPeriod, totalCommission,
     holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
     availableBalance, deficit, simulatedAvailable, payoutAmount,
-    payoutEligible: payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable && payoutChecks.deficitCovered && payoutChecks.affiliateActive,
+    payoutEligible: planValid && payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable && payoutChecks.deficitCovered && payoutChecks.affiliateActive,
     payoutChecks,
     remainingAfterPayout: Math.max(0, simulatedAvailable - payoutAmount),
   };
@@ -276,6 +277,10 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
       (attr?.deviceHash && affiliate.deviceHash && attr.deviceHash === affiliate.deviceHash),
     );
     const now = new Date();
+    // Masa tahan dihitung dari tanggal pembayaran terverifikasi, bukan dari
+    // waktu outbox berhasil diproses (retry tidak memperpanjang masa tahan).
+    const paidAtRaw = new Date(tx.paidAt || tx.createdAt || now);
+    const paidAt = Number.isFinite(paidAtRaw.getTime()) && paidAtRaw.getTime() <= now.getTime() + 5 * 60000 ? paidAtRaw : now;
     const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
     // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli.
     store.commissions.push({
@@ -291,8 +296,8 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
       rate: AFFILIATE_COMMISSION_RATE,
       commission: Math.floor(Number(tx.amount) * AFFILIATE_COMMISSION_RATE),
       status: flagged ? 'flagged' : 'pending',
-      createdAt: now.toISOString(),
-      availableAt: new Date(now.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
+      createdAt: paidAt.toISOString(),
+      availableAt: new Date(paidAt.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
     });
     audit(store, flagged ? 'commission_flagged' : 'commission_pending', affiliate.email, `${tx.merchantOrderId}:recurring-${priorCount + 1}`);
     return { save: true, value: null };
@@ -331,7 +336,7 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
       if (store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
       store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: {
-        merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId,
+        merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId, paidAt: tx.paidAt || tx.createdAt || undefined,
         amount: Math.round(Number(tx.amount)), affiliateCode: tx.affiliateCode || undefined,
       }, attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
@@ -645,20 +650,35 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         return res.status(409).json({ success: false, codeLocked: true, code: payoutId,
           error: `ID pencairan terkunci sama dengan kode referral/user ID JargonPayment ${payoutId} dan tidak bisa diganti.` });
       const { available, deficit } = affiliateBalances(store, req.affiliateEmail);
+      const en = req.body?.lang === 'en';
+      // Plan simulasi wajib plan berbayar yang valid; plan tidak dikenal /
+      // uji coba gratis tidak diam-diam diganti paket tahunan.
+      if (!PAID_PLANS.has(String(req.body?.planId)))
+        return res.status(400).json({ success: false, error: en
+          ? 'Choose a valid paid plan for the simulation (Monthly, 6 Months, or 1 Year). Free trial earns no commission.'
+          : 'Pilih paket berbayar yang valid untuk simulasi (Bulanan, 6 Bulan, atau 1 Tahun). Uji coba gratis tidak menghasilkan komisi.' });
       let realtimePlanPrice: number | undefined;
       try {
         const pr = await pool.query("SELECT data FROM app_state WHERE id = 'subscriptions'");
         const rawPlans = typeof pr.rows[0]?.data === 'string' ? JSON.parse(pr.rows[0].data) : pr.rows[0]?.data;
-        const plan = Array.isArray(rawPlans) ? rawPlans.find((x: any) => x?.id === req.body?.planId && x?.isActive !== false) : null;
-        if (plan && Number(plan.price) > 0) realtimePlanPrice = Number(plan.price);
-      } catch { /* fallback harga bawaan */ }
+        if (Array.isArray(rawPlans) && rawPlans.length) {
+          const plan = rawPlans.find((x: any) => x?.id === req.body?.planId);
+          // Plan ada di database tetapi nonaktif / harga tidak valid: tolak,
+          // jangan pakai harga hardcoded lama.
+          if (!plan || plan.isActive === false || !(Number(plan.price) > 0))
+            return res.status(400).json({ success: false, error: en
+              ? 'That plan is not currently available. Choose another active plan.'
+              : 'Paket itu sedang tidak tersedia. Pilih paket aktif lain.' });
+          realtimePlanPrice = Number(plan.price);
+        }
+      } catch { /* database plan tidak terbaca: fallback harga bawaan plan valid */ }
       const result = simulateAffiliateLevel1({
         downlineLevel1: req.body?.downlineLevel1, planId: req.body?.planId,
         periods: req.body?.periods, payoutAmount: req.body?.payoutAmount,
         availableBalance: available, deficit, affiliateStatus: a.status, planPrice: realtimePlanPrice,
       });
       res.json({ success: true, ...result, payoutId, code: payoutId, codeLocked: true,
-        note: 'Simulasi saja: tidak ada pencairan diajukan, tidak ada saldo berubah, dan tidak ada uang bergerak. Komisi hanya level 1 (langsung), tidak ada level 2 dan seterusnya.' });
+        note: en ? 'Simulation only: no payout is requested, no balance changes, and no money moves. Commission is level 1 only (direct referrals); there is no level 2 or beyond. Real commission is held for ' + AFFILIATE_HOLD_DAYS + ' days before it can be paid out.' : 'Simulasi saja: tidak ada pencairan diajukan, tidak ada saldo berubah, dan tidak ada uang bergerak. Komisi hanya level 1 (langsung), tidak ada level 2 dan seterusnya. Komisi asli ditahan ' + AFFILIATE_HOLD_DAYS + ' hari sebelum bisa dicairkan.' });
     } catch { res.status(500).json({ success: false, error: 'Gagal menjalankan simulasi afiliasi.' }); }
   });
 
@@ -747,7 +767,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       stats: {
         totalUsers, totalAffiliates: affiliates.length,
         totalReferrals: Object.keys(store.attributions).length,
-        totalCommission: store.commissions.filter((c) => c.status !== 'cancelled').reduce((s, c) => s + c.commission, 0),
+        totalCommission: store.commissions.filter((c) => !['cancelled', 'flagged'].includes(c.status)).reduce((s, c) => s + c.commission, 0),
+        flaggedCommission: store.commissions.filter((c) => c.status === 'flagged').reduce((s, c) => s + c.commission, 0),
         pendingPayouts: store.payouts.filter((p) => p.status === 'pending').length,
         pendingPayoutAmount: store.payouts.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount, 0),
         awaitingTransferPayouts: awaiting.length,
@@ -772,6 +793,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         const p = store.payouts.find((x) => x.id === req.params.id);
         if (!p || p.status !== 'pending')
           throw httpError(404, { success: false, error: 'Pencairan pending tidak ditemukan.' });
+        if (decision === 'approved') {
+          // Cek ulang saldo saat approval: komisi bisa dibatalkan (refund/admin)
+          // setelah pencairan diajukan. Pending sudah mengurangi available,
+          // jadi saldo sebelum pencairan ini = available + nominalnya.
+          const owner: any = store.affiliates[p.affiliateEmail];
+          if (!owner || owner.status !== 'active')
+            throw httpError(409, { success: false, error: 'Afiliator sedang ditangguhkan/tidak ditemukan. Pencairan tidak bisa disetujui, tolak atau aktifkan dulu.' });
+          const bal = affiliateBalances(store, p.affiliateEmail);
+          if (bal.deficit > 0 || p.amount > bal.available + p.amount)
+            throw httpError(409, { success: false, error: 'Saldo komisi tidak lagi cukup (ada komisi dibatalkan/defisit). Pencairan tidak bisa disetujui, tolak pencairan ini.' });
+        }
         p.status = decision;
         // Disetujui != sudah ditransfer: transfer saldo JargonPayment manual
         // ditandai terpisah lewat endpoint transfer di bawah.

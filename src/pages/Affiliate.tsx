@@ -6,6 +6,13 @@ import { LandingLayout } from '../components/LandingLayout';
 import { useUserTheme } from '../utils/theme';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
+const planLabel = (id: string, lang: string) => lang === 'en'
+  ? ({ monthly: 'Monthly', semi_annual: '6 Months', annual: '1 Year', free_trial: 'Free Trial' } as any)[id] || id
+  : ({ monthly: 'Bulanan', semi_annual: '6 Bulan', annual: '1 Tahun', free_trial: 'Uji Coba Gratis' } as any)[id] || id;
+const fmtDate = (iso: string, lang: string) => {
+  const d = new Date(iso); if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
+};
 const deviceId = () => {
   let id = localStorage.getItem('pu_device_id');
   if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pu_device_id', id); }
@@ -171,12 +178,12 @@ export default function Affiliate() {
     const simPeople = Number(simDownline); const simTimes = Number(simPeriods); const simAmount = Number(simPayout);
     if (!Number.isInteger(simPeople) || simPeople < 0 || simPeople > 100000) { setMsg('Jumlah orang yang kamu ajak harus angka bulat 0 sampai 100.000.'); return; }
     if (!Number.isInteger(simTimes) || simTimes < 1 || simTimes > 120) { setMsg('Berapa kali mereka membayar harus angka bulat 1 sampai 120.'); return; }
-    if (!Number.isInteger(simAmount) || simAmount < 0) { setMsg('Nominal pencairan simulasi harus angka bulat dan tidak boleh kosong atau negatif.'); return; }
+    if (!Number.isFinite(simAmount) || simAmount < 0) { setMsg('Nominal pencairan simulasi tidak boleh kosong atau negatif.'); return; }
     setBusy('simulate'); setMsg('');
     try {
       const d = await apiJson('/api/affiliate/simulate', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ downlineLevel1: simPeople, planId: simPlan,
+        body: JSON.stringify({ lang, downlineLevel1: simPeople, planId: simPlan,
           periods: simTimes, payoutAmount: simAmount, payoutId: data.code }) });
       if (!d.success) { setSimResult(null); setMsg(d.error || 'Simulasi gagal dijalankan.'); return; }
       setSimResult(d);
@@ -188,7 +195,7 @@ export default function Affiliate() {
     <LandingLayout>
     <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 p-4 sm:p-6 w-full">
       <div className="max-w-3xl mx-auto space-y-4">
-        <header className="sticky top-3 z-40 bg-white/95 backdrop-blur-md rounded-2xl p-5 shadow-sm">
+        <header className="relative z-10 rounded-2xl bg-white/95 p-4 shadow-sm backdrop-blur-md sm:sticky sm:top-3 sm:z-40 sm:p-5">
           <nav aria-label="Navigasi afiliasi" className="flex flex-wrap gap-2 mb-3 text-sm font-semibold">
             <a href="/" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">← Kembali ke Beranda</a>
             <a href="/app/dashboard" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Ke Dashboard</a>
@@ -278,7 +285,13 @@ export default function Affiliate() {
                 </div>
               ))}
             </section>
-            <p className="text-xs text-slate-500">Komisi ditahan selama {data.holdDays} hari untuk mengantisipasi pengembalian dana. Pencairan minimum {rp(data.minPayout, lang)}.</p>
+            {(data.balance.awaitingTransfer > 0 || data.balance.deficit > 0) && (
+              <section className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-3">
+                {data.balance.awaitingTransfer > 0 && <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4"><div className="text-xs text-amber-800">{lang === 'en' ? 'Approved, waiting for transfer' : 'Disetujui, menunggu transfer'}</div><div className="font-bold tabular-nums">{rp(data.balance.awaitingTransfer, lang)}</div></div>}
+                {data.balance.deficit > 0 && <div className="bg-red-50 border border-red-200 rounded-2xl p-4"><div className="text-xs text-red-800">{lang === 'en' ? 'Cancelled commission to cover before new payout' : 'Komisi dibatalkan yang harus tertutup sebelum pencairan baru'}</div><div className="font-bold tabular-nums">{rp(data.balance.deficit, lang)}</div></div>}
+              </section>
+            )}
+            <p className="text-xs text-slate-500">{lang === 'en' ? `Commission is held for ${data.holdDays} days from the verified payment date in case of refunds, then becomes available. Minimum payout ${rp(data.minPayout, lang)}.` : `Komisi ditahan selama ${data.holdDays} hari sejak tanggal pembayaran terverifikasi untuk mengantisipasi pengembalian dana, lalu tersedia. Pencairan minimum ${rp(data.minPayout, lang)}.`}</p>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
@@ -332,7 +345,7 @@ export default function Affiliate() {
               {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi akan muncul setelah pengguna yang kamu ajak membayar langganan dan pembayarannya terverifikasi.</p> :
                 data.commissions.map((c: any) => (
                   <div key={c.id} className="flex justify-between border-b py-2 text-sm">
-                    <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {c.planId} <PaymentStatusBadge status={c.status} label={c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined} />{c.isRenewal ? ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (berulang)` : ' · pembayaran pertama'}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
+                    <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {planLabel(c.planId, lang)} <PaymentStatusBadge status={c.status} label={lang === 'en' ? (c.status === 'available' ? 'Available' : c.status === 'flagged' ? 'Under Review' : c.status === 'cancelled' ? 'Cancelled' : c.status === 'pending' ? 'On Hold' : undefined) : (c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined)} />{c.isRenewal ? (lang === 'en' ? ` · renewal #${(c.recurringCount || 2) - 1} (recurring)` : ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (berulang)`) : (lang === 'en' ? ' · first payment' : ' · pembayaran pertama')}{c.status === 'pending' && c.availableAt ? (lang === 'en' ? ` · available ${fmtDate(c.availableAt, lang)}` : ` · tersedia ${fmtDate(c.availableAt, lang)}`) : ''}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
                   </div>))}
               {data.payouts.map((p: any) => (
                 <div key={p.id} className="flex justify-between border-b py-2 text-sm">
@@ -348,9 +361,9 @@ export default function Affiliate() {
                 </label>
                 <label className="block text-sm font-semibold">Paket langganan mereka
                   <select className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => { setSimPlan(e.target.value); setSimResult(null); }}>
-                    <option value="monthly">Bulanan — Rp49.000</option>
-                    <option value="semi_annual">6 Bulan — Rp199.000</option>
-                    <option value="annual">1 Tahun — Rp349.000</option>
+                    <option value="monthly">{lang === 'en' ? 'Monthly (30 days)' : 'Bulanan (30 hari)'}</option>
+                    <option value="semi_annual">{lang === 'en' ? '6 Months (180 days)' : '6 Bulan (180 hari)'}</option>
+                    <option value="annual">{lang === 'en' ? '1 Year (365 days)' : '1 Tahun (365 hari)'}</option>
                   </select>
                 </label>
                 <label className="block text-sm font-semibold">Berapa kali mereka membayar / memperpanjang
@@ -374,10 +387,12 @@ export default function Affiliate() {
                   <div className="flex justify-between gap-3"><span>Pencairan simulasi ke nomor terkunci {simResult.payoutId}</span><strong className="tabular-nums">{rp(simResult.payoutAmount, lang)}</strong></div>
                   <p className={simResult.payoutEligible ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
                     {simResult.payoutEligible
-                      ? `Simulasi lolos: nominal mencapai minimum ${rp(simResult.minPayout, lang)} dan tidak melebihi saldo simulasi. Sisa saldo simulasi ${rp(simResult.remainingAfterPayout, lang)}. Komisi asli tetap ditahan ${simResult.holdDays} hari dan pencairan asli tetap butuh PIN serta persetujuan admin.`
+                      ? (lang === 'en'
+                        ? `Simulation passes: the amount meets the ${rp(simResult.minPayout, lang)} minimum and does not exceed the simulated balance. Remaining simulated balance ${rp(simResult.remainingAfterPayout, lang)}. Real commission is still held for ${simResult.holdDays} days, and a real payout still needs your PIN and admin approval.`
+                        : `Simulasi lolos: nominal mencapai minimum ${rp(simResult.minPayout, lang)} dan tidak melebihi saldo simulasi. Sisa saldo simulasi ${rp(simResult.remainingAfterPayout, lang)}. Komisi asli tetap ditahan ${simResult.holdDays} hari dan pencairan asli tetap butuh PIN serta persetujuan admin.`)
                       : !simResult.payoutChecks?.meetsMinimum
-                        ? `Simulasi belum bisa dicairkan: nominal di bawah minimum ${rp(simResult.minPayout, lang)}.`
-                        : 'Simulasi belum bisa dicairkan: nominal melebihi saldo tersedia + komisi simulasi.'}
+                        ? (lang === 'en' ? `Not payable yet in this simulation: the amount is below the ${rp(simResult.minPayout, lang)} minimum.` : `Simulasi belum bisa dicairkan: nominal di bawah minimum ${rp(simResult.minPayout, lang)}.`)
+                        : (lang === 'en' ? 'Not payable yet in this simulation: the amount exceeds available balance + simulated commission.' : 'Simulasi belum bisa dicairkan: nominal melebihi saldo tersedia + komisi simulasi.')}
                   </p>
                   <p className="text-xs text-slate-500">{simResult.note}</p>
                 </div>

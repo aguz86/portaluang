@@ -612,7 +612,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             </div>
 
             <div className="p-6 overflow-y-auto space-y-4 flex-1">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div role="radiogroup" aria-label="Pilihan paket perpanjangan" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {RENEWAL_PLANS.map((plan) => {
                   const isSelected = selectedUpgradePlan === plan.id;
                   const isCurrent = subscription.planId === plan.id;
@@ -620,7 +620,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   return (
                     <div
                       key={plan.id}
+                      role="radio"
+                      aria-checked={isSelected}
+                      tabIndex={0}
+                      aria-label={`Pilih paket ${plan.name}`}
                       onClick={() => setSelectedUpgradePlan(plan.id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedUpgradePlan(plan.id); } }}
                       className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
                         isSelected
                           ? 'border-[#2563EB] bg-blue-50/50 shadow-md shadow-blue-600/10'

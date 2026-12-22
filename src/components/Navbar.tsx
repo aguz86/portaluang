@@ -122,6 +122,17 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
   }, [isMobileSheetOpen]);
 
+  // Dropdown tema/notifikasi: Escape menutup (backdrop-nya bukan modal,
+  // jadi tidak boleh membajak Escape ModalBehavior).
+  useEffect(() => {
+    if (!isThemeMenuOpen && !isNotificationsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setIsThemeMenuOpen(false); setIsNotificationsOpen(false); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isThemeMenuOpen, isNotificationsOpen]);
+
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
@@ -460,7 +471,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={() => setIsThemeMenuOpen((prev) => !prev)}
-                className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors"
+                aria-haspopup="true"
+                aria-expanded={isThemeMenuOpen}
+                className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors"
                 title="Ganti Mode Warna"
                 aria-label="Ganti Mode Warna"
               >
@@ -473,6 +486,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               {isThemeMenuOpen && (
                 <>
                   <div
+                    data-no-modal-dismiss
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => setIsThemeMenuOpen(false)}
                   />
@@ -535,8 +549,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Notifications Dropdown */}
             <div className="relative" ref={notificationsRef}>
               <button
+                type="button"
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="relative min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
+                aria-haspopup="true"
+                aria-expanded={isNotificationsOpen}
+                className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
                 title="Notifikasi"
                 aria-label="Notifikasi"
               >
@@ -549,6 +566,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               {isNotificationsOpen && (
                 <>
                   <div
+                    data-no-modal-dismiss
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => setIsNotificationsOpen(false)}
                   />
@@ -566,7 +584,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         )}
                         <button
                           onClick={() => setIsNotificationsOpen(false)}
-                          className="sm:hidden p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+                          className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg"
                           aria-label="Tutup"
                         >
                           <X className="w-4 h-4" />
@@ -581,9 +599,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                         </div>
                       ) : (
                         notifications.map((notif) => (
-                          <div
+                          <button
+                            type="button"
                             key={notif.id}
-                            className="p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer"
+                            className="w-full text-left p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer"
                             onClick={() => {
                               setIsNotificationsOpen(false);
                               if (notif.path) navigate(notif.path);
@@ -597,7 +616,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">{notif.desc}</p>
                               <div className="text-[10px] font-semibold text-slate-400 mt-1">{notif.time}</div>
                             </div>
-                          </div>
+                          </button>
                         ))
                       )}
                     </div>

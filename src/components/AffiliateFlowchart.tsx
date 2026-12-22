@@ -33,19 +33,19 @@ export default function AffiliateFlowchart() {
           'Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.',
           'Daftar di jargonpayment.com/register dan dapatkan nomor akun JargonPayment milikmu (J00001 sampai J10000).',
           'Bergabunglah sebagai afiliator dengan PIN 6 digit dan nomor akun JargonPayment itu. Nomor tersebut langsung menjadi kode ajakanmu dan terkunci, tidak bisa diubah.',
-          'Kamu akan mendapatkan tautan dan QR ajakan berkode sama dengan nomor akun JargonPayment milikmu untuk dibagikan. Komisi 30% satu tingkat saja: hanya dari pengguna yang langsung kamu ajak, tidak ada tingkat berikutnya.',
+          'Kamu akan mendapatkan tautan dan QR ajakan berkode sama dengan nomor akun JargonPayment milikmu untuk dibagikan. Komisi 30% hanya satu tingkat: hanya dari pengguna yang langsung kamu ajak, tidak ada tingkat kedua dan seterusnya.',
         ]}
       />
       <Flow
         title="Alur pencairan komisi"
         steps={[
-          'Orang yang langsung kamu ajak membayar atau memperpanjang langganan melalui tautan atau QR ajakanmu. Orang yang mereka ajak tidak memberi komisi kepadamu.',
+          'Pengguna yang langsung kamu ajak membayar atau memperpanjang langganan melalui tautan atau QR ajakanmu. Pengguna yang diajak oleh orang yang kamu ajak tidak memberi komisi kepadamu.',
           'Komisi berulang 30% masuk, lalu ditahan selama 14 hari.',
           'Setelah masa tahan berakhir, komisi masuk ke saldo yang siap dicairkan.',
-          'Ajukan pencairan dan konfirmasi PIN. Tujuan pencairan otomatis nomor akun JargonPayment terkunci milikmu. Pencairan minimum Rp20.000.',
+          'Ajukan pencairan dan konfirmasi PIN. Tujuan pencairan otomatis sama dengan kode ajakan/nomor akun JargonPayment terkunci milikmu. Pencairan minimum Rp20.000.',
           'Admin memeriksa pengajuan dan memberikan persetujuan.',
           'Admin mentransfer komisi secara manual sebagai saldo JargonPayment.',
-          'Saldo JargonPayment bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB) di JargonPayment.',
+          'Saldo JargonPayment bisa ditarik tunai ke dompet digital atau dipakai membayar tagihan (PPOB, misalnya listrik dan pulsa) di JargonPayment.',
         ]}
       />
     </div>

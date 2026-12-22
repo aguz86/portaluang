@@ -1228,3 +1228,98 @@ html { scroll-padding-top: 5rem; }
   .bg-emerald-50, .bg-rose-50, .bg-blue-50, .bg-sky-50, .bg-indigo-50,
   .bg-violet-50) :where(.text-slate-700, .text-slate-800, .text-slate-900,
   .text-stone-700, .text-stone-800, .text-stone-900) { color: #1C1917 !important; }
+
+/* landing-qc lokal: teks kartu trust + kapabilitas tidak terpotong. */
+.landing-shell .landing-card-text {
+  max-height: none;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+.landing-shell footer p span { overflow-wrap: break-word; word-break: normal; }
+
+/* QC visual lokal 12:53 WIB — antre koordinator, belum push.
+   Section landing py-12/16/20 di HP terlalu lega (Features/About py-12),
+   tombol WA melayang belum safe-area. */
+@media (max-width: 640px) {
+  .landing-shell .py-12 { padding-top: 2rem !important; padding-bottom: 2rem !important; }
+  .landing-shell .py-16, .landing-shell .py-20 { padding-top: 2.5rem !important; padding-bottom: 2.5rem !important; }
+}
+.landing-shell a[href*="wa.me"], .landing-shell a[href*="api.whatsapp.com"] {
+  bottom: calc(1.25rem + env(safe-area-inset-bottom));
+}
+
+/* ============================================================
+   visual-touch lokal 12:54 WIB — antre koordinator, belum push.
+   Sentuhan akhir semua halaman (landing/member/admin/checkout/
+   afiliasi/auth): kursor & rasa klik tombol, hover kartu hanya
+   di perangkat hover, scrollbar global tipis, overscroll rapi,
+   summary FAQ jelas bisa diklik, forced-colors tetap terbaca.
+   Tidak mengubah layout/warna tema per user.
+   ============================================================ */
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+body { overscroll-behavior-y: none; }
+/* Tailwind v4: tombol tidak lagi cursor-pointer bawaan. */
+button:not(:disabled), [role="button"]:not([aria-disabled="true"]),
+summary, label[for], select:not(:disabled) { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
+/* Rasa klik halus, mati di reduced-motion (aturan global sudah ada). */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  button:not(:disabled):active { transform: translateY(1px); }
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    :where(article, section) > :where(div):has(> a) { transition: box-shadow .18s ease; }
+}
+/* Scrollbar halaman tipis netral, tidak mengganggu tema gelap. */
+html { scrollbar-width: thin; scrollbar-color: rgba(100,116,139,.45) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(100,116,139,.45); border-radius: 8px;
+  border: 2px solid transparent; background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(100,116,139,.7); background-clip: padding-box; }
+/* Media tidak pernah melebar keluar box-nya. */
+img, video, canvas, svg { max-width: 100%; }
+img, video { height: auto; }
+/* FAQ/details: area klik penuh, penanda rapi. */
+summary { min-height: 44px; display: flex; align-items: center; }
+summary::marker { color: var(--ut-accent, #2563EB); }
+/* Tautan teks: garis bawah tidak menempel huruf. */
+a { text-underline-offset: 3px; }
+/* Windows High Contrast / forced-colors: batas & fokus tetap terlihat. */
+@media (forced-colors: active) {
+  button, a, input, select, textarea, summary { forced-color-adjust: none; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  :where(.landing-shell, .member-portal-shell, .admin-shell)
+    :where(div, article, section) { border-color: CanvasText; }
+}
+
+/* visual-comfort QC semua halaman: gerak dikurangi menyeluruh,
+   fokus tetap terlihat di mode kontras paksa, tombol nonaktif
+   tetap terbaca. Fungsi+estetika+kenyamanan pengguna. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .hero-type-cursor { animation: none !important; opacity: 1; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  button, a, input, select, textarea { forced-color-adjust: auto; }
+}
+:where(.landing-shell, .member-portal-shell, .admin-shell) button:disabled {
+  cursor: not-allowed;
+}
+:where(.landing-shell, .member-portal-shell, .admin-shell) :where(button, a) {
+  touch-action: manipulation;
+}

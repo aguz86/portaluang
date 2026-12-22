@@ -73,6 +73,8 @@ export interface ServerSubscription {
   planName: string;
   price: number;
   durationDays: number;
+  planDurationDays?: number;
+  bonusDays?: number;
   durationHours?: number;
   startDate: string;
   expiresAt: string;
@@ -94,8 +96,11 @@ const PLAN_NAMES: Record<string, string> = {
 // startDate server; paket berbayar tidak diubah masa berlakunya.
 export function normalizeServerSubscription(raw: any, nowMs = Date.now()): ServerSubscription | null {
   if (!raw || typeof raw !== 'object') return null;
-  const planId = String(raw.planId || '');
-  if (!PLAN_NAMES[planId]) return null;
+  const planId = String(raw.planId || '').trim().toLowerCase();
+  // Paket custom buatan admin (slug sah, bukan trial) juga langganan sah:
+  // baris profil hanya ditulis server dari pembayaran/kupon terverifikasi,
+  // dan sync legacy berbayar tetap tidak dipercaya di bawah.
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(planId)) return null;
   const startMs = Date.parse(raw.startDate || '');
   let expiresMs = Date.parse(raw.expiresAt || '');
   if (!Number.isFinite(expiresMs)) return null;
@@ -106,9 +111,13 @@ export function normalizeServerSubscription(raw: any, nowMs = Date.now()): Serve
   }
   return {
     planId,
-    planName: String(raw.planName || PLAN_NAMES[planId]).slice(0, 120),
+    planName: String(raw.planName || PLAN_NAMES[planId] || 'Paket Langganan').slice(0, 120),
     price: planId === 'free_trial' ? 0 : Math.max(0, Math.round(Number(raw.price || 0))),
     durationDays: planId === 'free_trial' ? 1 : Math.max(0, Math.round(Number(raw.durationDays || 0))),
+    ...(planId !== 'free_trial' && Number(raw.planDurationDays) > 0
+      ? { planDurationDays: Math.min(3650, Math.round(Number(raw.planDurationDays))) } : {}),
+    ...(planId !== 'free_trial' && Number(raw.bonusDays) > 0
+      ? { bonusDays: Math.min(3650, Math.round(Number(raw.bonusDays))) } : {}),
     ...(planId === 'free_trial' ? { durationHours: TRIAL_HOURS } : {}),
     startDate: Number.isFinite(startMs) ? new Date(startMs).toISOString() : new Date(expiresMs).toISOString(),
     expiresAt: new Date(expiresMs).toISOString(),

@@ -178,20 +178,25 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
     }, 2000);
   };
 
+  const copyText = async (text: string, okMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      showToast(okMsg);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showToast('Gagal menyalin otomatis. Salin manual dari teks yang tampil.');
+    }
+  };
+
   const handleCopyLink = () => {
     if (!deepLink) return;
-    navigator.clipboard.writeText(deepLink);
-    setCopied(true);
-    showToast('Tautan bot Telegram berhasil disalin!');
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(deepLink, 'Tautan bot Telegram berhasil disalin!');
   };
 
   const handleCopyCommand = () => {
     if (!token) return;
-    navigator.clipboard.writeText(`/start ${token}`);
-    setCopied(true);
-    showToast('Perintah /start berhasil disalin!');
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(`/start ${token}`, 'Perintah /start berhasil disalin!');
   };
 
   // Sandbox / Simulation Trigger
@@ -233,6 +238,8 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
 
         showToast(`Simulasi berhasil! Terhubung ke Telegram @${data.telegramUsername}`);
         setTimeout(() => onClose(), 2000);
+      } else {
+        showToast(data?.error || 'Simulasi tidak tersedia. Hubungkan lewat tombol buka bot Telegram.');
       }
     } catch (e) {
       showToast('Gagal menjalankan simulasi');
@@ -412,10 +419,11 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
 
             {/* Token details */}
             <div className="text-center text-[10px] text-slate-400 font-mono">
-              Token ID: {token} &bull; Sesi aman terenkripsi
+              Sesi aman terenkripsi &bull; tautan berlaku terbatas
             </div>
 
-            {/* Quick Sandbox / Simulation option for testing */}
+            {/* Quick Sandbox / Simulation option for testing (dev only) */}
+            {!import.meta.env.PROD && (
             <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
               <span className="text-slate-500">Ingin menguji alur verifikasi langsung?</span>
               <button
@@ -428,6 +436,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
                 <span>Simulasi Cepat</span>
               </button>
             </div>
+            )}
           </div>
         )}
       </div>

@@ -43,8 +43,12 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
         setShowDropdown(false);
       }
     };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setShowDropdown(false); setMobileMenuOpen(false); }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => { document.removeEventListener('mousedown', handleClickOutside); document.removeEventListener('keydown', handleEscape); };
   }, []);
 
   const handleLogout = () => {
@@ -69,8 +73,11 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       data-accent="blue"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[80] focus:bg-white focus:text-[#1D4ED8] focus:font-bold focus:px-4 focus:py-2 focus:rounded-xl focus:shadow-lg">
+        Lewati ke konten utama
+      </a>
       {/* Unified Top Navigation (Strict 3 Zones) */}
-      <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
+      <nav aria-label="Navigasi utama" className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
           <div className="flex flex-nowrap justify-between h-16 items-center gap-2 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
@@ -84,9 +91,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                   <Link
                     key={item.to}
                     to={item.to}
+                    aria-current={active ? 'page' : undefined}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
-                    className={`text-sm font-semibold whitespace-nowrap transition-colors ${
+                    className={`inline-flex items-center min-h-[44px] text-sm font-semibold whitespace-nowrap transition-colors ${
                       active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -104,7 +112,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 <div className="relative" ref={dropdownRef}>
                   <button
                     type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={showDropdown}
                     onClick={() => setShowDropdown(!showDropdown)}
+                    onKeyDown={(e) => { if (e.key === 'Escape') setShowDropdown(false); }}
                     className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[40px] min-w-0 max-w-full"
                   >
                     <div className="flex flex-col items-end text-right min-w-0">
@@ -139,7 +150,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                   </button>
 
                   {showDropdown && (
-                    <div className="absolute right-0 mt-2 w-52 bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
+                    <div role="menu" className="absolute right-0 mt-2 w-52 bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
                       <Link
                         onClick={() => setShowDropdown(false)}
                         to="/app/dashboard"
@@ -172,7 +183,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 <>
                   <Link
                     to="/login"
-                    className="hidden sm:inline-flex items-center px-3 py-2 text-slate-600 hover:text-slate-900 transition-colors text-sm font-semibold whitespace-nowrap"
+                    className="hidden sm:inline-flex items-center min-h-[44px] px-3 py-2 text-slate-600 hover:text-slate-900 transition-colors text-sm font-semibold whitespace-nowrap"
                   >
                     {t('nav.login')}
                   </Link>
@@ -191,6 +202,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 className="lg:hidden inline-flex items-center justify-center w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
+                aria-expanded={mobileMenuOpen}
+                aria-controls="mobile-nav-menu"
+                onKeyDown={(e) => { if (e.key === 'Escape') setMobileMenuOpen(false); }}
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
@@ -199,16 +213,18 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
 
           {/* Mobile Drawer */}
           {mobileMenuOpen && (
-            <div className="lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn">
+            <div id="mobile-nav-menu" className="lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn">
               {navLinks.map((item) => {
                 const active = location.pathname === item.to;
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => setMobileMenuOpen(false)}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
-                    className={`flex items-center px-3 py-2.5 rounded-xl text-sm font-semibold ${
+                    className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold ${
                       active
                         ? 'bg-blue-50 text-[#2563EB]'
                         : 'text-slate-700 hover:bg-slate-50'
@@ -220,7 +236,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               })}
               <Link
                 to="/contact"
-                className="flex items-center px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Kontak
               </Link>
@@ -247,7 +264,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       </nav>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">{children}</main>
 
       {/* Unified Light Footer — omitted entirely on payment/checkout so the
           page stays focused (no Produk/Perusahaan/Legal columns). */}
@@ -259,7 +276,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
             <p className="max-w-none line-clamp-none break-words text-slate-500 text-sm leading-relaxed">
-              {`${(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.`}
+              <span>{`${(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}.`}</span>{" "}
+              <span>Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.</span>
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
               <a href={`mailto:${site.contactEmail}`} className="flex min-w-0 items-center gap-2 break-all hover:text-[#2563EB] transition-colors">
@@ -303,7 +321,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
         </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-2 text-center md:text-left text-[13px] leading-relaxed text-slate-600">
-          <span className="min-w-0 break-words">{`© ${new Date().getFullYear()} ${settings.appName || "Portal Uang"}. Seluruh hak cipta dilindungi.`}</span>
+          <span className="min-w-0 break-words"><span>{`© ${new Date().getFullYear()} ${settings.appName || "Portal Uang"}.`}</span>{" "}<span>Seluruh hak cipta dilindungi.</span></span>
 
           <span className="shrink-0 font-mono text-slate-600">v{settings.appVersion}</span>
         </div>
@@ -320,7 +338,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           aria-label="WhatsApp Admin"
         >
           <FaWhatsapp className="w-6 h-6" />
-          <span className="absolute right-full mr-3 bg-slate-900 text-white text-xs px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none shadow-md hidden md:block">
+          <span className="absolute right-full mr-3 bg-slate-900 text-white text-xs px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity whitespace-nowrap pointer-events-none shadow-md hidden md:block">
             Hubungi Admin
           </span>
         </a>

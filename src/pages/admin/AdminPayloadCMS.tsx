@@ -42,6 +42,14 @@ interface CmsEntry {
   altText: string;
   seoTitle: string;
   seoDescription: string;
+  titleEn: string;
+  excerptEn: string;
+  contentEn: string;
+  categoryEn: string;
+  ctaLabelEn: string;
+  altTextEn: string;
+  seoTitleEn: string;
+  seoDescriptionEn: string;
   status: 'draft' | 'published';
   hasUnpublishedChanges: boolean;
   publishedSnapshot: Record<string, any> | null;
@@ -63,7 +71,9 @@ const blankEntry = (collection: Collection): CmsEntry => ({
   id: '', collection, title: '', slug: '', excerpt: '', content: '',
   category: collection === 'article' ? 'Edukasi Finansial' : '', order: 1,
   link: '', ctaLabel: '', color: 'biru', placement: 'both', mediaUrl: '',
-  altText: '', seoTitle: '', seoDescription: '', status: 'draft',
+  altText: '', seoTitle: '', seoDescription: '',
+  titleEn: '', excerptEn: '', contentEn: '', categoryEn: '', ctaLabelEn: '',
+  altTextEn: '', seoTitleEn: '', seoDescriptionEn: '', status: 'draft',
   hasUnpublishedChanges: false, publishedSnapshot: null,
   updatedAt: new Date().toISOString(), publishedAt: null, version: 0, history: [],
 });
@@ -77,6 +87,9 @@ const cmsEditableSnapshot = (entry: CmsEntry | null) => entry ? JSON.stringify({
   content: entry.content, category: entry.category, order: entry.order, link: entry.link,
   ctaLabel: entry.ctaLabel, color: entry.color, placement: entry.placement, mediaUrl: entry.mediaUrl,
   altText: entry.altText, seoTitle: entry.seoTitle, seoDescription: entry.seoDescription,
+  titleEn: entry.titleEn || '', excerptEn: entry.excerptEn || '', contentEn: entry.contentEn || '',
+  categoryEn: entry.categoryEn || '', ctaLabelEn: entry.ctaLabelEn || '', altTextEn: entry.altTextEn || '',
+  seoTitleEn: entry.seoTitleEn || '', seoDescriptionEn: entry.seoDescriptionEn || '',
 }) : '';
 
 type BlockType = 'paragraph' | 'heading' | 'subheading' | 'quote' | 'list' | 'image' | 'divider' | 'code' | 'columns' | 'gallery';
@@ -1650,6 +1663,26 @@ export const AdminPayloadCMS: React.FC = () => {
                     </div>
                   </>
                 )}
+              </div>
+
+              <div className="rounded-2xl border border-stone-800 bg-stone-950 p-5 space-y-4">
+                <div className="text-xs font-black uppercase tracking-wide text-amber-400">Versi Inggris (EN) — kosong = tampil versi Indonesia</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div><label className={labelCls}>Judul EN</label>
+                    <input value={selected.titleEn || ''} onChange={(e) => update({ titleEn: e.target.value })} className={inputCls} placeholder="English title" /></div>
+                  <div><label className={labelCls}>Kategori EN</label>
+                    <input value={selected.categoryEn || ''} onChange={(e) => update({ categoryEn: e.target.value })} className={inputCls} placeholder="English category" /></div>
+                  <div><label className={labelCls}>Ringkasan EN</label>
+                    <input value={selected.excerptEn || ''} onChange={(e) => update({ excerptEn: e.target.value })} className={inputCls} placeholder="English excerpt" /></div>
+                  <div><label className={labelCls}>Tombol EN</label>
+                    <input value={selected.ctaLabelEn || ''} onChange={(e) => update({ ctaLabelEn: e.target.value })} className={inputCls} placeholder="English button label" /></div>
+                  <div><label className={labelCls}>Judul SEO EN</label>
+                    <input value={selected.seoTitleEn || ''} onChange={(e) => update({ seoTitleEn: e.target.value })} className={inputCls} /></div>
+                  <div><label className={labelCls}>Deskripsi SEO EN</label>
+                    <input value={selected.seoDescriptionEn || ''} onChange={(e) => update({ seoDescriptionEn: e.target.value })} className={inputCls} /></div>
+                </div>
+                <div><label className={labelCls}>Isi Konten EN (Markdown)</label>
+                  <textarea value={selected.contentEn || ''} onChange={(e) => update({ contentEn: e.target.value })} className={inputCls} rows={6} placeholder="English content. Leave empty to show the Indonesian version." /></div>
               </div>
 
               {showPreview && (

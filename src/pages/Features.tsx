@@ -22,14 +22,14 @@ export default function Features() {
       num: "01",
       icon: Wallet,
       iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "Pencatat Pengeluaran & Anggaran bulanan yang terencana",
+      title: "Pencatat Pengeluaran dan Anggaran Bulanan Terencana",
       desc: "Setiap rupiah punya tugas. Alokasikan pendapatan kamu ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
     },
     {
       num: "02",
       icon: Camera,
       iconStyle: "bg-emerald-50 text-emerald-600 border-emerald-100",
-      title: "Bot Telegram Lengkap + Scan Foto Struk",
+      title: "Bot Telegram Lengkap dan Foto Struk",
       desc: "Akses ringkasan, anggaran, tagihan, tabungan, hingga Penasihat AI dari Telegram. Catat transaksi cukup dengan mengirim foto struk.",
     },
     {
@@ -44,14 +44,14 @@ export default function Features() {
       icon: PieChart,
       iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Laporan Arus Kas & Visualisasi",
-      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres Tabungan Tujuan dengan grafik bersih dan unduh PDF/file tabel.",
+      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres tabungan untuk tujuanmu dengan grafik bersih dan unduh PDF/file tabel.",
     },
     {
       num: "05",
       icon: Calendar,
       iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "Kalender Tagihan & Bayar Otomatis",
-      desc: "Lihat jatuh tempo semua tagihan rutin dalam satu kalender, lengkap dengan tombol bayar lunas yang langsung memotong saldo akun.",
+      title: "Kalender Tagihan dan Tandai Lunas",
+      desc: "Lihat jatuh tempo semua tagihan rutin dalam satu kalender, lengkap dengan tombol tandai lunas yang langsung mengurangi saldo rekening.",
     },
     {
       num: "06",
@@ -97,7 +97,7 @@ export default function Features() {
             return (
               <Link
                 key={item.num}
-                to="/register"
+                to="/register?plan=free_trial"
                 aria-label={`${item.title}: mulai uji coba gratis`}
                 className="block bg-white border border-slate-200/80 p-6 sm:p-7 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 hover:shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
@@ -116,7 +116,7 @@ export default function Features() {
 
         <div className="mt-12 text-center">
           <Link
-            to="/register"
+            to="/register?plan=free_trial"
             className="inline-flex items-center gap-2 px-7 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base transition-colors shadow-sm shadow-blue-600/20"
           >
             <span>Coba Semua Fitur Gratis 24 Jam</span>

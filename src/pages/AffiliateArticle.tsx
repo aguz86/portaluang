@@ -1,24 +1,75 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
+import AffiliateFlowchart from '../components/AffiliateFlowchart';
+import { saveSelectedPlan } from '../utils/subscription';
 
 // Artikel program afiliasi: CTA daftar afiliator + skema komisi berulang 30%.
 // Contoh hitungan jujur, bukan janji penghasilan.
 const rp = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
-const PLANS = [
-  { name: 'Bulanan', price: 49000, period: 'per bulan' },
-  { name: '6 Bulan', price: 199000, period: 'per 6 bulan' },
-  { name: '1 Tahun', price: 349000, period: 'per tahun' },
+// Harga cadangan hanya bila /api/pricing belum terbaca; harga tampil utama
+// realtime dari admin/Supabase (polling 15 detik tab terlihat + saat fokus),
+// sama sumbernya dengan halaman Harga dan checkout.
+const FALLBACK_PLANS = [
+  { id: 'monthly', name: 'Bulanan', price: 49000, period: 'per bulan', available: true, remainingQuota: null as number | null },
+  { id: 'semi_annual', name: '6 Bulan', price: 199000, period: 'per 6 bulan', available: true, remainingQuota: null as number | null },
+  { id: 'annual', name: '1 Tahun', price: 349000, period: 'per tahun', available: true, remainingQuota: null as number | null },
 ];
 
 export default function AffiliateArticle() {
+  const [plans, setPlans] = React.useState(FALLBACK_PLANS);
+  const [updatedAt, setUpdatedAt] = React.useState('');
+  React.useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const r = await fetch('/api/pricing', { cache: 'no-store' });
+        const d = await r.json().catch(() => ({}));
+        const list = Array.isArray(d.plans) ? d.plans : Array.isArray(d.data) ? d.data : [];
+        if (!alive || !r.ok || !list.length) return;
+        setPlans(FALLBACK_PLANS.map((fb) => {
+          const live = list.find((p: any) => p?.id === fb.id);
+          if (!live || !(Number(live.price) > 0)) return { ...fb, available: false };
+          const remainingQuota = live.remainingQuota === null || live.remainingQuota === undefined
+            ? null : Math.max(0, Math.floor(Number(live.remainingQuota) || 0));
+          // Nama dan durasi ikut admin realtime, bukan hanya harga.
+          const liveName = String(live.name || '').replace(/^Paket\s+/i, '').trim();
+          const liveDuration = String(live.durationShort || '').trim();
+          return {
+            ...fb,
+            name: liveName || fb.name,
+            period: liveDuration ? `per ${liveDuration.toLowerCase()}` : fb.period,
+            price: Number(live.price),
+            available: live.available !== false && live.isActive !== false && remainingQuota !== 0,
+            remainingQuota,
+          };
+        }));
+        setUpdatedAt(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false }));
+      } catch { /* tetap tampilkan harga terakhir/cadangan */ }
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', load);
+    };
+  }, []);
+  const annual = plans.find((p) => p.id === 'annual') || FALLBACK_PLANS[2];
+  const monthly = plans.find((p) => p.id === 'monthly') || FALLBACK_PLANS[0];
+  const annualCommission = Math.floor(annual.price * 0.3);
+  const monthlyCommission = Math.floor(monthly.price * 0.3);
   return (
     <LandingLayout>
       <main className="flex-1 px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
         <article className="max-w-3xl mx-auto space-y-8">
           <header className="space-y-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">Program Afiliasi Portal Uang</div>
+            <div className="text-[13px] font-bold uppercase tracking-wider text-emerald-700">Program Afiliasi Portal Uang</div>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
               Bantu orang mengelola uang dengan lebih tenang dan terima komisi 30% setiap kali mereka memperpanjang langganan
             </h1>
@@ -30,11 +81,11 @@ export default function AffiliateArticle() {
               <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
                 Daftar menjadi afiliator
               </Link>
-              <Link to="/register" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-slate-900 text-white font-bold">
+              <Link to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')} className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-slate-900 text-white font-bold">
                 Coba Portal Uang terlebih dahulu
               </Link>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-[13px] text-slate-500">
               Syarat singkatnya: punya akun Portal Uang, email terverifikasi, dan nomor akun JargonPayment. Langkah lengkapnya ada di bagian Cara Memulai di bawah.
             </p>
           </header>
@@ -61,9 +112,9 @@ export default function AffiliateArticle() {
                   </tr>
                 </thead>
                 <tbody>
-                  {PLANS.map((p) => (
-                    <tr key={p.name} className="border-b last:border-0">
-                      <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.name}</td>
+                  {plans.map((p) => (
+                    <tr key={p.id} className="border-b last:border-0">
+                      <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.name}{!p.available && <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-[13px] font-bold text-red-700">sedang tidak tersedia</span>}{p.available && p.remainingQuota !== null && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-[13px] font-bold text-amber-700">sisa kuota {p.remainingQuota}</span>}</td>
                       <td className="py-2.5 pr-3 tabular-nums">{rp(p.price)} <span className="text-slate-400">{p.period}</span></td>
                       <td className="py-2.5 tabular-nums font-bold text-emerald-700">{rp(Math.floor(p.price * 0.3))} <span className="text-slate-400 font-normal">setiap perpanjangan</span></td>
                     </tr>
@@ -76,8 +127,9 @@ export default function AffiliateArticle() {
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-3">
             <h2 className="text-xl font-extrabold text-slate-900">Contoh hitungan jujur</h2>
             <p className="text-sm text-slate-700 leading-relaxed">
-              Misalnya, 10 orang berlangganan paket 1 Tahun melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(104700)} per orang per tahun, dengan total{' '}
-              {rp(1047000)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan, komisimu {rp(14700)} per orang setiap bulan mereka memperpanjang langganan.
+              Misalnya, 10 orang berlangganan paket 1 Tahun ({rp(annual.price)}) melalui tautanmu dan semuanya memperpanjang setiap tahun. Komisimu {rp(annualCommission)} per orang per tahun, dengan total{' '}
+              {rp(annualCommission * 10)} per tahun selama mereka tetap berlangganan. Jika mereka memilih paket Bulanan ({rp(monthly.price)}), komisimu {rp(monthlyCommission)} per orang setiap bulan mereka memperpanjang langganan.
+              {updatedAt ? ` Harga, ketersediaan, dan sisa kuota mengikuti data admin terbaru, diperbarui ${updatedAt} WIB.` : ' Menampilkan harga terakhir yang diketahui sambil memuat data admin terbaru.'}
             </p>
             <p className="text-sm text-slate-500 leading-relaxed">
               Ini contoh hitungan, bukan janji penghasilan. Hasil sebenarnya bergantung pada jumlah orang yang benar-benar berlangganan dan memperpanjang melalui tautanmu.
@@ -98,6 +150,10 @@ export default function AffiliateArticle() {
             <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
               Dapatkan tautan dan QR ajakan saya
             </Link>
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8">
+            <AffiliateFlowchart />
           </section>
 
           <section className="bg-amber-50 border border-amber-200 rounded-3xl p-5 sm:p-8 space-y-3">

@@ -36,6 +36,15 @@ export interface CmsFields {
   altText: string;
   seoTitle: string;
   seoDescription: string;
+  // Versi Inggris opsional; kosong = tampil versi Indonesia (fallback jujur).
+  titleEn: string;
+  excerptEn: string;
+  contentEn: string;
+  categoryEn: string;
+  ctaLabelEn: string;
+  altTextEn: string;
+  seoTitleEn: string;
+  seoDescriptionEn: string;
 }
 
 export interface CmsVersion {
@@ -136,6 +145,8 @@ function emptyFields(partial: Partial<CmsFields> = {}): CmsFields {
     title: '', slug: '', excerpt: '', content: '', category: '', order: 1,
     link: '', ctaLabel: '', color: 'biru', placement: 'both',
     mediaUrl: '', altText: '', seoTitle: '', seoDescription: '',
+    titleEn: '', excerptEn: '', contentEn: '', categoryEn: '', ctaLabelEn: '',
+    altTextEn: '', seoTitleEn: '', seoDescriptionEn: '',
     ...partial,
   };
 }
@@ -180,6 +191,9 @@ async function seedStore(pool: any): Promise<CmsStore> {
         category: clean(p.category || 'Edukasi Finansial', 80),
         mediaUrl: clean(p.coverImage, 1000), seoTitle: clean(p.seoTitle, 180),
         seoDescription: clean(p.seoDescription, 400),
+        titleEn: clean(p.titleEn, 300), excerptEn: clean(p.excerptEn, 600),
+        contentEn: clean(p.contentEn, 100000), categoryEn: clean(p.categoryEn, 80),
+        seoTitleEn: clean(p.seoTitleEn, 180), seoDescriptionEn: clean(p.seoDescriptionEn, 400),
       }, p.status !== 'draft'));
     }
   }
@@ -190,6 +204,7 @@ async function seedStore(pool: any): Promise<CmsStore> {
       entries.push(makeEntry('faq', String(f.id || `faq-${crypto.randomUUID()}`), {
         title: clean(f.question, 300), slug: slugify(f.question),
         content: clean(f.answer, 20000), order: Number(f.order) || entries.length + 1,
+        titleEn: clean(f.questionEn, 300), contentEn: clean(f.answerEn, 20000),
       }, true));
     }
   }
@@ -200,6 +215,7 @@ async function seedStore(pool: any): Promise<CmsStore> {
     entries.push(makeEntry('banner', String(b.id || `banner-${crypto.randomUUID()}`), {
       title: clean(b.title, 120), slug: slugify(b.title), content: clean(b.text, 400),
       link: clean(b.link, 500), ctaLabel: clean(b.ctaLabel, 60),
+      titleEn: clean(b.titleEn, 120), contentEn: clean(b.textEn, 400), ctaLabelEn: clean(b.ctaLabelEn, 60),
       color: clean(b.color || 'biru', 30), placement: clean(b.placement || 'both', 30),
       order: Number(b.order) || 1,
     }, b.active !== false));
@@ -212,6 +228,9 @@ async function seedStore(pool: any): Promise<CmsStore> {
         title: clean(page.title || pageId, 180), slug: pageId,
         content: clean(page.content, 100000), excerpt: clean(page.excerpt, 600),
         seoTitle: clean(page.seoTitle, 180), seoDescription: clean(page.seoDescription, 400),
+        titleEn: clean(page.titleEn, 300), excerptEn: clean(page.excerptEn, 600),
+        contentEn: clean(page.contentEn, 100000),
+        seoTitleEn: clean(page.seoTitleEn, 180), seoDescriptionEn: clean(page.seoDescriptionEn, 400),
       }, true));
     }
   }
@@ -304,8 +323,11 @@ async function withCmsLock<T>(pool: any, fn: (assertLock: () => Promise<void>) =
   }
 }
 
-function assertExpectedVersion(entry: CmsEntry, raw: unknown) {
-  if (raw === undefined || raw === null || raw === '') return;
+function assertExpectedVersion(entry: CmsEntry, raw: unknown, required = false) {
+  if (raw === undefined || raw === null || raw === '') {
+    if (required) throw conflictError(entry);
+    return;
+  }
   const expected = Number(raw);
   if (!Number.isInteger(expected) || expected !== (entry.version || 0)) {
     throw conflictError(entry);
@@ -318,16 +340,29 @@ const blobIdFromMediaUrl = (url: unknown): string | null => {
 };
 export const cmsMediaUrl = (id: string) => `/api/cms/media/${id}/file`;
 
+// Gambar blok/galeri/kolom tersimpan sebagai URL media di dalam content
+// markdown, bukan hanya di field mediaUrl. Semua referensi itu wajib
+// dihitung agar blob tidak terhapus cleanup dan bisa disajikan publik.
+const blobIdsFromText = (text: unknown): string[] => {
+  const ids: string[] = [];
+  const re = /\/api\/cms\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/file/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(text || '')))) ids.push(m[1].toLowerCase());
+  return ids;
+};
+const blobIdsFromFields = (f: Partial<CmsFields> | null | undefined): string[] => [
+  ...(blobIdFromMediaUrl(f?.mediaUrl) ? [blobIdFromMediaUrl(f?.mediaUrl)!] : []),
+  ...blobIdsFromText(f?.content),
+  ...blobIdsFromText((f as any)?.contentEn),
+];
+
 function referencedBlobIds(store: CmsStore): Set<string> {
   const ids = new Set<string>();
   for (const e of store.entries) {
-    const draft = blobIdFromMediaUrl(e.mediaUrl);
-    if (draft) ids.add(draft);
-    const published = blobIdFromMediaUrl(e.publishedSnapshot?.mediaUrl);
-    if (published) ids.add(published);
+    for (const id of blobIdsFromFields(e)) ids.add(id);
+    for (const id of blobIdsFromFields(e.publishedSnapshot)) ids.add(id);
     for (const v of e.history || []) {
-      const h = blobIdFromMediaUrl(v.fields?.mediaUrl);
-      if (h) ids.add(h);
+      for (const id of blobIdsFromFields(v.fields)) ids.add(id);
     }
   }
   return ids;
@@ -506,6 +541,14 @@ function validateFields(collection: CmsCollection, raw: any): { fields: CmsField
     altText: clean(raw?.altText, 300),
     seoTitle: clean(raw?.seoTitle, 180),
     seoDescription: clean(raw?.seoDescription, 400),
+    titleEn: clean(raw?.titleEn, 300),
+    excerptEn: clean(raw?.excerptEn, 600),
+    contentEn: clean(raw?.contentEn, 100000),
+    categoryEn: clean(raw?.categoryEn, 80),
+    ctaLabelEn: clean(raw?.ctaLabelEn, 60),
+    altTextEn: clean(raw?.altTextEn, 300),
+    seoTitleEn: clean(raw?.seoTitleEn, 180),
+    seoDescriptionEn: clean(raw?.seoDescriptionEn, 400),
   });
   if (!fields.title) return { error: 'Judul wajib diisi.' };
   if (!fields.slug) return { error: 'Slug wajib diisi dan hanya boleh huruf kecil, angka, dan tanda hubung.' };
@@ -554,6 +597,8 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
         id: e.id, title: f.title, slug: f.slug, content: f.content, excerpt: f.excerpt,
         coverImage: f.mediaUrl, category: f.category || 'Edukasi Finansial',
         author: 'Tim Portal Uang', seoTitle: f.seoTitle, seoDescription: f.seoDescription,
+        titleEn: f.titleEn, excerptEn: f.excerptEn, contentEn: f.contentEn,
+        categoryEn: f.categoryEn, seoTitleEn: f.seoTitleEn, seoDescriptionEn: f.seoDescriptionEn,
         createdAt: e.createdAt, updatedAt: e.updatedAt, status: 'published', source: 'local',
       };
     });
@@ -565,7 +610,7 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
     : [];
   const cmsFaqs = published
     .filter((e) => e.collection === 'faq')
-    .map((e) => ({ id: e.id, question: e.publishedSnapshot!.title, answer: e.publishedSnapshot!.content, order: e.publishedSnapshot!.order }));
+    .map((e) => ({ id: e.id, question: e.publishedSnapshot!.title, answer: e.publishedSnapshot!.content, order: e.publishedSnapshot!.order, questionEn: e.publishedSnapshot!.titleEn, answerEn: e.publishedSnapshot!.contentEn }));
   await writeKey(pool, 'faqs', [...cmsFaqs, ...keptFaqs].sort((a, b) => (a.order || 0) - (b.order || 0)));
 
   for (const entry of store.entries.filter((e) => e.collection === 'page')) {
@@ -574,6 +619,8 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
       await writeKey(pool, `content_${f.slug}`, {
         title: f.title, content: f.content, excerpt: f.excerpt,
         seoTitle: f.seoTitle, seoDescription: f.seoDescription,
+        titleEn: f.titleEn, contentEn: f.contentEn, excerptEn: f.excerptEn,
+        seoTitleEn: f.seoTitleEn, seoDescriptionEn: f.seoDescriptionEn,
         updatedAt: entry.updatedAt, source: 'local',
       });
     }
@@ -589,6 +636,7 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
       const f = e.publishedSnapshot!;
       return {
         id: e.id, title: f.title, text: f.content, ctaLabel: f.ctaLabel, link: f.link,
+        titleEn: f.titleEn, textEn: f.contentEn, ctaLabelEn: f.ctaLabelEn,
         color: f.color, placement: f.placement, active: true, order: f.order,
       };
     });
@@ -640,7 +688,7 @@ export function registerCmsStudioRoutes(
       // yang merujuk URL ini yang membuatnya bisa dibuka tanpa login.
       const store = await loadStoreReadOnly(pool);
       const url = cmsMediaUrl(id);
-      const published = store?.entries.some((e) => e.publishedSnapshot?.mediaUrl === url);
+      const published = store?.entries.some((e) => blobIdsFromFields(e.publishedSnapshot).includes(id));
       if (!published) return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
     }
     const blob = await readKey(pool, MEDIA_BLOB_PREFIX + id);
@@ -723,6 +771,21 @@ export function registerCmsStudioRoutes(
           [MEDIA_BLOB_PREFIX + '%', sha256],
         );
         let id = existing.rows?.[0] ? String(existing.rows[0].id).slice(MEDIA_BLOB_PREFIX.length) : '';
+        if (req.body?.createEntry) {
+          // Cek kuota entri + slug duplikat SEBELUM blob ditulis agar
+          // unggahan yang ditolak tidak meninggalkan blob yatim pemakan kuota.
+          const store = await loadStore(pool);
+          if (store.entries.length >= MAX_ENTRIES) {
+            throw new CmsHttpError(400, `Maksimal ${MAX_ENTRIES} entri CMS.`);
+          }
+          if (id) {
+            const title0 = clean(req.body?.title, 300) || fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+            const slug0 = `${slugify(title0) || 'media'}-${id.slice(0, 8)}`;
+            if (store.entries.some((e) => e.collection === 'media' && e.slug === slug0)) {
+              throw new CmsHttpError(400, 'Gambar ini sudah ada sebagai entri media. Pakai entri yang sudah ada.');
+            }
+          }
+        }
         if (!id) {
           const usage = await mediaUsage(pool);
           if (usage.count >= CMS_MEDIA_MAX_FILES || usage.totalBytes + info.buffer.length > CMS_MEDIA_MAX_TOTAL_BYTES) {
@@ -809,7 +872,7 @@ export function registerCmsStudioRoutes(
           if (current.collection !== collection) {
             throw new CmsHttpError(400, 'Koleksi entri tidak bisa diubah.');
           }
-          assertExpectedVersion(current, req.body?.expectedVersion);
+          assertExpectedVersion(current, req.body?.expectedVersion, true);
           orphanCandidates.push(blobIdFromMediaUrl(current.mediaUrl));
           Object.assign(current, validated.fields);
         }
@@ -836,7 +899,8 @@ export function registerCmsStudioRoutes(
         const store = await loadStore(pool);
         const current = store.entries.find((e) => e.id === String(req.params.id));
         if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
-        assertExpectedVersion(current, req.body?.expectedVersion);
+        assertExpectedVersion(current, req.body?.expectedVersion, true);
+        const oldPublishedSlug = current.publishedSnapshot?.slug;
         const validated = validateFields(current.collection, fieldsOf(current));
         if ('error' in validated) throw new CmsHttpError(400, validated.error);
         const blocked = guard(validated.fields);
@@ -851,6 +915,9 @@ export function registerCmsStudioRoutes(
         pushHistory(current, 'publish');
         await saveStore(pool, store);
         await syncPublished(pool, store, assertLock);
+        if (current.collection === 'page' && oldPublishedSlug && oldPublishedSlug !== current.publishedSnapshot?.slug) {
+          await pool.query('DELETE FROM app_state WHERE id = $1', [`content_${oldPublishedSlug}`]);
+        }
         return current;
       });
       res.json({ success: true, entry, message: 'Konten diterbitkan dan langsung tampil di situs.' });
@@ -865,7 +932,7 @@ export function registerCmsStudioRoutes(
         const store = await loadStore(pool);
         const current = store.entries.find((e) => e.id === String(req.params.id));
         if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
-        assertExpectedVersion(current, req.body?.expectedVersion);
+        assertExpectedVersion(current, req.body?.expectedVersion, true);
         const oldSlug = current.publishedSnapshot?.slug;
         current.publishedSnapshot = null;
         current.status = 'draft';
@@ -893,10 +960,17 @@ export function registerCmsStudioRoutes(
         const store = await loadStore(pool);
         const current = store.entries.find((e) => e.id === String(req.params.id));
         if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
-        assertExpectedVersion(current, req.body?.expectedVersion);
+        assertExpectedVersion(current, req.body?.expectedVersion, true);
         const version = (current.history || []).find((v) => v.id === String(req.body?.versionId || ''));
         if (!version) throw new CmsHttpError(404, 'Versi CMS tidak ditemukan.');
-        Object.assign(current, version.fields);
+        const validated = validateFields(current.collection, version.fields);
+        if ('error' in validated) throw new CmsHttpError(400, validated.error);
+        const blocked = guard(validated.fields);
+        if (blocked) throw new CmsHttpError(400, blocked);
+        if (store.entries.some((e) => e.id !== current.id && e.collection === current.collection && e.slug === validated.fields.slug)) {
+          throw new CmsHttpError(400, `Slug "${validated.fields.slug}" sudah dipakai entri lain. Ubah slug entri itu dulu sebelum memulihkan versi ini.`);
+        }
+        Object.assign(current, validated.fields);
         current.updatedAt = new Date().toISOString();
         current.version = (current.version || 0) + 1;
         current.hasUnpublishedChanges = current.publishedSnapshot
@@ -918,12 +992,12 @@ export function registerCmsStudioRoutes(
         const store = await loadStore(pool);
         const current = store.entries.find((e) => e.id === String(req.params.id));
         if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
-        assertExpectedVersion(current, req.body?.expectedVersion);
+        assertExpectedVersion(current, req.body?.expectedVersion, true);
         const oldSlug = current.publishedSnapshot?.slug;
         const orphanCandidates = [
-          blobIdFromMediaUrl(current.mediaUrl),
-          blobIdFromMediaUrl(current.publishedSnapshot?.mediaUrl),
-          ...(current.history || []).map((v) => blobIdFromMediaUrl(v.fields?.mediaUrl)),
+          ...blobIdsFromFields(current),
+          ...blobIdsFromFields(current.publishedSnapshot),
+          ...(current.history || []).flatMap((v) => blobIdsFromFields(v.fields)),
         ];
         store.entries = store.entries.filter((e) => e.id !== current.id);
         await saveStore(pool, store);

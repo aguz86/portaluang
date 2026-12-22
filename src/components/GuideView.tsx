@@ -143,7 +143,12 @@ export const GuideView: React.FC<GuideViewProps> = () => {
               return (
                 <div
                   key={ch.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={ch.title}
                   onClick={() => handleChapterClick(ch)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleChapterClick(ch); } }}
                   className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                     isSelected
                       ? 'bg-blue-50/70 border-[#2563EB] shadow-sm'

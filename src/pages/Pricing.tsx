@@ -38,13 +38,13 @@ export default function Pricing() {
             Semua paket membuka fitur yang sama. Bedanya hanya lama masa aktifnya.
           </p>
           <p className="text-xs text-slate-500 mt-3" aria-live="polite">
-            Harga dan kuota diperbarui realtime dari database
+            Harga dan kuota diperbarui langsung dari database
             {pricingUpdatedAt ? ` · terakhir ${new Date(pricingUpdatedAt).toLocaleTimeString("id-ID")}` : ""}
             {pricingSummary ? ` · ${pricingSummary.activeCouponCount} kupon aktif${pricingSummary.couponRemainingCount === null ? "" : `, sisa ${pricingSummary.couponRemainingCount} kupon`}` : ""}
           </p>
         </div>
 
-        <div className="flex gap-4 items-stretch overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
+        <div role="region" aria-label="Pilihan paket, geser menyamping di layar kecil" tabIndex={0} className="flex gap-4 items-stretch overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-3xl snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
           {SUBSCRIPTION_PLANS.filter((plan) => plan.isActive !== false).map((plan) => {
             const isPopular = plan.popular;
             const isTrial = plan.id === "free_trial";
@@ -55,7 +55,9 @@ export default function Pricing() {
                 key={plan.id}
                 to={soldOut ? "/pricing" : planHref(plan.id)}
                 onClick={(e) => { if (soldOut) { e.preventDefault(); return; } saveSelectedPlan(plan.id); }}
-                aria-label={`${isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}`}
+                aria-label={soldOut ? `${plan.name}, kuota habis` : isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}
+                aria-disabled={soldOut || undefined}
+                tabIndex={soldOut ? -1 : undefined}
                 className={`group snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isPopular
                     ? "bg-white border-2 border-[#2563EB] shadow-[0_12px_32px_rgba(37,99,235,0.12)]"
@@ -123,7 +125,7 @@ export default function Pricing() {
                     <span>{soldOut ? "Kuota Habis" : isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </span>
-                  <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">
+                  <p className="text-xs text-center text-slate-500 mt-2 font-medium">
                     {isTrial ? "Tanpa kartu kredit & tanpa risiko" : "Aktivasi otomatis setelah pembayaran"}
                   </p>
                 </div>
@@ -144,7 +146,7 @@ Masa aktif dihitung sejak pembayaran terverifikasi. Jika memperpanjang sebelum h
           <Link
             to={planHref(getSavedSelectedPlan() || "monthly")}
             onClick={() => saveSelectedPlan(getSavedSelectedPlan() || "monthly")}
-            className="inline-flex shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#1D4ED8] group-hover:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm transition-colors"
+            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 px-6 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm transition-colors"
           >
             {isAuth ? "Lanjut ke Pembayaran" : "Daftar Sekarang & Mulai"} <ArrowRight className="w-4 h-4" />
           </Link>

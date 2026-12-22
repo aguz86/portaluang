@@ -278,6 +278,7 @@ const phraseDict: Record<string, string> = {
   'Kontak': 'Contact', 'Kebijakan Privasi': 'Privacy Policy',
   'Syarat & Ketentuan': 'Terms & Conditions',
   'Seluruh hak cipta dilindungi.': 'All Rights Reserved.',
+  'Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.': 'A personal finance app to manage budgets, bills, investments, and net worth neatly.',
   'Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.': 'A personal finance app that helps you manage budgets, bills, investments, and net worth neatly.',
   'Komisi berulang 30% hanya level 1 (langsung): kamu menerima komisi dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang langsung kamu ajak, selama mereka tetap berlangganan. Tidak ada level 2 dan seterusnya. Saldo komisi ini terpisah dari saldo dompetmu.': 'Recurring 30% commission, level 1 only (direct): you earn commission on the first payment and every renewal from users you invite directly, for as long as they stay subscribed. There is no level 2 or beyond. This commission balance is separate from your wallet balance.',
   'Baca artikel program afiliasi dan skema komisinya': 'Read the affiliate program article and commission scheme',

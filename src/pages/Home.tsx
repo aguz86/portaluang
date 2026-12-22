@@ -76,12 +76,12 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title1, title2Prefix, appName, speed]);
 
-  const fullText = `${title1} ${title2Prefix}${appName}.`;
+  const fullText = `${title1} ${title2Prefix}${appName.trim() || "Portal Uang"}.`;
   return (
     <span aria-label={fullText}>
       <span aria-hidden="true">
         {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
-        {words.slice(0, Math.max(visibleCount, 1)).map((word, index) => {
+        {words.map((word, index) => {
           const visible = index < visibleCount;
           const isCurrent = index === Math.max(0, visibleCount - 1);
           const highlight =
@@ -133,7 +133,7 @@ export default function Home() {
           sessionStorage.setItem('pu_user_count', String(count));
         }
       }).catch(() => {});
-      fetch("/api/reviews").then((res) => safeParseJson(res)).then((data) => {
+      fetch("/api/reviews", { cache: "no-store" }).then((res) => safeParseJson(res)).then((data) => {
         if (data?.success) { setReviews(data.reviews || []); setReviewAverage(Number(data.average || 0)); setReviewCount(Number(data.count || 0)); setReviewDistribution(data.distribution || {}); }
       }).catch(() => {});
     };
@@ -297,7 +297,7 @@ export default function Home() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
             <Link
               to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-              className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
+              className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-normal text-center min-h-[48px]"
             >
               <Zap className="w-4 h-4" />
               <span>Mulai Uji Coba 24 Jam</span>
@@ -305,7 +305,7 @@ export default function Home() {
             </Link>
             <a
               href="#calculator"
-              className="w-full sm:w-auto px-5 py-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              className="w-full sm:w-auto px-5 py-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition-colors whitespace-normal text-center min-h-[48px]"
             >
               <Calculator className="w-4 h-4 text-[#2563EB]" />
               <span>Simulasi Penghematan</span>
@@ -330,14 +330,14 @@ export default function Home() {
                   key={idx}
                   to={item.to}
                   aria-label={`${item.title}: lihat fitur`}
-                  className="min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-start sm:items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  className="min-w-0 h-full p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-start sm:items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
                   <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center shrink-0`}>
                     <IconComp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug break-words [text-wrap:pretty]">{item.title}</div>
-                    <div className="text-[13px] text-slate-600 leading-snug break-words [text-wrap:pretty]">{item.sub}</div>
+                    <div className="landing-card-text text-[13px] sm:text-sm font-bold text-slate-900 leading-snug break-words [text-wrap:pretty]">{item.title}</div>
+                    <div className="landing-card-text text-[13px] text-slate-600 leading-snug break-words [text-wrap:pretty]">{item.sub}</div>
                   </div>
                 </Link>
               );
@@ -366,8 +366,8 @@ export default function Home() {
                 </h2>
               </div>
               <Link
-                to="/register"
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-colors whitespace-nowrap"
+                to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-colors whitespace-normal text-center"
               >
                 <span>Mulai Atur Sekarang</span>
                 <ArrowRight className="w-4 h-4" />
@@ -378,7 +378,7 @@ export default function Home() {
               {/* Left Controls */}
               <div className="lg:col-span-5 bg-slate-50/80 p-4 sm:p-5 rounded-2xl border border-slate-200/80 space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label htmlFor="simulator-income" className="block text-xs font-bold text-slate-700 mb-1.5">
                     Pemasukan bulananmu
                   </label>
                   <div className="relative">
@@ -386,6 +386,7 @@ export default function Home() {
                       Rp
                     </div>
                     <input
+                      id="simulator-income"
                       type="text"
                       inputMode="numeric"
                       value={inputIncomeText}
@@ -411,7 +412,8 @@ export default function Home() {
                         key={preset.val}
                         type="button"
                         onClick={() => handlePresetIncome(preset.val)}
-                        className={`py-2 px-2 rounded-xl text-xs font-bold text-center transition-colors min-h-[36px] ${
+                        aria-pressed={monthlyIncome === preset.val}
+                        className={`py-2 px-2 rounded-xl text-xs font-bold text-center transition-colors min-h-[44px] ${
                           monthlyIncome === preset.val
                             ? "bg-[#2563EB] text-white shadow-sm"
                             : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
@@ -430,7 +432,7 @@ export default function Home() {
                   </div>
                   <input
                     type="range"
-                    min={1000000}
+                    min={0}
                     max={100000000}
                     step={500000}
                     value={Math.min(monthlyIncome, 100000000)}
@@ -483,7 +485,7 @@ export default function Home() {
                       </div>
                     </div>
                     <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                      <div className="text-[11px] text-emerald-700 font-semibold">20% Tabungan &amp; Aset</div>
+                      <div className="text-xs text-emerald-700 font-semibold">20% Tabungan &amp; Aset</div>
                       <div className="text-sm font-extrabold text-emerald-700 tabular-nums mt-0.5">
                         Rp {savingsAmount.toLocaleString("id-ID")}
                       </div>
@@ -510,7 +512,7 @@ export default function Home() {
             </div>
             <Link
               to="/features"
-              className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
+              className="inline-flex min-h-[44px] items-center gap-1 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
             >
               <span>Lihat semua fitur</span>
               <ChevronRight className="w-4 h-4" />
@@ -534,8 +536,8 @@ export default function Home() {
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 leading-snug break-words [text-wrap:pretty]">{feat.title}</h3>
-                    <p className="text-slate-700 text-sm leading-relaxed break-words [text-wrap:pretty]">{feat.desc}</p>
+                    <h3 className="landing-card-text text-base sm:text-lg font-bold text-slate-900 mb-1.5 leading-snug break-words [text-wrap:pretty]">{feat.title}</h3>
+                    <p className="landing-card-text text-slate-700 text-sm leading-relaxed break-words [text-wrap:pretty]">{feat.desc}</p>
                   </div>
                 </Link>
               );
@@ -588,8 +590,8 @@ export default function Home() {
 
           <div className="text-center">
             <Link
-              to="/register"
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
+              to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
             >
               <span>Coba gratis sekarang selama 24 jam</span>
               <ArrowRight className="w-4 h-4" />
@@ -617,10 +619,10 @@ export default function Home() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (
                 <article key={r.id} className="p-5 rounded-2xl bg-white border border-slate-200/80 space-y-2">
-                  <div className="flex gap-0.5 text-amber-400">{[...Array(5)].map((_, i) => <Star key={i} className={`w-4 h-4 ${i < r.rating ? "fill-amber-400" : "text-slate-300"}`} />)}</div>
+                  <div className="flex gap-0.5 text-amber-400">{[...Array(5)].map((_, i) => <Star key={i} className={`w-4 h-4 ${i < Math.min(5, Math.max(0, Number(r.rating) || 0)) ? "fill-amber-400" : "text-slate-300"}`} />)}</div>
                   <p className="text-sm text-slate-700 leading-relaxed break-words">{r.text}</p>
                   <div className="text-xs font-bold text-slate-900">{r.name}</div>
-                  <div className="text-xs text-slate-600">{new Date(r.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>
+                  {Number.isFinite(new Date(r.createdAt).getTime()) && <div className="text-xs text-slate-600">{new Date(r.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>}
                 </article>
               ))}
             </div>
@@ -642,7 +644,7 @@ export default function Home() {
             <div className="flex justify-center mb-6">
               <Link
                 to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
+                className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-normal text-center min-h-[48px]"
               >
                 <Zap className="w-4 h-4 text-[#2563EB]" />
                 <span>Mulai Uji Coba 24 Jam</span>

@@ -14,8 +14,9 @@ export default function Login() {
   const safeNext = /^\/(checkout|app)(\/|\?|$)/.test(nextParam) ? nextParam : "";
   const nextPlan = safeNext ? new URLSearchParams(safeNext.split("?")[1] || "").get("plan") : null;
 
-  const [email, setEmail] = useState(() => getRememberedEmail() || "caksuga86@gmail.com");
-  const [password, setPassword] = useState("1234");
+  const [email, setEmail] = useState(() => getRememberedEmail() || "");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -30,10 +31,12 @@ export default function Login() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.toLowerCase().endsWith("@gmail.com")) {
-      setError("Hanya akun @gmail.com yang diizinkan untuk masuk");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError("Masukkan alamat email yang valid.");
       return;
     }
+    setError("");
+    setLoading(true);
 
     try {
       const res = await fetch("/api/auth/login", {
@@ -56,7 +59,8 @@ export default function Login() {
       return;
     } catch {
       setError("Gagal terhubung ke server. Periksa koneksi lalu coba lagi.");
-      return;
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -77,30 +81,34 @@ export default function Login() {
           </div>
 
           {error && (
-            <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-xl text-xs sm:text-sm mb-5 font-medium">
+            <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-xl text-xs sm:text-sm mb-5 font-medium">
               {error}
             </div>
           )}
 
           <form className="space-y-4" onSubmit={handleLogin}>
             <div>
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center gap-1.5">
+              <label htmlFor="login-email" className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400" />
-                Email Akun (@gmail.com)
+                Email Akun
               </label>
               <input
+                id="login-email"
+                name="email"
                 type="email"
+                autoComplete="email"
+                inputMode="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@gmail.com"
+                placeholder="nama@email.com"
                 className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
               />
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <label htmlFor="login-password" className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-slate-400" />
                   Kata Sandi
                 </label>
@@ -113,6 +121,9 @@ export default function Login() {
               </div>
               <div className="relative">
                 <input
+                  id="login-password"
+                  name="password"
+                  autoComplete="current-password"
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
@@ -123,8 +134,9 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1.5 rounded-lg"
-                  title={showPassword ? "Sembunyikan password" : "Tampilkan password"}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                  aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                  aria-pressed={showPassword}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -145,7 +157,8 @@ export default function Login() {
                     className="sr-only peer"
                   />
                   <div
-                    className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+                    aria-hidden="true"
+                    className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all peer-focus-visible:ring-2 peer-focus-visible:ring-[#2563EB] peer-focus-visible:ring-offset-2 ${
                       rememberMe
                         ? "bg-[#2563EB] border-[#2563EB] shadow-sm shadow-blue-600/20"
                         : "bg-white border-slate-300 group-hover:border-slate-400"
@@ -171,9 +184,11 @@ export default function Login() {
 
             <button
               type="submit"
+              disabled={loading}
+              aria-busy={loading}
               className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2 mt-2 text-sm"
             >
-              <span>Masuk ke Halaman Utama</span>
+              <span>{loading ? "Memproses..." : "Masuk ke Halaman Utama"}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>

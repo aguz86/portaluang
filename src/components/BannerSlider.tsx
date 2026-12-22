@@ -95,7 +95,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
       const res = await fetch(`/api/banners?placement=${placement}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || !data?.success || !Array.isArray(data.banners)) throw new Error('banner');
-      setBanners(data.banners);
+      setBanners((prev) => JSON.stringify(prev) === JSON.stringify(data.banners) ? prev : data.banners);
     } catch {
       setBanners((prev) => (prev.length ? prev : FALLBACK_BANNERS));
     }
@@ -104,11 +104,13 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   useEffect(() => {
     if (previewBanners) { setBanners(previewBanners); return; }
     load();
-    // Realtime ringan 60 detik: perubahan admin tampil tanpa reload, beban server kecil.
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+    // Realtime ringan 30 detik + fokus/tab aktif: perubahan admin tampil tanpa reload.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
     const onFocus = () => load();
+    const onVisible = () => { if (document.visibilityState === 'visible') load(); };
     window.addEventListener('focus', onFocus);
-    return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVisible); };
   }, [load, previewBanners]);
 
   const visible = banners
@@ -193,9 +195,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                     <Megaphone className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{trField(banner.title, banner.titleEn)}</h2>
+                    <h2 className="break-words text-sm font-extrabold tracking-tight sm:text-base">{trField(banner.title, banner.titleEn)}</h2>
                     {banner.text && (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{trField(banner.text, banner.textEn)}</p>
+                      <p className="mt-0.5 break-words text-xs leading-relaxed text-white/90 sm:text-sm">{trField(banner.text, banner.textEn)}</p>
                     )}
                   </div>
                   {cta && <div className="shrink-0">{cta}</div>}
@@ -224,13 +226,13 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
           </div>
           <button
             type="button" aria-label={tr('Banner sebelumnya')} onClick={() => go(safeIndex - 1)}
-            className="absolute left-2 top-[52px] hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+            className="absolute left-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white shadow backdrop-blur transition hover:bg-black/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
             type="button" aria-label={tr('Banner berikutnya')} onClick={() => go(safeIndex + 1)}
-            className="absolute right-2 top-[52px] hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+            className="absolute right-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white shadow backdrop-blur transition hover:bg-black/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <ChevronRight className="h-4 w-4" />
           </button>

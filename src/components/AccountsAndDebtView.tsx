@@ -314,8 +314,12 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
           {assets.slice(0, 3).map((acc, idx) => (
             <div
               key={acc.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`Ubah saldo ${acc.name}`}
               onClick={() => handleOpenEditBalance(acc)}
-              className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${CARD_GRADIENTS[idx % CARD_GRADIENTS.length]} p-5 text-white shadow-md cursor-pointer hover:scale-[1.01] transition-transform`}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleOpenEditBalance(acc); } }}
+              className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${CARD_GRADIENTS[idx % CARD_GRADIENTS.length]} p-5 text-white shadow-md cursor-pointer hover:scale-[1.01] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2`}
             >
               <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full bg-white/10 blur-xl" />
               <div className="flex items-center justify-between mb-6 relative z-10">

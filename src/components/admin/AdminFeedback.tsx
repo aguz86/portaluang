@@ -163,7 +163,7 @@ export const AdminFeedbackHost: React.FC = () => {
     <>
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-3 top-3 z-[120] flex flex-col items-stretch gap-2 sm:left-auto sm:right-5 sm:top-5 sm:w-[380px]"
+        className="pointer-events-none fixed inset-x-3 top-[calc(4.5rem+env(safe-area-inset-top))] z-[120] flex max-h-[45dvh] flex-col items-stretch gap-2 overflow-y-auto sm:left-auto sm:right-5 sm:top-20 sm:w-[380px]"
       >
         {toasts.map((toast) => (
           <div
