@@ -40,6 +40,7 @@ import {
   claimTrialFromServer,
   applyServerSubscription,
   syncUserSubscriptionFromServer,
+  syncSubscriptionPlans,
   getSavedSelectedPlan,
   saveSelectedPlan,
 } from "../utils/subscription";
