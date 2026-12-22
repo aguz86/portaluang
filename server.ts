@@ -332,7 +332,7 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
-      cacheVersion: 'portaluang-pwa-v6',
+      cacheVersion: 'portaluang-pwa-v10-crashfix',
       startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
@@ -341,7 +341,18 @@ async function startServer() {
   // sajikan logo PU shield yang sama, bukan 404.
   app.get('/favicon.ico', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    res.redirect(302, '/icon.svg');
+    // Sajikan favicon.ico asli hasil prebuild; fallback logo SVG berversi
+    // agar cache favicon lama tidak pernah tampil lagi.
+    for (const candidate of [
+      path.join(process.cwd(), 'dist', 'favicon.ico'),
+      path.join(process.cwd(), 'public', 'favicon.ico'),
+    ]) {
+      if (fs.existsSync(candidate)) {
+        res.setHeader('Content-Type', 'image/x-icon');
+        return res.sendFile(candidate);
+      }
+    }
+    return res.redirect(302, '/icon.svg?v=10');
   });
 
   // Kompresi gzip bawaan Node (tanpa dependensi baru) untuk teks/JSON/JS/

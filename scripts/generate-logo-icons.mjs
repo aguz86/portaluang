@@ -88,3 +88,22 @@ for (const [file, size] of [
   writeFileSync(join(outDir, file), renderPng(size));
   console.log(`Generated ${file} ${size}x${size}`);
 }
+
+// favicon.ico asli (PNG-in-ICO 32+48): browser/crawler yang meminta
+// /favicon.ico langsung mendapat file logo yang sama, bukan 404.
+{
+  const images = [32, 48].map((size) => ({ size, png: renderPng(size) }));
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); header.writeUInt16LE(1, 2); header.writeUInt16LE(images.length, 4);
+  let offset = 6 + images.length * 16;
+  const entries = images.map(({ size, png }) => {
+    const e = Buffer.alloc(16);
+    e[0] = size; e[1] = size;
+    e.writeUInt16LE(1, 4); e.writeUInt16LE(32, 6);
+    e.writeUInt32LE(png.length, 8); e.writeUInt32LE(offset, 12);
+    offset += png.length;
+    return e;
+  });
+  writeFileSync(join(outDir, 'favicon.ico'), Buffer.concat([header, ...entries, ...images.map((i) => i.png)]));
+  console.log('Generated favicon.ico 32x32+48x48');
+}

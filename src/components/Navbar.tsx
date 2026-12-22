@@ -346,21 +346,21 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>{t('menu.themeMode')}</span>
             </span>
             <div className="flex items-center justify-between gap-1 w-full">
-              {CURATED_THEMES.map((t) => {
-                const selected = normalizedTheme === t.id;
+              {CURATED_THEMES.map((theme) => {
+                const selected = normalizedTheme === theme.id;
                 return (
                   <button
-                    key={t.id}
+                    key={theme.id}
                     type="button"
-                    onClick={() => setThemeMode(t.id)}
-                    title={`${t.name} — ${t.description}`}
-                    aria-label={`${t('menu.themeMode')}: ${t.name}`}
+                    onClick={() => setThemeMode(theme.id)}
+                    title={`${theme.name} — ${theme.description}`}
+                    aria-label={`${t('menu.themeMode')}: ${theme.name}`}
                     aria-pressed={selected}
                     className={`w-8 h-8 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
                     }`}
                     style={{
-                      background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
+                      background: `linear-gradient(135deg, ${theme.swatches.canvas} 50%, ${theme.swatches.accent} 50%)`,
                     }}
                   >
                     {selected && <span className="w-1.5 h-1.5 rounded-full bg-white shadow" />}
@@ -492,14 +492,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                     </div>
                     <div className="space-y-1.5">
-                      {CURATED_THEMES.map((t) => {
-                        const selected = normalizedTheme === t.id;
+                      {CURATED_THEMES.map((theme) => {
+                        const selected = normalizedTheme === theme.id;
                         return (
                           <button
-                            key={t.id}
+                            key={theme.id}
                             type="button"
                             onClick={() => {
-                              setThemeMode(t.id);
+                              setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);
                             }}
                             className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
@@ -512,12 +512,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                               <span
                                 className="w-8 h-8 rounded-lg border border-slate-300/60 shrink-0 shadow-inner flex items-center justify-center"
                                 style={{
-                                  background: `linear-gradient(135deg, ${t.swatches.canvas} 0%, ${t.swatches.card} 58%, ${t.swatches.accent} 58%)`,
+                                  background: `linear-gradient(135deg, ${theme.swatches.canvas} 0%, ${theme.swatches.card} 58%, ${theme.swatches.accent} 58%)`,
                                 }}
                               />
                               <div className="min-w-0">
-                                <div className="text-xs font-bold truncate text-slate-900">{t.name}</div>
-                                <div className="text-[11px] text-slate-500 truncate">{t.description}</div>
+                                <div className="text-xs font-bold truncate text-slate-900">{theme.name}</div>
+                                <div className="text-[11px] text-slate-500 truncate">{theme.description}</div>
                               </div>
                             </div>
                             {selected && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
@@ -690,14 +690,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span>{t('menu.themeMode')}</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {CURATED_THEMES.map((t) => {
-                  const selected = normalizedTheme === t.id;
+                {CURATED_THEMES.map((theme) => {
+                  const selected = normalizedTheme === theme.id;
                   return (
                     <button
-                      key={t.id}
+                      key={theme.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => setThemeMode(t.id)}
+                      onClick={() => setThemeMode(theme.id)}
                       className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
                         selected
                           ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB] font-bold'
@@ -707,10 +707,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <span
                         className="w-5 h-5 rounded-full border border-slate-300/70"
                         style={{
-                          background: `linear-gradient(135deg, ${t.swatches.canvas} 50%, ${t.swatches.accent} 50%)`,
+                          background: `linear-gradient(135deg, ${theme.swatches.canvas} 50%, ${theme.swatches.accent} 50%)`,
                         }}
                       />
-                      <span className="text-[11px] truncate max-w-full">{t.shortName}</span>
+                      <span className="text-[11px] truncate max-w-full">{theme.shortName}</span>
                     </button>
                   );
                 })}
