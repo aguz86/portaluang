@@ -23,6 +23,91 @@ import {
   Camera,
 } from "lucide-react";
 
+type HeroWord = { text: string; tone: "plain" | "green" | "blue"; line: 1 | 2 };
+
+function TypedHeroTitle({ title1, title2Prefix, appName }: { title1: string; title2Prefix: string; appName: string }) {
+  const words: HeroWord[] = [
+    ...title1.trim().split(/\s+/).filter(Boolean).map((text): HeroWord => ({
+      text,
+      tone: /^(spreadsheet|rumit)[.!?]*$/i.test(text) ? "green" : "plain",
+      line: 1,
+    })),
+    ...title2Prefix.trim().split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
+    ...`${appName.trim()}.`.split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "blue", line: 2 })),
+  ];
+  const [visibleCount, setVisibleCount] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(query.matches);
+    update();
+    query.addEventListener?.("change", update);
+    return () => query.removeEventListener?.("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setVisibleCount(words.length);
+      return;
+    }
+    let count = 0;
+    let timer: number;
+    const tick = () => {
+      count += 1;
+      setVisibleCount(count);
+      if (count < words.length) {
+        timer = window.setTimeout(tick, 430);
+      } else {
+        timer = window.setTimeout(() => {
+          count = 0;
+          setVisibleCount(0);
+          timer = window.setTimeout(tick, 650);
+        }, 3200);
+      }
+    };
+    timer = window.setTimeout(tick, 350);
+    return () => window.clearTimeout(timer);
+    // Restart only when the headline text itself changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title1, title2Prefix, appName, reducedMotion]);
+
+  const fullText = `${title1} ${title2Prefix}${appName}.`;
+  return (
+    <span aria-label={fullText}>
+      <span aria-hidden="true">
+        {words.map((word, index) => {
+          const visible = reducedMotion || index < visibleCount;
+          const isCurrent = !reducedMotion && index === visibleCount - 1;
+          const highlight =
+            word.tone === "green"
+              ? { backgroundColor: "#BBF7D0", color: "#14532D" }
+              : word.tone === "blue"
+                ? { backgroundColor: "#2563EB", color: "#FFFFFF" }
+                : undefined;
+          return (
+            <React.Fragment key={`${word.line}-${index}-${word.text}`}>
+              {index > 0 && word.line !== words[index - 1].line ? <br /> : index > 0 ? " " : null}
+              <span
+                className="relative inline-block rounded-[0.18em] px-[0.14em] -mx-[0.04em]"
+                style={{
+                  ...highlight,
+                  visibility: visible ? "visible" : "hidden",
+                  transition: "opacity 180ms ease",
+                  opacity: visible ? 1 : 0,
+                }}
+              >
+                {word.text}
+                {isCurrent && <span className="hero-type-cursor" />}
+              </span>
+            </React.Fragment>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
+
 export default function Home() {
   const { settings } = useGlobalSettings();
   const [userCount, setUserCount] = useState<number>(0);
@@ -188,10 +273,7 @@ export default function Home() {
               fontFamily: settings.heroFont || undefined,
             }}
           >
-            {heroTitle1}
-            <br />
-            <span>{heroTitle2Prefix}</span>
-            <span className="text-[#2563EB]">{settings.appName}.</span>
+            <TypedHeroTitle title1={heroTitle1} title2Prefix={heroTitle2Prefix} appName={settings.appName} />
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">

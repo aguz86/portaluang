@@ -118,6 +118,29 @@ button, input, select, textarea {
   animation: scaleUp 0.2s ease-out backwards;
 }
 
+/* Hero headline typing cursor: absolute so words never shift layout */
+.hero-type-cursor {
+  position: absolute;
+  right: -0.16em;
+  top: 0.12em;
+  width: 0.07em;
+  height: 0.82em;
+  border-radius: 999px;
+  background: #2563eb;
+  animation: heroTypeBlink 0.85s steps(1) infinite;
+}
+
+@keyframes heroTypeBlink {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-type-cursor {
+    display: none;
+  }
+}
+
 /* Front-page running text: clean strip below the header */
 .running-text {
   overflow: hidden;
