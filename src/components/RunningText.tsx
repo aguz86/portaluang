@@ -30,26 +30,26 @@ export const RunningText: React.FC = () => {
   const items = lang === 'en' ? ITEMS_EN : ITEMS_ID;
 
   const highlight = (item: string) => {
-    const parts = item.split(/(spreadsheet yang rumit|spreadsheet rumit|aplikasi berat|Portal Uang|complicated spreadsheets|heavy, ad-filled apps)/gi);
+    const parts = item.split(/(spreadsheet yang rumit|spreadsheet rumit|aplikasi berat yang penuh iklan|aplikasi berat penuh iklan|Portal Uang|complicated spreadsheets|heavy, ad-filled apps)/gi);
     return parts.map((part, i) => {
       const lower = part.toLowerCase();
       if (lower === 'spreadsheet yang rumit' || lower === 'spreadsheet rumit' || lower === 'complicated spreadsheets') {
         return (
           <mark
             key={i}
-            className="rounded px-1 py-0.5 font-semibold"
-            style={{ backgroundColor: '#BBF7D0', color: '#14532D' }}
+            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            style={{ backgroundColor: '#065F46', color: '#FFFFFF' }}
           >
             {part}
           </mark>
         );
       }
-      if (lower === 'aplikasi berat' || lower === 'heavy, ad-filled apps') {
+      if (lower === 'aplikasi berat yang penuh iklan' || lower === 'aplikasi berat penuh iklan' || lower === 'heavy, ad-filled apps') {
         return (
           <mark
             key={i}
-            className="rounded px-1 py-0.5 font-semibold"
-            style={{ backgroundColor: '#FECACA', color: '#7F1D1D' }}
+            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            style={{ backgroundColor: '#D50000', color: '#FFFFFF' }}
           >
             {part}
           </mark>
@@ -59,8 +59,8 @@ export const RunningText: React.FC = () => {
         return (
           <mark
             key={i}
-            className="rounded px-1.5 py-0.5 font-semibold"
-            style={{ backgroundColor: '#2563EB', color: '#FFFFFF' }}
+            className="whitespace-nowrap rounded-md px-2 py-0.5 font-semibold [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+            style={{ backgroundColor: '#1D4ED8', color: '#FFFFFF' }}
           >
             {part}
           </mark>

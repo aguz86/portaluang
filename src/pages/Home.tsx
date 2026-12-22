@@ -34,20 +34,23 @@ export const HERO_TITLE_2_PREFIX = "kuasai laporan keuanganmu dengan ";
 function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: string; title2Prefix: string; appName: string; speedMs: number }) {
   // Mengetik teks per teks: frasa highlight tampil sebagai satu teks utuh,
   // kata lain satu per satu, kursor kedip mengikuti teks terakhir.
+  // Frasa highlight adalah SATU token utuh (termasuk tanda baca di
+  // ujungnya) supaya kotaknya menyatu, tidak pecah per kata.
   const tokenize = (text: string) =>
-    text.trim().match(/spreadsheet rumit[.,!?]?|aplikasi berat penuh iklan[.,!?]?|laporan keuanganmu[.,!?]?|\S+/gi) || [];
+    text.trim().match(/spreadsheet (?:yang )?rumit[.,!?]?|aplikasi berat (?:yang )?penuh iklan[.,!?]?|complicated spreadsheets[.,!?]?|heavy,? ad-filled apps[.,!?]?|laporan keuanganmu[.,!?]?|financial reports[.,!?]?|\S+/gi) || [];
   const words: HeroWord[] = [
     ...tokenize(title1).map((text): HeroWord => ({
       text,
-      tone: /^spreadsheet rumit[.,!?]*$/i.test(text)
+      tone: /^(?:spreadsheet (?:yang )?rumit|complicated spreadsheets)[.,!?]*$/i.test(text)
         ? "green"
-        : /^aplikasi berat penuh iklan[.,!?]*$/i.test(text)
+        : /^(?:aplikasi berat (?:yang )?penuh iklan|heavy,? ad-filled apps)[.,!?]*$/i.test(text)
           ? "red"
           : "plain",
       line: 1,
     })),
     ...tokenize(title2Prefix).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
-    ...`${appName.trim()}.`.split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "blue", line: 2 })),
+    // Nama aplikasi satu token utuh: "Portal Uang." satu kotak biru menyatu.
+    { text: `${appName.trim()}.`, tone: "blue", line: 2 },
   ];
   const [visibleCount, setVisibleCount] = useState(0);
   const speed = clampHeroTypingSpeed(speedMs);
@@ -81,7 +84,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
     <span aria-label={fullText}>
       <span aria-hidden="true">
         {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
-        {words.slice(0, Math.max(visibleCount, 1)).map((word, index) => {
+        {words.map((word, index) => {
           const visible = index < visibleCount;
           const isCurrent = index === Math.max(0, visibleCount - 1);
           const highlight =
@@ -96,7 +99,11 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
               {index > 0 && word.line !== words[index - 1].line ? <br /> : index > 0 ? " " : null}
               <span
-                className="relative rounded-[0.18em] px-[0.14em] -mx-[0.04em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+                className={
+                  highlight
+                    ? "relative rounded-[0.22em] px-[0.24em] py-[0.05em] -mx-[0.08em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+                    : "relative"
+                }
                 style={{
                   ...highlight,
                   visibility: visible ? "visible" : "hidden",
@@ -282,7 +289,7 @@ export default function Home() {
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5 min-h-[2.35em]"
+            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.3] max-w-4xl mx-auto mb-5 min-h-[2.6em]"
             style={{
               fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
               fontFamily: settings.heroFont || undefined,
