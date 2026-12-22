@@ -46,7 +46,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
       line: 1,
     })),
     ...tokenize(title2Prefix).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
-    ...`${appName.trim()}.`.split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "blue", line: 2 })),
+    { text: `${appName.trim() || "Portal Uang"}.`, tone: "blue", line: 2 },
   ];
   const [visibleCount, setVisibleCount] = useState(0);
   const speed = clampHeroTypingSpeed(speedMs);
@@ -66,7 +66,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
           count = 0;
           setVisibleCount(0);
           timer = window.setTimeout(tick, Math.max(240, speed));
-        }, 2600);
+        }, 4200);
       }
     };
     timer = window.setTimeout(tick, 120);
@@ -296,7 +296,7 @@ export default function Home() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
             <Link
-              to="/register"
+              to="/register?plan=free_trial"
               className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
@@ -336,8 +336,8 @@ export default function Home() {
                     <IconComp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug [overflow-wrap:anywhere]">{item.title}</div>
-                    <div className="text-[13px] text-slate-600 leading-snug [overflow-wrap:anywhere]">{item.sub}</div>
+                    <div className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug break-words [text-wrap:pretty]">{item.title}</div>
+                    <div className="text-[13px] text-slate-600 leading-snug break-words [text-wrap:pretty]">{item.sub}</div>
                   </div>
                 </Link>
               );
@@ -534,8 +534,8 @@ export default function Home() {
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 leading-snug [overflow-wrap:anywhere]">{feat.title}</h3>
-                    <p className="text-slate-700 text-sm leading-relaxed [overflow-wrap:anywhere]">{feat.desc}</p>
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 leading-snug break-words [text-wrap:pretty]">{feat.title}</h3>
+                    <p className="text-slate-700 text-sm leading-relaxed break-words [text-wrap:pretty]">{feat.desc}</p>
                   </div>
                 </Link>
               );
@@ -606,9 +606,11 @@ export default function Home() {
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata pengguna Portal Uang</h2>
             <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
           </div>
-          <div className="max-w-xl mx-auto mb-6">
-            <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
-          </div>
+          {reviewCount > 0 && (
+            <div className="max-w-xl mx-auto mb-6">
+              <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
+            </div>
+          )}
           {reviews.length === 0 ? (
             <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
           ) : (
@@ -639,7 +641,7 @@ export default function Home() {
 
             <div className="flex justify-center mb-6">
               <Link
-                to="/register"
+                to="/register?plan=free_trial"
                 className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
               >
                 <Zap className="w-4 h-4 text-[#2563EB]" />

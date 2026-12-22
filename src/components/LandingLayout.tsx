@@ -259,7 +259,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
             <p className="max-w-none line-clamp-none break-words text-slate-500 text-sm leading-relaxed">
-              {(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
+              {`${(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.`}
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
               <a href={`mailto:${site.contactEmail}`} className="flex min-w-0 items-center gap-2 break-all hover:text-[#2563EB] transition-colors">
@@ -303,7 +303,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
         </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-2 text-center md:text-left text-[13px] leading-relaxed text-slate-600">
-          <span className="min-w-0 break-words">&copy; {new Date().getFullYear()} {settings.appName || "Portal Uang"}. Seluruh hak cipta dilindungi.</span>
+          <span className="min-w-0 break-words">{`© ${new Date().getFullYear()} ${settings.appName || "Portal Uang"}. Seluruh hak cipta dilindungi.`}</span>
 
           <span className="shrink-0 font-mono text-slate-600">v{settings.appVersion}</span>
         </div>

@@ -997,7 +997,7 @@ export default function Checkout() {
                 <div>
                   <div className="font-bold text-[#1D4ED8]">Pilih Paket</div>
                   <div className="text-[11px] text-slate-600">
-                    {selectedPlan.name} ({selectedPlan.durationShort})
+                    {`${selectedPlan.name} (${selectedPlan.durationShort})`}
                   </div>
                 </div>
               </div>
@@ -1299,7 +1299,7 @@ export default function Checkout() {
 
               <div className="flex justify-between text-xs text-slate-500">
                 <span>{t('checkout.serviceFee')}</span>
-                <span className="text-emerald-700 font-bold">{t('checkout.free')} (Rp 0)</span>
+                <span className="text-emerald-700 font-bold">{`${t('checkout.free')} (Rp 0)`}</span>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline">
@@ -1378,7 +1378,7 @@ export default function Checkout() {
                     <Tag className="w-8 h-8" />
                   </div>
                   <h2 className="text-2xl font-extrabold text-slate-900">
-                    Total Tagihan Rp 0 via Kupon {appliedVoucher?.code}
+                    {`Total Tagihan Rp 0 via Kupon ${appliedVoucher?.code || ""}`.trim()}
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
                     Kupon promo menutup 100% biaya paket <strong>{selectedPlan.name}</strong>. Kamu tidak perlu memilih
@@ -1406,7 +1406,7 @@ export default function Checkout() {
                     </>
                   ) : (
                     <>
-                      <span>Aktifkan {selectedPlan.name} Gratis Sekarang</span>
+                      <span>{`Aktifkan ${selectedPlan.name} Gratis Sekarang`}</span>
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}
