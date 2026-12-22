@@ -64,6 +64,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [pendingInvoiceId, setPendingInvoiceId] = useState<string | null>(null);
   const [pinError, setPinError] = useState('');
   const [hasPin, setHasPin] = useState(false);
+  const [emailVerified, setEmailVerified] = useState<boolean | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
 
   const navigate = useNavigate();
 
@@ -91,6 +94,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         .then((d) => { if (d?.success) setHasPin(Boolean(d.hasPin)); })
         .catch(() => {});
     }
+    if (pinEmail) {
+      fetch(`/api/auth/me?email=${encodeURIComponent(pinEmail)}`, { headers: userAuthHeaders() })
+        .then((r) => r.json())
+        .then((d) => { if (d?.success && d.user) setEmailVerified(Boolean(d.user.emailVerified)); })
+        .catch(() => {});
+    }
     syncUserSubscriptionFromServer().then((synced) => {
       if (synced) refreshLocal();
     });
@@ -104,6 +113,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     return () => clearInterval(interval);
   }, []);
 
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const t = setTimeout(() => setVerifyCooldown((v) => v - 1), 1000);
+    return () => clearTimeout(t);
+  }, [verifyCooldown]);
+
+  const handleResendVerifyEmail = async () => {
+    if (verifyBusy || verifyCooldown > 0) return;
+    setVerifyBusy(true);
+    try {
+      const res = await fetch('/api/auth/send-verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+        body: JSON.stringify({ email: profile.email }),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.alreadyVerified) { setEmailVerified(true); showToast('Email kamu sudah terverifikasi'); return; }
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Tautan verifikasi belum bisa dikirim. Coba lagi sebentar.');
+      setVerifyCooldown(60);
+      showToast('Tautan verifikasi dikirim. Cek kotak masuk dan folder Spam.');
+    } catch (err: any) {
+      showToast(err?.message || 'Tautan verifikasi belum bisa dikirim.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
 
   const saveLocalProfile = (name: string, city: string) => {
     try {
@@ -297,9 +333,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <span className="text-3xl font-black text-white">{profile.name.charAt(0).toUpperCase()}</span>
             </div>
             <h3 className="text-lg font-bold text-slate-900">{profile.name}</h3>
-            <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1">
-              <Mail className="w-3.5 h-3.5" /> {profile.email}
+            <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1 break-all">
+              <Mail className="w-3.5 h-3.5 shrink-0" /> {profile.email}
             </p>
+            {emailVerified === true && (
+              <span className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Email terverifikasi
+              </span>
+            )}
+            {emailVerified === false && (
+              <div className="mt-2 flex flex-col items-center gap-1">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                  <AlertCircle className="w-3.5 h-3.5" /> Email belum terverifikasi
+                </span>
+                <button type="button" disabled={verifyBusy || verifyCooldown > 0} onClick={handleResendVerifyEmail}
+                  className="min-h-[44px] px-3 text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] disabled:text-slate-400">
+                  {verifyBusy ? 'Mengirim...' : verifyCooldown > 0 ? `Kirim ulang tautan (${verifyCooldown}s)` : 'Kirim tautan verifikasi'}
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -328,7 +380,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               className="w-full p-3 rounded-xl border border-slate-200 text-base focus:outline-none focus:border-[#2563EB]" />
             <button type="button" disabled={reviewSending || reviewText.trim().length < 10}
               onClick={async () => { setReviewSending(true); try {
-                const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: profile.email, rating: reviewRating, text: reviewText.trim() }) });
+                const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json', ...userAuthHeaders() }, body: JSON.stringify({ email: profile.email, rating: reviewRating, text: reviewText.trim() }) });
                 const data = await res.json(); showToast(data.success ? 'Ulasan terkirim dan menunggu peninjauan admin' : (data.error || 'Gagal mengirim ulasan'));
                 if (data.success) setReviewText('');
               } catch { showToast('Gagal mengirim ulasan'); } finally { setReviewSending(false); } }}

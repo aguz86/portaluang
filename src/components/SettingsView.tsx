@@ -31,11 +31,11 @@ import { LanguageToggle, useLanguage } from '../i18n';
 // bisa diketik di mode ID maupun EN (mis. "pink"/"rose" -> Merah Muda,
 // "teal" -> Toska, "amber" -> Kuning Tua). Nama ID dari aria-label.
 const ACCENT_TYPEAHEAD_NAMES: Record<string, string> = {
-  blue: 'Blue|Navy|Sky|Langit|Laut|Samudra|Ocean|Sea|Royal',
+  blue: 'Blue|Navy|Dongker|Sky|Langit|Laut|Samudra|Ocean|Sea|Royal',
   emerald: 'Emerald|Green|Hijau|Botol|Permata|Jade|Giok',
   violet: 'Purple|Violet|Lavender|Lilac|Nila|Anggur|Grape',
-  rose: 'Rose|Pink|Magenta|Merah|Red|Jambu|Blush|Sakura',
-  amber: 'Dark Yellow|Amber|Yellow|Kuning|Orange|Oranye|Cokelat|Brown|Gold|Emas|Kunyit|Tembaga|Copper|Mustard',
+  rose: 'Rose|Pink|Magenta|Fuchsia|Merah|Red|Jambu|Blush|Sakura',
+  amber: 'Dark Yellow|Amber|Yellow|Kuning|Orange|Oranye|Cokelat|Coklat|Brown|Gold|Emas|Kunyit|Tembaga|Copper|Mustard',
   teal: 'Teal|Cyan|Tosca|Turquoise|Pirus|Biru Kehijauan|Aquamarine|Aqua',
   slate: 'Slate Black|Slate|Black|Hitam|Abu|Gray|Grey|Dark|Gelap|Arang|Grafit|Graphite|Charcoal',
 };
@@ -46,19 +46,35 @@ const THEME_TYPEAHEAD_NAMES: Record<string, string> = {
   neobrutalism: 'Brutal|Berani|Neo|Tegas|Light|Terang|Siang|Cerah|Bright|Day|Garis Tepi|Lega|Mudah Dibaca|Bold',
   fintech_light: 'Kabut|Abu|Mist|Biru Keabuan|Light|Terang|Siang|Cerah|Bright|Day|Tidak Menyilaukan|Lembut|Soft',
   wealth_elite: 'Hangat|Krem|Cream|Pasir|Light|Terang|Siang|Cerah|Bright|Day|Nyaman|Cozy',
-  fintech_dark: 'Gelap|Biru Tua|Dark|Malam|Night|Redup|Kontras Jelas',
-  aurora_finance: 'Zamrud|Hijau|Green|Aurora|Dark|Gelap|Malam|Night|Redup|Tenang|Calm|Mudah Dibaca',
+  fintech_dark: 'Gelap|Hitam|Black|Biru Tua|Dongker|Dark|Malam|Night|Redup|Kontras Jelas',
+  aurora_finance: 'Zamrud|Hijau|Green|Aurora|Dark|Gelap|Hitam|Black|Malam|Night|Redup|Tenang|Calm|Mudah Dibaca',
 };
 
 // Roving tabindex radiogroup: panah/Home/End memilih + fokus mengikuti.
 const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   const keys = ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'];
   const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
-  const typeAhead = e.key.length === 1 && e.key !== ' ' && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey)) && !e.nativeEvent.isComposing;
-  if (!keys.includes(e.key) && !typeAhead) {
+  // Komposisi IME (mis. memilih kandidat) tidak boleh dibajak panah/
+  // Home/End: handler pulang utuh, buffer type-ahead tidak disentuh.
+  // Safari/Android lama: komposisi IME dilaporkan sebagai key
+  // 'Process'/keyCode 229 tanpa isComposing. Enter/Space konfirmasi
+  // kandidat IME tidak boleh mengklik tombol native (return saja tidak
+  // cukup: aktivasi Enter terjadi di keydown), dan Enter yang ditahan
+  // (auto-repeat) tidak boleh mengklik berulang/membuka-tutup popover.
+  const composing = e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
+  if (composing || (e.repeat && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'))) {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+    return;
+  }
+  // Tahan huruf = auto-repeat: satu lompatan saja, bukan siklus tema
+  // berkedip + klik/persist berulang sampai tombol dilepas. Panah
+  // yang ditahan tetap navigasi berulang seperti radio native.
+  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
+  const typeAhead = key.length === 1 && key !== ' ' && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
+  if (!keys.includes(key) && !typeAhead) {
     // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
     // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape' || e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Delete') {
+    if (key === 'Enter' || key === ' ' || key === 'Escape' || key === 'Tab' || key === 'Backspace' || key === 'Delete') {
       const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
       if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
     }
@@ -108,7 +124,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
       .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
       .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
       .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
-    const typed = normalize(e.key);
+    const typed = normalize(key);
     if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
     // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
     // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
@@ -169,11 +185,11 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     g.dataset.typeAheadAt = String(now);
     g.dataset.typeAheadTarget = String(target);
     g.dataset.typeAheadTargetKey = namesOf(items[target])[0] || '';
-  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+  } else if ((key === 'ArrowDown' || key === 'ArrowUp') && rows.length > 1) {
     const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
     const src = rectOf.get(e.currentTarget)!;
     const centerX = src.left + src.width / 2;
-    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    const nextRow = rows[(rowIdx + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
     // Target paling lurus di bawah/atas: celah horizontal antar rentang
     // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
     // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
@@ -185,9 +201,9 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
     target = items.indexOf(nearest);
   } else {
-    target = e.key === 'Home' ? 0
-      : e.key === 'End' ? items.length - 1
-      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+    target = key === 'Home' ? 0
+      : key === 'End' ? items.length - 1
+      : (key === 'ArrowRight' || key === 'ArrowDown')
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
@@ -203,7 +219,16 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
-  items[target].click();
+  // Opsi tujuan sudah terpilih (multi-huruf tetap di tempat/Home di
+  // opsi aktif): fokus saja, jangan klik ulang yang memicu persist/
+  // sync/event yang sama berulang kali.
+  if (items[target].getAttribute('aria-checked') !== 'true') items[target].click();
+};
+
+// Space mengaktifkan tombol native di keyup: bila komposisi IME masih
+// berjalan saat Space dilepas, cegah klik tema/bahasa yang tidak disengaja.
+const handleRadioGroupKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
 };
 
 interface SettingsViewProps {
@@ -424,7 +449,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   role="radio"
                   aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                   tabIndex={selected ? 0 : -1}
-                  onKeyDown={handleRadioGroupKeyDown}
+                  onKeyDown={handleRadioGroupKeyDown} onKeyUp={handleRadioGroupKeyUp}
                   aria-label={`Tema ${theme.name}. ${theme.description}${theme.recommended ? '. Rekomendasi' : ''}`}
                   data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                   onClick={(e) => {
@@ -493,7 +518,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       role="radio"
                       aria-checked={selected} aria-posinset={accentIdx + 1} aria-setsize={ACCENT_COLORS.length}
                       tabIndex={selected ? 0 : -1}
-                      onKeyDown={handleRadioGroupKeyDown}
+                      onKeyDown={handleRadioGroupKeyDown} onKeyUp={handleRadioGroupKeyUp}
                       className={`scroll-mt-28 min-h-[52px] flex items-center gap-2 pl-2 pr-3 py-2 rounded-2xl border text-xs font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${selected ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white' : 'border-slate-200 bg-slate-50 hover:border-slate-400'}`}
                     >
                       <span className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ backgroundColor: a.value }}>

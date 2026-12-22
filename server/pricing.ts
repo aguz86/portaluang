@@ -227,7 +227,10 @@ export function normalizePlan(raw: any, fallback?: any): PricingPlan {
     isActive: !(p.isActive === false || p.isActive === 'false' || p.isActive === 0 || p.isActive === '0'),
     // A fractional quota (0.5) floored to 0 read as sold-out forever;
     // any positive quota means at least one sellable slot.
-    quota: quotaRaw === null || quotaRaw === undefined || !(Number(quotaRaw) > 0) ? null : Math.max(1, int(quotaRaw)),
+    // 0/empty = unlimited, but a negative legacy/admin typo must fail
+    // closed as sold out, never silently become unlimited quota.
+    quota: quotaRaw === null || quotaRaw === undefined || quotaRaw === '' || Number(quotaRaw) === 0 ? null
+      : Number(quotaRaw) > 0 ? Math.max(1, int(quotaRaw)) : 0,
     // Stock accounting never goes below proven counted orders: a stale
     // admin save that lost soldCount self-heals from the markers, the
     // same way coupon usedCount heals from redemptions.
@@ -259,8 +262,11 @@ export function normalizeCoupon(raw: any): PricingCoupon {
     validUntil: String(c.validUntil || '2099-12-31').slice(0, 40),
     // Fractional stock (0.5) floored to 0 read as UNLIMITED: any positive
     // limit means at least one use, never an open stock reset.
-    maxUses: Number(c.maxUses) > 0 ? Math.max(1, int(c.maxUses)) : 0, // 0 = tanpa batas
-    maxUsesPerEmail: Number(c.maxUsesPerEmail) > 0 ? Math.max(1, int(c.maxUsesPerEmail)) : 0, // 0 = tanpa batas
+    // 0 = tanpa batas; negative is a typo/corrupt row and must fail
+    // closed (stock 0 / already-used), never reset to unlimited.
+    maxUses: Number(c.maxUses) > 0 ? Math.max(1, int(c.maxUses)) : Number(c.maxUses) < 0 ? -1 : 0,
+    maxUsesPerEmail: Number(c.maxUsesPerEmail) > 0 ? Math.max(1, int(c.maxUsesPerEmail))
+      : Number(c.maxUsesPerEmail) < 0 ? -1 : 0,
     // Stock accounting never goes below proven unique redemptions.
     usedCount: Math.max(0, int(c.usedCount), redemptions.length),
     // String "false" is still inactive: a value-0 coupon tombstone must
@@ -292,7 +298,11 @@ export function normalizePlans(raw: any): PricingPlan[] {
       // different orders): heal from the union or quota resurrects.
       next.soldCount = Math.max(int(prev.soldCount), int(next.soldCount), next.soldOrderIds.length);
       next.reservations = capReservations([...(prev.reservations || []), ...(next.reservations || [])]);
-      if (int(prev.quota) > 0) next.quota = int(next.quota) > 0 ? Math.min(int(prev.quota), int(next.quota)) : int(prev.quota);
+      // Quota 0 (legacy negative typo, fail-closed sold out) in either
+      // duplicate wins the merge: ignoring it resurrected sellable
+      // quota from the other row, same rule as negative coupon stock.
+      if (prev.quota === 0 || next.quota === 0) next.quota = 0;
+      else if (int(prev.quota) > 0) next.quota = int(next.quota) > 0 ? Math.min(int(prev.quota), int(next.quota)) : int(prev.quota);
       next.isActive = prev.isActive && next.isActive;
       next.price = Math.max(int(prev.price), int(next.price));
       next.durationDays = Math.min(int(prev.durationDays), int(next.durationDays));
@@ -325,8 +335,10 @@ export function normalizeCoupons(raw: any): PricingCoupon[] {
     if (tombShape(c) && !tombShape(prev)) { prev.id = c.id; prev.discountType = c.discountType; prev.discountValue = 0; }
     else if (tombShape(prev)) prev.discountValue = 0;
     prev.reservations = capReservations([...(prev.reservations || []), ...(c.reservations || [])]);
-    if (int(c.maxUses) > 0) prev.maxUses = int(prev.maxUses) > 0 ? Math.min(int(prev.maxUses), int(c.maxUses)) : int(c.maxUses);
-    if (int(c.maxUsesPerEmail) > 0) prev.maxUsesPerEmail = int(prev.maxUsesPerEmail) > 0
+    // Negative stock in either duplicate is corrupt/fail-closed and must
+    // win the merge; ignoring it resurrected unlimited stock.
+    if (int(c.maxUses) !== 0) prev.maxUses = int(prev.maxUses) !== 0 ? Math.min(int(prev.maxUses), int(c.maxUses)) : int(c.maxUses);
+    if (int(c.maxUsesPerEmail) !== 0) prev.maxUsesPerEmail = int(prev.maxUsesPerEmail) !== 0
       ? Math.min(int(prev.maxUsesPerEmail), int(c.maxUsesPerEmail)) : int(c.maxUsesPerEmail);
     prev.isActive = prev.isActive && c.isActive && prev.discountType === c.discountType;
     if (prev.discountType === c.discountType) prev.discountValue = Math.min(int(prev.discountValue), int(c.discountValue));
@@ -526,7 +538,7 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
     if (coupon.planIds.length && !coupon.planIds.includes(plan.id))
       return { ok: false, status: 400, code: 'coupon_plan_mismatch', error: 'Kupon ini tidak berlaku untuk paket yang dipilih.' };
     const email = canonicalEmail(input.email);
-    if (email && int(coupon.maxUsesPerEmail) > 0) {
+    if (email && int(coupon.maxUsesPerEmail) !== 0) {
       const usedByEmail = dedupeRedemptions(coupon.redemptions).filter((r: any) => canonicalEmail(r.email) === email).length
         + activeReservations(coupon).filter((r: any) => canonicalEmail(r.email) === email
           && r.merchantOrderId !== ignoreOrderId).length;
@@ -557,7 +569,10 @@ const pruneReservations = (item: any) => {
 export async function reserveCheckout(pool: any, input: { planId: any; couponCode?: any; email: string; merchantOrderId: string; expiresAt?: string }) {
   const merchantOrderId = String(input.merchantOrderId || '').trim();
   const email = canonicalEmail(input.email);
-  if (!merchantOrderId || !email.includes('@'))
+  // Canonical shape, not just an '@': '@x.com', 'a@' and '+tag@gmail.com'
+  // (canonical '@gmail.com') all passed includes('@') and shared one
+  // hold/per-email bucket across unrelated buyers.
+  if (!merchantOrderId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return { ok: false, status: 400, code: 'reservation_invalid', error: 'Reservasi pembayaran tidak valid. Muat ulang halaman pembayaran.' };
   return withPricing(pool, ({ plans, coupons }) => {
     // Every live hold carrying this order id, across all rows: a legacy

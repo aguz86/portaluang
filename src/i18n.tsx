@@ -570,11 +570,27 @@ export function useLanguage() { return useContext(LanguageContext); }
 const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
   const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
-  const typeAhead = e.key.length === 1 && e.key !== ' ' && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey)) && !e.nativeEvent.isComposing;
-  if (!keys.includes(e.key) && !typeAhead) {
+  // Komposisi IME (mis. memilih kandidat) tidak boleh dibajak panah/
+  // Home/End: handler pulang utuh, buffer type-ahead tidak disentuh.
+  // Safari/Android lama: komposisi IME dilaporkan sebagai key
+  // 'Process'/keyCode 229 tanpa isComposing. Enter/Space konfirmasi
+  // kandidat IME tidak boleh mengklik tombol native (return saja tidak
+  // cukup: aktivasi Enter terjadi di keydown), dan Enter yang ditahan
+  // (auto-repeat) tidak boleh mengklik berulang/membuka-tutup popover.
+  const composing = e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
+  if (composing || (e.repeat && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'))) {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+    return;
+  }
+  // Tahan huruf = auto-repeat: satu lompatan saja, bukan siklus tema
+  // berkedip + klik/persist berulang sampai tombol dilepas. Panah
+  // yang ditahan tetap navigasi berulang seperti radio native.
+  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
+  const typeAhead = key.length === 1 && key !== ' ' && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
+  if (!keys.includes(key) && !typeAhead) {
     // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
     // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape' || e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Delete') {
+    if (key === 'Enter' || key === ' ' || key === 'Escape' || key === 'Tab' || key === 'Backspace' || key === 'Delete') {
       const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
       if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
     }
@@ -624,7 +640,7 @@ const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) =
       .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
       .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
       .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
-    const typed = normalize(e.key);
+    const typed = normalize(key);
     if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
     // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
     // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
@@ -685,11 +701,11 @@ const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) =
     g.dataset.typeAheadAt = String(now);
     g.dataset.typeAheadTarget = String(target);
     g.dataset.typeAheadTargetKey = namesOf(items[target])[0] || '';
-  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+  } else if ((key === 'ArrowDown' || key === 'ArrowUp') && rows.length > 1) {
     const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
     const src = rectOf.get(e.currentTarget)!;
     const centerX = src.left + src.width / 2;
-    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    const nextRow = rows[(rowIdx + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
     // Target paling lurus di bawah/atas: celah horizontal antar rentang
     // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
     // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
@@ -701,9 +717,9 @@ const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) =
     const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
     target = items.indexOf(nearest);
   } else {
-    target = e.key === 'Home' ? 0
-      : e.key === 'End' ? items.length - 1
-      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+    target = key === 'Home' ? 0
+      : key === 'End' ? items.length - 1
+      : (key === 'ArrowRight' || key === 'ArrowDown')
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
@@ -719,7 +735,16 @@ const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) =
   e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
-  items[target].click();
+  // Opsi tujuan sudah terpilih (multi-huruf tetap di tempat/Home di
+  // opsi aktif): fokus saja, jangan klik ulang yang memicu persist/
+  // sync/event yang sama berulang kali.
+  if (items[target].getAttribute('aria-checked') !== 'true') items[target].click();
+};
+
+// Space mengaktifkan tombol native di keyup: bila komposisi IME masih
+// berjalan saat Space dilepas, cegah klik tema/bahasa yang tidak disengaja.
+const handleLanguageRadioKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
 };
 
 export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
@@ -737,7 +762,7 @@ export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '
           data-typeahead-names={code === 'id' ? 'Indonesia|ID|Indo|Indonesian|Bahasa|Language' : 'EN|Inggris|Bahasa|Language'}
           lang={code}
           tabIndex={lang === code ? 0 : -1}
-          onKeyDown={handleLanguageRadioKeyDown}
+          onKeyDown={handleLanguageRadioKeyDown} onKeyUp={handleLanguageRadioKeyUp}
           className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
           {code.toUpperCase()}

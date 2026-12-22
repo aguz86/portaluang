@@ -653,6 +653,24 @@ async function startServer() {
     message: { success: false, error: 'Terlalu banyak pemeriksaan kupon. Silakan coba lagi dalam beberapa menit.' },
   });
   app.use('/api/pricing/quote', quoteLimiter);
+  // track-user/track-login dikecualikan dari token admin (token user
+  // dicek di handler), tetapi dulu tanpa limiter sama sekali: spam
+  // tanpa token memaksa baca DB checkUserAccess tanpa batas dan spam
+  // bertoken menulis profil berulang. Review POST juga dibatasi per
+  // IP+email kanonis (GET publik tidak ikut dibatasi bucket ini).
+  const profileTrackLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `track:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`,
+    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/admin/track-user', profileTrackLimiter);
+  app.use('/api/admin/track-login', profileTrackLimiter);
+  const reviewPostLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `review:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`,
+    message: { success: false, error: 'Terlalu banyak ulasan dikirim. Silakan coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/reviews', (req: any, res: any, next: any) => req.method === 'POST' ? reviewPostLimiter(req, res, next) : next());
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -1522,15 +1540,99 @@ async function startServer() {
   });
 
   // Reviews: real in-app reviews stored in app_state, admin-moderated before public display.
+  // Teks tampil dibersihkan dari kontrol/bidi/zero-width: nama profil
+  // atau ulasan berisi U+202E dsb dulu bisa membalik/menyamarkan teks
+  // di halaman publik dan daftar admin (spoofing tampilan).
+  const cleanDisplayText = (v: any, max: number): string =>
+    Array.from(String(v ?? '').normalize('NFKC')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+      .replace(/\s+/g, ' ').trim()).slice(0, max).join('');
+  const safeAvatarUrl = (v: any): string => {
+    const raw = String(v || '').trim();
+    if (!raw || raw.length > 500) return '';
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase();
+      // Hanya https publik tanpa kredensial/port aneh/IP literal/
+      // localhost: avatar dimuat browser admin, URL internal/pixel
+      // pelacak ber-IP literal tidak boleh ikut tersimpan.
+      if (u.protocol !== 'https:' || u.username || u.password) return '';
+      if (u.port && u.port !== '443') return '';
+      if (!host.includes('.') || host === 'localhost' || host.endsWith('.local')) return '';
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return '';
+      return u.toString().slice(0, 500);
+    } catch { return ''; }
+  };
   const loadReviews = async (): Promise<any[]> => {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_reviews']);
     return r.rows.length && Array.isArray(r.rows[0].data) ? r.rows[0].data : [];
   };
-  const saveReviews = async (reviews: any[]) => {
-    await pool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      ['user_reviews', JSON.stringify(reviews)]
-    );
+  // Mutasi ulasan atomik satu transaksi baris terkunci: read-modify-
+  // write lama kehilangan ulasan user lain yang bersamaan, dan
+  // moderasi admin yang balapan dengan kirim ulang bisa menghidupkan
+  // lagi teks/status lama (lost-update dua arah).
+  const mutateReviews = async (fn: (reviews: any[]) => { reviews: any[]; result: any }): Promise<any> => {
+    if (typeof pool.connect !== 'function') {
+      const out = fn(await loadReviews());
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        ['user_reviews', JSON.stringify(out.reviews)]);
+      return out.result;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, '[]'::jsonb, NOW()) ON CONFLICT (id) DO NOTHING`,
+        ['user_reviews']);
+      const r = await client.query('SELECT data FROM app_state WHERE id = $1 FOR UPDATE', ['user_reviews']);
+      const current = r.rows.length && Array.isArray(r.rows[0].data) ? r.rows[0].data : [];
+      const out = fn(current);
+      await client.query(
+        'UPDATE app_state SET data = $2, updated_at = NOW() WHERE id = $1',
+        ['user_reviews', JSON.stringify(out.reviews)]);
+      await client.query('COMMIT');
+      return out.result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally { client.release(); }
+  };
+  const reviewCanon = (r: any): string => {
+    const email = normalizeEmail(r?.email);
+    return isValidEmail(email) ? canonicalClaimEmail(email) : '';
+  };
+  // Baris legacy bisa ber-rating 999/NaN, status ' Approved ', nama/
+  // teks kotor, dan duplikat satu inbox (alias Gmail): hitungan
+  // publik dulu ikut menggelembung/rusak. Sanitasi + dedup kanonis
+  // (terbaru menang) sebelum tampil/dihitung.
+  const sanitizeReview = (r: any): any | null => {
+    if (!r || typeof r !== 'object') return null;
+    const rating = typeof r.rating === 'boolean' ? NaN : Number(r.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return null;
+    const text = cleanDisplayText(r.text, 500);
+    if (!text) return null;
+    const createdMs = Date.parse(String(r.createdAt || ''));
+    return {
+      id: String(r.id || '').trim().slice(0, 80),
+      email: normalizeEmail(r.email),
+      name: cleanDisplayText(r.name, 60) || 'Pengguna',
+      rating, text,
+      status: String(r.status || '').trim().toLowerCase(),
+      createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : new Date(0).toISOString(),
+      moderatedAt: r.moderatedAt ? String(r.moderatedAt).slice(0, 40) : undefined,
+    };
+  };
+  const approvedReviews = (all: any[]): any[] => {
+    const byCanon = new Map<string, any>();
+    for (const raw of all) {
+      const r = sanitizeReview(raw);
+      if (!r || r.status !== 'approved') continue;
+      const key = reviewCanon(r) || `id:${r.id}`;
+      const prev = byCanon.get(key);
+      if (!prev || r.createdAt >= prev.createdAt) byCanon.set(key, r);
+    }
+    return [...byCanon.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
   // Distribusi bintang 5–1 hanya dari ulasan yang disetujui (nol jujur bila kosong).
   const ratingDistribution = (approved: any[]) => {
@@ -1540,41 +1642,63 @@ async function startServer() {
   };
   app.get('/api/reviews', async (_req, res) => {
     try {
-      const approved = (await loadReviews()).filter((r: any) => r.status === 'approved')
-        .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const approved = approvedReviews(await loadReviews());
       const count = approved.length;
-      const average = count ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / count) * 10) / 10 : 0;
+      const average = count ? Math.round((approved.reduce((s: number, r: any) => s + r.rating, 0) / count) * 10) / 10 : 0;
       res.json({ success: true, count, average, distribution: ratingDistribution(approved), reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
   app.post('/api/reviews', async (req, res) => {
     try {
-      const email = String(req.body?.email || '').trim().toLowerCase();
-      const rating = Number(req.body?.rating);
-      const text = String(req.body?.text || '').trim();
-      if (!email.includes('@') || !(rating >= 1 && rating <= 5) || text.length < 10 || text.length > 500) {
+      const email = normalizeEmail(req.body?.email);
+      const rating = typeof req.body?.rating === 'boolean' ? NaN : Number(req.body?.rating);
+      const rawText = String(req.body?.text || '').trim();
+      const text = cleanDisplayText(rawText, 500);
+      if (!isValidEmail(email) || !Number.isInteger(rating) || rating < 1 || rating > 5 || rawText.length > 500 || text.length < 10) {
         return res.status(400).json({ success: false, error: 'Penilaian 1–5 dan ulasan sepanjang 10–500 karakter wajib diisi.' });
       }
-      const profileRes = await pool.query('SELECT id, data FROM app_state WHERE id = $1 OR id = $2', ['user_profile_' + email, email]);
-      if (!profileRes.rows.length) return res.status(403).json({ success: false, error: 'Hanya pengguna terdaftar yang dapat mengirim ulasan.' });
-      const profileRow = profileRes.rows.find((r: any) => String(r.id).startsWith('user_profile_')) || profileRes.rows[0];
-      const pd: any = typeof profileRow.data === 'string' ? JSON.parse(profileRow.data) : profileRow.data;
-      const name = String(pd?.name || pd?.profile?.name || pd?.userProfile?.name || email.split('@')[0]).slice(0, 60);
-      const reviews = await loadReviews();
+      // Baris profil/sync bukan bukti kepemilikan: dulu siapa pun yang
+      // tahu email bisa mengirim/menimpa ulasan korban (termasuk
+      // mengembalikan ulasan approved ke pending) dan nama tampil
+      // mengikuti profil yang bisa diracuni. Token pemilik wajib;
+      // nama diambil dari record auth, bukan profil/sync.
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok || !access.record) {
+        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan untuk mengirim ulasan.' });
+      }
+      const name = cleanDisplayText(access.record.name, 60) || cleanDisplayText(email.split('@')[0], 60) || 'Pengguna';
+      const canon = canonicalClaimEmail(email);
       const now = new Date().toISOString();
-      const existing = reviews.find((r: any) => r.email === email);
-      if (existing) Object.assign(existing, { name, rating, text, status: 'pending', createdAt: now });
-      else reviews.push({ id: crypto.randomUUID(), email, name, rating, text, status: 'pending', createdAt: now });
-      await saveReviews(reviews);
+      await mutateReviews((reviews) => {
+        // Satu inbox kanonis = satu ulasan: duplikat legacy alias
+        // Gmail dulu hanya yang pertama ditimpa, salinan approved
+        // lama tetap tampil publik sesudah user mengirim ulang.
+        const mine = reviews.filter((r: any) => reviewCanon(r) === canon);
+        const others = reviews.filter((r: any) => reviewCanon(r) !== canon);
+        let id = String(mine[0]?.id || '').trim().slice(0, 80);
+        if (!id || others.some((r: any) => String(r?.id || '').trim() === id)) id = crypto.randomUUID();
+        return {
+          reviews: [...others, { id, email, name, rating, text, status: 'pending', createdAt: now }],
+          result: true,
+        };
+      });
       res.json({ success: true, status: 'pending', message: 'Review terkirim dan menunggu moderasi admin.' });
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim ulasan.' }); }
   });
   app.get('/api/admin/reviews', async (_req, res) => {
     try {
-      const all = (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
-      const approved = all.filter((r: any) => r.status === 'approved');
+      const rawAll = await loadReviews();
+      // Daftar admin hanya field ulasan yang dikenal (baris legacy
+      // bisa membawa field asing), status/rating ternormalisasi;
+      // hitungan approved sama dengan publik (dedup kanonis).
+      const all = rawAll.map((r: any) => sanitizeReview(r) || {
+        id: String(r?.id || '').trim().slice(0, 80), email: normalizeEmail(r?.email),
+        name: cleanDisplayText(r?.name, 60), rating: 0, text: cleanDisplayText(r?.text, 500),
+        status: String(r?.status || '').trim().toLowerCase(), createdAt: String(r?.createdAt || ''),
+      }).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const approved = approvedReviews(rawAll);
       const approvedCount = approved.length;
-      const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / approvedCount) * 10) / 10 : 0;
+      const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + r.rating, 0) / approvedCount) * 10) / 10 : 0;
       const pg = paginate(all, parsePagination(_req.query));
       res.json({ success: true, reviews: pg.items, total: pg.total, page: pg.page, limit: pg.limit, totalPages: pg.totalPages, approvedCount, average, distribution: ratingDistribution(approved) });
     }
@@ -1584,11 +1708,29 @@ async function startServer() {
     try {
       const status = req.body?.status === 'approved' ? 'approved' : req.body?.status === 'rejected' ? 'rejected' : '';
       if (!status) return res.status(400).json({ success: false, error: 'Status tidak valid' });
-      const reviews = await loadReviews();
-      const review = reviews.find((r: any) => r.id === req.params.id);
-      if (!review) return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
-      review.status = status; review.moderatedAt = new Date().toISOString();
-      await saveReviews(reviews);
+      const id = String(req.params.id || '').trim();
+      const outcome = await mutateReviews((reviews) => {
+        const matches = reviews.filter((r: any) => String(r?.id || '').trim() === id && id);
+        if (!matches.length) return { reviews, result: 'not_found' };
+        // ID duplikat milik inbox berbeda ambigu: menahan moderasi
+        // agar tidak menyetujui ulasan orang yang salah.
+        const canons = new Set(matches.map((r: any) => reviewCanon(r) || `email:${normalizeEmail(r?.email)}`));
+        if (canons.size > 1) return { reviews, result: 'ambiguous' };
+        const now = new Date().toISOString();
+        let next = reviews.map((r: any) =>
+          String(r?.id || '').trim() === id ? { ...r, status, moderatedAt: now } : r);
+        if (status === 'approved') {
+          // Setujui = satu ulasan kanonis itu saja yang hidup;
+          // duplikat legacy lain inbox sama dibuang agar salinan
+          // approved lama tidak ikut tampil/hitung.
+          const canon = [...canons][0];
+          next = next.filter((r: any) =>
+            String(r?.id || '').trim() === id || (reviewCanon(r) || `email:${normalizeEmail(r?.email)}`) !== canon);
+        }
+        return { reviews: next, result: 'ok' };
+      });
+      if (outcome === 'not_found') return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
+      if (outcome === 'ambiguous') return res.status(409).json({ success: false, error: 'ID ulasan duplikat untuk pengguna berbeda. Periksa data ulasan dulu.' });
       res.json({ success: true, status });
     } catch { res.status(500).json({ success: false, error: 'Gagal meninjau ulasan.' }); }
   });
@@ -1623,9 +1765,19 @@ async function startServer() {
       for (const r of profilesRes.rows) {
         const email = String(r.id).replace(/^user_profile_/, '').trim().toLowerCase();
         if (!validEmails.has(email)) continue;
-        const data: any = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
+        let data: any = {};
+        try { data = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {}); } catch { data = {}; }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
         const safe: any = { id: email, email };
         for (const f of SAFE_FIELDS) if (data[f] !== undefined) safe[f] = data[f];
+        // Profil legacy/racun tidak ditampilkan mentah ke admin:
+        // nama/kota/telepon dibersihkan bidi/kontrol, avatar hanya
+        // https publik aman, emailVerified hanya boolean sejati.
+        if (safe.name !== undefined) safe.name = cleanDisplayText(safe.name, 120);
+        if (safe.city !== undefined) safe.city = cleanDisplayText(safe.city, 120);
+        if (safe.phone !== undefined) safe.phone = cleanDisplayText(safe.phone, 32);
+        if (safe.avatarUrl !== undefined) safe.avatarUrl = safeAvatarUrl(safe.avatarUrl);
+        if (safe.emailVerified !== undefined) safe.emailVerified = safe.emailVerified === true;
         byEmail.set(email, safe);
       }
       let users = [...byEmail.values()];
@@ -1647,7 +1799,7 @@ async function startServer() {
 
   app.post('/api/admin/track-user', async (req, res) => {
     try {
-      const raw = req.body && typeof req.body === 'object' ? req.body : {};
+      const raw = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       // Normalisasi penuh (NFKC/zero-width/titik akhir/IDNA), bukan
       // trim+lowercase saja: ejaan fullwidth/titik-akhir dulu menulis
       // baris profil terpisah yang tidak ditemukan pindai legacy.
@@ -1655,91 +1807,94 @@ async function startServer() {
       if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
-      // Allowlist: endpoint ini tanpa token admin (dipanggil user login),
-      // jadi field otoritatif tidak boleh ditulis dari sini.
-      const profile: any = { email };
-      // Hanya string pendek yang diterima; objek/array dari client ditolak
-      // agar baris profil tidak bisa diisi payload sembarang.
-      for (const f of ['name','city','phone','authProvider']) {
-        if (typeof raw[f] === 'string' && raw[f].trim()) profile[f] = raw[f].trim().slice(0, 300);
+      // Wajib token pemilik untuk SEMUA tulis, termasuk profil yang
+      // belum ada. Celah v10: tanpa token, alias Gmail dari akun yang
+      // sudah ada lolos karena canonicalAuthExists=true lalu membuat
+      // profil legacy alias terpisah; ejaan persis korban yang belum
+      // berprofil juga bisa diisi nama/kota/telepon/avatar penyerang.
+      // Balasan sukses diam-diam agar status akun tidak bocor; profil
+      // sah dibuat server saat register / endpoint bertoken ini.
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok || !access.record) return res.json({ success: true });
+
+      // Allowlist tampilan saja. planId/tanggal klaim client tidak
+      // ditulis: langganan otoritatif server, createdAt dipertahankan
+      // dari baris lama (atau record auth), lastLoginAt waktu server.
+      const profile: any = {
+        email,
+        createdAt: access.record.createdAt || new Date().toISOString(),
+        lastLoginAt: new Date().toISOString(),
+      };
+      // Nama/kota dari record auth bila ada (bukan klaim client
+      // bertoken yang bisa menyamar di daftar admin/ulasan), semua
+      // teks dibersihkan bidi/kontrol. authProvider tidak pernah
+      // klaim client ('google' palsu): akun kata sandi = 'email'.
+      profile.name = cleanDisplayText(access.record.name ?? raw.name, 120);
+      profile.city = cleanDisplayText(access.record.city ?? raw.city, 120);
+      if ('phone' in raw) {
+        const phone = typeof raw.phone === 'string'
+          ? raw.phone.replace(/[^0-9+()\-\s]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32) : '';
+        profile.phone = phone.replace(/\D/g, '').length >= 6 ? phone : '';
       }
-      if (typeof raw.avatarUrl === 'string' && /^https:\/\/[^\s]+$/i.test(raw.avatarUrl.trim())) {
-        profile.avatarUrl = raw.avatarUrl.trim().slice(0, 500);
-      }
-      if (['free_trial','monthly','semi_annual','annual'].includes(String(raw.planId || ''))) {
-        profile.planId = String(raw.planId);
-      }
-      for (const f of ['createdAt','lastLoginAt']) {
-        const t = Date.parse(String(raw[f] || ''));
-        if (Number.isFinite(t) && t <= Date.now() + 5 * 60e3) profile[f] = new Date(t).toISOString();
-      }
+      profile.authProvider = 'email';
+      // Avatar dikirim eksplisit tetapi tidak aman = bersihkan yang
+      // lama (merge tidak boleh mempertahankan URL racun legacy);
+      // field absen = pertahankan avatar tersimpan.
+      if ('avatarUrl' in raw) profile.avatarUrl = safeAvatarUrl(raw.avatarUrl);
       const key = 'user_profile_' + email;
-      const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
-      // Profil yang sudah ada hanya boleh diubah pemilik bertoken sah.
-      let authorized = false;
-      if (existingRes.rows.length > 0) {
-        const access = await checkUserAccess(pool, req, email);
-        if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
-        authorized = true;
-      } else {
-        const access = await checkUserAccess(pool, req, email);
-        authorized = access.ok;
-        // Tanpa token + belum ada akun kanonis: membuat profil di sini
-        // meracuni legacy korban (profil alias/persis buatan penyerang
-        // membuat register pemilik 409 dan ejaan akun mengikuti
-        // penyerang). Diam-diam sukses tanpa menulis; profil sah
-        // dibuat sesudah register (akun ada) / lewat endpoint bertoken.
-        if (!authorized && !(await canonicalAuthExists(email))) {
-          return res.json({ success: true });
-        }
-      }
-      if (!authorized) {
-        // Frontend pasca-register memanggil tanpa token: hanya data
-        // tampilan dasar; plan/tanggal tidak boleh diklaim penyerang.
-        delete profile.planId; delete profile.createdAt; delete profile.lastLoginAt;
-      }
-      const existingProfile: any = existingRes.rows.length > 0
-        ? (typeof existingRes.rows[0].data === 'string' ? JSON.parse(existingRes.rows[0].data) : existingRes.rows[0].data)
-        : null;
-      if (existingProfile) {
-        for (const f of ['subscription','passwordHash','passwordUpdatedAt','billingHistory','lastCompensationNotice','createdAt']) {
-          if (existingProfile[f] !== undefined) profile[f] = existingProfile[f];
-        }
-      }
+      // Merge jsonb atomik, bukan baca-lalu-timpa: tulis bersamaan
+      // (sync/callback pembayaran/profil) tidak saling menghapus
+      // subscription/billingHistory/field lain, dan penyerang yang
+      // balapan sesudah cek profil kosong tidak bisa menimpa profil
+      // pemilik yang baru dibuat. passwordHash legacy tidak
+      // dipertahankan di profil akun yang sudah diklaim.
       await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        [key, JSON.stringify(profile)]
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), data =
+           (CASE WHEN jsonb_typeof(app_state.data) = 'object'
+                 THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
+           || ($2::jsonb - 'createdAt')
+           || jsonb_build_object(
+                'email', $3::text,
+                'createdAt', COALESCE(
+                  NULLIF(app_state.data->>'createdAt', ''),
+                  $2::jsonb->>'createdAt'))`,
+        [key, JSON.stringify(profile), email]
       );
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track user:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
   app.post('/api/admin/track-login', async (req, res) => {
     try {
       const email = normalizeEmail(req.body?.email);
-      const lastLoginAt = req.body?.lastLoginAt;
       if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
       const access = await checkUserAccess(pool, req, email);
-      if (!access.ok) return res.json({ success: true }); // diam-diam: jangan bocorkan status akun
-      const key = 'user_profile_' + email;
-      const result = await pool.query("SELECT data FROM app_state WHERE id = $1", [key]);
-      if (result.rows.length > 0) {
-        const profile = result.rows[0].data;
-        profile.lastLoginAt = new Date().toISOString(); // waktu server, bukan klaim client
-        await pool.query(
-          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-          [key, JSON.stringify(profile)]
-        );
-      }
+      if (!access.ok || !access.record) return res.json({ success: true }); // diam-diam: jangan bocorkan status akun
+      // Update atomik hanya baris profil yang sudah ada: baca-lalu-
+      // timpa lama bisa menghapus perubahan profil/subscription yang
+      // bersamaan, dan data string/rusak membuat assignment melempar.
+      // Endpoint ini tidak pernah membuat profil legacy baru.
+      await pool.query(
+        `UPDATE app_state
+            SET data = (CASE WHEN jsonb_typeof(data) = 'object'
+                             THEN data - 'passwordHash' ELSE '{}'::jsonb END)
+                       || jsonb_build_object(
+                            'email', $2::text,
+                            'lastLoginAt', $3::text),
+                updated_at = NOW()
+          WHERE id = $1`,
+        ['user_profile_' + email, email, new Date().toISOString()]
+      );
       res.json({ success: true });
     } catch (err: any) {
       console.error('Failed to track login:', err);
-      console.error("Admin settings error:", err); res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
 
@@ -2203,33 +2358,71 @@ async function startServer() {
 
   // Quote checkout otoritatif: harga/kuota/kupon Supabase + prorata
   // perpanjangan dari langganan aktif server (maks 80% sisa tagihan).
+  async function computeProrateDiscount(plans: any[], q: any, rawEmail: any, renew: any) {
+    const email = normalizeEmail(rawEmail || '');
+    if (!renew || !email || !isValidEmail(email)) return 0;
+    const authoritative = await getAuthoritativeSubscription(pool, email);
+    const sub: any = authoritative.subscription;
+    const oldPlan = plans.find((p: any) => p.id === sub?.planId);
+    // Prorata hanya untuk ganti paket (upgrade). Perpanjang paket sama
+    // tidak dapat diskon prorata karena sisa hari tetap ditambah penuh
+    // saat aktivasi; tanpa aturan ini user bayar 20% berulang dan
+    // menumpuk masa aktif bertahun-tahun.
+    if (!sub || sub.status !== 'active' || sub.planId === 'free_trial' || sub.planId === q.plan.id) return 0;
+    // An explicit price 0 is a free-coupon subscription, not missing
+    // legacy data: falling back to today's full plan price gave that
+    // free year full prorate value on upgrade. Only a truly absent
+    // price may fall back to the current plan price; a present but
+    // corrupt price (object, "abc", boolean) is worth Rp0, not the
+    // full current price.
+    const priceAbsent = sub.price === undefined || sub.price === null || sub.price === '';
+    const rawPaidPrice = priceAbsent ? Number(oldPlan?.price || 0)
+      : (typeof sub.price === 'number' || typeof sub.price === 'string') ? Number(sub.price) : NaN;
+    const paidPrice = Number.isFinite(rawPaidPrice) ? Math.max(0, Math.floor(rawPaidPrice)) : 0;
+    if (!(paidPrice > 0)) return 0;
+    // Legacy rows may store epoch seconds/ms (number or numeric string):
+    // new Date() read those as 1970/invalid and silently zeroed the
+    // credit of a still-active subscription.
+    const expiryRaw = sub.expiresAt;
+    const expiryMs = typeof expiryRaw === 'number' && Number.isFinite(expiryRaw)
+      ? (expiryRaw > 1e12 ? expiryRaw : expiryRaw * 1000)
+      : /^\d{10,13}$/.test(String(expiryRaw || '').trim())
+        ? (String(expiryRaw).trim().length === 10 ? Number(expiryRaw) * 1000 : Number(expiryRaw))
+        : new Date(expiryRaw).getTime();
+    const remainingMs = expiryMs - Date.now();
+    if (!(remainingMs > 0)) return 0;
+    const remainingDays = Math.ceil(remainingMs / 86400000);
+    // Denominator is every day the paid amount bought, including free
+    // coupon bonus days: planDurationDays alone valued bonus days at
+    // the paid daily rate and could double the prorate credit. The
+    // purchase snapshot wins: mixing in today's plan duration (admin
+    // lengthened 30 -> 365) or a 30-day floor (7-day custom plan)
+    // retroactively shrank the credit the buyer actually paid for.
+    // Today's plan / 30 days are only fallbacks for legacy rows with
+    // no duration snapshot at all.
+    const saneDays = (v: any) => {
+      const n = Math.floor(Number(v));
+      return Number.isFinite(n) && n >= 1 ? Math.min(36500, n) : 0;
+    };
+    const snapshotDuration = Math.max(saneDays(sub.durationDays),
+      saneDays(sub.planDurationDays) + Math.min(36500, Math.max(0, Math.floor(Number(sub.bonusDays) || 0))));
+    const paidDuration = snapshotDuration || saneDays(oldPlan?.durationDays) || 30;
+    const cap = Math.floor(Math.max(0, q.price - q.discount) * 0.8);
+    // Credit never exceeds what was paid for the recorded subscription:
+    // stacking a cheap short plan on a long remaining balance (or a
+    // corrupt far-future expiry) left remainingDays >> paidDuration,
+    // valuing every stacked day at the last plan's daily rate and
+    // minting credit several times the amount actually paid.
+    const creditDays = Math.min(remainingDays, paidDuration);
+    return Math.min(paidPrice, Math.floor((paidPrice / paidDuration) * creditDays), cap);
+  }
+
   async function computeCheckoutQuote(input: { planId: string; couponCode?: string; email?: string; renew?: boolean }) {
     const { plans, coupons, updatedAt } = await loadPricing(pool);
     const q: any = quotePricing(plans, coupons, { planId: input.planId, couponCode: input.couponCode, email: input.email });
     if (!q.ok) return q;
     if (!(q.price > 0)) return { ok: false, status: 400, error: 'Paket tidak valid untuk pembayaran berbayar.' };
-    let prorateDiscount = 0;
-    const email = normalizeEmail(input.email || '');
-    if (input.renew && email && isValidEmail(email)) {
-      const authoritative = await getAuthoritativeSubscription(pool, email);
-      const sub: any = authoritative.subscription;
-      const oldPlan = plans.find((p: any) => p.id === sub?.planId);
-      // Prorata hanya untuk ganti paket (upgrade). Perpanjang paket sama
-      // tidak dapat diskon prorata karena sisa hari tetap ditambah penuh
-      // saat aktivasi; tanpa aturan ini user bayar 20% berulang dan
-      // menumpuk masa aktif bertahun-tahun.
-      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && sub.planId !== q.plan.id && (sub.price > 0 || oldPlan?.price > 0)) {
-        const remainingMs = new Date(sub.expiresAt).getTime() - Date.now();
-        if (remainingMs > 0) {
-          const remainingDays = Math.ceil(remainingMs / 86400000);
-          const paidPrice = sub.price > 0 ? sub.price : oldPlan.price;
-          const paidDuration = Math.max(1, sub.planDurationDays || sub.durationDays || oldPlan?.durationDays || 30);
-          const dailyRate = paidPrice / paidDuration;
-          const cap = Math.floor(Math.max(0, q.price - q.discount) * 0.8);
-          prorateDiscount = Math.min(Math.floor(dailyRate * remainingDays), cap);
-        }
-      }
-    }
+    const prorateDiscount = await computeProrateDiscount(plans, q, input.email, input.renew);
     return { ...q, planId: q.plan.id, planDurationDays: q.plan.durationDays,
       totalDurationDays: q.plan.durationDays + (q.bonusDays || 0), prorateDiscount,
       total: Math.max(0, q.price - q.discount - prorateDiscount),
@@ -2261,6 +2454,11 @@ async function startServer() {
     } catch (err) { console.error('Error fetching coupons:', err); res.status(500).json({ success: false, error: 'Gagal memuat kupon.' }); }
   });
 
+  // Stock fields: 0/empty means unlimited, so a negative or fractional
+  // admin typo must be rejected here instead of normalizing into
+  // unlimited stock (negative) or a surprise 1 (fractional).
+  const isStockFieldValid = (v: any) => v === undefined || v === null || v === ''
+    || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number.isInteger(Number(v)));
   const saveCouponItem = async (req: any, res: any) => {
     try {
       const raw = req.body?.coupon || req.body || {};
@@ -2269,6 +2467,12 @@ async function startServer() {
       const result: any = await withPricing(pool, ({ plans, coupons }) => {
         const incoming = normalizeCoupon(raw);
         if (!incoming.code) return abortPricing({ status: 400, error: 'Kode kupon wajib diisi.' });
+        // Quote rejects symbol codes; admin must not silently store a
+        // different code (HEMAT.20 -> HEMAT20) than the one typed.
+        if (!/^[A-Za-z0-9_-]+$/.test(String(raw.code || '').trim()))
+          return abortPricing({ status: 400, error: 'Kode kupon hanya boleh huruf, angka, strip, dan garis bawah.' });
+        if (!isStockFieldValid(raw.maxUses) || !isStockFieldValid(raw.maxUsesPerEmail))
+          return abortPricing({ status: 400, error: 'Stok kupon dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
         if (incoming.discountType === 'percentage' && (incoming.discountValue < 1 || incoming.discountValue > 100))
           return abortPricing({ status: 400, error: 'Diskon persen harus 1 sampai 100.' });
         const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
@@ -2277,7 +2481,7 @@ async function startServer() {
         if (incoming.discountValue < 1 && !tombstoneSave) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
         if (incoming.discountType === 'duration' && incoming.discountValue > 3650)
           return abortPricing({ status: 400, error: 'Bonus hari kupon maksimal 3650 hari.' });
-        const validUntilMs = new Date(String(incoming.validUntil).length <= 10 ? `${incoming.validUntil}T23:59:59.999+07:00` : incoming.validUntil).getTime();
+        const validUntilMs = couponDateMs(incoming.validUntil, true);
         if (!Number.isFinite(validUntilMs)) return abortPricing({ status: 400, error: 'Tanggal akhir kupon tidak valid.' });
         if (incoming.validFrom) {
           const validFromMs = couponDateMs(incoming.validFrom);
@@ -2348,6 +2552,10 @@ async function startServer() {
         for (const r of rows) {
           const n = normalizeCoupon(r);
           if (!n.code) continue;
+          if (!/^[A-Za-z0-9_-]+$/.test(String(r.code || '').trim()))
+            return abortPricing({ status: 400, error: `Kode kupon ${String(r.code || '')} hanya boleh huruf, angka, strip, dan garis bawah.` });
+          if (!isStockFieldValid(r.maxUses) || !isStockFieldValid(r.maxUsesPerEmail))
+            return abortPricing({ status: 400, error: `Stok kupon ${n.code} dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
           if (codes.has(n.code)) return abortPricing({ status: 409, error: `Kode kupon ${n.code} duplikat.` });
           if (couponIds.has(n.id)) return abortPricing({ status: 409, error: `Kupon ${n.code} duplikat dalam satu simpan.` });
           codes.add(n.code);
@@ -2360,7 +2568,7 @@ async function startServer() {
           if (n.discountValue < 1 && !tombSave) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
           if (n.discountType === 'duration' && n.discountValue > 3650)
             return abortPricing({ status: 400, error: `Bonus hari kupon ${n.code} maksimal 3650 hari.` });
-          const untilMs = new Date(String(n.validUntil).length <= 10 ? `${n.validUntil}T23:59:59.999+07:00` : n.validUntil).getTime();
+          const untilMs = couponDateMs(n.validUntil, true);
           if (!Number.isFinite(untilMs)) return abortPricing({ status: 400, error: `Tanggal akhir kupon ${n.code} tidak valid.` });
           if (n.validFrom && (!Number.isFinite(couponDateMs(n.validFrom)) || couponDateMs(n.validFrom) > untilMs))
             return abortPricing({ status: 400, error: `Tanggal mulai kupon ${n.code} harus sebelum tanggal akhir.` });
@@ -2405,6 +2613,8 @@ async function startServer() {
         const prev = idx >= 0 ? plans[idx] : null;
         const incoming = normalizePlan(raw, prev || undefined);
         if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
+        if (!isStockFieldValid(raw?.quota))
+          return abortPricing({ status: 400, error: 'Kuota paket harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
         const planTombstoneSave = prev && !incoming.isActive && prev.soldCount > 0 && !(prev.price > 0);
         if (incoming.id !== 'free_trial' && !(incoming.price > 0) && !planTombstoneSave)
           return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
@@ -2465,6 +2675,8 @@ async function startServer() {
           if (!n.id) continue;
           if (planIds.has(n.id)) return abortPricing({ status: 409, error: `Paket ${n.id} duplikat dalam satu simpan.` });
           planIds.add(n.id);
+          if (!isStockFieldValid(row?.quota))
+            return abortPricing({ status: 400, error: `Kuota paket ${n.id} harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
           const prevTomb = prevById.get(n.id);
           const planTombSave = prevTomb && !n.isActive && prevTomb.soldCount > 0 && !(prevTomb.price > 0);
           if (n.id !== 'free_trial' && !(n.price > 0) && !planTombSave)
@@ -4297,6 +4509,35 @@ async function startServer() {
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
       await migrateLegacyRowKeys(legacySpelling, accountEmail);
+      // Profil dasar dibuat server dari data register yang sudah
+      // terverifikasi alurnya, bukan menunggu track-user tanpa token
+      // dari frontend (jalur itu bisa diracuni alias/persis korban).
+      // Merge atomik mempertahankan subscription/billing legacy dan
+      // createdAt lama; kegagalan profil tidak membatalkan akun yang
+      // sudah terbuat (track-user bertoken bisa memperbaikinya).
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET updated_at = NOW(), data =
+           (CASE WHEN jsonb_typeof(app_state.data) = 'object'
+                 THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
+           || ($2::jsonb - 'createdAt')
+           || jsonb_build_object(
+                'email', $3::text,
+                'createdAt', COALESCE(
+                  NULLIF(app_state.data->>'createdAt', ''),
+                  $2::jsonb->>'createdAt'))`,
+        [
+          `user_profile_${accountEmail}`,
+          JSON.stringify({
+            email: accountEmail,
+            name: rec.name,
+            city: rec.city,
+            createdAt: rec.createdAt,
+            lastLoginAt: nowIso,
+          }),
+          accountEmail,
+        ],
+      ).catch((err: any) => console.error('Register profile write failed:', err?.message || err));
       await recordLoginSuccess('user', req, canonicalClaimEmail(email));
       if (!rec.emailVerified) sendVerifyEmailLink(accountEmail, name).catch(() => {});
       const session = await issueSession(rec, true);
@@ -4537,8 +4778,8 @@ async function startServer() {
   app.post('/api/auth/profile', async (req, res) => {
     try {
       const email = normalizeEmail(req.body?.email);
-      const name = String(req.body?.name || '').trim().slice(0, 120);
-      const city = String(req.body?.city || '').trim().slice(0, 120);
+      const name = cleanDisplayText(req.body?.name, 120);
+      const city = cleanDisplayText(req.body?.city, 120);
       if (!isValidEmail(email) || name.length < 2) {
         return res.status(400).json({ success: false, error: 'Nama minimal 2 karakter dan email yang valid wajib diisi.' });
       }
@@ -4548,14 +4789,21 @@ async function startServer() {
       }
       access.record.name = name;
       access.record.city = city;
-      await patchUserAuth(pool, email, { name, city });
+      const patched = await patchUserAuth(pool, email, { name, city });
+      if (!patched) {
+        // Record hilang di tengah jalan: jangan buat profil yatim
+        // dan jangan klaim tersimpan.
+        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
+      }
       // Merge jsonb atomik: upsert seluruh profil hasil baca lama bisa
       // menimpa sync bersamaan (lost-update) dan menghidupkan lagi
       // passwordHash legacy yang baru dihapus migrasi/reset.
       await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
          ON CONFLICT (id) DO UPDATE SET
-           data = (app_state.data - 'passwordHash') || $2::jsonb, updated_at = NOW()`,
+           data = (CASE WHEN jsonb_typeof(app_state.data) = 'object'
+                        THEN app_state.data - 'passwordHash' ELSE '{}'::jsonb END)
+                  || $2::jsonb, updated_at = NOW()`,
         [`user_profile_${email}`, JSON.stringify({ name, city, email })],
       );
       return res.json({ success: true, user: publicUser(access.record) });
@@ -4645,8 +4893,8 @@ async function startServer() {
       const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const claim = await claimTrialOnce(pool, email, {
-        name: String(req.body?.name || '').trim().slice(0, 120),
-        city: String(req.body?.city || '').trim().slice(0, 120),
+        name: cleanDisplayText(req.body?.name, 120),
+        city: cleanDisplayText(req.body?.city, 120),
       });
       if (!claim.ok) {
         return res.status(409).json({
@@ -6353,6 +6601,22 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           error: 'Harga atau kupon baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
         });
       }
+      // Prorate is subscription state, not pricing-row state, so the
+      // reservation re-quote above cannot see it drift: the old plan may
+      // have expired/been renewed/replaced during the pending + live
+      // channel checks. Recompute it against the locked reservation
+      // snapshot and release the hold on any change, instead of issuing
+      // an invoice whose prorate snapshot no longer matches reality
+      // (activation would then also drop the remaining days it paid for).
+      const prorateNow = await computeProrateDiscount(
+        (await loadPricing(pool)).plans, reservation, cleanEmail, Boolean((req.body as any)?.renew));
+      if (prorateNow !== quote.prorateDiscount) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
+        return res.status(409).json({
+          success: false, code: 'amount_mismatch',
+          error: 'Sisa langgananmu baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
+        });
+      }
       reservedOrderId = merchantOrderId;
 
       // Compute MD5 signature for Duitku Inquiry: MD5(merchantCode + merchantOrderId + paymentAmount + apiKey)
@@ -6801,20 +7065,24 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Parameter aktivasi kupon tidak lengkap.' });
       }
 
-      // Hanya kupon admin di Supabase yang menutup 100% harga paket
-      // server yang boleh aktivasi Rp0. Tidak ada kupon hardcoded.
-      const freeQuote: any = await computeCheckoutQuote({ planId: String(planId), couponCode: cleanVoucher, email });
-      if (!freeQuote.ok) return res.status(freeQuote.status || 400).json({ success: false, code: freeQuote.code, error: freeQuote.error });
-      if (freeQuote.discount < freeQuote.price || freeQuote.total !== 0) {
-        return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
-      }
-
+      // Token/email dicek SEBELUM quote: quote lebih dulu menjadikan
+      // endpoint ini oracle enumerasi kupon tanpa login (respons
+      // membedakan kode invalid/nonaktif/kedaluwarsa/salah paket/
+      // bukan-100%), sama seperti quote berbayar yang sudah ber-token.
       const cleanEmail = normalizeEmail(email);
       if (!isValidEmail(cleanEmail)) {
         return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
       }
       const access = await checkUserAccess(pool, req, cleanEmail);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+
+      // Hanya kupon admin di Supabase yang menutup 100% harga paket
+      // server yang boleh aktivasi Rp0. Tidak ada kupon hardcoded.
+      const freeQuote: any = await computeCheckoutQuote({ planId: String(planId), couponCode: cleanVoucher, email: cleanEmail });
+      if (!freeQuote.ok) return res.status(freeQuote.status || 400).json({ success: false, code: freeQuote.code, error: freeQuote.error });
+      if (freeQuote.discount < freeQuote.price || freeQuote.total !== 0) {
+        return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
+      }
       // Kupon Rp0 hanya sekali per email: cek buku klaim + riwayat
       // transaksi kupon lama sebelum buku klaim ada.
       const priorTxs = await getAllTransactions(pool).catch(() => []);

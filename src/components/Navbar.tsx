@@ -47,8 +47,8 @@ const THEME_TYPEAHEAD_NAMES: Record<string, string> = {
   neobrutalism: 'Brutal|Berani|Neo|Tegas|Light|Terang|Siang|Cerah|Bright|Day|Garis Tepi|Lega|Mudah Dibaca|Bold',
   fintech_light: 'Kabut|Abu|Mist|Biru Keabuan|Light|Terang|Siang|Cerah|Bright|Day|Tidak Menyilaukan|Lembut|Soft',
   wealth_elite: 'Hangat|Krem|Cream|Pasir|Light|Terang|Siang|Cerah|Bright|Day|Nyaman|Cozy',
-  fintech_dark: 'Gelap|Biru Tua|Dark|Malam|Night|Redup|Kontras Jelas',
-  aurora_finance: 'Zamrud|Hijau|Green|Aurora|Dark|Gelap|Malam|Night|Redup|Tenang|Calm|Mudah Dibaca',
+  fintech_dark: 'Gelap|Hitam|Black|Biru Tua|Dongker|Dark|Malam|Night|Redup|Kontras Jelas',
+  aurora_finance: 'Zamrud|Hijau|Green|Aurora|Dark|Gelap|Hitam|Black|Malam|Night|Redup|Tenang|Calm|Mudah Dibaca',
 };
 
 // Pola radio standar untuk grup pilihan tunggal (tema): satu Tab-stop
@@ -61,11 +61,27 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   // huruf itu (mis. "m" -> Midnight/Merah Muda), melingkar. Space tetap
   // aktivasi tombol native, modifier tetap pintasan browser/OS.
   const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
-  const typeAhead = e.key.length === 1 && e.key !== ' ' && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey)) && !e.nativeEvent.isComposing;
-  if (!keys.includes(e.key) && !typeAhead) {
+  // Komposisi IME (mis. memilih kandidat) tidak boleh dibajak panah/
+  // Home/End: handler pulang utuh, buffer type-ahead tidak disentuh.
+  // Safari/Android lama: komposisi IME dilaporkan sebagai key
+  // 'Process'/keyCode 229 tanpa isComposing. Enter/Space konfirmasi
+  // kandidat IME tidak boleh mengklik tombol native (return saja tidak
+  // cukup: aktivasi Enter terjadi di keydown), dan Enter yang ditahan
+  // (auto-repeat) tidak boleh mengklik berulang/membuka-tutup popover.
+  const composing = e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
+  if (composing || (e.repeat && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'))) {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+    return;
+  }
+  // Tahan huruf = auto-repeat: satu lompatan saja, bukan siklus tema
+  // berkedip + klik/persist berulang sampai tombol dilepas. Panah
+  // yang ditahan tetap navigasi berulang seperti radio native.
+  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
+  const typeAhead = key.length === 1 && key !== ' ' && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
+  if (!keys.includes(key) && !typeAhead) {
     // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
     // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape' || e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Delete') {
+    if (key === 'Enter' || key === ' ' || key === 'Escape' || key === 'Tab' || key === 'Backspace' || key === 'Delete') {
       const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
       if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
     }
@@ -115,7 +131,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
       .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
       .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
       .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
-    const typed = normalize(e.key);
+    const typed = normalize(key);
     if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
     // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
     // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
@@ -176,11 +192,11 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     g.dataset.typeAheadAt = String(now);
     g.dataset.typeAheadTarget = String(target);
     g.dataset.typeAheadTargetKey = namesOf(items[target])[0] || '';
-  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+  } else if ((key === 'ArrowDown' || key === 'ArrowUp') && rows.length > 1) {
     const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
     const src = rectOf.get(e.currentTarget)!;
     const centerX = src.left + src.width / 2;
-    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    const nextRow = rows[(rowIdx + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
     // Target paling lurus di bawah/atas: celah horizontal antar rentang
     // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
     // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
@@ -192,9 +208,9 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
     target = items.indexOf(nearest);
   } else {
-    target = e.key === 'Home' ? 0
-      : e.key === 'End' ? items.length - 1
-      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+    target = key === 'Home' ? 0
+      : key === 'End' ? items.length - 1
+      : (key === 'ArrowRight' || key === 'ArrowDown')
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
@@ -210,7 +226,16 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
-  if (!(group as HTMLElement).dataset.manualActivation) items[target].click();
+  // Opsi tujuan sudah terpilih (multi-huruf tetap di tempat/Home di
+  // opsi aktif): fokus saja, jangan klik ulang yang memicu persist/
+  // sync/event tema yang sama berulang kali.
+  if (!(group as HTMLElement).dataset.manualActivation && items[target].getAttribute('aria-checked') !== 'true') items[target].click();
+};
+
+// Space mengaktifkan tombol native di keyup: bila komposisi IME masih
+// berjalan saat Space dilepas, cegah klik tema/bahasa yang tidak disengaja.
+const handleRadioGroupKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
 };
 
 interface NavbarProps {
@@ -291,7 +316,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.body.style.overflow = 'hidden';
     sheetCloseRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeMobileSheet();
+      // Escape saat komposisi IME = batalkan kandidat, bukan tutup sheet.
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' || e.key === 'Esc') closeMobileSheet();
     };
     const mq = window.matchMedia('(min-width: 1024px)');
     const onMq = () => { if (mq.matches) setIsMobileSheetOpen(false); };
@@ -309,7 +336,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   useEffect(() => {
     if (!isThemeMenuOpen && !isNotificationsOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && e.key !== 'Esc') return;
       e.preventDefault();
       if (isNotificationsOpen) {
         setIsNotificationsOpen(false);
@@ -561,6 +589,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                     tabIndex={selected ? 0 : -1}
                     onKeyDown={handleRadioGroupKeyDown}
+                            onKeyUp={handleRadioGroupKeyUp}
                     className={`w-11 h-11 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
                     }`}
@@ -667,17 +696,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setIsThemeMenuOpen((prev) => !prev)}
                 onKeyDown={(e) => {
-                  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                  // Enter/Space konfirmasi IME / Enter ditahan: jangan
+                  // toggle popover berulang (klik native di keydown).
+                  if ((e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229 || e.repeat)
+                    && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); return; }
+                  const key = e.key === 'Down' ? 'ArrowDown' : e.key === 'Up' ? 'ArrowUp' : e.key;
+                  if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
                   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  if (e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229 || e.repeat) return;
                   e.preventDefault();
                   setIsThemeMenuOpen(true);
-                  const selector = e.key === 'ArrowUp'
+                  const selector = key === 'ArrowUp'
                     ? '#theme-menu-panel [role="radio"]:last-of-type'
                     : '#theme-menu-panel [role="radio"][aria-checked="true"]';
                   window.setTimeout(() => {
                     document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
                   }, 0);
                 }}
+                onKeyUp={(e) => { if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault(); }}
                 aria-haspopup="dialog"
                 aria-expanded={isThemeMenuOpen}
                 aria-controls="theme-menu-panel" 
@@ -719,6 +755,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                             tabIndex={selected ? 0 : -1}
                             onKeyDown={handleRadioGroupKeyDown}
+                            onKeyUp={handleRadioGroupKeyUp}
                             aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                     data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                             onClick={() => {
@@ -932,6 +969,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                       tabIndex={selected ? 0 : -1}
                       onKeyDown={handleRadioGroupKeyDown}
+                            onKeyUp={handleRadioGroupKeyUp}
                       aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                     data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                       onClick={() => setThemeMode(theme.id)}

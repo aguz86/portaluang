@@ -222,8 +222,23 @@ const validPaidMs = (tx: any): number => {
 // payment_failed dan tidak ada baris cancelled beralasan lain/tanpa
 // alasan (batal admin format lama). Mengembalikan true bila tombstone
 // dicabut (pemanggil wajib save:true agar tidak dibuang mutateStore).
-export const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
-  if (String(tx?.status || '').trim().toUpperCase() !== 'SUCCESS') return false;
+// Lantai masa tahan dari queuedAt outbox (kapan komisi pertama diketahui
+// sistem): paidAt+createdAt snapshot yang sama-sama backdated konsisten
+// dulu lolos validPaidMs dan revival/komisi baru langsung available,
+// padahal antrean baru masuk hari ini. queuedAt sah (>=2020, tidak masa
+// depan jauh) jadi lantai; queuedAt hilang/rusak dari entri outbox
+// fail-closed ke sekarang (masa tahan mulai ulang, bukan dilewati).
+export const outboxHoldFloorMs = (queuedAt: any): number => {
+  const ms = parseDateMs(queuedAt);
+  const nowMs = Date.now();
+  return Number.isFinite(ms) && ms >= Date.UTC(2020,0,1) && ms <= nowMs + 5*60000 ? ms : nowMs;
+};
+export const reviveLateSuccessCommission = (store: Store, tx: any, holdFloorMs?: number): boolean => {
+  // PAID diterima processCommissionTx sebagai status lunas sah, tetapi
+  // revival dulu hanya mengakui SUCCESS: snapshot legacy berstatus PAID
+  // sesudah callback FAILED tidak pernah revival dan tombstone
+  // payment_failed membunuh komisinya permanen. Samakan definisinya.
+  if (!['SUCCESS', 'PAID'].includes(String(tx?.status || '').trim().toUpperCase())) return false;
   const id = String(tx?.merchantOrderId || '').trim();
   if (!id) return false;
   const tombstones = (store.cancelledCommissionOrders || [])
@@ -238,7 +253,7 @@ export const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
   // createdAt/availableAt lampau (atau backdated) dulu langsung
   // available begitu revival, melewati 14 hari sejak uang benar-benar
   // lunas. Basis tidak pernah mundur dari createdAt sah yang ada.
-  const paidBaseMs = validPaidMs(tx);
+  const paidBaseMs = Math.max(validPaidMs(tx), Number.isFinite(holdFloorMs) ? Number(holdFloorMs) : 0);
   for (const c of store.commissions) {
     if (sameOrderId(c.merchantOrderId, id) && commissionStatus(c) === 'cancelled' && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
       c.status = String(c.cancelledFrom || '').trim().toLowerCase() === 'flagged' ? 'flagged' : 'pending';
@@ -620,31 +635,144 @@ export function simulateAffiliateLevel1(input: {
 // Snapshot lama membuangnya, jadi retry outbox (afiliator sempat
 // suspended) menerima paidAt yang mendahului invoice dibuat dan komisi
 // langsung available melewati masa tahan 14 hari.
+// Bersihkan antrean outbox sebelum scan retry: entri korup tanpa orderId/
+// tx dulu tidak pernah terhapus (sameOrderId kosong selalu false) dan
+// menempati jatah slice(0,50) selamanya; duplikat order sama diproses
+// berulang. Simpan satu entri terbaik per order (attempts terkecil,
+// queuedAt sah tertua), normalkan merchantOrderId. Mengembalikan true
+// bila ada perubahan yang wajib disimpan.
+// Entri legacy bisa hanya membawa orderId di dalam tx (merchantOrderId
+// entri kosong/beda): pencarian/filter yang hanya membaca ID entri dulu
+// tidak pernah membersihkannya — cancel refund tidak membuang antreannya,
+// retry memproses order tx yang beda dari ID antrean (tombstone order
+// antrean terlewati) lalu entri racun itu berputar selamanya menempati
+// jatah scan. Semua jalur outbox wajib cocok lewat helper ini.
+export const outboxEntryMatches = (entry: any, orderId: string): boolean =>
+  sameOrderId(entry?.merchantOrderId, orderId) || sameOrderId(entry?.tx?.merchantOrderId, orderId);
+const outboxAttempts = (e: any): number => {
+  const n = Math.floor(Number(e?.attempts));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+// Gabung duplikat outbox per order secara field-wise: memilih satu entri
+// "terbaik" (attempts/queuedAt) dulu bisa membuang snapshot sah —
+// duplikat lama tanpa affiliateCode/nominal NaN menang atas duplikat
+// baru yang lengkap, lalu komisi ditolak invalid/tanpa kode dan hilang
+// permanen. Field sah menang atas field rusak; tanggal pembayaran
+// memakai yang TERBARU sah (anti-backdating lewat duplikat lama),
+// queuedAt memakai yang TERTUA sah (kapan komisi pertama diketahui),
+// attempts terkecil ternormalisasi (negatif/NaN tidak mengunci urutan).
+const mergeOutboxEntries = (a: any, b: any, orderId: string): any => {
+  const txs = [a?.tx || {}, b?.tx || {}];
+  const pick = (ok: (v: any) => boolean, get: (tx: any) => any) => {
+    for (const tx of txs) { const v = get(tx); if (ok(v)) return v; }
+    return get(txs[0]);
+  };
+  const validAmount = (v: any) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 1000000000;
+  const validPlan = (v: any) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(String(v || '').trim().toLowerCase())
+    && String(v || '').trim().toLowerCase() !== 'free_trial';
+  const latestDate = (get: (tx: any) => any) => {
+    let best: any; let bestMs = -Infinity;
+    for (const tx of txs) { const ms = parseDateMs(get(tx)); if (Number.isFinite(ms) && ms > bestMs) { bestMs = ms; best = get(tx); } }
+    return best;
+  };
+  const queued = [a?.queuedAt, b?.queuedAt]
+    .map((q) => ({ q, ms: parseDateMs(q) }))
+    .filter((x) => Number.isFinite(x.ms))
+    .sort((x, y) => x.ms - y.ms)[0]?.q;
+  return {
+    merchantOrderId: orderId,
+    tx: {
+      merchantOrderId: orderId,
+      email: pick((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()), (tx) => tx.email || tx.userId),
+      planId: pick(validPlan, (tx) => tx.planId),
+      paidAt: latestDate((tx) => tx.paidAt),
+      createdAt: latestDate((tx) => tx.createdAt),
+      amount: pick(validAmount, (tx) => tx.amount),
+      affiliateCode: pick((v) => Boolean(String(v || '').trim()), (tx) => tx.affiliateCode),
+      status: pick((v) => ['SUCCESS', 'PAID'].includes(String(v || '').trim().toUpperCase()), (tx) => tx.status),
+    },
+    attempts: Math.min(outboxAttempts(a), outboxAttempts(b)),
+    queuedAt: queued || a?.queuedAt || b?.queuedAt,
+  };
+};
+export const dedupeCommissionOutbox = (store: Store): boolean => {
+  const before = store.commissionOutbox || [];
+  const byOrder = new Map<string, any>();
+  let changed = false;
+  for (const entry of before) {
+    const orderId = String(entry?.merchantOrderId || entry?.tx?.merchantOrderId || '').trim();
+    if (!orderId || !entry?.tx || typeof entry.tx !== 'object' || Array.isArray(entry.tx)) { changed = true; continue; }
+    // ID antrean otoritatif: tx.merchantOrderId yang beda dulu membuat
+    // komisi tercipta untuk order lain (melewati tombstone order antrean)
+    // dan entri tidak pernah terfilter bersih. Samakan ke orderId.
+    const normalized = (entry.merchantOrderId === orderId
+        && entry.tx.merchantOrderId === orderId
+        && entry.attempts === outboxAttempts(entry))
+      ? entry
+      : { ...entry, merchantOrderId: orderId, attempts: outboxAttempts(entry), tx: { ...entry.tx, merchantOrderId: orderId } };
+    if (normalized !== entry) changed = true;
+    const existing = byOrder.get(orderId);
+    if (!existing) { byOrder.set(orderId, normalized); continue; }
+    changed = true;
+    byOrder.set(orderId, mergeOutboxEntries(existing, normalized, orderId));
+  }
+  const deduped = [...byOrder.values()];
+  if (deduped.length !== before.length) changed = true;
+  store.commissionOutbox = deduped;
+  return changed;
+};
 const commissionTxSnapshot = (tx: any, buyer: string, code?: string) => ({
   merchantOrderId: String(tx.merchantOrderId || '').trim(), email: buyer, planId: tx.planId,
   paidAt: tx.paidAt || undefined, createdAt: tx.createdAt || undefined,
   amount: Math.round(Number(tx.amount)),
   affiliateCode: code || tx.affiliateCode || undefined, status: tx.status || undefined,
 });
-async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
+async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<boolean> {
   const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
   await mutateStore(pool, (store) => {
     const orderId = String(tx.merchantOrderId || '').trim();
-    const prevEntry = (store.commissionOutbox || []).find((o: any) => sameOrderId(o.merchantOrderId, orderId));
-    const prevAttempts = Number(prevEntry?.attempts) || 0;
-    store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !sameOrderId(o.merchantOrderId, orderId));
+    const prevEntry = (store.commissionOutbox || []).find((o: any) => outboxEntryMatches(o, orderId));
+    const prevAttempts = outboxAttempts(prevEntry);
+    store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !outboxEntryMatches(o, orderId));
     // SUCCESS telat yang masuk lewat retry outbox (bukan record baru):
     // hidupkan komisi cancelled payment_failed + cabut tombstone di
     // mutasi yang sama. Tombstone refund/chargeback/admin tetap mengunci
     // (helper memeriksa alasan, bukan sekadar keberadaan tombstone).
-    reviveLateSuccessCommission(store, tx);
+    reviveLateSuccessCommission(store, tx, queuedAt === undefined ? undefined : outboxHoldFloorMs(queuedAt));
     if (hasTombstone(store, orderId))
       return { save: true, value: null }; // pembayaran dibatalkan/gagal: komisi tidak boleh hidup lagi dari retry
     if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, orderId)))
       return { save: true, value: null }; // idempotent, antrean dibersihkan (revival di atas ikut tersimpan: save:true)
-    const attr = store.attributions[buyer];
-    const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
-    const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code);
+    // Entri outbox korup/legacy tidak boleh menciptakan komisi: status
+    // tersimpan bukan SUCCESS (FAILED/EXPIRED/PENDING), paket trial/slug
+    // tidak sah, atau nominal NaN/negatif/raksasa dulu tetap dibuatkan
+    // baris komisi (saldo memang menolaknya, tetapi baris junk itu bisa
+    // di-release admin / mengotori audit). Status kosong legacy tetap
+    // diterima: antrean historis hanya dibuat dari callback sukses.
+    const txStatus = String(tx.status || '').trim().toUpperCase();
+    const txPlanId = String(tx.planId || '').trim().toLowerCase();
+    const txAmount = Number(tx.amount);
+    if ((txStatus && !['SUCCESS', 'PAID'].includes(txStatus))
+        || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(txPlanId) || txPlanId === 'free_trial'
+        || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer)
+        || !Number.isFinite(txAmount) || txAmount <= 0 || txAmount > 1000000000
+        || Math.floor(txAmount * AFFILIATE_COMMISSION_RATE) <= 0) {
+      audit(store, 'commission_rejected_invalid_outbox_tx', buyer, orderId);
+      return { save: true, value: null };
+    }
+    // Atribusi first-touch tersimpan atas ejaan persis saat klik; buyer
+    // yang membayar dengan alias Gmail/+tag inbox sama dulu tidak
+    // menemukan atribusinya (kode hilang / flag IP-device terlewat).
+    const attr = store.attributions[buyer]
+      || Object.entries(store.attributions || {})
+        .find(([email]) => canonicalMoneyEmail(email) === canonicalMoneyEmail(buyer))?.[1];
+    const code = String(attr?.code || tx.affiliateCode || '').trim().toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
+    // Kode/status legacy kapital-spasi ('j00002' / 'Active') dulu tidak
+    // pernah cocok dan komisi mengantre selamanya. Duplikat record kode
+    // sama ambigu: jangan tebak penerima uang, antrekan (fail-closed).
+    const affiliateMatches = Object.values(store.affiliates)
+      .filter((a: any) => String(a?.code || '').trim().toUpperCase() === code && code);
+    const affiliate: any = affiliateMatches.length === 1 ? affiliateMatches[0] : undefined;
     if (!code) return { save: true, value: null }; // tanpa kode ajakan: permanen, antrean dibersihkan
     // Atribusi first-touch yang baru dicatat SESUDAH pembayaran lunas
     // tidak berhak komisi pembayaran itu (retry outbox afiliator
@@ -652,21 +780,25 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
     // memang tersimpan di transaksi saat checkout tetap sah.
     const paidAtCheck = validPaidMs(tx);
     const attrFirstAt = parseDateMs(attr?.firstAt);
-    if (attr && attr.code === code && String(tx.affiliateCode || '').toUpperCase() !== code
+    if (attr && String(attr.code || '').trim().toUpperCase() === code && String(tx.affiliateCode || '').trim().toUpperCase() !== code
         && Number.isFinite(paidAtCheck) && paidAtCheck > 0
         && Number.isFinite(attrFirstAt) && attrFirstAt > paidAtCheck + 5 * 60000) {
       audit(store, 'commission_rejected_late_attribution', buyer, tx.merchantOrderId);
       return { save: true, value: null };
     }
-    if (!affiliate || affiliate.status !== 'active') {
+    if (!affiliate || String(affiliate.status || '').trim().toLowerCase() !== 'active'
+        || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(affiliate.email || '').trim())) {
+      // Record afiliator tanpa email sah juga antre (bukan komisi ke
+      // affiliateEmail kosong yang saldonya tidak pernah bisa dicairkan);
+      // admin memperbaiki record-nya, retry berikutnya berhasil.
       // Afiliator ditangguhkan/belum terdaftar saat callback: jangan buang
       // komisi permanen, kembalikan ke outbox untuk retry berkala.
       store.commissionOutbox = store.commissionOutbox || [];
-      if (!store.commissionOutbox.some((o: any) => sameOrderId(o.merchantOrderId, orderId)))
+      if (!store.commissionOutbox.some((o: any) => outboxEntryMatches(o, orderId)))
         store.commissionOutbox.push({ merchantOrderId: orderId, tx: commissionTxSnapshot(tx, buyer, code), attempts: prevAttempts + 1, queuedAt: prevEntry?.queuedAt || new Date().toISOString() });
       return { save: true, value: null };
     }
-    if (affiliate.email === buyer) {
+    if (canonicalMoneyEmail(affiliate.email) === canonicalMoneyEmail(buyer)) {
       audit(store, 'commission_rejected_self', buyer, tx.merchantOrderId);
       return { save: true, value: null };
     }
@@ -680,14 +812,19 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
     // paidAt epoch/sebelum 2020, masa depan jauh, atau jauh mendahului
     // invoice dibuat tidak dipercaya: dulu paidAt 2021 membuat komisi
     // baru langsung available melewati masa tahan 14 hari.
-    const paidAt = new Date(validPaidMs(tx));
-    const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
+    const paidAt = new Date(Math.max(validPaidMs(tx), queuedAt === undefined ? 0 : outboxHoldFloorMs(queuedAt)));
+    const priorCount = store.commissions.filter((c) =>
+      canonicalMoneyEmail(c.buyerEmail) === canonicalMoneyEmail(buyer)
+      && canonicalMoneyEmail(c.affiliateEmail) === canonicalMoneyEmail(affiliate.email)
+      && commissionStatus(c) !== 'cancelled').length;
     // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli.
     store.commissions.push({
       level: 1,
       recurringCount: priorCount + 1,
       isRenewal: priorCount > 0,
-      id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+      // 8 byte: ID 4 byte bertabrakan di puluhan ribu komisi dan
+      // keputusan admin atas ID duplikat terpaksa ditahan 409.
+      id: 'COM-' + crypto.randomBytes(8).toString('hex').toUpperCase(),
       merchantOrderId: orderId,
       affiliateEmail: affiliate.email,
       buyerEmail: buyer,
@@ -708,18 +845,29 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
 export async function processAffiliateCommissionOutbox(pool: any): Promise<number> {
   let done = 0;
   try {
+    // Buang entri korup/duplikat dulu (hanya simpan bila berubah), lalu
+    // urutkan attempts terkecil + queuedAt tertua: slice(0,50) urutan
+    // array lama membuat 50 afiliator suspended di depan mengunci
+    // antrean di belakangnya selamanya (starvasi), walau afiliatornya
+    // aktif. Attempts naik tiap requeue, jadi giliran berputar.
+    await mutateStore(pool, (st) => ({ save: dedupeCommissionOutbox(st), value: null })).catch(() => {});
     const store = await loadStore(pool);
-    for (const entry of (store.commissionOutbox || []).slice(0, 50)) {
-      // Entri outbox legacy tidak membawa createdAt invoice: queuedAt
-      // (kapan komisi pertama diketahui sistem) jadi lantai masa
-      // tahan, agar paidAt backdated di snapshot lama tidak langsung
-      // available. Entri baru membawa createdAt asli dan tidak berubah.
-      try { await processCommissionTx(pool, { ...entry.tx, createdAt: entry.tx?.createdAt || entry.queuedAt }); done++; }
+    const queuedMs = (e: any) => { const q = parseDateMs(e?.queuedAt); return Number.isFinite(q) ? q : Number.MAX_SAFE_INTEGER; };
+    const entries = [...(store.commissionOutbox || [])]
+      .sort((a: any, b: any) => (outboxAttempts(a) - outboxAttempts(b)) || (queuedMs(a) - queuedMs(b)))
+      .slice(0, 50);
+    for (const entry of entries) {
+      // queuedAt SELALU jadi lantai masa tahan, bukan hanya fallback
+      // createdAt hilang: snapshot paidAt+createdAt yang sama-sama
+      // backdated konsisten dulu lolos dan langsung available.
+      // Komisi sah lama tidak dirugikan: queuedAt-nya memang setua
+      // pembayarannya, masa tahan tetap dari pembayaran/queuedAt.
+      try { await processCommissionTx(pool, { ...entry.tx, createdAt: entry.tx?.createdAt || entry.queuedAt }, entry.queuedAt); done++; }
       catch (e) {
         console.error('[affiliate] outbox retry failed', entry.merchantOrderId, e);
         await mutateStore(pool, (st) => {
-          const o = (st.commissionOutbox || []).find((x: any) => x.merchantOrderId === entry.merchantOrderId);
-          if (o) { o.attempts = (Number(o.attempts) || 0) + 1; o.lastErrorAt = new Date().toISOString(); }
+          const o = (st.commissionOutbox || []).find((x: any) => outboxEntryMatches(x, String(entry.merchantOrderId || '').trim()));
+          if (o) { o.attempts = outboxAttempts(o) + 1; o.lastErrorAt = new Date().toISOString(); }
           return { save: Boolean(o), value: null };
         }).catch(() => {});
       }
@@ -752,7 +900,7 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       if (hasTombstone(store, tx.merchantOrderId)) return { save: revived, value: null };
       store.commissionOutbox = store.commissionOutbox || [];
       if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, tx.merchantOrderId))) return { save: revived, value: null };
-      if (store.commissionOutbox.some((o: any) => sameOrderId(o.merchantOrderId, tx.merchantOrderId))) return { save: revived, value: null };
+      if (store.commissionOutbox.some((o: any) => outboxEntryMatches(o, String(tx.merchantOrderId || '').trim()))) return { save: revived, value: null };
       store.commissionOutbox.push({ merchantOrderId: String(tx.merchantOrderId).trim(),
         tx: commissionTxSnapshot(tx, buyer), attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
@@ -793,7 +941,7 @@ export async function cancelAffiliateCommission(pool: any, merchantOrderId: stri
       // Buang antreannya + pasang tombstone agar record/retry berikutnya
       // tidak menghidupkannya lagi.
       const beforeOutbox = (store.commissionOutbox || []).length;
-      store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !sameOrderId(o.merchantOrderId, id));
+      store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !outboxEntryMatches(o, id));
       if (store.commissionOutbox.length !== beforeOutbox) changed = true;
       if (upsertTombstone(store, id, cancelReason)) changed = true;
       if (changed) audit(store, 'commission_cancelled', 'system', `${id}:${cancelReason}`);
@@ -1392,7 +1540,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           // berkala outbox sesudahnya bisa menciptakan baris komisi
           // kedua untuk order yang barusan dilepas (dobel bayar).
           store.commissionOutbox = (store.commissionOutbox || [])
-            .filter((o: any) => !sameOrderId(o.merchantOrderId, c.merchantOrderId));
+            .filter((o: any) => !outboxEntryMatches(o, String(c.merchantOrderId || '').trim()));
           delete c.cancelReason; delete c.cancelledFrom;
           // Duplikat aktif order yang sama tidak boleh ikut dicairkan:
           // hanya baris yang dipilih admin yang hidup.
@@ -1433,7 +1581,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             }
           }
           store.commissionOutbox = (store.commissionOutbox || [])
-            .filter((o: any) => !sameOrderId(o.merchantOrderId, c.merchantOrderId));
+            .filter((o: any) => !outboxEntryMatches(o, String(c.merchantOrderId || '').trim()));
           upsertTombstone(store, c.merchantOrderId, 'admin_cancelled');
         }
         audit(store, 'commission_' + decision, 'admin', c.id);

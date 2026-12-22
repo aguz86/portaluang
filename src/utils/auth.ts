@@ -57,7 +57,7 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean, tok
     // Also update lastLoginAt in backend
     fetch('/api/admin/track-login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ email: cleanEmail, lastLoginAt: new Date(now).toISOString() })
     }).catch(e => console.error('Failed to sync login', e));
     
