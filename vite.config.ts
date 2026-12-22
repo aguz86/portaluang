@@ -25,7 +25,6 @@ export default defineConfig(() => {
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
         'react-router-dom',
-        'motion/react',
         'lucide-react',
         'recharts',
       ],
@@ -45,13 +44,14 @@ export default defineConfig(() => {
         output: {
           // Markdown sengaja tidak dipisah manual: chunk manualnya ikut
           // ter-preload di halaman awal. Ia mengikuti import dinamis
-          // SafeMarkdown. Vendor lain dikonsolidasikan agar tidak pecah
+          // SafeMarkdown. Paket motion tidak dipakai kode mana pun, jadi
+          // tidak ada chunk motion manual (dulu menghasilkan chunk kosong).
+          // Vendor lain dikonsolidasikan agar tidak pecah
           // menjadi puluhan chunk ikon kecil.
           manualChunks: {
             'react-vendor': ['react', 'react-dom', 'react-router-dom'],
             'charts-vendor': ['recharts'],
             'icons-vendor': ['lucide-react', 'react-icons'],
-            'motion-vendor': ['motion'],
             'pdf-vendor': ['html2pdf.js'],
           },
         },
