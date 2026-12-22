@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import './server/env';
 import dotenv from 'dotenv';
 import dns from 'dns';
 import net from 'net';
@@ -123,6 +124,19 @@ import {
 const envFilePath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envFilePath)) {
   dotenv.config({ path: envFilePath, override: false });
+}
+// NODE_ENV hilang di env Altare pernah membuat bundle production
+// menjalankan Vite dev middleware (berat, lambat, simulate-link terbuka).
+// Bundle dist/server.cjs + dist/index.html = production, apa pun NODE_ENV,
+// kecuali development eksplisit untuk kerja lokal.
+const IS_PRODUCTION =
+  process.env.NODE_ENV === 'production' ||
+  (process.env.NODE_ENV !== 'development' &&
+    /server\.cjs$/.test(process.argv[1] || '') &&
+    fs.existsSync(path.join(process.cwd(), 'dist', 'index.html')));
+if (IS_PRODUCTION && process.env.NODE_ENV !== 'production') {
+  process.env.NODE_ENV = 'production';
+  console.warn('[ENV] NODE_ENV tidak terpasang; bundle production terdeteksi, dipaksa production.');
 }
 console.log(
   `[ENV Check] cwd=${process.cwd()} | .env=${fs.existsSync(envFilePath) ? 'FOUND' : 'MISSING'} | DB=${Boolean((process.env.DATABASE_URL || '').trim())} | DUITKU=${Boolean((process.env.DUITKU_PRODUCTION_MERCHANT_CODE || process.env.DUITKU_SANDBOX_MERCHANT_CODE || process.env.DUITKU_MERCHANT_CODE || '').trim() && (process.env.DUITKU_PRODUCTION_API_KEY || process.env.DUITKU_SANDBOX_API_KEY || process.env.DUITKU_API_KEY || '').trim())} (${getDuitkuEnvFromServer().toUpperCase()}) | TG=${Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim())} | AI=${Boolean((process.env.OPENROUTER_API_KEY || process.env.GEMINI_API_KEY || '').trim())}`
@@ -5896,7 +5910,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   });
 
   // Vite middleware setup
-  if (process.env.NODE_ENV !== 'production') {
+  if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -6105,4 +6119,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
-startServer();
+process.on('unhandledRejection', (err: any) => {
+  console.error('[Runtime] unhandledRejection (server tetap jalan):', err?.message || err);
+});
+startServer().catch((err: any) => {
+  console.error('[Startup] Gagal start, keluar agar platform restart terlihat:', err?.stack || err);
+  process.exit(1);
+});

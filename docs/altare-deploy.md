@@ -36,10 +36,29 @@ Environment wajib (nilai diisi Sam sendiri, jangan lewat chat/Git):
 `NODE_ENV=production`, `APP_URL=https://portaluang.id`, dan secret lain yang
 sudah terpasang. `PORT` disuntik Altare; app mendengarkan `0.0.0.0:$PORT`.
 
-Catatan install: `package-lock.json` belum sinkron dengan `package.json`,
-jadi `npm ci` gagal. Perbaikan permanen: regenerate lockfile, commit, lalu
-kembalikan install ke `npm ci --include=dev` agar build lebih cepat dan
-persis sama setiap deploy.
+Catatan install: lockfile sudah dibersihkan dari sisa
+`@fontsource-variable/plus-jakarta-sans` yang tidak ada lagi di
+`package.json` (penyebab `npm ci` gagal). Install Altare boleh diganti ke
+`npm ci --include=dev` agar build lebih cepat dan persis sama setiap
+deploy; `npm install --include=dev` tetap aman sebagai cadangan.
+
+## NODE_ENV hilang (akar down 2026-12-22)
+
+Env Altare terbukti tidak punya baris `NODE_ENV`. Akibatnya bundle
+production menjalankan Vite dev middleware: startup berat, transform
+tiap request, dan endpoint simulasi terbuka. Sekarang server mendeteksi
+bundle `dist/server.cjs` + `dist/index.html` sebagai production dan
+memaksa `NODE_ENV=production` sendiri. Tetap pasang `NODE_ENV=production`
+di Altare sebagai lapis kedua.
+
+## Deploy beruntun
+
+Push beruntun 09.19-09.24 WIB membuat Altare berulang `Stopping` dan
+proses terakhir tidak pernah `Starting` lagi sampai Kill + Deploy latest
+manual. Aturan operasional: kumpulkan commit, push sekali; atau matikan
+auto-deploy selama pengembangan beruntun dan deploy manual sekali saat
+siap. Bila app tidak merespons padahal deployment Current: Kill, lalu
+Deploy latest dari console.
 
 ## Latensi region
 
@@ -59,3 +78,5 @@ karena region/resource bisa berpengaruh biaya (anggaran Rp0).
 - Polling banner/pengaturan situs/ulasan 60 detik, tab tersembunyi dilewati.
 - Chunk vendor terpisah (react, charts, icons, markdown, motion, pdf).
 - Graceful shutdown SIGTERM/SIGINT.
+
+Env dummy: integrasi yang belum dipakai dikosongkan total di Altare. Nilai `-`, `placeholder`, `MY_...`, atau `YOUR_...` dibersihkan server saat startup dan dianggap belum terkonfigurasi, tetapi panel tetap harus rapi kosong. `.env.example` repo hanya contoh tanpa secret asli dan memuat `NODE_ENV=production`.
