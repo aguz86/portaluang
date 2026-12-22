@@ -85,6 +85,12 @@ const PAYMENT_ICON_BY_NAME: Array<[RegExp, string]> = [
   [/shopeepay/i, 'shopeepay'], [/linkaja/i, 'linkaja'], [/\bdana\b/i, 'dana'],
   [/\bovo\b/i, 'ovo'], [/gopay/i, 'gopay'], [/jenius/i, 'jenius'],
   [/indodana/i, 'indodana'], [/atome/i, 'atome'], [/kredivo/i, 'kredivo'],
+  [/alfamidi/i, 'alfamidi'], [/pegadaian/i, 'pegadaian'], [/pospay|pos indonesia|\bpos\b/i, 'pospay'],
+  [/astrapay/i, 'astrapay'], [/isaku/i, 'isaku'], [/seabank/i, 'seabank'],
+  [/bank jago|\bjago\b/i, 'jago'], [/\bblu\b/i, 'blu'], [/allo bank|\ballo\b/i, 'allo'],
+  [/\bbtn\b/i, 'btn'], [/\bbjb\b/i, 'bjb'], [/bank mega|\bmega\b/i, 'mega'],
+  [/panin/i, 'panin'], [/ocbc/i, 'ocbc'], [/\buob\b/i, 'uob'],
+  [/sinarmas/i, 'sinarmas'], [/muamalat/i, 'muamalat'],
   [/qris/i, 'qris'],
 ];
 const paymentIconSrc = (m: any): string => {
@@ -144,7 +150,7 @@ const cleanPaymentName = (value?: string, code?: string) => {
   if (upperCode === "M1" || /mandiri.*(va|virtual account).*h2h/i.test(raw)) return "Mandiri Virtual Account";
   if (upperCode === "M2" || /mandiri.*(va|virtual account)/i.test(raw)) return "Mandiri Virtual Account (Livin)";
   if (/\bh2h\b/i.test(raw)) return raw.replace(/\s*\bh2h\b/gi, "").replace(/\bVA\b/g, "Virtual Account").trim();
-  if (/\bpct\b/i.test(raw)) return raw.replace(/\s*\b(app|pct)\b/gi, "").trim();
+  if (/\b(app|pct)\b/i.test(raw)) return raw.replace(/\s*\b(app|pct)\b/gi, "").replace(/\s+/g, " ").trim();
   if (/^linkaja$/i.test(raw)) return "LinkAja";
   return raw;
 };
@@ -717,6 +723,22 @@ export default function Checkout() {
           }
         })
         .catch(() => {});
+      const retry = setInterval(() => {
+        fetch(`/api/payment/duitku/check-status/${encodeURIComponent(duitkuInvoice.merchantOrderId)}`, {
+          cache: "no-store",
+          headers: { ...userAuthHeaders() },
+        })
+          .then((res) => safeParseJson(res))
+          .then((data) => {
+            if (data.success && data.isPaid) finalizePaidPlan(duitkuInvoice);
+            else if (data.success && (data.transaction?.status === "EXPIRED" || data.transaction?.status === "FAILED")) {
+              setInvoiceStatusState(data.transaction.status);
+              setPendingLockMessage("");
+            }
+          })
+          .catch(() => {});
+      }, 15000);
+      return () => clearInterval(retry);
     }
   }, [checkoutStep, invoiceStatusState, duitkuInvoice, timeLeft, finalizePaidPlan]);
 
@@ -1522,7 +1544,7 @@ export default function Checkout() {
                               alt={friendlyMethodName(m)}
                               className="h-9 w-auto max-w-[110px] object-contain rounded-lg"
                               loading="lazy"
-                              onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/assets/brands/ewallet.svg'; }}
+                              onError={(e) => { const img = e.currentTarget as HTMLImageElement; if (img.dataset.fallback) return; img.dataset.fallback = '1'; const t = inferPaymentType(m.paymentMethod, undefined, m.paymentName); img.src = t === 'va' ? '/assets/brands/va.svg' : t === 'retail' ? '/assets/brands/retail.svg' : t === 'cc' ? '/assets/brands/card.svg' : t === 'qris' ? '/assets/brands/qris.svg' : '/assets/brands/ewallet.svg'; }}
                             />
                             <span
                               className={`text-[11px] font-bold leading-tight text-center ${
@@ -1849,10 +1871,10 @@ export default function Checkout() {
                           return (
                             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 sm:p-6 space-y-5">
                               {/* 1. QRIS */}
-                              {channelType === "qris" && duitkuInvoice.qrString && (
+                              {(channelType === "qris" || channelType === "ewallet") && duitkuInvoice.qrString && (
                                 <div className="text-center space-y-4">
                                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3.5 py-1 rounded-lg border border-emerald-200">
-                                    <Zap className="w-3.5 h-3.5" /> Scan QRIS Instan &bull; Berlaku 60 Menit
+                                    <Zap className="w-3.5 h-3.5" /> {channelType === "qris" ? "Scan QRIS Instan" : "Scan Kode QR " + cleanPaymentName(duitkuInvoice.paymentMethodName || "E-Wallet", duitkuInvoice.paymentMethod)} &bull; Berlaku 60 Menit
                                   </div>
 
                                   <div className="bg-white p-4 rounded-2xl inline-block shadow-md max-w-[300px] w-full mx-auto border border-slate-200">
@@ -1904,6 +1926,13 @@ export default function Checkout() {
                                       ) lalu selesaikan pembayaran.
                                     </p>
                                   </div>
+                                </div>
+                              )}
+
+                              {channelType === "qris" && !duitkuInvoice.qrString && !duitkuInvoice.paymentUrl && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-800 font-medium">
+                                  Kode QRIS untuk tagihan ini belum diterima. Jangan membayar ke kode QR lain;
+                                  tunggu beberapa saat lalu muat ulang halaman ini.
                                 </div>
                               )}
 
@@ -2075,6 +2104,26 @@ export default function Checkout() {
                                     <p className="font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
                                       Tautan pembayaran e-wallet belum diterima. Jangan membayar ke nomor
                                       atau tautan lain; tunggu beberapa saat lalu muat ulang halaman ini.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {channelType === "cc" && (
+                                <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-white p-4 rounded-xl border border-slate-200">
+                                  <div className="font-bold text-slate-900">
+                                    Cara Bayar {cleanPaymentName(duitkuInvoice.paymentMethodName || "Kartu Kredit / Paylater", duitkuInvoice.paymentMethod)}:
+                                  </div>
+                                  <p>1. Lanjutkan lewat tombol pembayaran resmi di bawah dan selesaikan otorisasi di halaman aman penyedia kartu/paylater.</p>
+                                  <p>
+                                    2. Periksa nama penerima Portal Uang dan nominal tepat{" "}
+                                    <strong className="tabular-nums">Rp {invoicePayableTotal.toLocaleString("id-ID")}</strong>{" "}
+                                    sebelum menyetujui. Jangan bagikan nomor kartu, CVV, PIN, atau kode OTP kepada siapa pun.
+                                  </p>
+                                  {!duitkuInvoice.paymentUrl && (
+                                    <p className="font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                      Tautan pembayaran belum diterima. Jangan memasukkan data kartu di halaman lain;
+                                      tunggu beberapa saat lalu muat ulang halaman ini.
                                     </p>
                                   )}
                                 </div>
