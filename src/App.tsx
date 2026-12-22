@@ -12,6 +12,7 @@ const Pricing = lazy(() => import('./pages/Pricing'));
 const ProLanding = lazy(() => import('./pages/ProLanding'));
 const Features = lazy(() => import('./pages/Features'));
 const About = lazy(() => import('./pages/About'));
+const VisionMission = lazy(() => import('./pages/VisionMission'));
 const FAQ = lazy(() => import('./pages/FAQ'));
 const Blog = lazy(() => import('./pages/Blog'));
 const Contact = lazy(() => import('./pages/Contact'));
@@ -76,6 +77,7 @@ export default function App() {
             <Route path="/landing/pro" element={<ProLanding />} />
             <Route path="/features" element={<Features />} />
             <Route path="/about" element={<About />} />
+            <Route path="/visi-misi" element={<VisionMission />} />
             <Route path="/faq" element={<FAQ />} />
             <Route path="/blog" element={<Blog />} />
             <Route path="/contact" element={<Contact />} />

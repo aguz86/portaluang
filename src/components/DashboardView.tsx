@@ -3,6 +3,7 @@ import { jakartaMonthStr } from '../utils/format';
 import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
+import { BudgetGuard } from './BudgetGuard';
 import {
   TrendingUp,
   ArrowUpRight,
@@ -438,6 +439,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      <BudgetGuard
+        transactions={transactions}
+        budgetCategories={budgetCategories}
+        sinkingFunds={sinkingFunds}
+        accountsCount={accounts.length}
+        setActiveTab={setActiveTab}
+        onOpenQuickAdd={onOpenQuickAdd}
+      />
 
       {/* 4 Clean KPI Cards (2-col Mobile Bento Grid -> 4-col Desktop) */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">

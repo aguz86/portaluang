@@ -63,6 +63,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     { to: '/pricing', label: 'Harga' },
     { to: '/blog', label: 'Blog' },
     { to: '/about', label: 'Tentang Kami' },
+    { to: '/visi-misi', label: 'Visi Misi' },
     { to: '/faq', label: 'FAQ' },
   ];
 
@@ -347,6 +348,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             <h3 className="font-bold text-slate-900 text-sm mb-3.5">Perusahaan</h3>
             <ul className="space-y-2 text-sm text-slate-500">
               <li><Link to="/about" className="hover:text-[#2563EB] transition-colors">Tentang Kami</Link></li>
+              <li><Link to="/visi-misi" className="hover:text-[#2563EB] transition-colors">Visi Misi</Link></li>
               <li><Link to="/blog" className="hover:text-[#2563EB] transition-colors">Blog</Link></li>
               <li><Link to="/contact" className="hover:text-[#2563EB] transition-colors">Kontak</Link></li>
               <li><Link to="/faq" className="hover:text-[#2563EB] transition-colors">FAQ</Link></li>

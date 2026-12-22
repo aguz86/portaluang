@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { jakartaTodayStr } from '../utils/format';
-import { Account, BudgetCategory, Transaction, TransactionType } from '../types';
+import { Account, BudgetCategory, Transaction, TransactionType, formatRupiah } from '../types';
 import { X } from 'lucide-react';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { AccountIcon, CategoryIcon } from './FinanceIcon';
@@ -27,12 +27,23 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
   const [date, setDate] = useState(jakartaTodayStr());
   const [notes, setNotes] = useState('');
+  const [pauseConfirmed, setPauseConfirmed] = useState(false);
 
   if (!isOpen) return null;
+
+  const numericAmount = parseRpInput(amount) || 0;
+  const selectedBudget = budgetCategories.find((c) => c.name === category);
+  const isLargeExpense = type === 'expense' && numericAmount >= 500000;
+  const exceedsCategoryPlan = type === 'expense' && !!selectedBudget && selectedBudget.planned > 0 && numericAmount > selectedBudget.planned;
+  const needsPause = isLargeExpense || exceedsCategoryPlan;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!payee.trim()) return;
+    if (needsPause && !pauseConfirmed) {
+      setPauseConfirmed(true);
+      return;
+    }
 
     onAddTransaction({
       date,
@@ -46,6 +57,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     });
 
     setPayee('');
+    setPauseConfirmed(false);
     onClose();
   };
 
@@ -72,7 +84,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 type="text"
                 inputMode="numeric"
                 value={amount}
-                onChange={(e) => setAmount(formatRpInput(e.target.value))}
+                onChange={(e) => { setAmount(formatRpInput(e.target.value)); setPauseConfirmed(false); }}
                 className="amount-input w-full bg-slate-50 border border-slate-200 rounded-2xl pl-14 pr-4 py-3 text-slate-900 font-mono focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 required
               />
@@ -178,6 +190,18 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             <AccountIcon name={accounts.find((a) => a.id === accountId)?.name} />
           </div>
 
+          {needsPause && pauseConfirmed && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-950" role="status">
+              <p className="font-bold">Jeda pikir sebentar</p>
+              <p className="mt-1">
+                Pengeluaran {formatRupiah(numericAmount)} ini termasuk besar
+                {exceedsCategoryPlan && selectedBudget ? ` dan melewati rencana pos ${selectedBudget.name} (${formatRupiah(selectedBudget.planned)})` : ''}.
+                Ini kebutuhan yang memang perlu sekarang, atau keinginan yang bisa menunggu semalam?
+              </p>
+              <p className="mt-1">Tidak ada yang salah dengan keduanya. Kalau sudah yakin, tekan Simpan sekali lagi.</p>
+            </div>
+          )}
+
           <div className="sheet-actions flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -190,7 +214,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               type="submit"
               className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition-colors"
             >
-              Simpan Transaksi
+              {needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
             </button>
           </div>
         </form>
