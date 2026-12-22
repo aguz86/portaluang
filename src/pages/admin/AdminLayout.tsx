@@ -149,7 +149,7 @@ export const AdminLayout: React.FC = () => {
       <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
         <div className="h-16 flex items-center px-6 border-b border-stone-800">
           <div className="flex items-center gap-2 group">
-            <img src="/icon.svg" alt="Logo Portal Uang premium PU shield" className="w-8 h-9 drop-shadow-[0_5px_10px_rgba(0,0,0,0.35)]" />
+            <img src="/icon.svg" alt="Logo Portal Uang" className="w-8 h-8 rounded-lg" />
             <span className="font-extrabold text-lg tracking-tight text-stone-100">
               Admin<span className="text-rose-500">Panel</span>
             </span>
@@ -190,7 +190,7 @@ export const AdminLayout: React.FC = () => {
         <header className="border-b border-stone-800 bg-stone-900 md:hidden">
           <div className="h-14 flex items-center justify-between px-4">
             <span className="flex items-center gap-2">
-              <img src="/icon.svg" alt="Logo Portal Uang premium PU shield" className="w-7 h-8" />
+              <img src="/icon.svg" alt="Logo Portal Uang" className="w-7 h-7 rounded-md" />
               <span className="font-extrabold text-lg tracking-tight text-stone-100">
                 Admin<span className="text-rose-500">Panel</span>
               </span>

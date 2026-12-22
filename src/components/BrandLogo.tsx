@@ -13,9 +13,9 @@ interface BrandLogoProps {
 }
 
 /**
- * Logo Portal Uang premium: shield navy elegan tanpa kotak aplikasi generik,
- * keyline emas tipis, monogram PU putih-emas yang ramping.
- * Bentuk sama dengan public/icon.svg, favicon, PWA, admin, dan invoice.
+ * Logo Portal Uang: lengkung portal + koin, warna biru aksen yang sama
+ * dengan tombol dan menu aktif agar header tetap clean dan matching.
+ * Di samping logo tampil nama dan jargon singkat.
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   to = '/',
@@ -35,13 +35,18 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       aria-label={`${name} — ${shownTagline}`}
       title={`${name} — ${shownTagline}`}
     >
-      <span className="w-9 h-10 sm:w-10 sm:h-11 flex items-center justify-center shrink-0 drop-shadow-[0_5px_10px_rgba(7,23,61,0.28)] group-hover:scale-[1.04] transition-transform">
-        <svg viewBox="0 0 64 64" className="w-full h-full" role="img" aria-hidden="true">
-          <path d="M32 4.25C38.25 7.5 45.25 9.5 52.25 10.75V30c0 13.75-8.5 23.5-20.25 29.75C20.25 53.5 11.75 43.75 11.75 30V10.75C18.75 9.5 25.75 7.5 32 4.25Z" fill="#0C2560" />
-          <path d="M32 4.25C38.25 7.5 45.25 9.5 52.25 10.75V30c0 13.75-8.5 23.5-20.25 29.75C20.25 53.5 11.75 43.75 11.75 30V10.75C18.75 9.5 25.75 7.5 32 4.25Z" fill="#FFFFFF" opacity="0.07" />
-          <path d="M32 7.75c5.25 2.75 11 4.5 16.75 5.625V29.75c0 11.75-7 20-16.75 25.5C22.25 49.75 15.25 41.5 15.25 29.75V13.375C21 12.25 26.75 10.5 32 7.75Z" fill="none" stroke="#D9A441" strokeWidth="0.45" opacity="0.9" />
-          <path d="M21.5 42.75V18.75h4.75a5.5 5.5 0 0 1 0 11H21.5" fill="none" stroke="#FFFFFF" strokeWidth="3.625" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M36 18.75v20.75a3.5 3.5 0 0 0 7 0V18.75" fill="none" stroke="#E3B341" strokeWidth="3.625" strokeLinecap="round" />
+      <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] shadow-sm shadow-blue-600/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+        <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-7 sm:h-7" role="img" aria-hidden="true">
+          {/* Lengkung portal */}
+          <path
+            d="M15.5 37.5 V24 C15.5 16.5 32.5 16.5 32.5 24 V37.5"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          {/* Koin di dalam portal */}
+          <circle cx="24" cy="30.5" r="4.6" fill="#FBBF24" />
         </svg>
       </span>
       <span className="flex flex-col min-w-0 leading-tight">
@@ -49,7 +54,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           {name}
         </span>
         {!hideTagline && (
-          <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 break-words">
+          <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 break-words">
             {shownTagline}
           </span>
         )}
