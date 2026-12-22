@@ -27,6 +27,8 @@ export default function Affiliate() {
   const [qrUrl, setQrUrl] = useState('');
   const [emailChecked, setEmailChecked] = useState(false);
   const [emailOk, setEmailOk] = useState(false);
+  const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
+  const [redirectCancelled, setRedirectCancelled] = useState(false);
 
   const load = async (t = token) => {
     if (!t) return;
@@ -43,7 +45,16 @@ export default function Affiliate() {
     const d = await r.json();
     setEmailChecked(true); setEmailOk(Boolean(d.registered));
     setMsg(d.message || d.error || 'Gagal memeriksa email.');
+    if (d.registered) { setRedirectCancelled(false); setRedirectSeconds(3); }
+    else setRedirectSeconds(null);
   };
+
+  useEffect(() => {
+    if (redirectSeconds === null || redirectCancelled) return;
+    if (redirectSeconds <= 0) { window.location.href = 'https://jargonpayment.com/register'; return; }
+    const timer = setTimeout(() => setRedirectSeconds((s) => (s === null ? null : s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [redirectSeconds, redirectCancelled]);
 
   const login = async () => {
     setMsg('');
@@ -111,11 +122,11 @@ export default function Affiliate() {
             <ol className="text-sm text-slate-600 space-y-1 list-decimal pl-5">
               <li>Daftar Portal Uang terlebih dahulu. Emailmu harus sudah terdaftar di Portal Uang.</li>
               <li>Periksa emailmu pada formulir di bawah ini.</li>
-              <li>Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah untuk mendapatkan ID pencairan (J00001 sampai J10000).</li>
+              <li>Setelah email terverifikasi terdaftar, kamu akan dialihkan otomatis dalam 3 detik ke halaman pendaftaran JargonPayment untuk mendapatkan ID pencairan (J00001 sampai J10000). Pengalihan ini bisa dibatalkan.</li>
               <li>Bergabunglah sebagai afiliator dengan PIN afiliator, lalu bagikan tautan atau QR referralmu. Kamu menerima komisi berulang 30% dari setiap pembayaran dan perpanjangan langganan pengguna yang kamu ajak.</li>
               <li>Setelah disetujui admin, komisi dicairkan ke JargonPayment sebagai saldo e-wallet.</li>
             </ol>
-            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); }} />
+            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
             <button className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold" onClick={validateEmail}>Periksa email saya</button>
             {emailChecked && !emailOk && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
@@ -127,11 +138,33 @@ export default function Affiliate() {
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
                   <p>Emailmu terdaftar di Portal Uang. Langkah berikutnya, daftar JargonPayment dan dapatkan ID pencairanmu (J00001 sampai J10000). ID tersebut digunakan untuk mencairkan komisi menjadi saldo e-wallet JargonPayment.</p>
-                  <a href="https://jargonpayment.com/register" target="_blank" rel="noreferrer"
-                     className="min-h-[48px] flex items-center justify-center rounded-xl bg-emerald-600 text-white font-bold">
-                    Daftar JargonPayment
-                  </a>
-                  <p className="text-xs text-emerald-700">Sudah memiliki ID pencairan JargonPayment? Lanjutkan dengan membuat PIN afiliator di bawah ini untuk bergabung.</p>
+                  {redirectSeconds !== null && !redirectCancelled ? (
+                    <p className="font-semibold" role="status" aria-live="polite">
+                      {lang === 'en'
+                        ? `Your email is verified as registered. Redirecting to JargonPayment registration in ${Math.max(redirectSeconds, 0)} seconds…`
+                        : `Email terverifikasi terdaftar. Mengalihkan ke pendaftaran JargonPayment dalam ${Math.max(redirectSeconds, 0)} detik…`}
+                    </p>
+                  ) : (
+                    <p className="font-semibold" role="status">
+                      {lang === 'en'
+                        ? 'Redirect cancelled. You can still register whenever you are ready.'
+                        : 'Pengalihan dibatalkan. Kamu tetap bisa mendaftar kapan pun kamu siap.'}
+                    </p>
+                  )}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <a href="https://jargonpayment.com/register"
+                       className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl bg-emerald-600 text-white font-bold">
+                      {lang === 'en' ? 'Register Now' : 'Daftar Sekarang'}
+                    </a>
+                    {redirectSeconds !== null && !redirectCancelled && (
+                      <button type="button"
+                        className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl border border-emerald-600 bg-white text-emerald-700 font-bold"
+                        onClick={() => { setRedirectCancelled(true); setRedirectSeconds(null); }}>
+                        {lang === 'en' ? 'Cancel Redirect' : 'Batalkan Redirect'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-emerald-700">Sudah memiliki ID pencairan JargonPayment? Batalkan pengalihan, lalu lanjutkan dengan membuat PIN afiliator di bawah ini untuk bergabung.</p>
                 </div>
                 <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
                 <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={login}>Bergabung / masuk ke halaman afiliator</button>
