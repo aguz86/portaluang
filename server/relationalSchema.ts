@@ -170,6 +170,16 @@ CREATE INDEX IF NOT EXISTS portal_reviews_owner_idx
 CREATE INDEX IF NOT EXISTS portal_reviews_status_created_idx
   ON portal_reviews (status, created_at DESC);
 
+ALTER TABLE app_state ENABLE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON app_state FROM anon;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON app_state FROM authenticated;
+  END IF;
+END $$;
 ALTER TABLE portal_schema_migrations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE portal_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE portal_user_workspaces ENABLE ROW LEVEL SECURITY;

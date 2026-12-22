@@ -980,6 +980,16 @@ async function startServer() {
   // Token dashboard belum diberikan sebelum kode Authenticator terverifikasi.
   app.post('/api/admin/bootstrap', async (req, res) => {
     try {
+      const fw = await checkLoginAttempt('admin', req, String(req.body?.email || ''));
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
+      const whitelist = await loadWhitelistState();
+      if (!isClientIpAllowed(extractClientIps(req), whitelist)) {
+        await recordLoginFailure('admin', req, String(req.body?.email || ''), 'ip_not_whitelisted');
+        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+      }
       if ((process.env.ADMIN_PASSWORD || '').trim()) {
         return res.status(403).json({ success: false, error: 'Admin password sudah dikonfigurasi melalui Environment Variable.' });
       }
@@ -995,12 +1005,19 @@ async function startServer() {
       }
       const salt = crypto.randomBytes(16).toString('hex');
       const pwHash = crypto.scryptSync(pw, salt, 64).toString('hex');
-      await saveAppState('admin_auth_credentials', {
-        email: cleanEmail,
-        passwordHash: `${salt}:${pwHash}`,
-        createdAt: new Date().toISOString(),
-        mustEnroll2fa: true,
-      });
+      const inserted = await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        ['admin_auth_credentials', JSON.stringify({
+          email: cleanEmail,
+          passwordHash: `${salt}:${pwHash}`,
+          createdAt: new Date().toISOString(),
+          mustEnroll2fa: true,
+        })],
+      );
+      if (!inserted.rows.length) {
+        return res.status(403).json({ success: false, error: 'Admin pertama sudah di-setup sebelumnya.' });
+      }
       const { qrCodeUrl, manualKey } = await getOrCreatePending2fa(true, cleanEmail);
       return res.json({
         success: true,
@@ -1018,6 +1035,15 @@ async function startServer() {
   // belum enrollment. Berhasil -> token dashboard + kode pemulihan sekali tampil.
   app.post('/api/admin/bootstrap/2fa-verify', async (req, res) => {
     try {
+      const fw = await checkLoginAttempt('admin', req, '');
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
+      const whitelist = await loadWhitelistState();
+      if (!isClientIpAllowed(extractClientIps(req), whitelist)) {
+        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+      }
       const email = readEnrollmentToken(String(req.body?.enrollmentToken || ''));
       if (!email) {
         return res.status(401).json({ success: false, error: 'Sesi enrollment kedaluwarsa. Login kembali untuk melanjutkan enrollment 2FA.' });
@@ -1504,6 +1530,12 @@ async function startServer() {
       }
       const key = 'user_profile_' + email;
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
+      // Profil yang sudah ada hanya boleh diubah pemilik bertoken sah;
+      // tanpa token hanya boleh membuat profil baru (registrasi awal).
+      if (existingRes.rows.length > 0) {
+        const access = await checkUserAccess(pool, req, email);
+        if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      }
       const existingProfile: any = existingRes.rows.length > 0
         ? (typeof existingRes.rows[0].data === 'string' ? JSON.parse(existingRes.rows[0].data) : existingRes.rows[0].data)
         : null;
@@ -1530,6 +1562,8 @@ async function startServer() {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.json({ success: true }); // diam-diam: jangan bocorkan status akun
       const key = 'user_profile_' + email;
       const result = await pool.query("SELECT data FROM app_state WHERE id = $1", [key]);
       if (result.rows.length > 0) {
@@ -2038,7 +2072,7 @@ async function startServer() {
       const email = normalizeEmail(req.body?.email || '');
       if (!email || !isValidEmail(email))
         return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      const access = await checkUserAccess(pool, req, email);
+      const access = await checkUserAccess(pool, req, email, { allowUnclaimed: true });
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const q: any = await computeCheckoutQuote({ planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew) });
       res.setHeader('Cache-Control', 'no-store');
@@ -3652,7 +3686,7 @@ async function startServer() {
     try {
       const email = normalizeEmail(req.query.email);
       if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email diperlukan.' });
-      const access = await checkUserAccess(pool, req, email);
+      const access = await checkUserAccess(pool, req, email, { allowUnclaimed: true });
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       return res.json({
         success: true,
@@ -3667,7 +3701,7 @@ async function startServer() {
   app.post('/api/auth/logout', async (req, res) => {
     try {
       const email = normalizeEmail(req.body?.email);
-      const access = await checkUserAccess(pool, req, email);
+      const access = await checkUserAccess(pool, req, email, { allowUnclaimed: true });
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       if (access.record && req.body?.allDevices) {
         access.record.tokenVersion = (access.record.tokenVersion || 1) + 1;

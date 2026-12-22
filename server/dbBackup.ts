@@ -47,7 +47,30 @@ const RESTORE_CONFIRM_TEXT = 'PULIHKAN';
 const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa']);
 const isExcludedRowId = (id: string): boolean =>
   EXCLUDED_KEYS.has(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX)
+  || id.startsWith('user_auth_') || id.startsWith('invoice_pin_')
   || id === 'cms_studio_lock' || id.startsWith('cms_media_blob_');
+// Backup terenkripsi AES-256-GCM; kunci turunan secret server yang sudah ada.
+const backupKey = (): Buffer | null => {
+  const raw = (process.env.ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || '').trim();
+  return raw.length >= 16 ? crypto.createHash('sha256').update(raw).digest() : null;
+};
+const encryptBackup = (plain: string): string => {
+  const key = backupKey();
+  if (!key) throw new Error('ENCRYPTION_KEY/ADMIN_SESSION_SECRET belum terpasang, backup terenkripsi tidak bisa dibuat.');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return JSON.stringify({ encrypted: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: enc.toString('base64') });
+};
+const decryptBackup = (stored: any): any => {
+  if (!stored || stored.encrypted !== 'aes-256-gcm') return stored; // backup lama plaintext tetap bisa restore
+  const key = backupKey();
+  if (!key) throw new Error('Kunci enkripsi backup tidak tersedia di server. Restore dibatalkan.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(stored.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(stored.tag, 'base64'));
+  const plain = Buffer.concat([decipher.update(Buffer.from(stored.data, 'base64')), decipher.final()]).toString('utf8');
+  return JSON.parse(plain);
+};
 // Baris pengaturan yang mungkin memuat field secret versi lama.
 const SETTINGS_KEYS = new Set(['global_settings', 'marketing_settings', 'cms_settings']);
 const SECRET_FIELD = /(password|passwd|secret|token|api[-_]?key|smtp[-_]?pass|private[-_]?key)/i;
@@ -260,7 +283,7 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
     await pool.query(
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
        ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      [PAYLOAD_PREFIX + id, serialized],
+      [PAYLOAD_PREFIX + id, encryptBackup(serialized)],
     );
     const meta: BackupMeta = {
       id, createdAt, trigger, status: 'success',
@@ -305,7 +328,16 @@ async function restoreBackup(pool: any, backupId: string): Promise<{ restoredRow
     throw new Error('DATABASE_URL Supabase belum terpasang, restore tidak bisa dijalankan.');
   }
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [PAYLOAD_PREFIX + backupId]);
-  const payload = parseJson(r.rows[0]?.data);
+  let payload: any;
+  try { payload = decryptBackup(parseJson(r.rows[0]?.data)); }
+  catch { throw new Error('Backup gagal didekripsi (kunci berubah atau isi rusak). Restore dibatalkan, data saat ini tidak diubah.'); }
+  // Verifikasi checksum metadata sebelum menyentuh data.
+  const index = await loadIndex(pool);
+  const meta = index.find((b) => b.id === backupId);
+  if (meta?.checksum) {
+    const actual = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    if (actual !== meta.checksum) throw new Error('Checksum backup tidak cocok. Restore dibatalkan, data saat ini tidak diubah.');
+  }
   if (!payload || !Array.isArray(payload.rows)) {
     throw new Error('Backup tidak ditemukan atau isinya rusak. Restore dibatalkan, data saat ini tidak diubah.');
   }

@@ -187,10 +187,21 @@ export type UserAccess =
 // Gerbang endpoint data user (sync, status langganan, PDF tagihan).
 // Akun yang sudah punya kredensial server wajib token cocok; akun legacy
 // belum diklaim dibiarkan lewat agar user lama tidak terputus (bertahap).
-export async function checkUserAccess(pool: any, req: any, email: string): Promise<UserAccess> {
+export async function checkUserAccess(pool: any, req: any, email: string, opts?: { allowUnclaimed?: boolean }): Promise<UserAccess> {
   const clean = normalizeEmail(email);
   const record = await getUserAuth(pool, clean);
-  if (!record) return { ok: true, legacy: true, email: clean, record: null };
+  if (!record) {
+    // IDOR legacy ditutup: tahu email saja tidak cukup untuk data user.
+    // Hanya endpoint non-data (quote/me/logout) boleh allowUnclaimed, atau
+    // owner sengaja membuka masa transisi lewat env eksplisit.
+    if (opts?.allowUnclaimed || process.env.ALLOW_LEGACY_USER_ACCESS === 'true') {
+      return { ok: true, legacy: true, email: clean, record: null };
+    }
+    return {
+      ok: false, status: 401, code: 'legacy_claim_required',
+      error: 'Akun lama perlu diklaim dulu lewat verifikasi email/OTP atau reset kata sandi sebelum data bisa diakses.',
+    };
+  }
   const payload = verifySigned(bearerToken(req));
   if (!payload || payload.type !== 'user' || payload.sub !== clean || payload.tv !== (record.tokenVersion || 1)) {
     return {
