@@ -28,6 +28,7 @@ import {
   GalleryHorizontal,
   Globe,
   LifeBuoy,
+  DatabaseBackup,
 } from 'lucide-react';
 
 const ADMIN_NAV = [
@@ -40,6 +41,7 @@ const ADMIN_NAV = [
   { path: '/admin/banners', label: 'Banner Beranda', icon: <GalleryHorizontal className="w-5 h-5" /> },
   { path: '/admin/site-settings', label: 'Pengaturan Situs', icon: <Globe className="w-5 h-5" /> },
   { path: '/admin/contact-tickets', label: 'Tiket Kontak', icon: <LifeBuoy className="w-5 h-5" /> },
+  { path: '/admin/db-backup', label: 'Backup Database', icon: <DatabaseBackup className="w-5 h-5" /> },
   { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },

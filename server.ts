@@ -52,6 +52,7 @@ import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateComm
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
+import { registerDbBackupRoutes } from './server/dbBackup';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import {
   getEmailConfig,
@@ -681,6 +682,7 @@ async function startServer() {
   registerBannerRoutes(app, pool);
   registerSiteSettingsRoutes(app, pool);
   registerContactTicketRoutes(app, pool);
+  registerDbBackupRoutes(app, pool);
 
   // Verify current admin Bearer token is still valid
   app.get('/api/admin/session-check', (_req, res) => {
