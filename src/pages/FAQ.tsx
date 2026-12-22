@@ -6,11 +6,21 @@ import { Loader2, ChevronDown } from "lucide-react";
 import type { FAQItem } from "./admin/AdminFAQs";
 import { safeParseJson } from "../utils/safeFetch";
 
+
+const DEFAULT_FAQS: FAQItem[] = [
+  { id: "bawaan-1", order: 1, question: "Apa itu Portal Uang?", answer: "Portal Uang adalah aplikasi pengatur uang pribadi untuk mencatat pemasukan dan pengeluaran, membuat anggaran terencana, memantau tagihan, tabungan tujuan, investasi, dan kekayaan bersih dalam satu tempat." },
+  { id: "bawaan-2", order: 2, question: "Apakah ada uji coba gratis?", answer: "Ada. Kamu bisa mencoba semua fitur selama 24 jam tanpa kartu kredit, lalu melanjutkan hanya jika terasa membantu." },
+  { id: "bawaan-3", order: 3, question: "Bagaimana cara mencatat transaksi dari foto struk?", answer: "Hubungkan bot Telegram dari menu Pengaturan, kirim foto struk, periksa draf kategori dan nominalnya, lalu simpan setelah kamu setuju. Transaksi tidak tersimpan sebelum kamu konfirmasi." },
+  { id: "bawaan-4", order: 4, question: "Metode pembayaran apa saja yang tersedia?", answer: "QRIS, e-wallet, virtual account bank, dan gerai retail/minimarket yang aktif akan tampil di halaman pembayaran beserta instruksi bayarnya." },
+  { id: "bawaan-5", order: 5, question: "Bagaimana program afiliasi bekerja?", answer: "Komisi berulang 30% hanya level 1 (langsung) dari pembayaran dan perpanjangan pengguna yang langsung kamu ajak. Kode referral sama dengan user ID JargonPayment dan terkunci; komisi cair sebagai saldo JargonPayment setelah disetujui admin." },
+  { id: "bawaan-6", order: 6, question: "Apakah data keuangan saya aman?", answer: "Data disimpan di database Supabase, akses admin dilindungi kata sandi dan kode Authenticator 2FA, dan kamu bisa mencadangkan data dari menu Cadangkan Data. Jangan pernah membagikan PIN, OTP, atau kata sandi kepada siapa pun." },
+];
+
 export default function FAQ() {
   const { settings } = useGlobalSettings();
-  const [faqs, setFaqs] = useState<FAQItem[]>([]);
+  const [faqs, setFaqs] = useState<FAQItem[]>(DEFAULT_FAQS);
   const [loading, setLoading] = useState(true);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(DEFAULT_FAQS[0].id);
 
   useEffect(() => {
     fetch("/api/faqs")
@@ -18,8 +28,9 @@ export default function FAQ() {
       .then((data) => {
         if (data.success && data.data) {
           const sorted = data.data.sort((a: FAQItem, b: FAQItem) => a.order - b.order);
-          setFaqs(sorted);
-          if (sorted.length > 0) setOpenId(sorted[0].id);
+          // Data admin menggantikan bawaan; bila server kosong,
+          // FAQ bawaan tetap tampil (tidak ada halaman kosong).
+          if (sorted.length > 0) { setFaqs(sorted); setOpenId(sorted[0].id); }
         }
         setLoading(false);
       })

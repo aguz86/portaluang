@@ -1,8 +1,19 @@
 import crypto from 'crypto';
 import { decrypt } from './cryptoUtils';
 
-export function cleanPaymentName(value?: string): string {
-  return String(value || '').replace(/duitku/gi, 'Portal Uang').replace(/\s+/g, ' ').trim();
+export function cleanPaymentName(value?: string, code?: string): string {
+  const raw = String(value || '').replace(/duitku/gi, 'Portal Uang').replace(/\s+/g, ' ').trim();
+  const upperCode = String(code || '').trim().toUpperCase();
+  // Nama mentah kanal dari penyedia -> nama awam yang dikenal user.
+  if (upperCode === 'LA' || upperCode === 'LF' || /linkaja.*(app|pct)/i.test(raw)) return 'LinkAja';
+  if (upperCode === 'LQ' || /linkaja.*qris/i.test(raw)) return 'LinkAja QRIS';
+  if (upperCode === 'SQ' || /nusapay/i.test(raw)) return 'QRIS';
+  if (upperCode === 'M1' || /mandiri.*(va|virtual account).*h2h/i.test(raw)) return 'Mandiri Virtual Account';
+  if (upperCode === 'M2' || /mandiri.*(va|virtual account)/i.test(raw)) return 'Mandiri Virtual Account (Livin)';
+  if (/\bh2h\b/i.test(raw)) return raw.replace(/\s*\bh2h\b/gi, '').replace(/\bVA\b/g, 'Virtual Account').trim();
+  if (/\bpct\b/i.test(raw)) return raw.replace(/\s*\b(app|pct)\b/gi, '').trim();
+  if (/^linkaja$/i.test(raw)) return 'LinkAja';
+  return raw;
 }
 
 export interface DuitkuConfig {
@@ -295,7 +306,7 @@ export async function fetchLiveActiveDuitkuMethods(
         }
         return true;
       });
-      return { ok: true, status: 200, methods: activeMethods.map((m: any) => ({ ...m, paymentName: cleanPaymentName(m.paymentName) })) };
+      return { ok: true, status: 200, methods: activeMethods.map((m: any) => ({ ...m, paymentName: cleanPaymentName(m.paymentName, m.paymentMethod) })) };
     }
 
     return {
@@ -322,7 +333,7 @@ export const DUITKU_CHANNELS: Record<string, { code: string; name: string; type:
   qris_shopee: { code: 'SP', name: 'ShopeePay QRIS', type: 'qris', icon: 'QrCode' },
   qris_linkaja: { code: 'LQ', name: 'LinkAja QRIS', type: 'qris', icon: 'QrCode' },
   qris_aq: { code: 'AQ', name: 'QRIS App', type: 'qris', icon: 'QrCode' },
-  qris_sq: { code: 'SQ', name: 'Nusapay QRIS', type: 'qris', icon: 'QrCode' },
+  qris_sq: { code: 'SQ', name: 'QRIS', type: 'qris', icon: 'QrCode' },
   qris_gq: { code: 'GQ', name: 'GudangVoucher QRIS', type: 'qris', icon: 'QrCode' },
   va_bca: { code: 'BC', name: 'BCA Virtual Account', type: 'va', icon: 'Building2' },
   va_mandiri: { code: 'M2', name: 'Mandiri Virtual Account (Livin)', type: 'va', icon: 'Building2' },
@@ -364,13 +375,13 @@ export function resolveDuitkuChannel(
   const raw = (paymentMethod || '').trim();
   if (DUITKU_CHANNELS[raw]) {
     const ch = DUITKU_CHANNELS[raw];
-    return customName ? { ...ch, name: cleanPaymentName(customName) } : ch;
+    return customName ? { ...ch, name: cleanPaymentName(customName, ch.code) } : ch;
   }
 
   const upper = raw.toUpperCase();
   const byCode = Object.values(DUITKU_CHANNELS).find(c => c.code === upper);
   if (byCode) {
-    return customName ? { ...byCode, name: cleanPaymentName(customName) } : byCode;
+    return customName ? { ...byCode, name: cleanPaymentName(customName, byCode.code) } : byCode;
   }
 
   // Always preserve valid 2-character Duitku channel codes (never overwrite to QRIS!)
@@ -400,7 +411,7 @@ export function resolveDuitkuChannel(
 
     return {
       code: upper,
-      name: cleanPaymentName(customName) || `Pembayaran Aman (${upper})`,
+      name: cleanPaymentName(customName, upper) || 'Pembayaran Aman Portal Uang',
       type,
       icon: type === 'qris' ? 'QrCode' : type === 'va' ? 'Building2' : 'Wallet',
     };

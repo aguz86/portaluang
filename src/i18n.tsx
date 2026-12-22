@@ -30,7 +30,15 @@ export function languageScope(pathname: string): string {
 }
 
 export function getStoredLanguage(scope: string): Language {
-  try { return normalizeLanguage(localStorage.getItem(`${LANG_KEY}:${scope}`)); } catch { return 'id'; }
+  try {
+    const own = localStorage.getItem(`${LANG_KEY}:${scope}`);
+    if (own) return normalizeLanguage(own);
+    // Area user/afiliasi yang belum pernah memilih bahasa mengikuti pilihan
+    // landing terakhir, supaya toggle EN tidak kembali Indonesia saat pindah
+    // halaman. Pilihan eksplisit tetap tersimpan per user.
+    if (scope !== 'landing') return normalizeLanguage(localStorage.getItem(`${LANG_KEY}:landing`));
+    return 'id';
+  } catch { return 'id'; }
 }
 
 export function persistLanguage(lang: Language, scope: string) {
@@ -238,6 +246,44 @@ const phraseDict: Record<string, string> = {
   'dari': 'of', 'Dari': 'Of',
   'alokasi': 'allocation', 'Alokasi': 'Allocation',
   'terkumpul': 'saved', 'Terkumpul': 'Saved',
+  /* Frasa inti hero/body/footer/afiliasi: selalu tersedia walau kamus
+     dinamis belum selesai dimuat, jadi EN tidak parsial. */
+  'Tinggalkan': 'Leave', 'spreadsheet rumit': 'complicated spreadsheets',
+  'spreadsheet rumit,': 'complicated spreadsheets,', 'dan': 'and',
+  'aplikasi berat penuh iklan,': 'heavy apps full of ads,',
+  'aplikasi berat penuh iklan': 'heavy apps full of ads',
+  'kuasai': 'take control of your', 'laporan keuanganmu': 'financial reports',
+  'dengan': 'with',
+  'Ulasan asli pengguna akan tampil di sini setelah ditinjau admin': 'Real user reviews will appear here after moderation',
+  'pengguna terdaftar': 'registered users',
+  'Cegah anggaran bocor dengan': 'Stop budget leaks with',
+  'Anggaran Semua Uang Ada Tugasnya': 'Planned Budgeting',
+  ', catat transaksi lewat': ', record transactions from',
+  'Foto Struk Telegram': 'Telegram Receipt Photos',
+  ', lalu pantau kekayaan bersihmu dari satu halaman yang ringan.': ', and track your net worth on one lightweight page.',
+  'Mulai Uji Coba 24 Jam': 'Start Your 24-Hour Trial',
+  'Simulasi Penghematan': 'Savings Simulator',
+  'Siap dalam 60 detik': 'Ready in 60 seconds',
+  'Uji coba gratis 24 jam': 'Free 24-hour trial',
+  'Tanpa Kartu Kredit': 'No Credit Card Required',
+  '100% Bebas Iklan': '100% Ad-Free', 'Privasi terenkripsi': 'Encrypted privacy',
+  'Bot Telegram + Struk': 'Telegram Bot + Receipts',
+  'Foto struk tercatat otomatis': 'Receipt photos recorded automatically',
+  'Anggaran Terencana': 'Planned Budgeting', 'Alokasi terencana': 'Planned allocations',
+  'Penasihat Keuangan AI': 'AI Financial Advisor',
+  'Deteksi pengeluaran bocor': 'Leak detection',
+  'Produk': 'Product', 'Perusahaan': 'Company', 'Legal': 'Legal',
+  'Fitur': 'Features', 'Harga': 'Pricing', 'Tentang Kami': 'About Us',
+  'Visi Misi': 'Vision & Mission', 'Program Afiliasi': 'Affiliate Program',
+  'Kontak': 'Contact', 'Kebijakan Privasi': 'Privacy Policy',
+  'Syarat & Ketentuan': 'Terms & Conditions',
+  'Seluruh hak cipta dilindungi.': 'All Rights Reserved.',
+  'Aplikasi keuangan pribadi yang membantumu mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.': 'A personal finance app that helps you manage budgets, bills, investments, and net worth neatly.',
+  'Komisi berulang 30% hanya level 1 (langsung): kamu menerima komisi dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang langsung kamu ajak, selama mereka tetap berlangganan. Tidak ada level 2 dan seterusnya. Saldo komisi ini terpisah dari saldo dompetmu.': 'Recurring 30% commission, level 1 only (direct): you earn commission on the first payment and every renewal from users you invite directly, for as long as they stay subscribed. There is no level 2 or beyond. This commission balance is separate from your wallet balance.',
+  'Baca artikel program afiliasi dan skema komisinya': 'Read the affiliate program article and commission scheme',
+  'Skema komisi afiliasi': 'Affiliate commission scheme',
+  'Masuk dengan akun yang sama, tetapi lebih aman': 'Log in with the same account, more securely',
+  'Kembali ke Beranda': 'Back to Home', 'Ke Dashboard': 'Go to Dashboard',
   'Info Portal Uang': 'Portal Uang Info',
   'Banner sebelumnya': 'Previous banner', 'Banner berikutnya': 'Next banner',
 };
@@ -264,8 +310,8 @@ rebuildPhraseIndex();
 
 let phraseDictPromise: Promise<void> | null = null;
 let phraseDictLoaded = false;
-function loadPhraseDictionaries(): Promise<void> {
-  if (phraseDictLoaded) return Promise.resolve();
+function loadPhraseDictionaries(): Promise<boolean> {
+  if (phraseDictLoaded) return Promise.resolve(true);
   if (!phraseDictPromise) {
     phraseDictPromise = Promise.all([
       import('./i18nDictLanding'),
@@ -275,10 +321,12 @@ function loadPhraseDictionaries(): Promise<void> {
       Object.assign(phraseDict, landing.landingDict, dashboard.dashboardDict, account.accountDict);
       rebuildPhraseIndex();
       phraseDictLoaded = true;
+      return true;
     }).catch(() => {
       // Gagal memuat kamus tidak boleh memblokir aplikasi; frasa inti
       // yang sudah ada tetap dipakai dan pemuatan bisa dicoba lagi.
       phraseDictPromise = null;
+      return false;
     });
   }
   return phraseDictPromise;
@@ -419,6 +467,16 @@ function startAutoTranslate(): () => void {
   };
   applyTitle();
   translateTree(document.body);
+  if (!phraseDictLoaded) {
+    let retries = 0;
+    const loadAndApply = () => {
+      loadPhraseDictionaries().then((ok) => {
+        if (ok) { translateTree(document.body); applyTitle(); }
+        else if (retries++ < 2) window.setTimeout(loadAndApply, 1000);
+      });
+    };
+    loadAndApply();
+  }
   let scheduled = false;
   /* Antrean mutasi diakumulasi, tidak dibuang: banner/slider yang dimuat
      async bersamaan mutasi lain dalam frame yang sama tetap diterjemahkan. */
@@ -449,19 +507,15 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const location = useLocation();
   const scope = languageScope(location.pathname);
   const [lang, setLang] = useState<Language>(() => getStoredLanguage(scope));
-  const [phraseDictReady, setPhraseDictReady] = useState(phraseDictLoaded);
 
   useEffect(() => { setLang(getStoredLanguage(scope)); }, [scope]);
   useEffect(() => { document.documentElement.lang = lang === 'en' ? 'en' : 'id'; }, [lang]);
   useEffect(() => {
     if (lang !== 'en') return undefined;
-    if (!phraseDictReady) {
-      let active = true;
-      loadPhraseDictionaries().then(() => { if (active) setPhraseDictReady(true); });
-      return () => { active = false; };
-    }
+    // Mulai sekarang dengan frasa inti; kamus lengkap menyusul dan
+    // startAutoTranslate menerjemahkan ulang setelah kamus termuat.
     return startAutoTranslate();
-  }, [lang, location.pathname, phraseDictReady]);
+  }, [lang, location.pathname]);
 
   useEffect(() => {
     const onEvent = (e: Event) => {
@@ -486,7 +540,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       formatNumber: (v) => v.toLocaleString(locale),
       formatDate: (v, o) => new Date(v).toLocaleDateString(locale, o || { day: 'numeric', month: 'long', year: 'numeric' }),
     };
-  }, [lang, scope, setLanguage, phraseDictReady]);
+  }, [lang, scope, setLanguage]);
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 };

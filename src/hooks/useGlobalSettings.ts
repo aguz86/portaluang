@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   aiSystemPrompt: "",
   heroTitle1: 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,',
   heroTitle2Prefix: 'kuasai laporan keuanganmu dengan ',
-  heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Terencanaing</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
+  heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Terencana</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
   heroFont: '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 };
 

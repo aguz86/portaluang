@@ -102,7 +102,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     features: [
       'Akses Penuh Semua 10 Fitur Unggulan',
       'Aktif 24 Jam sejak waktu email terdaftar',
-      'Anggaran Terencanaing & Multi-Dompet',
+      'Anggaran Terencana & Multi-Dompet',
       'Asisten Finansial AI & Bot Telegram Kilat',
       '100% Gratis Tanpa Biaya Tersembunyi'
     ]

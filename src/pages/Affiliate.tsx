@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
 import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
-import { LanguageToggle, useLanguage } from '../i18n';
+import { useLanguage } from '../i18n';
+import { LandingLayout } from '../components/LandingLayout';
 import { useUserTheme } from '../utils/theme';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
@@ -127,10 +128,16 @@ export default function Affiliate() {
   };
 
   return (
-    <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 p-4 sm:p-6">
+    <LandingLayout>
+    <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 p-4 sm:p-6 w-full">
       <div className="max-w-3xl mx-auto space-y-4">
         <header className="sticky top-3 z-40 bg-white/95 backdrop-blur-md rounded-2xl p-5 shadow-sm">
-          <div className="flex items-start justify-between gap-3"><h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1><LanguageToggle className="shrink-0" /></div>
+          <nav aria-label="Navigasi afiliasi" className="flex flex-wrap gap-2 mb-3 text-sm font-semibold">
+            <a href="/" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">← Kembali ke Beranda</a>
+            <a href="/app/dashboard" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Ke Dashboard</a>
+            <a href="/program-afiliasi" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Artikel Program Afiliasi</a>
+          </nav>
+          <h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1>
           <p className="text-sm text-slate-600 mt-1">Komisi berulang 30% hanya level 1 (langsung): kamu menerima komisi dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang langsung kamu ajak, selama mereka tetap berlangganan. Tidak ada level 2 dan seterusnya. Saldo komisi ini terpisah dari saldo dompetmu.</p>
           <a href="/program-afiliasi" className="inline-block mt-3 text-sm font-semibold text-emerald-700 underline underline-offset-2">Baca artikel program afiliasi dan skema komisinya</a>
         </header>
@@ -282,5 +289,6 @@ export default function Affiliate() {
         )}
       </div>
     </main>
+    </LandingLayout>
   );
 }

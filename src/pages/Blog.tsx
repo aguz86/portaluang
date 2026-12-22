@@ -7,8 +7,36 @@ import type { BlogPost } from "./admin/AdminPosts";
 import { isSafeUrl } from "../utils/security";
 import { safeParseJson } from "../utils/safeFetch";
 
+
+const DEFAULT_POSTS: BlogPost[] = [
+  {
+    id: "bawaan-anggaran-terencana", slug: "anggaran-terencana-setiap-rupiah-punya-tugas",
+    title: "Anggaran Terencana: Setiap Rupiah Punya Tugas",
+    excerpt: "Cara sederhana membagi penghasilan ke kebutuhan, tagihan, tabungan, dan investasi sebelum bulan dimulai.",
+    category: "Anggaran", author: "Portal Uang", status: "published", readingTime: 4,
+    createdAt: "2026-12-22T00:00:00.000Z",
+    content: "## Mulai dari penghasilan nyata\n\nCatat penghasilan yang benar-benar masuk, lalu beri tugas ke setiap rupiah: kebutuhan pokok, tagihan, tabungan tujuan, dan investasi.\n\n## Periksa sisa yang belum dialokasi\n\nTargetnya sederhana: uang yang belum dialokasi mendekati Rp0, bukan karena habis dibelanjakan, tetapi karena semua sudah direncanakan.\n\n## Tinjau seminggu sekali\n\nLihat pos yang melewati rencana, pindahkan alokasi dengan sadar, dan jangan menunggu akhir bulan untuk terkejut.",
+  },
+  {
+    id: "bawaan-foto-struk", slug: "catat-transaksi-dari-foto-struk",
+    title: "Catat Transaksi dari Foto Struk Tanpa Mengetik Panjang",
+    excerpt: "Kirim foto struk ke bot Telegram, periksa kategori yang disarankan, lalu simpan setelah kamu setuju.",
+    category: "Panduan", author: "Portal Uang", status: "published", readingTime: 3,
+    createdAt: "2026-12-21T00:00:00.000Z",
+    content: "## Kirim foto yang jelas\n\nPastikan total, tanggal, dan nama toko terbaca. Foto yang buram membuat hasil bacaan kurang tepat.\n\n## Periksa sebelum simpan\n\nPortal Uang menampilkan draf transaksi dan kategori. Kamu bisa menyetujui, mengganti kategori, atau membatalkan. Transaksi hanya tersimpan setelah kamu konfirmasi.\n\n## Jaga privasi\n\nJangan kirim foto yang memuat nomor kartu, PIN, atau kode OTP.",
+  },
+  {
+    id: "bawaan-dana-darurat", slug: "membangun-dana-darurat-pelan-pelan",
+    title: "Membangun Dana Darurat Pelan-Pelan",
+    excerpt: "Mulai dari target kecil yang realistis, pisahkan tabungannya, dan naikkan bertahap setiap gajian.",
+    category: "Tabungan", author: "Portal Uang", status: "published", readingTime: 4,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    content: "## Tentukan target pertama\n\nTidak harus langsung besar. Target pertama bisa biaya hidup satu bulan, lalu naik bertahap.\n\n## Pisahkan dari uang harian\n\nBuat target tabungan khusus agar dana darurat tidak tercampur belanja.\n\n## Otomatiskan setelah gajian\n\nSisihkan di awal, bukan menunggu sisa. Jumlah kecil yang rutin lebih kuat daripada niat besar yang jarang jalan.",
+  },
+];
+
 export default function Blog() {
-  const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [posts, setPosts] = useState<BlogPost[]>(DEFAULT_POSTS);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("SEMUA");
@@ -24,7 +52,9 @@ export default function Blog() {
             (a: BlogPost, b: BlogPost) =>
               new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
           );
-          setPosts(published);
+          // Data admin/CMS menggantikan bawaan; bila server kosong,
+          // artikel bawaan tetap tampil (tidak ada halaman kosong).
+          if (published.length > 0) setPosts(published);
         }
         setLoading(false);
       })

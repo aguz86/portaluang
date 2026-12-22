@@ -135,8 +135,20 @@ const VA_METHOD_CODES = new Set([
 const RETAIL_METHOD_CODES = new Set(["FT", "IR", "AL", "R1"]);
 const CC_PAYLATER_CODES = new Set(["VC", "DN", "AT", "KD"]);
 
-const cleanPaymentName = (value?: string) =>
-  String(value || "Pembayaran Aman Portal Uang").replace(/duitku/gi, "Portal Uang").replace(/\s+/g, " ").trim();
+const cleanPaymentName = (value?: string, code?: string) => {
+  const raw = String(value || "Pembayaran Aman Portal Uang").replace(/duitku/gi, "Portal Uang").replace(/\s+/g, " ").trim();
+  const upperCode = String(code || "").trim().toUpperCase();
+  if (upperCode === "LA" || upperCode === "LF" || /linkaja.*(app|pct)/i.test(raw)) return "LinkAja";
+  if (upperCode === "LQ" || /linkaja.*qris/i.test(raw)) return "LinkAja QRIS";
+  if (upperCode === "SQ" || /nusapay/i.test(raw)) return "QRIS";
+  if (upperCode === "M1" || /mandiri.*(va|virtual account).*h2h/i.test(raw)) return "Mandiri Virtual Account";
+  if (upperCode === "M2" || /mandiri.*(va|virtual account)/i.test(raw)) return "Mandiri Virtual Account (Livin)";
+  if (/\bh2h\b/i.test(raw)) return raw.replace(/\s*\bh2h\b/gi, "").replace(/\bVA\b/g, "Virtual Account").trim();
+  if (/\bpct\b/i.test(raw)) return raw.replace(/\s*\b(app|pct)\b/gi, "").trim();
+  if (/^linkaja$/i.test(raw)) return "LinkAja";
+  return raw;
+};
+const friendlyMethodName = (m: any) => cleanPaymentName(m?.paymentName || m?.name, m?.paymentMethod);
 
 function inferPaymentType(
   code?: string,
@@ -1465,7 +1477,7 @@ export default function Checkout() {
                             type="button"
                             onClick={() => createInvoiceForMethod(m.paymentMethod)}
                             disabled={invoiceLoading}
-                            title={m.paymentName}
+                            title={friendlyMethodName(m)}
                             className={`p-3.5 min-h-[104px] rounded-2xl border transition-all flex flex-col items-center justify-center gap-1.5 group ${
                               isSelectedMethod
                                 ? "bg-blue-50/70 border-[#2563EB] text-[#1D4ED8] ring-2 ring-blue-500/20"
@@ -1474,7 +1486,7 @@ export default function Checkout() {
                           >
                             <img
                               src={paymentIconSrc(m)}
-                              alt={m.paymentName}
+                              alt={friendlyMethodName(m)}
                               className="h-9 w-auto max-w-[110px] object-contain rounded-lg"
                               loading="lazy"
                               onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/assets/brands/ewallet.svg'; }}
@@ -1484,7 +1496,7 @@ export default function Checkout() {
                                 isSelectedMethod ? "text-[#1D4ED8]" : "text-slate-900"
                               }`}
                             >
-                              {m.paymentName}
+                              {friendlyMethodName(m)}
                             </span>
                             <span
                               className={`text-[10px] font-semibold tabular-nums ${
@@ -1701,7 +1713,7 @@ export default function Checkout() {
                               Metode Pembayaran
                             </div>
                             <div className="text-xs font-bold text-[#2563EB]">
-                              {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
+                              {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod, duitkuInvoice.paymentMethod || paymentMethod)}
                             </div>
                             <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                               Ref: {duitkuInvoice.reference || "-"}
@@ -1871,7 +1883,7 @@ export default function Checkout() {
                                       Kode Pembayaran Kasir Gerai Retail
                                     </span>
                                     <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
-                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
+                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod, duitkuInvoice.paymentMethod || paymentMethod)}
                                     </span>
                                   </div>
 
@@ -1906,11 +1918,11 @@ export default function Checkout() {
 
                                     <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
                                       <div className="font-bold text-slate-900 mb-1">
-                                        Cara Bayar di Kasir {cleanPaymentName(duitkuInvoice.paymentMethodName || "Gerai Retail")}:
+                                        Cara Bayar di Kasir {cleanPaymentName(duitkuInvoice.paymentMethodName || "Gerai Retail", duitkuInvoice.paymentMethod)}:
                                       </div>
                                       <p>
                                         1. Kunjungi gerai{" "}
-                                        <strong>{cleanPaymentName(duitkuInvoice.paymentMethodName || "Alfamart / Indomaret / POS")}</strong>{" "}
+                                        <strong>{cleanPaymentName(duitkuInvoice.paymentMethodName || "Alfamart / Indomaret / POS", duitkuInvoice.paymentMethod)}</strong>{" "}
                                         terdekat sebelum batas waktu berakhir.
                                       </p>
                                       <p>
@@ -1949,7 +1961,7 @@ export default function Checkout() {
                                       Nomor Virtual Account Bank
                                     </span>
                                     <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-md">
-                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)}
+                                      {cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod, duitkuInvoice.paymentMethod || paymentMethod)}
                                     </span>
                                   </div>
 
@@ -2008,10 +2020,10 @@ export default function Checkout() {
                               {channelType === "ewallet" && (
                                 <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-white p-4 rounded-xl border border-slate-200">
                                   <div className="font-bold text-slate-900">
-                                    Cara Bayar {duitkuInvoice.paymentMethodName || "E-Wallet"}:
+                                    Cara Bayar {cleanPaymentName(duitkuInvoice.paymentMethodName || "E-Wallet", duitkuInvoice.paymentMethod)}:
                                   </div>
                                   <p>
-                                    1. Buka aplikasi {duitkuInvoice.paymentMethodName || "e-wallet"} yang sama dengan
+                                    1. Buka aplikasi {cleanPaymentName(duitkuInvoice.paymentMethodName || "e-wallet", duitkuInvoice.paymentMethod)} yang sama dengan
                                     metode yang kamu pilih, lalu setujui permintaan pembayaran atau lanjutkan lewat
                                     tombol pembayaran resmi di bawah.
                                   </p>
@@ -2070,7 +2082,7 @@ export default function Checkout() {
                                             className="inline-flex items-center justify-center gap-2 w-full sm:w-auto min-h-[46px] px-7 py-3 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm shadow-sm shadow-blue-600/20 transition-colors"
                                           >
                                             <span>
-                                              Lanjutkan Pembayaran ({cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod)})
+                                              Lanjutkan Pembayaran ({cleanPaymentName(duitkuInvoice.paymentMethodName || paymentMethod, duitkuInvoice.paymentMethod || paymentMethod)})
                                             </span>
                                             <ExternalLink className="w-4 h-4" />
                                           </a>

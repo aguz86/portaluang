@@ -34,7 +34,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
   // Mengetik teks per teks: frasa highlight tampil sebagai satu teks utuh,
   // kata lain satu per satu, kursor kedip mengikuti teks terakhir.
   const tokenize = (text: string) =>
-    text.trim().match(/spreadsheet rumit|aplikasi berat penuh iklan|laporan keuanganmu|\S+/gi) || [];
+    text.trim().match(/spreadsheet rumit[.,!?]?|aplikasi berat penuh iklan[.,!?]?|laporan keuanganmu[.,!?]?|\S+/gi) || [];
   const words: HeroWord[] = [
     ...tokenize(title1).map((text): HeroWord => ({
       text,
@@ -79,16 +79,17 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
   return (
     <span aria-label={fullText}>
       <span aria-hidden="true">
-        {words.map((word, index) => {
+        {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
+        {words.slice(0, Math.max(visibleCount, 1)).map((word, index) => {
           const visible = index < visibleCount;
           const isCurrent = index === Math.max(0, visibleCount - 1);
           const highlight =
             word.tone === "green"
-              ? { backgroundColor: "#BBF7D0", color: "#14532D" }
+              ? { backgroundColor: "#065F46", color: "#FFFFFF" }
               : word.tone === "red"
-                ? { backgroundColor: "#FECACA", color: "#7F1D1D" }
+                ? { backgroundColor: "#D50000", color: "#FFFFFF" }
                 : word.tone === "blue"
-                ? { backgroundColor: "#2563EB", color: "#FFFFFF" }
+                ? { backgroundColor: "#1D4ED8", color: "#FFFFFF" }
                 : undefined;
           return (
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
@@ -98,7 +99,6 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
                 style={{
                   ...highlight,
                   visibility: visible ? "visible" : "hidden",
-                  transition: "opacity 180ms ease",
                   opacity: visible ? 1 : 0,
                 }}
               >
@@ -281,7 +281,7 @@ export default function Home() {
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5"
+            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5 min-h-[2.35em]"
             style={{
               fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
               fontFamily: settings.heroFont || undefined,
@@ -334,8 +334,8 @@ export default function Home() {
                     <IconComp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">{item.title}</div>
-                    <div className="text-xs text-slate-600 truncate">{item.sub}</div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug break-words">{item.title}</div>
+                    <div className="text-xs text-slate-600 leading-snug break-words">{item.sub}</div>
                   </div>
                 </div>
               );

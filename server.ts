@@ -337,6 +337,13 @@ async function startServer() {
     });
   });
 
+  // favicon.ico selalu ada (browser/crawler memintanya langsung):
+  // sajikan logo PU shield yang sama, bukan 404.
+  app.get('/favicon.ico', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.redirect(302, '/icon.svg');
+  });
+
   // Kompresi gzip bawaan Node (tanpa dependensi baru) untuk teks/JSON/JS/
   // CSS/SVG di atas 1 KB. Aset biner dan respons kecil dilewati.
   const zlib = require('zlib');

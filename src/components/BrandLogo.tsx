@@ -62,11 +62,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         </svg>
       </span>
       <span className="flex flex-col min-w-0 leading-tight">
-        <span className="font-display font-extrabold text-[15px] sm:text-lg tracking-tight text-slate-900 whitespace-nowrap">
+        <span className="font-display font-extrabold text-[15px] sm:text-lg tracking-tight text-slate-900 break-words">
           {name}
         </span>
         {!hideTagline && (
-          <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 whitespace-nowrap">
+          <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 break-words">
             {shownTagline}
           </span>
         )}
