@@ -71,10 +71,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     >
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap sm:flex-nowrap justify-between min-h-16 sm:h-16 py-2 sm:py-0 items-center gap-x-2 gap-y-2 sm:gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex flex-nowrap justify-between h-16 items-center gap-2 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
-            <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
+            <BrandLogo to="/" appName={settings.appName} tagline={customTagline} hideTaglineOnMobile className="min-w-0" />
 
             {/* Center Navigation Links (5 links) */}
             <div className="hidden lg:flex lg:order-2 items-center gap-6 xl:gap-7 min-w-0">
@@ -97,7 +97,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
             </div>
 
             {/* Right Action Zone */}
-            <div className="order-3 sm:order-2 lg:order-3 flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2 sm:gap-2.5 min-w-0 shrink">
+            <div className="order-3 sm:order-2 lg:order-3 flex w-auto items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 shrink">
               {/* Ubah bahasa selalu tampil di header, login maupun tidak, mobile dan desktop */}
               <LanguageToggle />
               {isAuth ? (
@@ -108,7 +108,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[40px] min-w-0 max-w-full"
                   >
                     <div className="flex flex-col items-end text-right min-w-0">
-                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[104px] sm:max-w-[150px] lg:max-w-[170px]">
+                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[72px] min-[430px]:max-w-[104px] sm:max-w-[150px] lg:max-w-[170px]">
                         {userProfile?.email || t('nav.user')}
                       </span>
                       {userProfile?.subscription &&
@@ -178,7 +178,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                   </Link>
                   <Link
                     to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                    className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-[11px] sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
+                    className="hidden sm:inline-flex items-center bg-[#1D4ED8] hover:bg-[#1E40AF] text-white px-4 py-2.5 rounded-xl font-semibold text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
                   >
                     {t('nav.trial')}
                   </Link>
@@ -189,7 +189,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                className="lg:hidden inline-flex items-center justify-center w-10 h-10 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                className="lg:hidden inline-flex items-center justify-center w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -302,10 +302,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <span>&copy; {new Date().getFullYear()} {settings.appName}. Seluruh hak cipta dilindungi.</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row items-center justify-between gap-2 text-center md:text-left text-[13px] leading-relaxed text-slate-600">
+          <span className="min-w-0 break-words">&copy; {new Date().getFullYear()} {settings.appName || "Portal Uang"}. Seluruh hak cipta dilindungi.</span>
 
-          <span className="font-mono">v{settings.appVersion}</span>
+          <span className="shrink-0 font-mono text-slate-600">v{settings.appVersion}</span>
         </div>
       </footer>
       )}

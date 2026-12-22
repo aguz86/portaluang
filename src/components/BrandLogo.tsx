@@ -8,6 +8,8 @@ interface BrandLogoProps {
   className?: string;
   /** Sembunyikan jargon (hanya logo + nama) bila ruang sangat sempit. */
   hideTagline?: boolean;
+  /** Sembunyikan jargon hanya di layar sangat sempit (header mobile). */
+  hideTaglineOnMobile?: boolean;
   /** Tagline custom dari admin Pengaturan Situs; kosong = jargon bawaan bahasa. */
   tagline?: string;
 }
@@ -22,6 +24,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   appName,
   className = '',
   hideTagline = false,
+  hideTaglineOnMobile = false,
   tagline,
 }) => {
   const { t } = useLanguage();
@@ -54,7 +57,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           {name}
         </span>
         {!hideTagline && (
-          <span className="text-[10px] sm:text-[11px] font-medium text-slate-500 break-words">
+          <span className={`${hideTaglineOnMobile ? "hidden min-[430px]:block " : ""}text-[11px] font-medium text-slate-600 break-words`}>
             {shownTagline}
           </span>
         )}

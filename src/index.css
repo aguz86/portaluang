@@ -178,104 +178,6 @@ button, input, select, textarea {
   }
 }
 
-/* Multi-Theme User Scope Tokens */
-.user-theme-scope,
-.user-theme-scope[data-user-theme="fintech_light"] {
-  --ut-canvas: #DCE6F4;
-  --ut-surface: #EEF3FA;
-  --ut-surface-alt: #E2EAF5;
-  --ut-surface-hover: #D6E1F0;
-  --ut-elevated: #F7FAFE;
-  --ut-header-bg: rgba(238, 243, 250, 0.92);
-  --ut-border: rgba(148, 163, 184, 0.48);
-  --ut-border-soft: rgba(148, 163, 184, 0.30);
-  --ut-ink: #0F172A;
-  --ut-ink-2: #334155;
-  --ut-ink-muted: #64748B;
-  --ut-accent: #2563EB;
-  --ut-accent-hover: #1D4ED8;
-  --ut-accent-soft: rgba(37, 99, 235, 0.11);
-  --ut-accent-ink: #1D4ED8;
-  --ut-chart-grid: rgba(148, 163, 184, 0.32);
-  --ut-chart-tick: #64748B;
-  --ut-tooltip-bg: #F7FAFE;
-  --ut-tooltip-border: #CBD5E1;
-  background-color: var(--ut-canvas);
-  color: var(--ut-ink);
-}
-
-.user-theme-scope[data-user-theme="wealth_elite"] {
-  --ut-canvas: #E7DFD3;
-  --ut-surface: #F5EFE4;
-  --ut-surface-alt: #EBE3D5;
-  --ut-surface-hover: #E0D6C5;
-  --ut-elevated: #FAF6EE;
-  --ut-header-bg: rgba(245, 239, 228, 0.92);
-  --ut-border: rgba(168, 152, 130, 0.45);
-  --ut-border-soft: rgba(168, 152, 130, 0.28);
-  --ut-ink: #1C1917;
-  --ut-ink-2: #44403C;
-  --ut-ink-muted: #78716C;
-  --ut-accent: #0F766E;
-  --ut-accent-hover: #115E59;
-  --ut-accent-soft: rgba(15, 118, 110, 0.12);
-  --ut-accent-ink: #0F766E;
-  --ut-chart-grid: rgba(168, 152, 130, 0.30);
-  --ut-chart-tick: #78716C;
-  --ut-tooltip-bg: #FAF6EE;
-  --ut-tooltip-border: #D6CEC0;
-  background-color: var(--ut-canvas);
-  color: var(--ut-ink);
-}
-
-.user-theme-scope[data-user-theme="fintech_dark"] {
-  --ut-canvas: #080E1A;
-  --ut-surface: #111B30;
-  --ut-surface-alt: #18243E;
-  --ut-surface-hover: #213050;
-  --ut-elevated: #192642;
-  --ut-header-bg: rgba(17, 27, 48, 0.92);
-  --ut-border: rgba(51, 65, 85, 0.78);
-  --ut-border-soft: rgba(51, 65, 85, 0.50);
-  --ut-ink: #F1F5F9;
-  --ut-ink-2: #CBD5E1;
-  --ut-ink-muted: #94A3B8;
-  --ut-accent: #3B82F6;
-  --ut-accent-hover: #2563EB;
-  --ut-accent-soft: rgba(59, 130, 246, 0.16);
-  --ut-accent-ink: #60A5FA;
-  --ut-chart-grid: rgba(51, 65, 85, 0.65);
-  --ut-chart-tick: #94A3B8;
-  --ut-tooltip-bg: #18243E;
-  --ut-tooltip-border: #334155;
-  background-color: var(--ut-canvas);
-  color: var(--ut-ink);
-}
-
-.user-theme-scope[data-user-theme="aurora_finance"] {
-  --ut-canvas: #071415;
-  --ut-surface: #0E2224;
-  --ut-surface-alt: #142D30;
-  --ut-surface-hover: #1B3B3F;
-  --ut-elevated: #163235;
-  --ut-header-bg: rgba(14, 34, 36, 0.92);
-  --ut-border: rgba(45, 90, 95, 0.65);
-  --ut-border-soft: rgba(45, 90, 95, 0.42);
-  --ut-ink: #ECFDF5;
-  --ut-ink-2: #CBE4DF;
-  --ut-ink-muted: #8AB0AA;
-  --ut-accent: #059669;
-  --ut-accent-hover: #047857;
-  --ut-accent-soft: rgba(16, 185, 129, 0.16);
-  --ut-accent-ink: #34D399;
-  --ut-chart-grid: rgba(45, 90, 95, 0.55);
-  --ut-chart-tick: #8AB0AA;
-  --ut-tooltip-bg: #142D30;
-  --ut-tooltip-border: #2D5A5F;
-  background-color: var(--ut-canvas);
-  color: var(--ut-ink);
-}
-
 /* Surface & Canvas Harmony (All 4 User Themes) */
 .user-theme-scope .bg-\[\#F4F7FC\],
 .user-theme-scope .bg-\[\#F4F7FC\]\/60 {
@@ -825,41 +727,6 @@ div.fixed.inset-0 > form {
   .invoice-print-area * { color: #0f172a !important; background: #ffffff !important; border-color: #cbd5e1 !important; box-shadow: none !important; }
 }
 
-/* theme-clean: rekomendasi utama, putih bersih readable */
-.user-theme-scope[data-user-theme="clean"] {
-  --ut-canvas: #F6F7F9; --ut-surface: #FFFFFF; --ut-surface-alt: #F1F5F9;
-  --ut-surface-hover: #E8EEF5; --ut-elevated: #FFFFFF;
-  --ut-header-bg: rgba(255,255,255,0.94);
-  --ut-border: rgba(100,116,139,0.35); --ut-border-soft: rgba(100,116,139,0.20);
-  --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #64748B;
-  --ut-chart-grid: rgba(100,116,139,0.25); --ut-chart-tick: #64748B;
-  --ut-tooltip-bg: #FFFFFF; --ut-tooltip-border: #CBD5E1;
-  background-color: var(--ut-canvas); color: var(--ut-ink);
-}
-/* theme-neobrutalism: border tegas + bayangan keras, teks tetap hitam terbaca */
-.user-theme-scope[data-user-theme="neobrutalism"] {
-  --ut-canvas: #FFF6E5; --ut-surface: #FFFFFF; --ut-surface-alt: #FFF1D6;
-  --ut-surface-hover: #FFE8BD; --ut-elevated: #FFFFFF;
-  --ut-header-bg: rgba(255,246,229,0.96);
-  --ut-border: #111111; --ut-border-soft: rgba(17,17,17,0.55);
-  --ut-ink: #111111; --ut-ink-2: #262626; --ut-ink-muted: #525252;
-  --ut-chart-grid: rgba(17,17,17,0.25); --ut-chart-tick: #404040;
-  --ut-tooltip-bg: #FFFFFF; --ut-tooltip-border: #111111;
-  background-color: var(--ut-canvas); color: var(--ut-ink);
-}
-.user-theme-scope[data-user-theme="neobrutalism"] .rounded-3xl.border,
-.user-theme-scope[data-user-theme="neobrutalism"] .rounded-2xl.border {
-  border: 2px solid #111111 !important;
-  border-radius: 1rem !important;
-  box-shadow: 4px 4px 0 #111111 !important;
-}
-.user-theme-scope[data-user-theme="neobrutalism"] button,
-.user-theme-scope[data-user-theme="neobrutalism"] a[class*="rounded"] {
-  border-radius: 0.75rem !important;
-}
-.user-theme-scope[data-user-theme="neobrutalism"] h1,
-.user-theme-scope[data-user-theme="neobrutalism"] h2,
-.user-theme-scope[data-user-theme="neobrutalism"] h3 { letter-spacing: -0.01em; }
 /* accent-color: pilihan aksen per user menimpa biru hardcoded, kontras aman */
 .user-theme-scope[data-accent] .bg-\[\#2563EB\] { background-color: var(--ut-accent) !important; }
 .user-theme-scope[data-accent] .hover\:bg-\[\#1D4ED8\]:hover { background-color: var(--ut-accent-hover) !important; }
@@ -1040,15 +907,6 @@ body { background-color: #F7F8FA; color: #0F172A; }
 
 /* Grafik: grid & label mengikuti tema (seri pemasukan/pengeluaran
    diseragamkan hijau/merah di komponen grafik). */
-.user-theme-scope .recharts-cartesian-grid line { stroke: var(--ut-chart-grid); }
-.user-theme-scope .recharts-text { fill: var(--ut-chart-tick); }
-.user-theme-scope .recharts-tooltip-wrapper .recharts-default-tooltip {
-  background-color: var(--ut-tooltip-bg) !important;
-  border-color: var(--ut-tooltip-border) !important;
-  color: var(--ut-ink) !important;
-  border-radius: 0.75rem !important;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.10) !important;
-}
 /* Seri grafik satu makna: pemasukan hijau, pengeluaran merah,
    di dashboard dan laporan, terang maupun gelap. */
 .user-theme-scope .recharts-bar path[fill="var(--ut-accent)"],
@@ -1214,15 +1072,6 @@ body .text-\[9px\], body .text-\[10px\], body .text-\[11px\],
 body .sm\:text-\[10px\], body .sm\:text-\[11px\] {
   font-size: 0.8125rem; line-height: 1.4;
 }
-/* Landing dikunci Clean walau scope anak membawa data-theme-dark
-   dari tema user (mis. halaman afiliasi): teks redup tetap gelap
-   terbaca di kartu putih, bukan pucat khas tema gelap. */
-.landing-shell, .landing-shell[data-theme-dark="true"] {
-  --ut-accent: #2563EB; --ut-accent-hover: #1D4ED8;
-  --ut-accent-ink: #1D4ED8; --ut-accent-soft: rgba(37, 99, 235, 0.11);
-  --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #475569;
-  color: #0F172A; background-color: #F7F8FA;
-}
 .landing-shell[data-theme-dark="true"] .text-slate-400 { color: #5B6B80 !important; }
 .landing-shell[data-theme-dark="true"] .text-slate-500,
 .landing-shell[data-theme-dark="true"] .text-slate-600 { color: #475569 !important; }
@@ -1258,3 +1107,11 @@ body .sm\:text-\[10px\], body .sm\:text-\[11px\] {
   .landing-shell table.min-w-\[600px\] { min-width: 30rem !important; }
   .landing-shell table .text-slate-400 { color: #5B6B80 !important; }
 }
+
+/* portal-range: area sentuh 44px, rel 8px, pegangan 24px kontras */
+.portal-range { -webkit-appearance:none; appearance:none; height:44px; background:transparent; }
+.portal-range::-webkit-slider-runnable-track { height:8px; border-radius:999px; background:#CBD5E1; }
+.portal-range::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:24px; height:24px; margin-top:-8px; border-radius:999px; background:#1D4ED8; border:3px solid #FFFFFF; box-shadow:0 1px 4px rgba(15,23,42,.35); }
+.portal-range::-moz-range-track { height:8px; border-radius:999px; background:#CBD5E1; }
+.portal-range::-moz-range-thumb { width:18px; height:18px; border-radius:999px; background:#1D4ED8; border:3px solid #FFFFFF; box-shadow:0 1px 4px rgba(15,23,42,.35); }
+.portal-range:focus-visible { outline:2px solid #1D4ED8; outline-offset:2px; border-radius:12px; }

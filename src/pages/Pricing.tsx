@@ -43,7 +43,7 @@ export default function Pricing() {
                 to={planHref(plan.id)}
                 onClick={() => saveSelectedPlan(plan.id)}
                 aria-label={`${isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}`}
-                className={`snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                className={`group snap-start shrink-0 w-[84vw] max-w-[330px] lg:w-auto lg:max-w-none lg:flex-1 lg:min-w-0 p-5 sm:p-6 rounded-3xl flex flex-col justify-between transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isPopular
                     ? "bg-white border-2 border-[#2563EB] shadow-[0_12px_32px_rgba(37,99,235,0.12)]"
                     : "bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-slate-300"
@@ -67,7 +67,7 @@ export default function Pricing() {
                     )}
                     <div className="text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
                       {plan.price === 0 ? (
-                        <span className="text-emerald-600">Rp 0</span>
+                        <span className="text-emerald-700">Rp 0</span>
                       ) : (
                         <span>Rp {plan.price.toLocaleString("id-ID")}</span>
                       )}
@@ -94,15 +94,15 @@ export default function Pricing() {
 
                 <div>
                   <span
-                    className={`w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                    className={`w-full min-h-[48px] px-3 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors text-center ${
                       isPopular
-                        ? "bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm shadow-blue-600/20"
+                        ? "bg-[#1D4ED8] group-hover:bg-[#1E40AF] text-white shadow-sm shadow-blue-600/20"
                         : isTrial
-                        ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                        : "bg-slate-100 hover:bg-slate-200 text-slate-900"
+                        ? "bg-emerald-700 group-hover:bg-emerald-800 text-white"
+                        : "bg-slate-200 group-hover:bg-slate-300 text-slate-950 border border-slate-300"
                     }`}
                   >
-                    <span>{isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{isTrial ? "Mulai Uji Coba Gratis 24 Jam" : `Pilih ${plan.name}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </span>
                   <p className="text-[11px] text-center text-slate-500 mt-2 font-medium">
@@ -126,7 +126,7 @@ export default function Pricing() {
           <Link
             to={planHref(getSavedSelectedPlan() || "monthly")}
             onClick={() => saveSelectedPlan(getSavedSelectedPlan() || "monthly")}
-            className="inline-flex shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors"
+            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 px-6 py-3 bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-bold rounded-xl text-sm transition-colors"
           >
             {isAuth ? "Lanjut ke Pembayaran" : "Daftar Sekarang & Mulai"} <ArrowRight className="w-4 h-4" />
           </Link>

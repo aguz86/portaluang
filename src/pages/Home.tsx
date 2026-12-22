@@ -330,14 +330,14 @@ export default function Home() {
                   key={idx}
                   to={item.to}
                   aria-label={`${item.title}: lihat fitur`}
-                  className="p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  className="min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-start sm:items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
                   <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center shrink-0`}>
                     <IconComp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug break-words">{item.title}</div>
-                    <div className="text-xs text-slate-600 leading-snug break-words">{item.sub}</div>
+                    <div className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug [overflow-wrap:anywhere]">{item.title}</div>
+                    <div className="text-[13px] text-slate-600 leading-snug [overflow-wrap:anywhere]">{item.sub}</div>
                   </div>
                 </Link>
               );
@@ -435,7 +435,7 @@ export default function Home() {
                     step={500000}
                     value={Math.min(monthlyIncome, 100000000)}
                     onChange={handleSliderChange}
-                    className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-[#2563EB]"
+                    className="portal-range w-full cursor-pointer" aria-label="Penggeser pemasukan bulanan"
                   />
                 </div>
               </div>
@@ -525,7 +525,7 @@ export default function Home() {
                   key={feat.title}
                   to="/features"
                   aria-label={`${feat.title}: lihat semua fitur`}
-                  className={`${feat.span} p-5 sm:p-6 rounded-2xl bg-[#F4F7FC]/60 border border-slate-200/80 hover:border-blue-300 hover:bg-white transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]`}
+                  className={`${feat.span} min-w-0 h-full p-5 sm:p-6 rounded-2xl bg-[#F4F7FC]/60 border border-slate-200/80 hover:border-blue-300 hover:bg-white transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-4">
@@ -534,8 +534,8 @@ export default function Home() {
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
-                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 leading-snug [overflow-wrap:anywhere]">{feat.title}</h3>
+                    <p className="text-slate-700 text-sm leading-relaxed [overflow-wrap:anywhere]">{feat.desc}</p>
                   </div>
                 </Link>
               );

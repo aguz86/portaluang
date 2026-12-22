@@ -216,21 +216,21 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                 aria-label={`Banner ${i + 1}: ${trField(banner.title, banner.titleEn)}`}
                 aria-current={i === safeIndex}
                 onClick={() => go(i)}
-                className="flex min-h-[44px] min-w-[32px] items-center justify-center px-1"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center px-1"
               >
-                <span className={`h-1.5 rounded-full transition-all ${i === safeIndex ? 'w-6 bg-[#2563EB]' : 'w-1.5 bg-slate-300'}`} />
+                <span className={`h-2 rounded-full transition-all ${i === safeIndex ? 'w-7 bg-[#1D4ED8]' : 'w-2 bg-slate-400'}`} />
               </button>
             ))}
           </div>
           <button
             type="button" aria-label={tr('Banner sebelumnya')} onClick={() => go(safeIndex - 1)}
-            className="absolute left-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+            className="absolute left-2 top-[52px] hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
             type="button" aria-label={tr('Banner berikutnya')} onClick={() => go(safeIndex + 1)}
-            className="absolute right-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
+            className="absolute right-2 top-[52px] hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
