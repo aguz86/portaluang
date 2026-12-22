@@ -177,6 +177,9 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
           <p className="mt-3 text-sm leading-relaxed text-slate-600">
             Bukan untuk melarang senang-senang. Ini cermin kecil supaya lapar mata terlihat sebelum jadi melewati anggaran.
           </p>
+          <button type="button" onClick={() => setActiveTab('reports')} className="mt-4 min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">
+            Lihat statistik
+          </button>
         </article>
 
         <article className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
@@ -207,13 +210,13 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
           </div>
           <ul className="mt-3 space-y-2 text-sm text-amber-950">
             {data.warnings.map((warning) => (
-              <li key={warning.name} className="flex flex-wrap justify-between gap-2 rounded-2xl bg-white/70 px-4 py-3">
+              <li key={warning.name}><button type="button" onClick={() => setActiveTab('zero_based')} aria-label={`Buka Anggaran pos ${warning.name}`} className="flex w-full flex-wrap justify-between gap-2 rounded-2xl bg-white/70 px-4 py-3 text-left transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600">
                 <span className="font-semibold">{warning.name}</span>
                 <span className="tabular-nums">
                   {warning.percent}% terpakai · {formatRupiah(warning.used)} dari {formatRupiah(warning.planned)}
                   {warning.percent >= 100 ? ' · sudah melewati anggaran' : ' · mendekati batas'}
                 </span>
-              </li>
+              </button></li>
             ))}
           </ul>
           <p className="mt-3 text-sm text-amber-900">Tidak menghakimi. Kalau memang kebutuhan, catat saja. Kalau keinginan, jeda semalam sering membantu.</p>

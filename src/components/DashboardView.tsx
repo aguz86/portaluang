@@ -191,6 +191,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const shortcutModules = [
     {
       label: 'Anggaran',
+      tab: 'zero_based' as ActiveTab,
       path: '/app/budget',
       icon: Calculator,
       bg: 'bg-blue-50',
@@ -198,6 +199,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Tagihan',
+      tab: 'bills' as ActiveTab,
       path: '/app/bills',
       icon: Receipt,
       bg: 'bg-rose-50',
@@ -205,6 +207,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Tabungan',
+      tab: 'sinking_funds' as ActiveTab,
       path: '/app/goals',
       icon: Target,
       bg: 'bg-emerald-50',
@@ -212,6 +215,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Investasi',
+      tab: 'investments' as ActiveTab,
       path: '/app/investments',
       icon: TrendingUp,
       bg: 'bg-indigo-50',
@@ -219,6 +223,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Gajian',
+      tab: 'payday' as ActiveTab,
       path: '/app/payday',
       icon: CalendarClock,
       bg: 'bg-amber-50',
@@ -226,6 +231,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Kekayaan',
+      tab: 'net_worth' as ActiveTab,
       path: '/app/net-worth',
       icon: PieChartIcon,
       bg: 'bg-cyan-50',
@@ -240,6 +246,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     },
     {
       label: 'Panduan',
+      tab: 'guide' as ActiveTab,
       path: '/app/guide',
       icon: BookOpen,
       bg: 'bg-slate-100',
@@ -273,9 +280,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
                 </div>
                 <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap">
-                  <h2 className="min-w-0 text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-words">
-                    {maskVal(netWorth)}
-                  </h2>
+                  <button type="button" onClick={() => handleTabNavigate('net_worth', '/app/net-worth')} aria-label="Buka Kekayaan Bersih" className="min-w-0 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"><span className="block text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-words">{maskVal(netWorth)}</span></button>
                   <button
                     type="button"
                     onClick={() => setHideBalances(!hideBalances)}
@@ -319,24 +324,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Assets & Monthly Cashflow Summary */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2.5 sm:gap-3 py-3 px-3.5 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
-              <div className="col-span-2 min-w-0 sm:col-span-1">
+              <button type="button" onClick={() => handleTabNavigate('accounts_debt', '/app/accounts')} aria-label="Buka Dompet untuk total aset" className="col-span-2 min-w-0 rounded-xl text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:col-span-1">
                 <p className="text-xs text-blue-100/85 font-medium">{t('dash.totalAssets')}</p>
                 <p className="text-base font-bold text-white tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(totalAssets)}
                 </p>
-              </div>
-              <div className="min-w-0 border-t border-white/15 pt-2.5 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-3">
+              </button>
+              <button type="button" onClick={() => handleTabNavigate('transactions', '/app/transactions')} aria-label="Buka Riwayat untuk pemasukan bulan ini" className="min-w-0 rounded-xl border-t border-white/15 pt-2.5 text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-3">
                 <p className="text-xs text-blue-100/85 font-medium">{t('common.income')}</p>
                 <p className="text-base font-bold text-emerald-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyIncome, '+')}
                 </p>
-              </div>
-              <div className="min-w-0 border-t border-l border-white/15 pt-2.5 pl-3 sm:border-t-0 sm:pt-0">
+              </button>
+              <button type="button" onClick={() => handleTabNavigate('transactions', '/app/transactions')} aria-label="Buka Riwayat untuk pengeluaran bulan ini" className="min-w-0 rounded-xl border-t border-l border-white/15 pt-2.5 pl-3 text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:border-t-0 sm:pt-0">
                 <p className="text-xs text-blue-100/85 font-medium">{t('common.expense')}</p>
                 <p className="text-base font-bold text-rose-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyExpenses, '-')}
                 </p>
-              </div>
+              </button>
             </div>
 
             <button
@@ -430,7 +435,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     type="button"
                     onClick={() => {
                       if (mod.action) mod.action();
-                      else if (mod.path) navigate(mod.path);
+                      else if (mod.tab && mod.path) handleTabNavigate(mod.tab, mod.path);
                     }}
                     className="flex min-h-[76px] flex-col items-center justify-start gap-1.5 py-2.5 px-0.5 rounded-2xl hover:bg-slate-50 active:bg-slate-100 transition-colors group"
                   >
@@ -449,9 +454,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Highlight Status Banner (Reference Promo/Status Strip) */}
-          <div
+          <button
+            type="button"
+            aria-label="Buka Anggaran"
             onClick={() => handleTabNavigate('zero_based', '/app/budget')}
-            className="rounded-2xl bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] p-4 text-white flex items-center justify-between gap-3 cursor-pointer hover:opacity-95 transition-opacity"
+            className="w-full rounded-2xl bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] p-4 text-left text-white flex items-center justify-between gap-3 cursor-pointer hover:opacity-95 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-blue-200 uppercase tracking-wider">
@@ -466,7 +473,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center shrink-0">
               <ChevronRight className="w-5 h-5" />
             </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -482,9 +489,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 4 Clean KPI Cards (2-col Mobile Bento Grid -> 4-col Desktop) */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* Arus Kas Bulan Ini */}
-        <div
+        <button
+          type="button"
+          aria-label="Buka Riwayat"
           onClick={() => handleTabNavigate('transactions', '/app/transactions')}
-          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+          className="w-full bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-semibold text-slate-500 truncate">Arus Kas Bln Ini</span>
@@ -498,12 +507,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">
             Selisih masuk &amp; keluar bulan ini
           </p>
-        </div>
+        </button>
 
         {/* Pos Belum Dialokasi */}
-        <div
+        <button
+          type="button"
+          aria-label="Buka Anggaran"
           onClick={() => handleTabNavigate('zero_based', '/app/budget')}
-          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+          className="w-full bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-semibold text-slate-500 truncate">Belum Dialokasi</span>
@@ -529,12 +540,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ? 'Siap dibagi ke amplop'
               : 'Melebihi saldo kas'}
           </p>
-        </div>
+        </button>
 
         {/* Tagihan Belum Lunas */}
-        <div
+        <button
+          type="button"
+          aria-label="Buka Tagihan"
           onClick={() => handleTabNavigate('bills', '/app/bills')}
-          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+          className="w-full bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-semibold text-slate-500 truncate">
@@ -550,12 +563,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">
             {unpaidBills.length > 0 ? 'Jatuh tempo perlu dibayar' : 'Semua tagihan lunas'}
           </p>
-        </div>
+        </button>
 
         {/* Sinking Funds */}
-        <div
+        <button
+          type="button"
+          aria-label="Buka Tabungan"
           onClick={() => handleTabNavigate('sinking_funds', '/app/goals')}
-          className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
+          className="w-full bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-semibold text-slate-500 truncate">
@@ -571,7 +586,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-xs text-slate-500 mt-1.5 truncate">
             Target {hideBalances ? '••••' : formatRupiah(totalSinkingTarget)}
           </p>
-        </div>
+        </button>
       </div>
 
       {/* Analytics Row: Bar/Area Statistics + Donut Category Chart */}
@@ -630,10 +645,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Right 5 Cols: Category Donut Breakdown */}
         <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-[1.75rem] p-4 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col justify-between">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">Ringkasan Pengeluaran</h3>
-            <p className="text-xs text-slate-500">Distribusi kategori pengeluaran bulan ini</p>
-          </div>
+          <button type="button" onClick={() => handleTabNavigate('reports', '/app/reports')} aria-label="Buka Statistik untuk ringkasan pengeluaran" className="rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
+            <span className="block text-base font-bold text-slate-900">Ringkasan Pengeluaran</span>
+            <span className="block text-xs text-slate-500">Distribusi kategori pengeluaran bulan ini · ketuk untuk Statistik</span>
+          </button>
 
           {pieData.length > 0 ? (
             <>
@@ -655,7 +670,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {pieData.map((item, i) => {
                   const pct = monthlyExpenses > 0 ? Math.round((item.value / monthlyExpenses) * 100) : 0;
                   return (
-                    <div key={item.name} className="flex items-center justify-between text-slate-700 py-0.5">
+                    <button key={item.name} type="button" onClick={() => handleTabNavigate('reports', '/app/reports')} aria-label={`Buka Statistik kategori ${item.name}`} className="flex w-full items-center justify-between rounded-lg px-1 py-1 text-left text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -667,7 +682,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0 ml-2">
                         {hideBalances ? '••••' : formatRupiah(item.value)}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -713,10 +728,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 const isTransfer = tx.type === 'transfer';
 
                 return (
-                  <div
+                  <button
                     key={tx.id}
+                    type="button"
+                    aria-label={`Buka Riwayat transaksi ${tx.payee}`}
                     onClick={() => handleTabNavigate('transactions', '/app/transactions')}
-                    className="flex items-center justify-between gap-3 py-3 hover:bg-slate-50/80 px-2 -mx-2 rounded-2xl transition-colors cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-slate-50/80 px-2 -mx-2 rounded-2xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -753,7 +770,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ? '••••••'
                         : `${isIncome ? '+' : isTransfer ? '' : '-'}${formatRupiah(Math.abs(tx.amount))}`}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -781,10 +798,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <div className="space-y-2">
                 {unpaidBills.slice(0, 3).map((b) => (
-                  <div
+                  <button
                     key={b.id}
+                    type="button"
+                    aria-label={`Buka Tagihan ${b.name}`}
                     onClick={() => handleTabNavigate('bills', '/app/bills')}
-                    className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 hover:bg-slate-100/80 transition-colors cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 p-3 text-left rounded-2xl bg-slate-50 hover:bg-slate-100/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
@@ -793,7 +812,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="text-xs font-bold font-mono text-rose-600 tabular-nums shrink-0">
                       {hideBalances ? '••••' : formatRupiah(b.amount)}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -818,7 +837,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {sinkingFunds.slice(0, 3).map((sf) => {
                   const pct = sf.targetAmount > 0 ? Math.min(100, Math.round((sf.currentAmount / sf.targetAmount) * 100)) : 0;
                   return (
-                    <div key={sf.id} className="space-y-1.5">
+                    <button key={sf.id} type="button" onClick={() => handleTabNavigate('sinking_funds', '/app/goals')} aria-label={`Buka Tabungan ${sf.name}`} className="block w-full space-y-1.5 rounded-xl p-1 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-800 truncate">{sf.name}</span>
                         <span className="font-mono font-bold text-[#2563EB] tabular-nums">{pct}%</span>
@@ -829,7 +848,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
