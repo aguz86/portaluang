@@ -2,6 +2,7 @@ import React from 'react';
 import { useLanguage } from '../i18n';
 
 const ITEMS_ID = [
+  'Tinggalkan spreadsheet rumit, aplikasi berat penuh iklan. Beralih ke Portal Uang yang ringan dan clean',
   'Uji coba gratis 24 jam, tanpa kartu kredit',
   'Catat pemasukan, pengeluaran, dan anggaran dengan bahasa awam',
   'Kirim foto struk lewat bot Telegram, kamu konfirmasi dulu sebelum tersimpan',
@@ -11,6 +12,7 @@ const ITEMS_ID = [
 ];
 
 const ITEMS_EN = [
+  'Leave complicated spreadsheets and heavy, ad-filled apps behind. Switch to Portal Uang, light and clean',
   'Free 24-hour trial, no credit card needed',
   'Track income, spending, and budgets in plain language',
   'Send a receipt photo via the Telegram bot, you confirm before it is saved',
