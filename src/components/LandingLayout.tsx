@@ -316,7 +316,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           href={whatsapp}
           target="_blank"
           rel="noopener noreferrer"
-          className="fixed bottom-5 right-5 z-40 bg-[#25D366] text-white w-12 h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center group"
+          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:right-5 z-30 bg-[#25D366] text-white w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center group"
           aria-label="WhatsApp Admin"
         >
           <FaWhatsapp className="w-6 h-6" />

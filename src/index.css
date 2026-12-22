@@ -1193,3 +1193,38 @@ html { scroll-padding-top: 5rem; }
   -webkit-line-clamp: unset; line-clamp: unset;
   overflow-wrap: break-word; word-break: normal;
 }
+
+/* ============================================================
+   visual-qc refill: gap desktop member/admin, teks admin gelap,
+   anti overlap teks panjang semua halaman & semua tema.
+   Mobile sudah rapat di lapisan qc-refill; desktop member
+   gap-8/space-y-8 masih 32px dan admin slate/stone 700-900
+   gelap di atas stone gelap belum dipetakan.
+   ============================================================ */
+/* Grid/flex tidak menimpa teks panjang di lebar berapa pun
+   (sebelumnya hanya mobile member/admin). */
+:where(.landing-shell, .member-portal-shell, .admin-shell)
+  :where(.grid > *, .flex > *) { min-width: 0; }
+:where(.landing-shell, .member-portal-shell, .admin-shell)
+  :where(p, li, td, th, a, span) { overflow-wrap: break-word; }
+@media (min-width: 641px) {
+  /* Desktop: antar box rapat merata, tidak berjauhan. */
+  :where(.member-portal-shell, .admin-shell) .gap-8 { gap: 1.25rem !important; }
+  :where(.member-portal-shell, .admin-shell) .gap-12 { gap: 1.5rem !important; }
+  :where(.member-portal-shell, .admin-shell)
+    .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem !important; }
+  .member-portal-shell .mb-8, .member-portal-shell .mt-8 { margin-bottom: 1.25rem !important; }
+  .member-portal-shell .mt-8 { margin-top: 1.25rem !important; }
+  .member-portal-shell :where(div, section, article).p-8 { padding: 1.5rem !important; }
+  .member-portal-shell .py-10 { padding-top: 1.75rem !important; padding-bottom: 1.75rem !important; }
+  .member-portal-shell .py-12 { padding-top: 2rem !important; padding-bottom: 2rem !important; }
+}
+/* Admin selalu gelap: teks slate/stone 700-900 wajib terang,
+   kecuali di kartu terang yang teksnya tetap gelap. */
+.admin-shell .text-slate-700, .admin-shell .text-slate-800,
+.admin-shell .text-slate-900, .admin-shell .text-stone-700,
+.admin-shell .text-stone-800, .admin-shell .text-stone-900 { color: #E7E5E4 !important; }
+.admin-shell :where(.bg-white, .bg-slate-50, .bg-slate-100, .bg-amber-50,
+  .bg-emerald-50, .bg-rose-50, .bg-blue-50, .bg-sky-50, .bg-indigo-50,
+  .bg-violet-50) :where(.text-slate-700, .text-slate-800, .text-slate-900,
+  .text-stone-700, .text-stone-800, .text-stone-900) { color: #1C1917 !important; }

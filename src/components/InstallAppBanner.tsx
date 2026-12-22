@@ -25,7 +25,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({ pwa }) => {
   };
 
   return (
-    <div className="fixed bottom-20 lg:bottom-5 right-3 left-3 sm:left-auto sm:right-6 sm:w-96 z-40 animate-fadeIn select-none">
+    <div className="fixed bottom-20 lg:bottom-24 right-3 left-3 sm:left-auto sm:right-6 sm:w-96 z-40 animate-fadeIn select-none">
       <div className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-4 shadow-xl shadow-slate-900/10 relative overflow-hidden">
         <div className="flex items-start gap-3.5">
           <div className="w-11 h-11 rounded-2xl bg-[#EFF6FF] border border-blue-200 p-1 flex items-center justify-center shrink-0">
@@ -48,7 +48,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({ pwa }) => {
             <div className="flex items-center gap-2 mt-3">
               <button
                 onClick={handleInstallClick}
-                className="px-3.5 py-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95 whitespace-nowrap"
+                className="px-3.5 py-1.5 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Pasang Sekarang</span>
@@ -56,7 +56,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({ pwa }) => {
 
               <button
                 onClick={() => setShowModal(true)}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap"
+                className="px-3 py-1.5 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 Panduan
               </button>
