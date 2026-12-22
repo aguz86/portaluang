@@ -6,9 +6,12 @@
 //      agar query per pemilik tidak lagi memindai id LIKE '%@%'.
 //   2. Tabel mirror relasional portal_users, portal_user_workspaces,
 //      portal_payments, portal_contact_tickets, portal_reviews yang
-//      di-backfill dari app_state dan disegarkan berkala.
-// Tidak ada baris app_state yang diubah/dihapus, tidak ada jalur baca
-// aplikasi yang dialihkan ke tabel mirror pada tahap ini, dan
+//      di-backfill dari app_state, disegarkan berkala, dan baris yang
+//      terhapus dari sumber ikut terhapus dari mirror (prune).
+// Tidak ada baris app_state yang diubah/dihapus. Satu fitur baca
+// (jumlah pengguna terdaftar, server/userCount.ts) memakai mirror
+// hanya bila sinkron terakhir segar dan jumlahnya sama persis dengan
+// sumber app_state; selain itu kembali ke hitung app_state. Dan
 // kredensial (user_auth_*, admin, OTP) tidak pernah dimirror.
 // Field sensitif tingkat atas (hash kata sandi, token, nomor ponsel,
 // QR/VA pembayaran) dibuang dari salinan mirror.
@@ -174,8 +177,18 @@ ALTER TABLE portal_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE portal_contact_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE portal_reviews ENABLE ROW LEVEL SECURITY;
 
+-- Penanda sinkron mirror terakhir yang tuntas (backfill + prune semua
+-- langkah berhasil). Jalur baca mirror wajib memeriksa kesegarannya.
+CREATE TABLE IF NOT EXISTS portal_mirror_sync_state (
+  id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+  last_synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE portal_mirror_sync_state ENABLE ROW LEVEL SECURITY;
+
 INSERT INTO portal_schema_migrations (version, name)
-VALUES (1, 'owner_email index and relational mirror tables')
+VALUES
+  (1, 'owner_email index and relational mirror tables'),
+  (2, 'mirror delete sync and guarded user-count read')
 ON CONFLICT (version) DO NOTHING;
 `;
 
@@ -346,6 +359,108 @@ WHERE portal_reviews.payload IS DISTINCT FROM EXCLUDED.payload`,
   },
 ];
 
+// Sinkron hapus: baris mirror yang sumbernya sudah tidak ada di
+// app_state ikut terhapus, agar mirror tidak menyimpan data basi
+// (termasuk data pribadi user yang sudah dihapus). Pengaman:
+// - Koleksi array (payments/tickets/reviews) hanya di-prune bila baris
+//   sumbernya ADA dan bentuknya array yang sah; sumber hilang/rusak
+//   berarti lewati prune, bukan mengosongkan mirror.
+// - Profil terhapus tetapi sync masih ada: user tetap tercatat,
+//   field profilnya dikosongkan, bukan dibiarkan basi.
+// - Workspace di-prune sebelum user (FK cascade tetap pengaman akhir).
+const PRUNE: Array<{ name: string; sql: string }> = [
+  {
+    name: 'portal_user_workspaces_delete',
+    sql: `
+DELETE FROM portal_user_workspaces w
+WHERE NOT EXISTS (
+  SELECT 1 FROM app_state a
+  WHERE a.owner_email = w.owner_email
+    AND lower(a.id) = w.owner_email
+    AND jsonb_typeof(COALESCE(a.data, '{}'::jsonb)) = 'object'
+)`,
+  },
+  {
+    name: 'portal_users_profile_cleared',
+    sql: `
+UPDATE portal_users u
+SET display_name = NULL, city = NULL, profile = '{}'::jsonb,
+    source_updated_at = NULL, updated_at = NOW()
+WHERE NOT EXISTS (
+    SELECT 1 FROM app_state a
+    WHERE a.owner_email = u.owner_email
+      AND a.id = 'user_profile_' || u.owner_email
+      AND jsonb_typeof(COALESCE(a.data, '{}'::jsonb)) = 'object'
+  )
+  AND EXISTS (
+    SELECT 1 FROM app_state a
+    WHERE a.owner_email = u.owner_email AND lower(a.id) = u.owner_email
+  )
+  AND (u.display_name IS NOT NULL OR u.city IS NOT NULL
+       OR u.profile <> '{}'::jsonb OR u.source_updated_at IS NOT NULL)`,
+  },
+  {
+    name: 'portal_users_delete',
+    sql: `
+DELETE FROM portal_users u
+WHERE NOT EXISTS (
+    SELECT 1 FROM app_state a
+    WHERE a.owner_email = u.owner_email
+      AND a.id = 'user_profile_' || u.owner_email
+      AND jsonb_typeof(COALESCE(a.data, '{}'::jsonb)) = 'object'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM app_state a
+    WHERE a.owner_email = u.owner_email AND lower(a.id) = u.owner_email
+  )`,
+  },
+  {
+    name: 'portal_payments_delete',
+    sql: `
+DELETE FROM portal_payments p
+WHERE EXISTS (
+    SELECT 1 FROM app_state
+    WHERE id = 'duitku_transactions' AND jsonb_typeof(data) = 'array'
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM app_state, LATERAL jsonb_array_elements(data) AS tx
+    WHERE id = 'duitku_transactions'
+      AND tx->>'merchantOrderId' = p.merchant_order_id
+  )`,
+  },
+  {
+    name: 'portal_contact_tickets_delete',
+    sql: `
+DELETE FROM portal_contact_tickets t
+WHERE EXISTS (
+    SELECT 1 FROM app_state
+    WHERE id = 'contact_tickets'
+      AND jsonb_typeof(data->'tickets') = 'array'
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM app_state, LATERAL jsonb_array_elements(data->'tickets') AS ticket
+    WHERE id = 'contact_tickets'
+      AND ticket->>'ticketNumber' = t.ticket_number
+  )`,
+  },
+  {
+    name: 'portal_reviews_delete',
+    sql: `
+DELETE FROM portal_reviews r
+WHERE EXISTS (
+    SELECT 1 FROM app_state
+    WHERE id = 'user_reviews' AND jsonb_typeof(data) = 'array'
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM app_state, LATERAL jsonb_array_elements(data) AS review
+    WHERE id = 'user_reviews' AND review->>'id' = r.id
+  )`,
+  },
+];
+
 let running = false;
 
 export async function ensureRelationalSchema(pool: any): Promise<boolean> {
@@ -355,12 +470,23 @@ export async function ensureRelationalSchema(pool: any): Promise<boolean> {
   running = true;
   try {
     await pool.query(DDL);
-    for (const step of BACKFILL) {
+    let complete = true;
+    for (const step of [...BACKFILL, ...PRUNE]) {
       try {
         await pool.query(step.sql);
       } catch (err: any) {
-        console.error(`[DB Relational] Backfill ${step.name} gagal, app_state tetap utuh:`, err?.message || err);
+        complete = false;
+        console.error(`[DB Relational] Sinkron ${step.name} gagal, app_state tetap utuh:`, err?.message || err);
       }
+    }
+    // Penanda segar hanya maju bila backfill + prune tuntas semua;
+    // sinkron sebagian tidak boleh membuka jalur baca mirror.
+    if (complete) {
+      await pool.query(
+        `INSERT INTO portal_mirror_sync_state (id, last_synced_at)
+         VALUES (TRUE, NOW())
+         ON CONFLICT (id) DO UPDATE SET last_synced_at = NOW()`,
+      );
     }
     const counts = await pool.query(
       `SELECT

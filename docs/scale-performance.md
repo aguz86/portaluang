@@ -8,7 +8,11 @@
 - Daftar user admin tidak lagi mengunduh blob sync keuangan semua user;
   hanya id + baris profil, dan field sensitif profil tidak dikirim.
 - Jumlah pengguna homepage dihitung di SQL (COUNT DISTINCT), bukan
-  mengunduh semua id.
+  mengunduh semua id; membaca mirror `portal_users` hanya bila
+  sinkron segar dan paritas dengan `app_state` sama persis.
+- Mirror relasional (`portal_users`, workspace, payments, tickets,
+  reviews) disinkronkan berkala termasuk hapus (prune) dari
+  `app_state`, dengan pengaman sumber array sah.
 - Sync kondisional: `GET /api/sync/:userId?since=<updatedAt>` membalas
   `{unchanged:true}` tanpa payload bila versi sama. POST sync melewati
   tulis bila isi identik dan membalas `updatedAt` dari database.
@@ -19,11 +23,11 @@
 - Cron pengingat kedaluwarsa menyaring di SQL dan dibatasi 500/batch.
 
 ## Batas jujur / langkah berikutnya
-- Semua data masih satu tabel JSONB `app_state`. Untuk ribuan user aktif
-  bersamaan perlu tabel relasional per domain (user, transaksi, invoice)
-  dengan indeks, bukan JSONB per user.
-- `id LIKE '%@%'` tidak memakai indeks B-tree biasa; bila user sudah
-  ribuan, tambah kolom terindeks (mis. `owner_email`) atau indeks trigram.
+- Sumber utama masih satu tabel JSONB `app_state`; tabel relasional
+  per domain baru mirror bertahap (baca baru jumlah pengguna dengan
+  pengaman paritas), belum jalur tulis.
+- `app_state.owner_email` terindeks sudah terpasang; query lama
+  `id LIKE '%@%'` tinggal cadangan bila kolom belum ada.
 - Satu instance Altare: deploy = restart = downtime singkat. Nol-downtime
   butuh minimal 2 instance + load balancer (di luar kode aplikasi).
 - `DATABASE_URL` sebaiknya transaction pooler Supabase port 6543 dan

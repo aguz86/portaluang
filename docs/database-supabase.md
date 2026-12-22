@@ -86,9 +86,15 @@ sesudah naik lalu tiap 30 menit, non-blocking):
   kembali ke hitung lama bila kolom belum ada.
 - Tabel mirror: `portal_users`, `portal_user_workspaces`,
   `portal_payments`, `portal_contact_tickets`, `portal_reviews`,
-  plus `portal_schema_migrations`. Isinya di-backfill dari
-  `app_state` (profil, sync, `duitku_transactions`,
-  `contact_tickets`, `user_reviews`) dan disegarkan berkala.
+  plus `portal_schema_migrations` dan penanda
+  `portal_mirror_sync_state`. Isinya di-backfill dari `app_state`
+  (profil, sync, `duitku_transactions`, `contact_tickets`,
+  `user_reviews`), disegarkan berkala, dan baris yang terhapus dari
+  sumber ikut terhapus dari mirror (prune). Koleksi array hanya
+  di-prune bila baris sumbernya ada dan berbentuk array sah; sumber
+  hilang/rusak melewati prune, bukan mengosongkan mirror. Profil
+  terhapus dengan sync tersisa mengosongkan field profil mirror.
+  Penanda segar hanya maju bila backfill + prune tuntas semua.
 - RLS aktif tanpa policy pada tabel mirror, jadi akses
   anon/authenticated lewat PostgREST Supabase tertutup; koneksi
   server `DATABASE_URL` tetap bisa. Kredensial (`user_auth_*`,
@@ -99,9 +105,11 @@ sesudah naik lalu tiap 30 menit, non-blocking):
   request aplikasi tidak terpengaruh. Matikan dengan
   `RELATIONAL_SCHEMA=off`.
 
-Batas tahap ini: tabel mirror belum menjadi jalur baca/tulis
-aplikasi dan bisa tertinggal sampai 30 menit dari `app_state`;
-baris yang terhapus dari `app_state` belum ikut terhapus dari
-mirror. Perpindahan baca per fitur dilakukan sesudah mirror
-terbukti sama, satu fitur sekali jalan, dengan `app_state` tetap
-sebagai cadangan.
+Satu fitur baca sudah memakai mirror: jumlah pengguna terdaftar
+(`server/userCount.ts`) membaca `portal_users` hanya bila penanda
+sinkron segar (<= 45 menit) dan jumlah mirror sama persis dengan
+hitung sumber `app_state` terindeks; selain itu kembali ke hitung
+`app_state`. Fitur lain belum membaca mirror, dan mirror bisa
+tertinggal sampai 30 menit dari `app_state` di antara jadwal
+sinkron. Perpindahan baca berikutnya tetap satu fitur sekali jalan
+dengan pengaman paritas yang sama.
