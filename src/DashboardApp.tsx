@@ -162,6 +162,7 @@ export default function DashboardApp() {
   const { settings } = useGlobalSettings();
   const navigate = useNavigate();
   const location = useLocation();
+  const isBillingPaymentRoute = location.pathname.startsWith('/app/billing/');
   const [socials, setSocials] = useState<any>({});
   const pwa = usePWAInstall();
   
@@ -1260,7 +1261,8 @@ export default function DashboardApp() {
           </div>
         </main>
 
-        {/* Footer */}
+        {/* Footer — omitted entirely on dashboard billing/payment routes. */}
+        {!isBillingPaymentRoute && (
         <footer className="border-t border-slate-200/80 bg-white/80 py-6 text-center text-xs text-slate-500 no-print mb-16 lg:mb-0">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center gap-4">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
@@ -1307,6 +1309,7 @@ export default function DashboardApp() {
             </div>
           </div>
         </footer>
+        )}
       </div>
 
       {/* Global Toast Notification */}

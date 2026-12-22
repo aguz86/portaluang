@@ -853,7 +853,7 @@ export default function Checkout() {
   const step3Active = checkoutStep === "invoice" && !isTrial;
 
   return (
-    <LandingLayout>
+    <LandingLayout hideFooter>
       <div className="flex-1 py-6 sm:py-8 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
         {/* Header Breadcrumb & Title */}
         <div className="mb-8">

@@ -12,7 +12,7 @@ import { SocialIcons } from './SocialIcons';
 import { DEFAULT_TAGLINE, useSiteSettings } from '../hooks/useSiteSettings';
 import { preloadRoute } from '../utils/preloadRoutes';
 
-export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: boolean }> = ({ children, hideFooter = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { settings } = useGlobalSettings();
@@ -248,7 +248,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Main Content */}
       <main className="flex-1 flex flex-col">{children}</main>
 
-      {/* Unified Light Footer */}
+      {/* Unified Light Footer — omitted entirely on payment/checkout so the
+          page stays focused (no Produk/Perusahaan/Legal columns). */}
+      {!hideFooter && (
       <footer className="border-t border-slate-200/80 bg-white py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-6">
           <div className="col-span-2 md:col-span-1">
@@ -305,6 +307,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           <span className="font-mono">v{settings.appVersion}</span>
         </div>
       </footer>
+      )}
 
       {/* Floating WhatsApp Button */}
       {whatsapp && isSafeUrl(whatsapp) && (
