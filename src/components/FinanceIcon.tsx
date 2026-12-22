@@ -21,6 +21,28 @@ const BANK_BADGES: Array<[RegExp, string]> = [
   [/alfamart/i, 'alfamart'], [/indomaret/i, 'indomaret'],
   [/\bbnc\b|neo commerce/i, 'bnc'], [/artha graha/i, 'artha'],
   [/sampoerna/i, 'sampoerna'], [/atm bersama/i, 'atmb'], [/\bjago\b/i, 'jago'],
+  [/\bbtn\b|tabungan negara/i, 'btn'], [/ocbc|nisp/i, 'ocbc'],
+  [/bank mega|\bmega\b/i, 'mega'], [/panin/i, 'panin'], [/\bbjb\b|jabar banten/i, 'bjb'],
+  [/bank jatim|jatim/i, 'jatim'], [/btpn|smbc indonesia/i, 'btpn'], [/\bsmbc\b/i, 'smbc'],
+  [/\buob\b/i, 'uob'], [/hsbc/i, 'hsbc'], [/\bdbs\b/i, 'dbs'], [/muamalat/i, 'muamalat'],
+  [/seabank|sea bank/i, 'seabank'], [/\bblu\b/i, 'blu'], [/allo/i, 'allo'],
+  [/aladin/i, 'aladin'], [/amar/i, 'amar'], [/superbank/i, 'superbank'],
+  [/\bkrom\b/i, 'krom'], [/line bank/i, 'linebank'], [/doku/i, 'doku'],
+  [/\bflip\b/i, 'flip'], [/sakuku/i, 'sakuku'], [/i\.saku|isaku/i, 'isaku'],
+  [/pospay|pos pay/i, 'pospay'], [/lawson/i, 'lawson'], [/circle k/i, 'circlek'],
+  [/familymart|family mart/i, 'familymart'], [/super indo/i, 'superindo'],
+  [/hypermart/i, 'hypermart'], [/transmart/i, 'transmart'], [/lotte/i, 'lottemart'],
+  [/aeon/i, 'aeon'], [/matahari/i, 'matahari'], [/ramayana/i, 'ramayana'],
+  [/adira/i, 'adira'], [/\bbfi\b/i, 'bfi'], [/mayapada/i, 'mayapada'],
+  [/woori|saudara/i, 'woori'], [/ganesha/i, 'ganesha'], [/victoria/i, 'victoria'],
+  [/maspion/i, 'maspion'], [/nobu/i, 'nobu'], [/bank raya|\bagro\b/i, 'bankraya'],
+  [/kb bank|bukopin/i, 'kbbank'], [/mnc bank/i, 'mncbank'], [/j ?trust/i, 'jtrust'],
+  [/shinhan/i, 'shinhan'], [/ctbc/i, 'ctbc'], [/\banz\b/i, 'anz'],
+  [/standard chartered|stanchart/i, 'stanchart'], [/citibank|\bciti\b/i, 'citi'],
+  [/commonwealth|commbank/i, 'commonwealth'], [/rabobank/i, 'rabobank'],
+  [/resona/i, 'resona'], [/mizuho/i, 'mizuho'], [/pegadaian/i, 'pegadaian'],
+  [/tring/i, 'tring'], [/astrapay|astra pay/i, 'astrapay'], [/paytren/i, 'paytren'],
+  [/alfamidi/i, 'alfamidi'],
 ];
 
 export function bankBadgeSrc(name?: string): string | null {
@@ -110,7 +132,7 @@ export { CircleDollarSign };
    yang dikenal; ticker lain memakai badge kode ticker warna netral. */
 const TICKER_BRANDS: Record<string, string> = {
   BBCA: 'bca', BBRI: 'bri', BMRI: 'mandiri', BBNI: 'bni', BRIS: 'bsi',
-  BBTN: 'va', TLKM: 'telkom', ASII: 'astra', GOTO: 'goto', BUKA: 'bukalapak',
+  TLKM: 'telkom', ASII: 'astra', GOTO: 'goto', BUKA: 'bukalapak',
   UNVR: 'unilever', ICBP: 'indofood', INDF: 'indofood', MYOR: 'mayora',
   ANTM: 'antam', ARTO: 'jago', AMRT: 'alfamart', MIDI: 'alfamidi',
   HMSP: 'sampoerna-hm', GGRM: 'gudanggaram', KLBF: 'kalbe', CPIN: 'charoen',
@@ -120,25 +142,52 @@ const TICKER_BRANDS: Record<string, string> = {
   ACES: 'ace', MAPI: 'mapi', ERAA: 'erajaya', UNTR: 'unitedtractors',
   AUTO: 'astra', BRPT: 'barito', TPIA: 'chandraasri', MDKA: 'merdeka',
   INCO: 'vale', DANA: 'dana',
+  BNGA: 'cimb', BNLI: 'permata', BDMN: 'danamon', BBYB: 'bnc', BBTN: 'btn',
+  NISP: 'ocbc', MEGA: 'mega', PNBN: 'panin', BJBR: 'bjb', BJTM: 'jatim',
+  BTPN: 'btpn', MAYA: 'mayapada', SDRA: 'woori', BGTG: 'ganesha', BVIC: 'victoria',
+  BMAS: 'maspion', DNAR: 'nobu', AGRO: 'bankraya', BBKP: 'kbbank', BABP: 'mncbank',
+  BCIC: 'jtrust', BBHI: 'allo', BANK: 'aladin', AMAR: 'amar', INPC: 'artha',
+  EMTK: 'emtek', SCMA: 'scma', MNCN: 'mnc', BMTR: 'mnc', BELI: 'blibli',
+  HRUM: 'harum', ITMG: 'itmg', MEDC: 'medco', AKRA: 'akra', AMMN: 'amman',
+  BUMI: 'bumi', BYAN: 'bayan', DSSA: 'dssa', DCII: 'dci', MLPT: 'metrodata',
+  MTDL: 'metrodata', CMRY: 'cimory', ULTJ: 'ultrajaya', SIDO: 'sido',
+  KAEF: 'kimiafarma', TSPC: 'tempo', SILO: 'siloam', MIKA: 'mitrakeluarga',
+  PWON: 'pakuwon', BSDE: 'bsdcity', CTRA: 'ciputra', SMRA: 'summarecon',
+  ASRI: 'alamsutera', LPKR: 'lippo', ADHI: 'adhikarya', TINS: 'timah',
+  HRTA: 'hartadinata', NCKL: 'trimegah', MBMA: 'mbma', BREN: 'baritorenewables',
+  AALI: 'astraagro', SSMS: 'ssms', DSNG: 'dsng', SIMP: 'simp', TAPG: 'tapg',
+  SMMA: 'sinarmas', GOOD: 'garudafood', ROTI: 'sariroti', CLEO: 'cleo',
+  ADMF: 'adira', BFIN: 'bfi', LPPF: 'matahari', RALS: 'ramayana',
+  AADI: 'adaro', CUAN: 'barito', ESSA: 'medco', ELSA: 'medco',
+  LSIP: 'simp', ANJT: 'astraagro', SGRO: 'ssms', TBLA: 'simp',
+  WTON: 'wika', SSIA: 'ciputra', KIJA: 'lippo', BKSL: 'sinarmas',
+  DILD: 'ciputra', PPRO: 'ptpp', WSKT: 'wika', TOTL: 'ptpp',
+  FILM: 'mnc', NFCX: 'doku', MCAS: 'mnc', ARKA: 'emtek',
+  HEAL: 'siloam', SAME: 'siloam', PRDA: 'mitrakeluarga',
+  INAF: 'kimiafarma', DVLA: 'tempo', PEHA: 'kimiafarma',
+  GEMS: 'sinarmas', KKGI: 'harum', DOID: 'bumi', DEWA: 'bumi',
+  ENRG: 'medco', RAJA: 'medco', SGER: 'barito', WIFI: 'dci',
+  ARCI: 'hartadinata', PSAB: 'hartadinata', MDKA2: 'merdeka',
 };
 export const TickerBadge: React.FC<{ ticker?: string; name?: string; size?: 'sm' | 'md' }> = ({ ticker, name, size = 'md' }) => {
+  const [imgError, setImgError] = React.useState(false);
   const code = String(ticker || '').replace(/\.JK$/i, '').trim().toUpperCase();
   const brand = TICKER_BRANDS[code];
-  if (brand) {
-    const box = size === 'sm' ? 'h-8 w-14' : 'h-11 w-[72px]';
+  const box = size === 'sm' ? 'h-8 w-14' : 'h-11 w-[72px]';
+  if (brand && !imgError) {
     return (
       <span className={`${box} rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden`} title={code || name}>
-        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" />
+        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" onError={() => setImgError(true)} />
       </span>
     );
   }
   const initials = code
     ? code.slice(0, 4)
     : String(name || '?').replace(/^(PT|Beli|Jual)\s+/i, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-  const box = size === 'sm' ? 'h-8 min-w-8 px-1.5 rounded-xl text-[10px]' : 'h-11 min-w-11 px-2 rounded-2xl text-xs';
+  const textSize = initials.length > 3 ? (size === 'sm' ? 'text-[10px]' : 'text-[11px]') : (size === 'sm' ? 'text-xs' : 'text-sm');
   return (
     <span
-      className={`${box} bg-slate-800 text-white font-extrabold tracking-wide flex items-center justify-center shrink-0`}
+      className={`${box} ${textSize} rounded-xl bg-gradient-to-br from-slate-700 to-slate-900 text-white font-extrabold tracking-widest flex items-center justify-center shrink-0 ring-1 ring-slate-300/60 shadow-sm`}
       aria-label={code ? `Ticker ${code}` : name}
       title={code || name}
     >
