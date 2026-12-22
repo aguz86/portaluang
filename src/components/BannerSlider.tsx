@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight, Megaphone } from 'lucide-react';
+import { translateTextToEnglish, useLanguage } from '../i18n';
 
 export type BannerColor = 'biru' | 'zamrud' | 'ungu' | 'kuning' | 'merah-muda' | 'toska' | 'slate';
 export type BannerPlacement = 'both' | 'landing' | 'dashboard';
@@ -64,6 +65,12 @@ interface BannerSliderProps {
 }
 
 export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBanners, className = '' }) => {
+  const { lang } = useLanguage();
+  const location = useLocation();
+  /* Banner dimuat async dari server; terjemahkan langsung saat render mode EN
+     agar tidak bergantung pada MutationObserver. Pratinjau admin tetap ID. */
+  const tr = (text: string) =>
+    lang === 'en' && !location.pathname.startsWith('/admin') ? translateTextToEnglish(text) : text;
   const [banners, setBanners] = useState<HomeBanner[]>(previewBanners ?? []);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -113,7 +120,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   return (
     <section
       aria-roledescription="carousel"
-      aria-label="Info Portal Uang"
+      aria-label={tr('Info Portal Uang')}
       className={`relative ${className}`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -143,7 +150,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                   tabIndex={i === safeIndex ? 0 : -1}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
-                  {banner.ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+                  {tr(banner.ctaLabel)} <ArrowRight className="h-3.5 w-3.5" />
                 </a>
               ) : (
                 <Link
@@ -151,7 +158,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                   tabIndex={i === safeIndex ? 0 : -1}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm transition hover:bg-slate-50"
                 >
-                  {banner.ctaLabel} <ArrowRight className="h-3.5 w-3.5" />
+                  {tr(banner.ctaLabel)} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               )
             ) : null;
@@ -168,9 +175,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                     <Megaphone className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{banner.title}</h2>
+                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{tr(banner.title)}</h2>
                     {banner.text && (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{banner.text}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{tr(banner.text)}</p>
                     )}
                   </div>
                   {cta && <div className="shrink-0">{cta}</div>}
@@ -188,7 +195,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
               <button
                 key={banner.id}
                 type="button"
-                aria-label={`Banner ${i + 1}: ${banner.title}`}
+                aria-label={`Banner ${i + 1}: ${tr(banner.title)}`}
                 aria-current={i === safeIndex}
                 onClick={() => go(i)}
                 className="flex min-h-[28px] items-center px-1"
@@ -198,13 +205,13 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
             ))}
           </div>
           <button
-            type="button" aria-label="Banner sebelumnya" onClick={() => go(safeIndex - 1)}
+            type="button" aria-label={tr('Banner sebelumnya')} onClick={() => go(safeIndex - 1)}
             className="absolute left-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
-            type="button" aria-label="Banner berikutnya" onClick={() => go(safeIndex + 1)}
+            type="button" aria-label={tr('Banner berikutnya')} onClick={() => go(safeIndex + 1)}
             className="absolute right-2 top-[52px] hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 sm:flex"
           >
             <ChevronRight className="h-4 w-4" />

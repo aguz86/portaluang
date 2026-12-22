@@ -220,6 +220,17 @@ const phraseDict: Record<string, string> = {
   'Sudah Cair': 'Paid Out', 'Baru': 'New', '/hari': '/day', '/bln': '/mo', '/bulan': '/month',
   'selama downline masih perpanjang': 'while your downline keeps renewing',
   'Pos Anggaran': 'Budget Item', 'Tambah Pos Anggaran Baru': 'Add New Budget Item',
+  /* Judul tab (index.html) + fragmen dinamis antar-angka yang tampil sebagai
+     text node terpisah, mis. "Rp500.000 dari Rp5.000.000 terkumpul" dan
+     "Terpakai 42% dari alokasi". */
+  'Portal Uang - Pengatur Uang Pribadi': 'Portal Uang - Personal Money Manager',
+  'Pengatur Uang Pribadi': 'Personal Money Manager',
+  'Pengatur Uang': 'Money Manager',
+  'dari': 'of', 'Dari': 'Of',
+  'alokasi': 'allocation', 'Alokasi': 'Allocation',
+  'terkumpul': 'saved', 'Terkumpul': 'Saved',
+  'Info Portal Uang': 'Portal Uang Info',
+  'Banner sebelumnya': 'Previous banner', 'Banner berikutnya': 'Next banner',
 };
 
 /* Indeks frasa menurut kata pertama agar pencarian cepat. */
@@ -227,7 +238,9 @@ const phrasesByFirstWord = new Map<string, Array<[string, string]>>();
 for (const [idPhrase, enPhrase] of Object.entries(phraseDict)) {
   const key = idPhrase;
   if (!key.trim() || key === enPhrase) continue;
-  const first = key.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/gi, '');
+  /* Kata alfanumerik pertama: frasa berawalan simbol seperti
+     "% dari alokasi" atau "· Siap Alokasi" tetap terindeks. */
+  const first = key.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)[0];
   if (!first) continue;
   const list = phrasesByFirstWord.get(first) || [];
   list.push([key, enPhrase]);
@@ -371,12 +384,17 @@ function startAutoTranslate(): () => void {
   applyTitle();
   translateTree(document.body);
   let scheduled = false;
+  /* Antrean mutasi diakumulasi, tidak dibuang: banner/slider yang dimuat
+     async bersamaan mutasi lain dalam frame yang sama tetap diterjemahkan. */
+  const pending: MutationRecord[] = [];
   const observer = new MutationObserver((mutations) => {
+    pending.push(...mutations);
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
-      for (const m of mutations) {
+      const batch = pending.splice(0, pending.length);
+      for (const m of batch) {
         if (m.type === 'characterData') translateTextNode(m.target as Text);
         else if (m.type === 'attributes') translateElementAttrs(m.target as Element);
         else m.addedNodes.forEach((n) => translateTree(n));
