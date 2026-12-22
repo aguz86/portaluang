@@ -2,6 +2,46 @@ import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
 import React, { useRef, useState } from 'react';
 import { X, Download, Upload, RotateCcw, ShieldCheck, CheckCircle2, FileSpreadsheet, Printer } from 'lucide-react';
 
+
+// --- CSV helpers: parser quoted-field, validasi, anti-dobel ---
+const parseCSV = (text: string): string[][] => {
+  const clean = text.replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r?\n/)[0] || '';
+  const delimiter = (firstLine.match(/;/g) || []).length > (firstLine.match(/,/g) || []).length ? ';' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [], field = '', inQuotes = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === delimiter) { row.push(field); field = ''; }
+    else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else if (ch !== '\r') field += ch;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim() !== ''));
+};
+
+const txKey = (t: any) => [t.date, (t.payee || '').trim().toLowerCase(), (t.category || '').trim().toLowerCase(), t.accountId || '', Number(t.amount), t.type, (t.notes || '').trim().toLowerCase()].join('|');
+
+const parseAmount = (raw: string): number => {
+  const cleaned = raw.replace(/rp/gi, '').trim().replace(/\s/g, '');
+  // Format Indonesia 1.000.000,50 atau internasional 1000000.50
+  const normalized = /,\d{1,2}$/.test(cleaned) ? cleaned.replace(/\./g, '').replace(',', '.') : cleaned.replace(/,/g, '');
+  return Math.abs(Number(normalized));
+};
+
+const parseDate = (raw: string): string | null => {
+  const v = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const m = v.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return null;
+};
+
 interface BackupModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -18,7 +58,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   onResetData,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -37,29 +79,20 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleExportCSV = () => {
     const txs = fullData.transactions || [];
-    const headers = ['Tanggal', 'Penerima/Keterangan', 'Kategori', 'Rekening ID', 'Jumlah (IDR)', 'Jenis', 'Status', 'Catatan'];
+    const headers = ['ID', 'Tanggal', 'Penerima/Keterangan', 'Kategori', 'Subkategori', 'Rekening ID', 'Jumlah (IDR)', 'Jenis', 'Status', 'Catatan'];
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = txs.map((t: any) =>
-      [
-        t.date,
-        `"${(t.payee || '').replace(/"/g, '""')}"`,
-        `"${(t.category || '').replace(/"/g, '""')}"`,
-        `"${t.accountId || ''}"`,
-        t.amount,
-        t.type,
-        t.status,
-        `"${(t.notes || '').replace(/"/g, '""')}"`,
-      ].join(',')
+      [esc(t.id), t.date, esc(t.payee), esc(t.category), esc(t.subcategory), esc(t.accountId), t.amount, t.type, t.status, esc(t.notes)].join(',')
     );
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Portal Uang_SemuaTransaksi_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
+    link.href = URL.createObjectURL(blob);
+    link.download = `Portal Uang_SemuaTransaksi_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-
+    URL.revokeObjectURL(link.href);
     setSuccessMsg('File CSV Google Sheets berhasil diunduh!');
     setTimeout(() => setSuccessMsg(null), 3000);
   };
@@ -77,7 +110,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       fileReader.onload = (event) => {
         try {
           const parsed = JSON.parse(event.target?.result as string);
-          if (parsed.accounts && parsed.transactions) {
+          if (Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
             onImportData(parsed);
             setSuccessMsg('Backup berhasil dipulihkan!');
             setTimeout(() => {
@@ -85,13 +118,75 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               onClose();
             }, 1500);
           } else {
-            alert('Struktur file backup tidak valid.');
+            setErrorMsg('Struktur file backup tidak valid: accounts dan transactions wajib berupa daftar.');
           }
         } catch {
-          alert('Gagal membaca file JSON.');
+          setErrorMsg('Gagal membaca file JSON. Pastikan file backup Portal Uang yang benar.');
         }
       };
     }
+  };
+
+  const handleCSVUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.readAsText(file, 'UTF-8');
+    reader.onload = (event) => {
+      try {
+        const rows = parseCSV(String(event.target?.result || ''));
+        if (rows.length < 2) { setErrorMsg('File CSV kosong atau hanya berisi header.'); return; }
+        const header = rows[0].map((h) => h.trim().toLowerCase());
+        const col = (...names: string[]) => header.findIndex((h) => names.includes(h));
+        const idx = {
+          id: col('id'), date: col('tanggal', 'date'), payee: col('penerima/keterangan', 'penerima', 'keterangan', 'payee'),
+          category: col('kategori', 'category'), subcategory: col('subkategori', 'subcategory'),
+          accountId: col('rekening id', 'accountid', 'rekening'), amount: col('jumlah (idr)', 'jumlah', 'amount', 'nominal'),
+          type: col('jenis', 'type'), status: col('status'), notes: col('catatan', 'notes'),
+        };
+        if (idx.date < 0 || idx.amount < 0 || idx.type < 0) {
+          setErrorMsg('Header CSV tidak dikenali. Wajib ada kolom Tanggal, Jumlah (IDR), dan Jenis.');
+          return;
+        }
+        const accounts = fullData.accounts || [];
+        if (!accounts.length) { setErrorMsg('Belum ada dompet/rekening. Buat dompet dulu sebelum impor CSV.'); return; }
+        const existing = fullData.transactions || [];
+        const seenIds = new Set(existing.map((t: any) => t.id));
+        const seenKeys = new Set(existing.map(txKey));
+        const added: any[] = [];
+        let skippedDuplicate = 0, skippedInvalid = 0;
+        rows.slice(1).forEach((r, i) => {
+          const date = parseDate(r[idx.date] || '');
+          const amount = parseAmount(r[idx.amount] || '');
+          const rawType = (r[idx.type] || '').trim().toLowerCase();
+          const type = ['income', 'pemasukan', 'masuk'].includes(rawType) ? 'income'
+            : ['expense', 'pengeluaran', 'keluar'].includes(rawType) ? 'expense'
+            : ['transfer', 'sinking_fund'].includes(rawType) ? rawType : null;
+          if (!date || !amount || !Number.isFinite(amount) || !type) { skippedInvalid++; return; }
+          const rawAccount = idx.accountId >= 0 ? (r[idx.accountId] || '').trim() : '';
+          const accountId = accounts.some((a: any) => a.id === rawAccount) ? rawAccount : accounts[0].id;
+          const rawStatus = idx.status >= 0 ? (r[idx.status] || '').trim().toLowerCase() : '';
+          const tx: any = {
+            id: (idx.id >= 0 && (r[idx.id] || '').trim()) || `tx-csv-${Date.now()}-${i}`,
+            date, amount, type, accountId,
+            payee: (idx.payee >= 0 && (r[idx.payee] || '').trim()) || 'Impor CSV',
+            category: (idx.category >= 0 && (r[idx.category] || '').trim()) || 'Lainnya',
+            subcategory: idx.subcategory >= 0 ? (r[idx.subcategory] || '').trim() || undefined : undefined,
+            status: ['cleared', 'pending'].includes(rawStatus) ? rawStatus : 'cleared',
+            notes: idx.notes >= 0 ? (r[idx.notes] || '').trim() || undefined : undefined,
+          };
+          if (seenIds.has(tx.id) || seenKeys.has(txKey(tx))) { skippedDuplicate++; return; }
+          seenIds.add(tx.id); seenKeys.add(txKey(tx)); added.push(tx);
+        });
+        if (added.length) onImportData({ transactions: [...existing, ...added] });
+        setErrorMsg(null);
+        setSuccessMsg(`Impor CSV selesai: ${added.length} transaksi ditambahkan, ${skippedDuplicate} dobel dilewati, ${skippedInvalid} baris tidak valid dilewati.`);
+        setTimeout(() => setSuccessMsg(null), 6000);
+      } catch {
+        setErrorMsg('Gagal membaca file CSV. Pastikan formatnya sesuai ekspor Portal Uang.');
+      }
+    };
   };
 
   return (
@@ -121,6 +216,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{successMsg}</span>
             </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold">{errorMsg}</div>
           )}
 
           <div className="space-y-2.5">
@@ -160,6 +259,16 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               <span>Pulihkan Backup (.JSON)</span>
             </button>
             <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".json" className="hidden" />
+
+            <button
+              type="button"
+              onClick={() => csvInputRef.current?.click()}
+              className="w-full py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <Upload className="w-4 h-4 text-emerald-600" />
+              <span>Impor Transaksi (.CSV)</span>
+            </button>
+            <input type="file" ref={csvInputRef} onChange={handleCSVUpload} accept=".csv,text/csv" className="hidden" />
 
             <button
               type="button"

@@ -931,6 +931,7 @@ export default function DashboardApp() {
     if (importedData.transactions) setTransactions(ensureUniqueIds(importedData.transactions, 'tx'));
     if (importedData.paydayConfig) setPaydayConfig(importedData.paydayConfig);
     if (importedData.netWorthSnapshots) setNetWorthSnapshots(ensureUniqueIds(importedData.netWorthSnapshots, 'nw'));
+    if (Array.isArray(importedData.investments)) setInvestments(ensureUniqueIds(importedData.investments, 'inv'));
   };
 
   const handleResetData = () => {
@@ -1306,6 +1307,7 @@ export default function DashboardApp() {
           transactions,
           paydayConfig,
           netWorthSnapshots,
+          investments,
         }}
         onImportData={handleImportData}
         onResetData={handleResetData}
