@@ -72,24 +72,6 @@ export function sliderKeyAllowed(e: {
   return true;
 }
 
-/** Press di luar section boleh melepas penanda fokus + pause
- *  fokus keyboard? Hanya press primer tombol utama: press itu
- *  yang memindahkan fokus keluar slider. Tombol kanan/tengah,
- *  penghapus pen, dan jari kedua (non-primer) di luar section
- *  tidak memindahkan fokus keyboard yang masih di dalam
- *  slider, jadi melepas penanda di situ (lapis 27) membuat
- *  autoplay jalan lagi di bawah fokus keyboard — slide
- *  berganti, link/dot fokus unmount, fokus jatuh ke body —
- *  dan penyelamat fokus kehilangan penandanya bila jumlah
- *  banner menyusut sesudahnya. Jalur pending/token sudah
- *  dijaga primer + tombol utama sejak lapis 25/26; pembersihan
- *  fokus kini memakai penjaga yang sama. */
-export function sliderOutsidePressClearsFocus(
-  isPrimary: boolean, button: number,
-): boolean {
-  return isPrimary && button === 0;
-}
-
 /** Keputusan swipe sentuh: +1 slide berikut, -1 sebelumnya, 0 bukan swipe.
  *  Geser dominan vertikal = scroll halaman. Flick pendek cepat (≥24px
  *  dalam ≤280ms) tetap ganti slide seperti e-wallet; geser lambat wajib
@@ -104,9 +86,7 @@ export function sliderSwipeDecision(
      (berubah pikiran): slide harus snap-back, bukan tetap maju hanya
      karena total geseran masih melewati ambang. */
   if (dx !== 0 && Math.sign(releaseVelocityX) === -Math.sign(dx) && Math.abs(releaseVelocityX) >= 0.4) return 0;
-  /* Durasi negatif/NaN (timestamp mulai/lepas beda basis fallback)
-     bukan flick: geseran 24px tidak boleh ganti slide karenanya. */
-  const flick = Math.abs(dx) >= 24 && durationMs >= 0 && durationMs <= 280;
+  const flick = Math.abs(dx) >= 24 && durationMs <= 280;
   /* Seret lambat lalu jentik di akhir: kecepatan lepas searah yang
      menentukan, walau total durasi sentuhan >280ms. */
   const endFlick = Math.abs(dx) >= 16 && Math.sign(releaseVelocityX) === Math.sign(dx)
@@ -142,700 +122,14 @@ export function sliderShouldSuppressClick(
  *  berumur 5 detik: interaksi sah berikutnya selalu diawali
  *  pointerdown yang membersihkannya, jadi umur panjang tidak menelan
  *  tap/klik sah. Click keyboard/AT (detail 0) tidak pernah ditelan.
- *  armedAt/now wajib performance.now() (jam monotonik): Date.now()
- *  jam dinding bisa mundur/melompat (NTP, zona waktu, manual)
- *  sehingga token kedaluwarsa sebelum click sintetis tiba atau
- *  hidup selamanya. Umur negatif kecil (≥-1000ms) tetap ditelan:
- *  arm bisa jatuh ke waktu handler touchend sedangkan browser
- *  mencap click sintetis pada waktu touchend dibuat, jadi click
- *  tampak tiba sebelum token ter-arm padahal itu click susulan
- *  swipe yang sama; tap sah berikutnya selalu diawali pointerdown
- *  yang membersihkan token duluan. Umur negatif besar (token dari
- *  masa depan jauh) tetap fail-open click sah. */
+ *  Jam mundur (now < armedAt) tetap ditelan: itu click sintetis yang
+ *  sama, bukan interaksi baru. */
 export function sliderSuppressClickArmed(
-  detail: number, armedAt: number, now: number, armedFallback = false,
-  clickFallback = false,
+  detail: number, armedAt: number, now: number,
 ): boolean {
-  if (!Number.isFinite(detail) || detail <= 0 || !Number.isFinite(armedAt)
-    || armedAt <= 0 || !Number.isFinite(now)) return false;
+  if (detail <= 0 || armedAt <= 0) return false;
   const age = now - armedAt;
-  /* Arm fallback (timeStamp touchend tidak sah, token dicap waktu
-     handler): click sintetis dicap browser saat touchend dibuat,
-     jadi umurnya negatif sebesar antrean handler — bisa jauh
-     melewati -1000ms saat main thread macet >1 detik, dan jendela
-     -1000 lapis 13 fail-open membuka link. Untuk arm fallback umur
-     negatif berapa pun tetap click susulan swipe yang sama (tap sah
-     berikutnya diawali pointerdown yang membersihkan token; risiko
-     click AT detail>0 tanpa pointerdown sama seperti jendela 5
-     detik yang sudah ada). Arm ber-timeStamp sah tetap ketat:
-     click berumur negatif besar di situ bukan susulan swipe ini. */
-  if (age < 0) return armedFallback || age >= -1000;
-  if (age <= 5000) return true;
-  /* Click fallback (timeStamp click tidak sah, clickAt dicap waktu
-     handler click): handler click yang antre >5 detik di belakang
-     long task membuat umur token >5000 padahal click sintetisnya
-     dibuat sesaat sesudah touchend — fail-open membuka link, cermin
-     arm fallback di atas. Tap/klik sah berikutnya selalu diawali
-     pointerdown primer yang membersihkan token, jadi click detail>0
-     yang sampai ke sini tanpa pointerdown adalah click susulan
-     swipe ini (risiko click AT detail>0 sama seperti jendela token
-     yang sudah ada). Dibatasi 30 detik: lewat itu token dianggap
-     basi sungguhan (click sintetis tidak pernah tiba) agar click AT
-     jauh sesudahnya tidak ikut tertelan. */
-  return clickFallback && age <= 30000;
-}
-
-/** Waktu kejadian monotonik: performance.now() di handler adalah
- *  waktu handler DIEKSEKUSI, bukan waktu jari bergerak. Main thread
- *  sibuk (render dashboard, GC) menunda handler touchstart/touchend
- *  puluhan-ratusan ms: durasi flick membengkak melewati 280ms dan
- *  jentik sah batal, sampel kecepatan 120ms ikut terbuang, dan token
- *  penelan click ter-arm terlambat. e.timeStamp adalah
- *  DOMHighResTimeStamp seasal dengan performance.now() (monotonik,
- *  kebal jam dinding) tapi dicap saat kejadian dibuat browser.
- *  Fallback ke waktu handler bila timeStamp tidak sah: 0/kosong,
- *  atau basis epoch browser lama (jauh di masa depan dibanding
- *  performance.now()). Selisih masa depan kecil (granularitas jam)
- *  dijepit ke waktu handler agar umur token tidak negatif. */
-export function sliderEventTimeOrNull(eventTimeStamp: number, handlerNow: number): number | null {
-  if (!Number.isFinite(eventTimeStamp) || eventTimeStamp <= 0) return null;
-  if (!Number.isFinite(handlerNow)) return null;
-  /* Masa depan hanya sah sebatas granularitas jam (beberapa ms):
-     timeStamp seasal performance.now() dicap sebelum handler jalan,
-     jadi +1000ms lapis 11-13 yang dijepit ke waktu handler adalah
-     basis rusak yang menyamar — touchstart-nya memampatkan durasi
-     drag lambat jadi flick dan arm-nya menggeser umur token.
-     Di atas 50ms dianggap tidak sah (fallback/null fail-safe). */
-  if (eventTimeStamp > handlerNow + 50) return null;
-  /* Basis rusak jauh di masa lalu (mis. timeStamp 1 pada halaman
-     yang sudah hidup semenit): memakainya membuat token penelan
-     click langsung kedaluwarsa dan durasi raksasa. Antrean handler
-     sah >10 detik juga jatuh ke sini — aman: durasi jadi tidak
-     diketahui (bukan flick) dan token ter-arm dari waktu handler. */
-  if (handlerNow - eventTimeStamp > 10000) return null;
-  return Math.min(eventTimeStamp, handlerNow);
-}
-
-export function sliderEventTime(eventTimeStamp: number, handlerNow: number): number {
-  const valid = sliderEventTimeOrNull(eventTimeStamp, handlerNow);
-  if (valid != null) return valid;
-  /* handlerNow rusak (NaN) tidak boleh meracuni arm/clickAt jadi
-     NaN: timeStamp kejadian yang finite masih lebih baik daripada
-     NaN, terakhir 0 (token tidak ter-arm, fail-open tap sah). */
-  if (Number.isFinite(handlerNow)) return handlerNow;
-  return Number.isFinite(eventTimeStamp) && eventTimeStamp > 0 ? eventTimeStamp : 0;
-}
-
-/** Waktu click khusus penelan token: beda dari touchstart/arm, di
- *  sini timeStamp lama yang seasal token justru bukti terbaik.
- *  Handler click yang antre >10 detik di belakang long task membuat
- *  sliderEventTimeOrNull menolak timeStamp click yang sah (selisih
- *  >10 detik = tidak sah), lalu click jatuh ke fallback waktu
- *  handler: umur token dihitung dari handler, antre >30 detik
- *  fail-open membuka link padahal click sintetisnya dibuat sesaat
- *  sesudah touchend; sebaliknya click AT yang dibuat >5 detik
- *  sesudah swipe ikut tertelan karena umur fallback-nya ≤30 detik.
- *  Sekarang timeStamp click lama tetap dipercaya bila tidak jauh
- *  sebelum token ter-arm (≥ armedAt−1000ms, jendela umur negatif
- *  yang sama): umur dihitung dari waktu click dibuat, jadi click
- *  sintetis antre berapa pun tetap tertelan dan click AT sesudah
- *  jendela 5 detik tetap lolos. timeStamp jauh sebelum token
- *  (basis rusak, mis. 1 pada halaman yang sudah hidup semenit)
- *  tetap null → fallback waktu handler lapis 15. Tanpa token
- *  ter-arm timeStamp lama tidak berpengaruh apa pun. */
-export function sliderClickEventTimeOrNull(
-  eventTimeStamp: number, handlerNow: number, armedAt: number,
-  armedFallback = false,
-): number | null {
-  const valid = sliderEventTimeOrNull(eventTimeStamp, handlerNow);
-  if (valid != null) return valid;
-  if (!Number.isFinite(eventTimeStamp) || eventTimeStamp <= 0) return null;
-  if (!Number.isFinite(handlerNow) || eventTimeStamp > handlerNow + 50) return null;
-  /* Satu-satunya alasan penolakan tersisa: antre handler >10 detik.
-     Percaya timeStamp-nya hanya bila seasal token (atau tidak ada
-     token); jauh sebelum token = basis rusak, fallback saja.
-     Pengecualian arm fallback: token dicap waktu handler touchend
-     yang antre lama, sedangkan click sintetis dicap browser saat
-     touchend dibuat — jauh sebelum token memang asal-usulnya.
-     Tanpa pengecualian ini click jatuh ke fallback waktu handler
-     dan handler click yang antre >30 detik sesudah arm fail-open
-     membuka link (celah sisa lapis 16). Umur negatif berapa pun
-     untuk arm fallback sudah ditelan sliderSuppressClickArmed. */
-  if (!Number.isFinite(armedAt) || armedAt <= 0) return Math.min(eventTimeStamp, handlerNow);
-  return armedFallback || eventTimeStamp >= armedAt - 1000
-    ? Math.min(eventTimeStamp, handlerNow) : null;
-}
-
-/** Aksi token penelan untuk satu click yang tiba. Selain telan/lepas
- *  biasa ada kasus click antre lama dari swipe SEBELUMNYA: click
- *  sintetis swipe pertama handler-nya antre di belakang long task,
- *  user sudah swipe lagi dan token ter-arm ulang, baru click lama
- *  itu tiba. Umurnya terhadap token baru negatif besar (<-1000ms,
- *  timeStamp sah): lapis 16 melepasnya (link swipe pertama terbuka)
- *  sekaligus membersihkan token baru sebagai kedaluwarsa, sehingga
- *  click susulan swipe kedua ikut membuka link. Click seperti itu
- *  sekarang ditelan tapi token baru DIPERTAHANKAN untuk click
- *  susulannya sendiri. Click AT yang dibuat >1 detik sebelum swipe
- *  dan handler-nya antre melewati arm ikut tertelan sekali dengan
- *  cara yang sama — pertukaran sadar, token tidak ikut hilang.
- *  Click fallback (timeStamp rusak) tidak masuk jalur ini: umurnya
- *  waktu handler, tidak membuktikan click dibuat sebelum arm.
- *  Keyboard/AT detail 0 selalu lepas; token hanya dibersihkan bila
- *  sudah kedaluwarsa terhadap waktu click itu. */
-export function sliderSuppressClickAction(
-  detail: number, armedAt: number, clickAt: number,
-  armedFallback = false, clickFallback = false,
-): 'suppress' | 'suppress-keep' | 'pass-clear' | 'pass' {
-  if (!Number.isFinite(armedAt) || armedAt <= 0 || !Number.isFinite(clickAt)) return 'pass';
-  const age = clickAt - armedAt;
-  if (!Number.isFinite(detail) || detail <= 0) {
-    return age > 5000 && !(clickFallback && age <= 30000) ? 'pass-clear' : 'pass';
-  }
-  if (age < -1000 && !armedFallback && !clickFallback) return 'suppress-keep';
-  if (sliderSuppressClickArmed(detail, armedAt, clickAt, armedFallback, clickFallback)) {
-    return 'suppress';
-  }
-  return 'pass-clear';
-}
-
-export interface SliderPendingLegitPointer {
-  downAt: number;
-  upAt: number | null;
-  upFallback?: boolean;
-  cancelled?: boolean;
-  x: number;
-  y: number;
-  upX?: number;
-  upY?: number;
-  targetMatches: boolean;
-  /* Lapis 27: pending press luar section (lihat
-     sliderPendingLegitClickMatches). */
-  outside?: boolean;
-}
-
-/** Click ini click tap/klik sah yang pointerdown-nya sedang
- *  ditunggu, bukan click lama swipe sebelumnya yang menyela di
- *  antara pointerdown dan click tap itu? Click pointer sah hanya
- *  dibuat sesudah pointerup pointer yang sama, pada kontrol yang
- *  sama, dan dekat titik lepasnya. Click yang tiba selagi pointer
- *  masih menempel, sesudah pointer dibatalkan, pada kontrol lain
- *  (mis. link kartu padahal tap sah di dot/chevron), jauh dari
- *  titik lepas, atau jauh sebelum/sesudah pointerup bukan click
- *  pending itu. TimeStamp click tidak sah tetap boleh cocok dari
- *  target+koordinat bila handler-nya jalan sesudah pointerup:
- *  click tap basis rusak tidak boleh ikut tertelan hanya karena
- *  jamnya rusak.
- *
- *  Lapis 23, click tap sah yang PEMBUATANNYA tertunda >1 detik
- *  sesudah pointerup (renderer macet, tap-delay perangkat lama):
- *  jendela cocok lapis 22 hanya pointerup+1000ms, jadi click tap
- *  itu terbaca penyela dan tertelan riwayat token lama. Padahal
- *  koordinat click pointer sah adalah titik lepasnya sendiri
- *  (scroll/layout shift sesudah pointerup tidak mengubah
- *  koordinat kejadian), jadi click yang persis di titik lepas
- *  (≤2px, sebatas pembulatan koordinat) diberi jendela cocok
- *  sampai pointerup+5000ms, sejajar kedaluwarsa pending. Click
- *  lama pada kontrol sama tapi titik berbeda tetap penyela;
- *  click lama yang persis di titik lepas tap dan dibuat dalam
- *  jendela itu tetap tidak terbedakan (batas jujur lapis 22,
- *  jendelanya kini lebih panjang hanya untuk titik persis).
- *  Perpanjangan hanya bila waktu pointerup sah: pointerup
- *  fallback sudah dicap waktu handler yang telat, jadi jendela
- *  1 detiknya sudah longgar dari lepas sebenarnya.
- *
- *  Lapis 27, pending press luar yatim: press di luar section
- *  tidak selalu menghasilkan click — seret seleksi teks dari
- *  luar masuk banner lalu lepas, seret scrollbar, drag
- *  link/gambar dari luar dan drop di banner, atau chord tombol
- *  kanan di tengah press semuanya berakhir pointerup tanpa
- *  click. Pending outside-nya tertinggal yatim, dan karena
- *  lapis 26 membuatnya cocok ke target section mana pun
- *  ≤32px dari titik lepas, click lama swipe yang mendarat
- *  dekat titik lepas itu cocok pending yatim (jendela 1 detik,
- *  perpanjangan titik persis 5 detik, bahkan fallback
- *  timeStamp rusak 30 detik) sehingga lolos membuka link
- *  tanpa pernah ditelan riwayat. Click press luar yang asli
- *  tidak butuh kelonggaran itu: click seret-masuk/klik luar
- *  dibuat browser segera sesudah pointerup pada koordinat
- *  titik lepasnya sendiri (mouse/pen tanpa tap-delay; sentuh
- *  punya implicit pointer capture sehingga click-nya selesai
- *  di target pointerdown luar section). Pending outside
- *  karena itu hanya cocok ≤2px dari titik lepas, dibuat
- *  ≤1 detik sesudah pointerup, tanpa perpanjangan 5 detik,
- *  dan fallback timeStamp rusak dibatasi handler ≤1 detik
- *  sesudah pointerup — bukan 30 detik. Pending yatim di luar
- *  jendela sempit itu tetap outstanding untuk jalur penyela
- *  lapis 22, jadi click lama tetap ditelan riwayat. */
-export function sliderPendingLegitClickMatches(
-  detail: number, eventTimeStamp: number, handlerNow: number,
-  clickX: number, clickY: number,
-  pending: SliderPendingLegitPointer | null,
-): boolean {
-  if (!pending || pending.cancelled || pending.upAt == null) return false;
-  if (!Number.isFinite(detail) || detail <= 0) return false;
-  if (!Number.isFinite(pending.downAt) || !Number.isFinite(pending.upAt)) return false;
-  if (!pending.targetMatches) return false;
-  const expectedX = Number.isFinite(pending.upX) ? pending.upX as number : pending.x;
-  const expectedY = Number.isFinite(pending.upY) ? pending.upY as number : pending.y;
-  if (!Number.isFinite(clickX) || !Number.isFinite(clickY)
-    || !Number.isFinite(expectedX) || !Number.isFinite(expectedY)) return false;
-  const distance = Math.hypot(clickX - expectedX, clickY - expectedY);
-  /* Lapis 27: pending press luar yatim (press luar tanpa click)
-     tidak boleh jadi tiket lolos click lama — click press luar
-     asli persis di titik lepas dan dibuat segera sesudah
-     pointerup, jadi pending outside hanya cocok ≤2px. */
-  if (distance > (pending.outside ? 2 : 32)) return false;
-  if (Number.isFinite(eventTimeStamp) && eventTimeStamp > 0
-    && Number.isFinite(handlerNow) && eventTimeStamp <= handlerNow + 50) {
-    const earliest = pending.upFallback ? pending.downAt - 50 : pending.upAt - 50;
-    if (eventTimeStamp < earliest) return false;
-    if (eventTimeStamp <= pending.upAt + 1000) return true;
-    /* Perpanjangan titik persis 5 detik tidak berlaku pending
-       outside: click seret-masuk mouse/pen tidak kena
-       tap-delay, dan pending yatim tidak boleh menampung
-       click lama sampai 5 detik. */
-    return !pending.outside && !pending.upFallback && distance <= 2
-      && eventTimeStamp <= pending.upAt + 5000;
-  }
-  /* Fallback timeStamp rusak pending outside dibatasi 1 detik
-     sesudah pointerup, bukan 30 detik: handler click press
-     luar asli jalan segera sesudah lepas. */
-  return Number.isFinite(handlerNow) && handlerNow >= pending.upAt - 50
-    && handlerNow <= pending.upAt + (pending.outside ? 1000 : 30000);
-}
-
-/** Pending mana pemilik click ini bila beberapa tap sah click-nya
- *  tertunda bersamaan? Memilih pending pertama yang cocok (lapis
- *  22) bisa mengonsumsi pending tap lain: dua tap di dot sama
- *  20px berjauhan, click tap kedua tiba duluan dan cocok juga ke
- *  pending pertama (≤32px, jendela waktu tumpang tindih), lalu
- *  click tap pertama tidak cocok lagi ke pending kedua yang
- *  tersisa (jendela pointerup-nya lewat) dan tertelan riwayat.
- *  Pemilik dipilih dari jarak terdekat ke titik lepas (click
- *  pointer sah persis di titik lepasnya sendiri), seri dipecah
- *  kedekatan waktu click ke pointerup. Click yang tidak cocok
- *  pending mana pun tetap penyela seperti lapis 22. */
-export function sliderPendingLegitClickIndex(
-  detail: number, eventTimeStamp: number, handlerNow: number,
-  clickX: number, clickY: number,
-  pendings: (SliderPendingLegitPointer | null)[],
-): number {
-  let bestIndex = -1;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  let bestAge = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < pendings.length; index += 1) {
-    const pending = pendings[index];
-    if (!sliderPendingLegitClickMatches(
-      detail, eventTimeStamp, handlerNow, clickX, clickY, pending)) continue;
-    const expectedX = Number.isFinite(pending?.upX) ? pending?.upX as number : pending?.x as number;
-    const expectedY = Number.isFinite(pending?.upY) ? pending?.upY as number : pending?.y as number;
-    const distance = Math.hypot(clickX - expectedX, clickY - expectedY);
-    const age = Number.isFinite(eventTimeStamp) && eventTimeStamp > 0
-      && pending?.upAt != null
-      ? Math.abs(eventTimeStamp - pending.upAt)
-      : 0;
-    if (distance < bestDistance
-      || (distance === bestDistance && age < bestAge)) {
-      bestIndex = index;
-      bestDistance = distance;
-      bestAge = age;
-    }
-  }
-  return bestIndex;
-}
-
-export interface SliderPendingLegitQueueItem {
-  pointerId: number;
-  upAt: number | null;
-  cancelled?: boolean;
-  /* Lapis 26: pending press di luar section. Prioritasnya di
-     bawah pending tap di dalam section saat cap antrean
-     terlampaui, agar press luar beruntun tidak mengusir
-     pending tap sah yang click-nya masih tertunda. */
-  outside?: boolean;
-}
-
-/** Antrean pending tap sah lapis 24–25. Dua celah lapis 23:
- *
- *  1. Pointerup terlewat membajak pointerup berikutnya. Mouse
- *     memakai pointerId yang sama terus (umumnya 1): tekan di
- *     banner, seret keluar jendela, lepas di luar — pointerup
- *     tidak pernah sampai ke halaman dan pending lama tertinggal
- *     upAt null. Tap sah berikutnya pointerdown dengan pointerId
- *     sama, lalu pointerup-nya dicatat ke pending LAMA (pencarian
- *     pertama yang upAt-nya null), pending tap baru tetap terbaca
- *     masih menempel, click tap baru tidak cocok pending mana pun
- *     (target pending lama beda / pending baru belum lepas) dan
- *     tertelan riwayat token lama sebagai penyela. Pointer yang
- *     sama tidak bisa pointerdown dua kali tanpa lepas/batal di
- *     antaranya, jadi pending se-pointerId yang upAt-nya masih
- *     null saat pointerdown baru tiba pasti sudah berakhir tanpa
- *     click di section (lepas di luar jendela tidak menghasilkan
- *     click di halaman) dan dibuang sebelum pending baru masuk.
- *     Pending se-pointerId yang upAt-nya sudah tercatat TIDAK
- *     dibuang: click-nya bisa saja masih tertunda.
- *
- *  2. Pending cancel mengusir pending sah dari cap antrean.
- *     Mulai scroll dari atas banner menghasilkan pointerdown +
- *     pointercancel beruntun; pending cancel memang sengaja
- *     dipertahankan sebagai penanda outstanding (click lama
- *     sesudah cancel tetap harus tertelan), tapi cap lapis 23
- *     membuang yang tertua tanpa pandang bulu, jadi 32 cancel
- *     scroll bisa mengusir pending sah tertua yang click-nya
- *     masih tertunda, lalu click tap itu terbaca penyela.
- *     Pending cancel tidak akan pernah menghasilkan click,
- *     jadi saat cap terlampaui yang dibuang duluan adalah
- *     pending cancel tertua; pending sah hanya terbuang bila
- *     tidak ada pending cancel tersisa. */
-/** Buang pending se-pointerId yang belum lepas: pointer yang sama
- *  tidak bisa pointerdown primer tombol utama dua kali tanpa
- *  lepas/batal di antaranya, jadi pending itu pasti sisa
- *  pointerup terlewat (lepas di luar jendela) dan tidak akan
- *  menghasilkan click di section. Lapis 24 hanya membuangnya
- *  saat pointerdown baru tiba DI DALAM section lewat antrean
- *  pending. Lapis 25 juga membuangnya saat pointerdown sah
- *  tiba di luar section atau selagi sentuhan aktif (jalur yang
- *  tidak mengantre pending baru): tanpa itu pointerup press
- *  luar/mouse itu membajak pending lama, dan click seret-masuk
- *  sesudahnya terbaca penyela yang mengonsumsi token riwayat,
- *  sehingga click lama swipe berikutnya lolos membuka link.
- *  Pending yang upAt-nya sudah tercatat tidak dibuang: click
- *  tertundanya masih ditunggu. */
-export function sliderPendingLegitDropMissedPointerUp<T extends SliderPendingLegitQueueItem>(
-  pendings: T[], pointerId: number,
-): T[] {
-  return pendings.filter(
-    (item) => !(item.pointerId === pointerId && item.upAt == null),
-  );
-}
-
-/* Lapis 26: press sah di luar section / selagi sentuhan aktif
- *  kini ikut mengantre pending (targetKind 'outside' untuk press
- *  luar), jadi cap antrean tidak boleh membiarkan press luar
- *  beruntun mengusir pending tap di dalam section yang click-nya
- *  masih tertunda. Urutan buang saat cap terlampaui: pending
- *  cancel tertua (tidak akan menghasilkan click), lalu pending
- *  press luar tertua, baru pending tertua apa pun. Pending press
- *  luar yang baru masuk bisa terbuang oleh cap-nya sendiri bila
- *  antrean penuh pending dalam section — itu pilihan sadar:
- *  tap dalam section yang sudah menunggu lebih penting. */
-export function sliderPendingLegitEnqueue<T extends SliderPendingLegitQueueItem>(
-  pendings: T[], pending: T, cap = 32,
-): T[] {
-  const next = sliderPendingLegitDropMissedPointerUp(pendings, pending.pointerId);
-  next.push(pending);
-  while (next.length > cap) {
-    const cancelledIndex = next.findIndex((item) => item.cancelled);
-    const outsideIndex = next.findIndex((item) => item.outside);
-    next.splice(
-      cancelledIndex >= 0 ? cancelledIndex : outsideIndex >= 0 ? outsideIndex : 0,
-      1,
-    );
-  }
-  return next;
-}
-
-/** Pending mana pemilik pointerup/pointercancel ini? Yang
- *  terakhir masuk dengan pointerId sama dan belum lepas:
- *  pending lama se-pointerId yang upAt-nya null adalah sisa
- *  pointerup terlewat (lihat sliderPendingLegitEnqueue) dan
- *  tidak boleh membajak pointerup tap berikutnya.
- *
- *  Lapis 25: pending hanya dibuat pointerdown primer tombol
- *  utama, jadi hanya pointerup tombol utama yang boleh
- *  menyelesaikannya. Lepas tombol kanan/tengah/penghapus pen
- *  (button bukan 0, pointerId mouse/pen sama) sesudah
- *  pointerup tombol utama terlewat dulu tercatat ke pending
- *  lama itu dan membuatnya tampak sudah lepas, sehingga
- *  pointerdown sah berikutnya tidak lagi membuangnya.
- *  Pointercancel tetap diterima berapa pun button-nya:
- *  cancel mengakhiri pointer itu sendiri. */
-export function sliderPendingLegitPointerEndIndex(
-  pendings: SliderPendingLegitQueueItem[], pointerId: number,
-  endButton = 0, cancelled = false,
-): number {
-  if (!cancelled && endButton !== 0) return -1;
-  for (let index = pendings.length - 1; index >= 0; index -= 1) {
-    const pending = pendings[index];
-    if (pending && pending.pointerId === pointerId && pending.upAt == null) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-export interface SliderPreviousSuppressToken {
-  armedAt: number;
-  retiredAt: number;
-  armedFallback?: boolean;
-}
-
-/** Click sintetis swipe lama yang handler-nya antre dan tiba
- *  sesudah token ter-arm ulang oleh swipe berikutnya. Riwayat token
- *  sebelumnya membedakannya: click lama cocok jendela token lama
- *  (armedAt-1000..armedAt+5000, arm fallback umur negatif berapa
- *  pun) dan dibuat SEBELUM token lama pensiun (re-arm/pointerdown
- *  swipe berikutnya). Syarat sebelum-pensiun menjaga tap sah:
- *  click tap dibuat sesudah pointerdown-nya sendiri, jadi tidak
- *  pernah cocok. Click yang cocok ditelan tanpa mengonsumsi token
- *  sekarang; entri riwayatnya dibuang pemanggil agar hanya sekali.
- *
- *  Lapis 18 hanya mengenali click lama bila timeStamp-nya lebih
- *  dari 1 detik sebelum token sekarang. Swipe kedua yang sangat
- *  cepat (re-arm <1 detik sesudah click swipe pertama dibuat)
- *  membuat click lama itu tampak seasal token baru: umurnya
- *  negatif kecil, jalur biasa menelannya sekaligus MENGONSUMSI
- *  token baru, lalu click susulan swipe sekarang membuka link.
- *  Batas yang benar adalah waktu arm token sekarang, bukan
- *  armedAt-1000: click yang dibuat sebelum token sekarang ter-arm
- *  dan cocok riwayat adalah click lama, berapa pun dekatnya.
- *  Click token sekarang yang timeStamp-nya sedikit sebelum arm
- *  (granularitas/fallback handler) tidak cocok riwayat karena
- *  dibuat sesudah pointerdown/re-arm yang memensiunkan token lama;
- *  kalaupun cocok, yang terbuang entri riwayat dan token sekarang
- *  tetap utuh untuk click susulannya.
- *
- *  Jendela riwayat bisa tumpang tindih (armedAt-1000 token berikut
- *  menjangkau click token sebelumnya), jadi memilih entri terbaru
- *  seperti lapis 18 bisa membuang token yang salah dan menyisakan
- *  click berikutnya mengonsumsi token sekarang. Pemilik dipilih
- *  dari kedekatan arm: token yang sudah ter-arm saat click dibuat
- *  didahulukan (arm terakhir di antaranya), selain itu arm
- *  terdekat sesudah click. Basis rusak (timeStamp 1) tidak cocok
- *  token non-fallback yang ter-arm jauh sesudahnya.
- *
- *  Lapis 20, re-arm lebih cepat lagi: browser bisa menunda
- *  PEMBUATAN click sintetis swipe pertama (tap-delay) sampai user
- *  sudah pointerdown swipe kedua, bahkan sampai token kedua
- *  ter-arm. Click lama itu dibuat sesudah token lama pensiun
- *  (retiredAt = pointerdown swipe kedua) dan bisa sesudah arm
- *  sekarang, jadi syarat event < retiredAt lapis 19 menolaknya:
- *  jalur biasa menelannya sebagai click token sekarang sekaligus
- *  mengonsumsi token itu, lalu click susulan swipe sekarang
- *  membuka link. Click dalam jendela token lama yang dibuat
- *  sesudah pensiunnya sekarang tetap click lama (relaksasi)
- *  selama token sekarang masih ter-arm — tap/klik sah selalu
- *  diawali pointerdown primer yang memensiunkan token sekarang
- *  duluan, jadi click sah tidak pernah tiba selagi token
- *  sekarang ter-arm tanpa pointerdown. Bila token sekarang sudah
- *  pensiun oleh pointerdown sah berikutnya, relaksasi hanya
- *  untuk click yang dibuat SEBELUM pointerdown sah itu
- *  (lastPointerDownAt): click tap sah dibuat sesudah
- *  pointerdown-nya sendiri dan tetap lolos, sedangkan click
- *  lama yang handler-nya antre melewati tap itu tetap ditelan.
- *  Pemilik ketat (dibuat sebelum pensiun) didahulukan; pemilik
- *  relaksasi dipilih yang ter-arm paling awal agar token yang
- *  lebih baru tersisa untuk click berikutnya. Arm fallback
- *  dibatasi 30 detik ke belakang (cap yang sama dengan click
- *  fallback lapis 15) agar basis rusak timeStamp 1 pada halaman
- *  yang sudah hidup lama tidak membuang entri riwayat fallback.
- *
- *  Lapis 21, urutan click terbalik: click swipe sekarang bisa
- *  tiba DULUAN dan memensiunkan tokennya sendiri (suppress),
- *  baru click lama tap-delay tiba sesudahnya. Token sekarang
- *  sudah tidak ter-arm dan click lama dibuat sesudah
- *  pointerdown swipe sekarang, jadi relaksasi lapis 20 mati
- *  dan link swipe lama terbuka. Hal yang sama bila click lama
- *  baru dibuat/tiba sesudah tap sah berikutnya lolos.
- *  Pemanggil karena itu menandai relaxedStaleWithoutCurrent
- *  begitu click yang terhitung sudah lewat tanpa pointerdown
- *  sah baru: token pensiun oleh click-nya sendiri/kedaluwarsa,
- *  atau satu click sudah lolos sesudah pointerdown sah
- *  terakhir (click tap/keyboard itu sendiri sudah terhitung).
- *  Click detail>0 berikutnya dalam jendela token lama tanpa
- *  pointerdown sah baru adalah click lama, bukan tap sah —
- *  tap/klik sah selalu diawali pointerdown primer yang
- *  mematikan tanda ini duluan. Risiko click AT detail>0 tanpa
- *  pointerdown tertelan sekali sama seperti relaksasi
- *  lapis 20.
- *
- *  Lapis 22, click lama menyela SEBELUM click tap sah: urutannya
- *  pointerdown tap sah (token lama pensiun, tanda lapis 21 mati),
- *  click lama tap-delay dibuat/tiba, baru click tap sah. Lapis 21
- *  meloloskan click lama itu (dibuat sesudah pointerdown sah,
- *  tanda mati) lalu click tap sahnya sendiri tertelan riwayat
- *  karena click lama yang lolos menyalakan tanda. Pemanggil
- *  karena itu menandai pendingLegitClickOutstanding selama
- *  pointerdown sah belum menghasilkan click-nya dan click yang
- *  tiba bukan click pending itu (lihat
- *  sliderPendingLegitClickMatches: masih menempel/dibatalkan,
- *  kontrol lain, jauh dari titik lepas, atau waktu tidak cocok).
- *  Click penyela dalam jendela token lama adalah click lama dan
- *  ditelan tanpa mengonsumsi pending; click tap sah yang cocok
- *  tidak pernah masuk jalur ini.
- *
- *  Lapis 23: click tap sah yang pembuatannya tertunda >1 detik
- *  sesudah pointerup dulu terbaca penyela di jalur ini dan
- *  tertelan; sekarang koordinat persis titik lepas (≤2px)
- *  memperpanjang jendela cocok pending sampai 5 detik (lihat
- *  sliderPendingLegitClickMatches), pemilik pending dipilih
- *  dari jarak terdekat agar dua tap tertunda tidak saling
- *  mengonsumsi (sliderPendingLegitClickIndex), dan antrean
- *  pending dinaikkan 8 → 32 sejajar riwayat token agar tap
- *  cepat beruntun yang click-nya tertunda tidak membuang
- *  pending tertua yang click-nya belum tiba.
- *
- *  Lapis 24: pending sisa pointerup terlewat (lepas di luar
- *  jendela, pointerId mouse dipakai ulang) dulu membajak
- *  pointerup tap sah berikutnya sehingga click tap itu tidak
- *  cocok pending mana pun dan tertelan di jalur ini; sekarang
- *  pending se-pointerId yang belum lepas dibuang saat
- *  pointerdown baru tiba dan pointerup dicatat ke pending
- *  terakhir yang cocok. Pending cancel scroll juga tidak lagi
- *  mengusir pending sah dari cap antrean (lihat
- *  sliderPendingLegitEnqueue).
- *
- *  Lapis 25: pembuangan lapis 24 hanya jalan pada pointerdown
- *  di dalam section. Press sah berikutnya di luar section
- *  (seret masuk banner lalu lepas) atau klik mouse selagi
- *  sentuhan aktif tidak mengantre pending, jadi pointerup-nya
- *  tetap membajak pending lama dan click-nya mengonsumsi
- *  token riwayat di jalur ini; click lama swipe sesudahnya
- *  lalu lolos. Sekarang pointerdown primer tombol utama di
- *  mana pun yang tidak mengantre pending ikut membuang sisa
- *  se-pointerId yang belum lepas, dan lepas tombol bukan
- *  utama tidak lagi menyelesaikan pending tombol utama.
- *
- *  Lapis 26: pembuangan lapis 25 hanya menolong bila ada sisa
- *  pointerup terlewat yang dibuang. Tanpa sisa itu, press sah
- *  di luar section lalu seret masuk banner dan lepas di kartu
- *  (atau klik mouse selagi sentuhan aktif) tetap tidak punya
- *  pending: click-nya terbaca penyela di jalur ini, tertelan
- *  mengonsumsi token riwayat, dan click lama swipe yang tiba
- *  sesudahnya lolos membuka link. Sekarang press primer tombol
- *  utama yang tidak mengantre pending di section ikut
- *  mengantre pending global (press luar ditandai outside dan
- *  targetKind 'outside', cocok ke target section mana pun
- *  sebatas jarak titik lepas + jendela waktu pending biasa)
- *  sekaligus memensiunkan token sekarang ke riwayat seperti
- *  pointerdown sah di dalam section. Click seret-masuk cocok
- *  pending-nya dan lolos tanpa mengonsumsi token; click lama
- *  yang menyela selagi pending itu belum menghasilkan click
- *  tetap penyela dan ditelan. Click press luar yang selesai
- *  di luar section dikonsumsi listener click global dan
- *  menyalakan tanda lapis 21, agar click lama yang tiba
- *  sesudahnya tetap tertelan.
- *
- *  Lapis 27: press luar tidak selalu menghasilkan click
- *  (seret seleksi/scrollbar/drag-drop dari luar, chord tombol
- *  kanan); pending outside yatimnya dulu cocok ≤32px/5 detik/
- *  fallback 30 detik sehingga click lama yang mendarat dekat
- *  titik lepas lolos lewat pending yatim itu. Pencocokan
- *  pending outside dipersempit ≤2px + ≤1 detik tanpa
- *  perpanjangan (sliderPendingLegitClickMatches); pending
- *  yatim selebihnya tetap outstanding di jalur ini, jadi
- *  click lama tetap ditelan riwayat.
- *
- *  Lapis 28: press luar tombol bukan utama / non-primer
- *  (kanan/tengah, penghapus pen, jari kedua) tidak lagi
- *  melepas penanda fokus + pause fokus keyboard; press itu
- *  tidak memindahkan fokus di dalam slider, jadi autoplay
- *  tidak boleh jalan lagi di bawah fokus keyboard dan
- *  penyelamat fokus tetap punya penandanya
- *  (sliderOutsidePressClearsFocus). */
-export function sliderStaleSuppressClickIndex(
-  detail: number, eventTimeStamp: number, handlerNow: number,
-  previousTokens: SliderPreviousSuppressToken[], currentArmedAt: number,
-  lastPointerDownAt = 0, relaxedStaleWithoutCurrent = false,
-  pendingLegitClickOutstanding = false,
-): number {
-  if (!Number.isFinite(detail) || detail <= 0) return -1;
-  if (!Number.isFinite(handlerNow)) return -1;
-  /* Click lama ber-timeStamp rusak (0/NaN/basis epoch masa depan)
-     sesudah tap sah atau selagi click tap sah ditunggu dulu lolos
-     hanya karena jamnya tidak bisa dibuktikan. Pada dua keadaan
-     itu click detail>0 tanpa pointerdown sah baru memang bukan
-     click tap yang ditunggu (pemanggil sudah menyaring click
-     pending yang cocok), jadi waktu handler dipakai sebagai
-     waktu efektif dan tetap dibatasi jendela token lama. Di luar
-     dua keadaan itu timeStamp rusak tetap fail-open. */
-  let effectiveEventTimeStamp = eventTimeStamp;
-  if (!Number.isFinite(eventTimeStamp) || eventTimeStamp <= 0
-    || eventTimeStamp > handlerNow + 50) {
-    if (!relaxedStaleWithoutCurrent && !pendingLegitClickOutstanding) return -1;
-    effectiveEventTimeStamp = handlerNow;
-  }
-  const hasCurrent = Number.isFinite(currentArmedAt) && currentArmedAt > 0;
-  let bestIndex = -1;
-  let bestToken: SliderPreviousSuppressToken | null = null;
-  let relaxedIndex = -1;
-  let relaxedToken: SliderPreviousSuppressToken | null = null;
-  for (let i = 0; i < previousTokens.length; i += 1) {
-    const token = previousTokens[i];
-    if (!token || !Number.isFinite(token.armedAt) || token.armedAt <= 0) continue;
-    if (!Number.isFinite(token.retiredAt)) continue;
-    if (effectiveEventTimeStamp > token.armedAt + 5000) continue;
-    if (effectiveEventTimeStamp < token.armedAt - (token.armedFallback ? 30000 : 1000)) continue;
-    if (effectiveEventTimeStamp >= token.retiredAt) {
-      /* Relaksasi lapis 20: click lama dibuat sesudah token lama
-         pensiun. Hanya bila token sekarang masih ter-arm (click
-         sah diawali pointerdown yang memensiunkannya duluan)
-         atau click dibuat sebelum pointerdown sah terakhir.
-         Lapis 21: atau click terhitung sudah lewat tanpa
-         pointerdown sah baru (token pensiun oleh click-nya
-         sendiri, atau click tap sah sudah lolos), sehingga
-         click lama yang tiba paling akhir tetap tertelan. */
-      const beforeLegitPointerDown = Number.isFinite(lastPointerDownAt)
-        && lastPointerDownAt > 0 && effectiveEventTimeStamp < lastPointerDownAt;
-      if (!hasCurrent && !beforeLegitPointerDown
-        && !relaxedStaleWithoutCurrent
-        && !pendingLegitClickOutstanding) continue;
-      if (!relaxedToken || token.armedAt < relaxedToken.armedAt
-        || (token.armedAt === relaxedToken.armedAt
-          && token.retiredAt < relaxedToken.retiredAt)) {
-        relaxedIndex = i;
-        relaxedToken = token;
-      }
-      continue;
-    }
-    /* Ketat lapis 19: click pada/sesudah token sekarang ter-arm
-       bukan click lama jalur ini; jalur biasa yang menangani. */
-    if (hasCurrent && effectiveEventTimeStamp >= currentArmedAt) continue;
-    if (!bestToken) {
-      bestIndex = i;
-      bestToken = token;
-      continue;
-    }
-    const tokenArmedAfterClick = token.armedAt > effectiveEventTimeStamp;
-    const bestArmedAfterClick = bestToken.armedAt > effectiveEventTimeStamp;
-    if (tokenArmedAfterClick !== bestArmedAfterClick) {
-      if (!tokenArmedAfterClick) {
-        bestIndex = i;
-        bestToken = token;
-      }
-      continue;
-    }
-    if ((!tokenArmedAfterClick && token.armedAt > bestToken.armedAt)
-      || (tokenArmedAfterClick && token.armedAt < bestToken.armedAt)
-      || (token.armedAt === bestToken.armedAt
-        && token.retiredAt < bestToken.retiredAt)) {
-      bestIndex = i;
-      bestToken = token;
-    }
-  }
-  return bestIndex >= 0 ? bestIndex : relaxedIndex;
-}
-
-/** Kecepatan lepas dari sampel sentuhan ≤120ms terakhir. Sampel
- *  tidak dijamin urut (timeStamp bisa tidak monoton antar-touchmove
- *  karena granularitas/basis jitter): yang dipakai sampel bertime
- *  paling awal di jendela, bukan yang pertama di array. Interval
- *  <16ms tidak dipercaya: pembagian dx/dt dengan dt 1-2ms
- *  menggelembungkan kecepatan jadi endFlick/veto-balik palsu;
- *  flick durasi ≤280ms tetap menutup jentik sah secepat itu. */
-export function sliderReleaseVelocity(
-  samples: { x: number; t: number }[], endX: number, endT: number | null,
-): number {
-  if (endT == null || !Number.isFinite(endT)) return 0;
-  let oldest: { x: number; t: number } | undefined;
-  for (const s of samples) {
-    const age = endT - s.t;
-    if (age >= 0 && age <= 120 && (!oldest || s.t < oldest.t)) oldest = s;
-  }
-  if (!oldest) return 0;
-  const dt = endT - oldest.t;
-  if (dt < 16) return 0;
-  return (endX - oldest.x) / dt;
+  return age >= -5000 && age <= 5000;
 }
 
 /** Batas slide mengikuti jari sebanding lebar kartu: cap tetap 160px
@@ -881,6 +175,84 @@ export function sliderKeyTarget(key: string, current: number, count: number): nu
   }
 }
 
+
+/** Teks banner dari payload rusak: hanya string, karakter format/bidi
+ *  dibuang, dipotong per code point agar aria-label tidak raksasa. */
+export function bannerText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  const clean = value.normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+    .replace(/\s+/g, ' ').trim();
+  return [...clean].slice(0, max).join('');
+}
+
+/** active longgar admin/API: "false"/0/"nonaktif" benar mati, bukan truthy. */
+export function bannerActive(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === 'string') {
+    return ['true', '1', 'ya', 'aktif', 'on', 'yes'].includes(
+      value.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g, '').trim().toLowerCase());
+  }
+  return false;
+}
+
+/** Link eksternal banner hanya https publik: host privat/localhost,
+ *  kredensial tertanam, backslash/kontrol ditolak (selaras server). */
+export function bannerExternalLinkOk(link: string): boolean {
+  if (!/^https:\/\//i.test(link) || link.length > 2048 || /[\s\\\u0000-\u001F\u007F]/.test(link)) return false;
+  try {
+    const u = new URL(link);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host.includes('.') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
+    const m = host.match(/^172\.(\d+)\./);
+    if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return false;
+    if (host.startsWith('[') || host.includes(':')) return false;
+    return true;
+  } catch { return false; }
+}
+
+/** Normalisasi daftar banner payload/preview: baris null/rusak dilewati
+ *  per baris (satu baris korup tidak mengosongkan slider), id duplikat
+ *  pertama menang, placement/color kapital dikenali, order rusak di
+ *  belakang, maks 12 banner. */
+export function normalizeBanners(raw: unknown): HomeBanner[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: HomeBanner[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const r = row as Record<string, unknown>;
+    const title = bannerText(r.title, 160);
+    if (!title || !/[\p{L}\p{N}]/u.test(title)) continue;
+    const id = bannerText(r.id, 80) || `banner-${out.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const placementRaw = bannerText(r.placement, 20).toLowerCase();
+    const placement: BannerPlacement = placementRaw === 'landing' || placementRaw === 'dashboard'
+      ? placementRaw : 'both';
+    const colorRaw = bannerText(r.color, 20).toLowerCase() as BannerColor;
+    const orderNum = typeof r.order === 'number' ? r.order
+      : typeof r.order === 'string' && /^[+-]?\d+(\.\d+)?$/.test(r.order.trim()) ? Number(r.order) : NaN;
+    out.push({
+      id, title,
+      text: bannerText(r.text, 400),
+      ctaLabel: bannerText(r.ctaLabel, 60),
+      titleEn: bannerText(r.titleEn, 160) || undefined,
+      textEn: bannerText(r.textEn, 400) || undefined,
+      ctaLabelEn: bannerText(r.ctaLabelEn, 60) || undefined,
+      link: typeof r.link === 'string' ? r.link.trim() : '',
+      color: colorRaw in COLOR_CLASSES ? colorRaw : 'biru',
+      placement,
+      active: bannerActive(r.active),
+      order: Number.isFinite(orderNum) ? orderNum : 999,
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 interface BannerSliderProps {
   placement: 'landing' | 'dashboard';
   /** Pratinjau admin: pakai daftar ini, tanpa mengambil dari server. */
@@ -897,8 +269,8 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
     lang === 'en' && !location.pathname.startsWith('/admin') ? translateTextToEnglish(text) : text;
   /* Teks Inggris dari admin didahulukan; kosong = kamus otomatis. */
   const trField = (idText: string, enText?: string) =>
-    lang === 'en' && !location.pathname.startsWith('/admin') && enText?.trim() ? enText : tr(idText);
-  const [banners, setBanners] = useState<HomeBanner[]>(previewBanners ?? []);
+    lang === 'en' && !location.pathname.startsWith('/admin') && typeof enText === 'string' && enText.trim() ? enText : tr(idText);
+  const [banners, setBanners] = useState<HomeBanner[]>(() => normalizeBanners(previewBanners ?? []));
   const [, setDictTick] = useState(0);
   useEffect(() => {
     const onDict = () => setDictTick((v) => v + 1);
@@ -917,10 +289,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   const [touchPaused, setTouchPaused] = useState(false);
   const paused = hoverPaused || focusPaused || touchPaused;
   const [announce, setAnnounce] = useState('');
-  /* t null = timeStamp touchstart tidak sah; durasi flick tidak
-     boleh dihitung dari basis campur (fallback handler yang telat
-     memampatkan durasi drag lambat jadi flick palsu). */
-  const touchStart = useRef<{ x: number; y: number; t: number | null } | null>(null);
+  const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
   /* Slide mengikuti jari saat swipe agar terasa responsif di hp/tablet.
      Offset ditulis langsung ke DOM track (bukan state): setState tiap
      touchmove me-render ulang seluruh slider dan terasa patah di hp
@@ -963,107 +332,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   /* Klik sesudah swipe harus ditelan: tanpa ini sentuh-geser di atas link
      kartu mengganti slide lalu click-nya tetap membuka link banner. */
   const suppressClickArmedAt = useRef(0);
-  /* Arm fallback = timeStamp kejadian tidak sah, token dicap waktu
-     handler; click sintetisnya berumur negatif sebesar antrean
-     handler dan tetap harus ditelan (lihat sliderSuppressClickArmed). */
-  const suppressClickArmedFallback = useRef(false);
-  /* Riwayat token pensiun (maks 32 entri kecil): click sintetis
-     swipe lama yang handler-nya antre dan tiba sesudah token
-     ter-arm ulang dikenali dari jendela token lamanya, ditelan
-     tanpa mengonsumsi token sekarang (lihat
-     sliderStaleSuppressClickIndex). Cap 8 lapis 18 mudah terlampaui
-     swipe cepat beruntun selagi handler click macet; 32 tetap
-     sepele untuk RAM dan pemindaian click. */
-  const suppressClickPreviousTokens = useRef<SliderPreviousSuppressToken[]>([]);
-  /* Waktu pointerdown sah terakhir (primer, tombol utama, tanpa
-     sentuhan aktif): batas relaksasi click lama lapis 20 sesudah
-     token sekarang pensiun. NaN bila timeStamp pointerdown tidak
-     sah: waktu pembuatannya tidak diketahui, relaksasi tanpa
-     token sekarang dimatikan agar tap sah tidak ikut tertelan. */
-  const suppressClickLastPointerDownAt = useRef(0);
-  /* Lapis 21: click terhitung sudah lewat tanpa pointerdown sah
-     baru (token pensiun oleh click-nya sendiri/kedaluwarsa, atau
-     click tap sah sudah lolos). Click lama tap-delay yang tiba
-     paling akhir, sesudah token sekarang pensiun, tetap dikenali
-     riwayat; pointerdown sah berikutnya mematikan tanda ini
-     duluan agar tap sah tidak ikut tertelan. */
-  const suppressClickRelaxedStaleArmed = useRef(false);
-  /* Lapis 22: pointerdown sah terakhir yang click-nya belum tiba.
-     Click lama tap-delay bisa menyela di antara pointerdown tap
-     sah dan click tap itu; pending ini membedakan click tap yang
-     ditunggu (pointerup + kontrol + titik lepas cocok) dari click
-     penyela, agar click lama ditelan tanpa menelan click tap.
-     Lapis 23: cap antrean 32 sejajar riwayat token; cap 8 mudah
-     terlampaui tap cepat beruntun selagi click tertunda, dan
-     pending tertua yang terbuang membuat click tap-nya terbaca
-     penyela lalu tertelan. 32 entri kecil tetap sepele.
-     Lapis 24: pending sisa pointerup terlewat se-pointerId
-     dibuang saat pointerdown baru, dan cap membuang pending
-     cancel duluan (sliderPendingLegitEnqueue).
-     Lapis 25: pembuangan itu juga jalan pada pointerdown sah
-     di luar section / selagi sentuhan aktif, dan lepas tombol
-     bukan utama tidak menyelesaikan pending.
-     Lapis 26: press sah yang tidak mengantre pending di
-     section (di luar section / selagi sentuhan aktif) ikut
-     mengantre pending global; press luar ditandai outside
-     agar cap antrean membuangnya sebelum pending tap dalam
-     section (sliderPendingLegitEnqueue). */
-  const suppressClickPendingLegit = useRef<{
-    pointerId: number;
-    downAt: number;
-    upAt: number | null;
-    upFallback: boolean;
-    cancelled: boolean;
-    x: number;
-    y: number;
-    upX: number;
-    upY: number;
-    targetKind: string;
-    targetKey: string;
-    outside?: boolean;
-  }[]>([]);
-  const bannerControlIdentity = useCallback((target: EventTarget | null) => {
-    const el = target instanceof Element ? target : null;
-    const dot = el?.closest('[data-banner-dot]');
-    if (dot) return { kind: 'dot', key: dot.getAttribute('data-banner-dot-index') || '' };
-    const chevron = el?.closest('[data-banner-chevron]');
-    if (chevron) return { kind: 'chevron', key: chevron.getAttribute('data-banner-chevron-index') || '' };
-    if (el?.closest('[data-banner-cardlink]')) return { kind: 'card', key: '' };
-    return { kind: 'section', key: '' };
-  }, []);
-  const retireSuppressClick = useCallback((retiredAt: number, relaxedStaleAfter = false) => {
-    suppressClickRelaxedStaleArmed.current = relaxedStaleAfter;
-    if (suppressClickArmedAt.current > 0) {
-      suppressClickPreviousTokens.current.push({
-        armedAt: suppressClickArmedAt.current,
-        retiredAt: Number.isFinite(retiredAt) ? retiredAt : performance.now(),
-        armedFallback: suppressClickArmedFallback.current,
-      });
-      if (suppressClickPreviousTokens.current.length > 32) {
-        suppressClickPreviousTokens.current.splice(
-          0, suppressClickPreviousTokens.current.length - 32);
-      }
-    }
-    suppressClickArmedAt.current = 0;
-    suppressClickArmedFallback.current = false;
-  }, []);
-  /* performance.now() bisa tepat 0 di awal umur halaman; 0 adalah
-     penanda "tidak ter-arm", jadi paksa minimal 1 agar token yang
-     di-arm di milidetik pertama tetap terbaca ter-arm. */
-  const armSuppressClick = useCallback((at = performance.now(), fallback = false) => {
-    const armedAt = Number.isFinite(at) ? Math.max(at, 1) : Math.max(performance.now(), 1);
-    /* Re-arm menggantikan token lama: pensiunkan dulu agar click
-       antre lama swipe sebelumnya tidak mengonsumsi token baru. */
-    if (suppressClickArmedAt.current > 0
-      && suppressClickArmedAt.current !== armedAt) retireSuppressClick(armedAt);
-    suppressClickArmedAt.current = armedAt;
-    suppressClickArmedFallback.current = fallback || !Number.isFinite(at);
-  }, [retireSuppressClick]);
-  const armSuppressClickEvent = useCallback((eventTimeStamp: number) => {
-    const handlerNow = performance.now();
-    const valid = sliderEventTimeOrNull(eventTimeStamp, handlerNow);
-    armSuppressClick(valid ?? handlerNow, valid == null);
-  }, [armSuppressClick]);
+  const armSuppressClick = useCallback(() => { suppressClickArmedAt.current = Date.now(); }, []);
   const dotRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const cardLinkRefs = useRef<(HTMLAnchorElement | null)[]>([]);
   const chevronRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -1082,158 +351,44 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
      di-unmount (banner menyusut), dan penanda itu yang menyelamatkan fokus. */
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
-      const section = sectionRef.current;
-      const outside = !section || !section.contains(e.target as Node);
-      /* Lapis 28: hanya press primer tombol utama di luar
-         section yang melepas penanda fokus + pause fokus.
-         Tombol kanan/tengah, penghapus pen, atau jari kedua
-         di luar section tidak memindahkan fokus keyboard di
-         dalam slider; melepas penanda di situ menjalankan
-         autoplay di bawah fokus dan menghilangkan penyelamat
-         fokus (lihat sliderOutsidePressClearsFocus). */
-      if (section && outside
-        && sliderOutsidePressClearsFocus(e.isPrimary, e.button)) {
+      if (sectionRef.current && !sectionRef.current.contains(e.target as Node)) {
         hadFocusInside.current = false;
         setFocusPaused(false);
       }
-      /* Lapis 25: pointerdown primer tombol utama membuktikan
-         press sebelumnya pointer yang sama sudah berakhir.
-         Di dalam section tanpa sentuhan aktif, antrean pending
-         section yang membuang sisa pointerup terlewat
-         se-pointerId (lapis 24) dan mengantre pending tap ini.
-         Pointerdown tombol bukan utama tidak membuktikan apa
-         pun: tombol kanan bisa ditekan selagi tombol utama
-         masih ditahan.
-         Lapis 26: jalur yang tidak mengantre pending di section
-         — press di luar section, atau press di dalam selagi
-         sentuhan aktif/dibatalkan (klik mouse perangkat hybrid,
-         sentuhan baru sesudah seretan dibatalkan) — kini ikut
-         mengantre pending global dan memensiunkan token
-         sekarang ke riwayat seperti pointerdown sah di dalam
-         section. Tanpa itu click seret-masuk / klik mouse sah
-         terbaca penyela, tertelan mengonsumsi token riwayat,
-         dan click lama swipe sesudahnya lolos membuka link
-         (lapis 25 hanya menolong bila ada sisa pointerup
-         terlewat yang dibuang). Press luar ditandai outside +
-         targetKind 'outside': click-nya bisa mendarat di target
-         section mana pun (seret masuk, layout bergeser),
-         dibatasi jarak titik lepas + jendela waktu pending
-         biasa, dan cap antrean membuangnya sebelum pending tap
-         dalam section. Section belum ada (banner habis) tidak
-         mengantre apa pun: tidak ada banner yang dilindungi,
-         cukup buang sisa pointerup terlewat seperti lapis 25. */
-      if (e.isPrimary && e.button === 0
-        && (outside || touchStart.current || touchCancelledDrag.current)) {
-        if (!section) {
-          suppressClickPendingLegit.current = sliderPendingLegitDropMissedPointerUp(
-            suppressClickPendingLegit.current, e.pointerId);
-          return;
-        }
-        const pointerDownHandlerNow = performance.now();
-        const pointerDownValid = sliderEventTimeOrNull(
-          e.timeStamp, pointerDownHandlerNow);
-        suppressClickLastPointerDownAt.current = pointerDownValid ?? Number.NaN;
-        const identity = outside
-          ? { kind: 'outside', key: '' }
-          : bannerControlIdentity(e.target);
-        suppressClickPendingLegit.current = sliderPendingLegitEnqueue(
-          suppressClickPendingLegit.current, {
-            pointerId: e.pointerId,
-            downAt: pointerDownValid ?? pointerDownHandlerNow,
-            upAt: null,
-            upFallback: false,
-            cancelled: false,
-            x: e.clientX,
-            y: e.clientY,
-            upX: e.clientX,
-            upY: e.clientY,
-            targetKind: identity.kind,
-            targetKey: identity.key,
-            outside,
-          });
-        retireSuppressClick(pointerDownValid ?? pointerDownHandlerNow);
-      }
-    };
-    /* Lapis 26: click press luar yang selesai di luar section
-       tidak pernah sampai onClickCapture section, jadi pending
-       outside-nya dikonsumsi di sini. Click itu click terhitung
-       yang lolos tanpa pointerdown sah baru di section: tanda
-       lapis 21 dinyalakan agar click lama swipe yang tiba
-       sesudahnya tetap tertelan riwayat, bukan membuka link.
-       Click di dalam section dibiarkan untuk handler section
-       (pending outside yang cocok di sana lolos tanpa
-       mengonsumsi token). Click keyboard detail 0 di luar
-       section bukan click press ini dan tidak mengonsumsi
-       pending pointer. */
-    const onClickOutside = (e: MouseEvent) => {
-      const section = sectionRef.current;
-      if (!section || section.contains(e.target as Node)) return;
-      if (!Number.isFinite(e.detail) || e.detail <= 0) return;
-      const handlerNow = performance.now();
-      const pendingIndex = sliderPendingLegitClickIndex(
-        e.detail, e.timeStamp, handlerNow, e.clientX, e.clientY,
-        suppressClickPendingLegit.current.map((pending) => ({
-          ...pending,
-          targetMatches: pending.targetKind === 'outside',
-        })));
-      if (pendingIndex < 0) return;
-      suppressClickPendingLegit.current.splice(pendingIndex, 1);
-      suppressClickRelaxedStaleArmed.current = true;
-    };
-    /* Pointerup/cancel pending lapis 22 dicatat global capture:
-       lepas di luar section tetap pointerup pointer yang sama,
-       dan urutan event menjaminnya tercatat sebelum click
-       pending tiba di handler React. */
-    const onPointerEnd = (e: PointerEvent) => {
-      /* Lapis 24: pending terakhir yang cocok, bukan pertama —
-         pending lama se-pointerId yang upAt-nya null adalah sisa
-         pointerup terlewat dan tidak boleh membajak lepas ini.
-         Lapis 25: lepas tombol bukan utama (kanan/tengah/
-         penghapus pen) tidak menyelesaikan pending tombol
-         utama; pointercancel tetap diterima. */
-      const pendingIndex = sliderPendingLegitPointerEndIndex(
-        suppressClickPendingLegit.current, e.pointerId,
-        e.button, e.type === 'pointercancel');
-      const pending = pendingIndex >= 0
-        ? suppressClickPendingLegit.current[pendingIndex] : undefined;
-      if (!pending) return;
-      const handlerNow = performance.now();
-      const valid = sliderEventTimeOrNull(e.timeStamp, handlerNow);
-      pending.upAt = valid ?? handlerNow;
-      pending.upFallback = valid == null;
-      pending.cancelled = e.type === 'pointercancel';
-      pending.upX = e.clientX;
-      pending.upY = e.clientY;
     };
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('pointerup', onPointerEnd, true);
-    document.addEventListener('pointercancel', onPointerEnd, true);
-    document.addEventListener('click', onClickOutside, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('pointerup', onPointerEnd, true);
-      document.removeEventListener('pointercancel', onPointerEnd, true);
-      document.removeEventListener('click', onClickOutside, true);
-    };
-  }, [bannerControlIdentity, retireSuppressClick]);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (previewBanners) return;
+    const seq = ++loadSeq.current;
     try {
-      const res = await fetch(`/api/banners?placement=${placement}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok || !data?.success || !Array.isArray(data.banners)) throw new Error('banner');
-      setBanners((prev) => JSON.stringify(prev) === JSON.stringify(data.banners) ? prev : data.banners);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      let res: Response;
+      try {
+        res = await fetch(`/api/banners?placement=${placement}`, { cache: 'no-store', signal: ctrl.signal });
+      } finally { clearTimeout(timer); }
+      const data = await res.json().catch(() => null);
+      /* success:"false" string truthy tidak boleh dipercaya; respons
+         lama yang tiba belakangan tidak menimpa yang lebih baru. */
+      if (seq !== loadSeq.current) return;
+      if (!res.ok || data?.success !== true || !Array.isArray(data.banners)) throw new Error('banner');
+      const next = normalizeBanners(data.banners);
+      setBanners((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     } catch {
+      if (seq !== loadSeq.current) return;
       setBanners((prev) => (prev.length ? prev : FALLBACK_BANNERS));
     }
   }, [placement, previewBanners]);
 
   useEffect(() => {
-    if (previewBanners) { setBanners(previewBanners); return; }
+    if (previewBanners) { setBanners(normalizeBanners(previewBanners)); return; }
     load();
-    // Realtime ringan 30 detik + fokus/tab aktif: perubahan admin tampil tanpa reload.
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
+    // Realtime ringan 60 detik (head) + fokus/tab aktif: perubahan admin tampil tanpa reload.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000); // head: realtime ringan 60 detik, beban server kecil
     const onFocus = () => load();
     const onVisible = () => { if (document.visibilityState === 'visible') load(); };
     window.addEventListener('focus', onFocus);
@@ -1261,7 +416,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
     /* Banner habis: section unmount, mouseleave/blur tidak pernah jalan,
        pause hover/fokus bisa nyangkut dan autoplay mati selamanya saat
        banner kembali. Bersihkan di sini. */
-    if (!count) { setHoverPaused(false); setFocusPaused(false); setTouchPaused(false); setDragging(false); dragLock.current = null; touchSamples.current = []; touchStart.current = null; touchPeak.current = { dx: 0, dy: 0 }; resetTouchPath(); touchCancelledDrag.current = false; retireSuppressClick(performance.now(), true); cancelAnimationFrame(snapRaf.current); return; }
+    if (!count) { setHoverPaused(false); setFocusPaused(false); setTouchPaused(false); setDragging(false); dragLock.current = null; touchSamples.current = []; touchStart.current = null; touchPeak.current = { dx: 0, dy: 0 }; resetTouchPath(); touchCancelledDrag.current = false; suppressClickArmedAt.current = 0; cancelAnimationFrame(snapRaf.current); return; }
     if (!hadFocusInside.current) return;
     const rescue = () => {
       const active = document.activeElement as HTMLElement | null;
@@ -1382,12 +537,6 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
       className={`relative touch-pan-y select-none rounded-3xl outline-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2 ${className}`}
       onKeyDown={onKeyDown}
       onPointerDownCapture={(e) => {
-        /* Hanya pointerdown primer tombol utama yang berarti interaksi
-           sah berikutnya. Klik kanan/tengah, penghapus pen, atau jari
-           non-primer di tengah jeda sebelum click sintetis tiba tidak
-           boleh membersihkan token: click sintetis sesudahnya lalu
-           membuka link yang baru saja di-swipe. */
-        if (!e.isPrimary || e.button !== 0) return;
         /* Pointerdown baru = interaksi sah berikutnya. Click sintetis
            sentuhan sebelumnya selalu tiba sebelum pointerdown baru,
            jadi penelan click yang masih tersisa adalah basi (mis.
@@ -1398,36 +547,8 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
            seretan dibatalkan BUKAN interaksi sah baru: membersihkan
            penelan di situ membuat click susulan membuka link. Hanya
            bersihkan bila tidak ada sentuhan aktif/dibatalkan. */
-        if (!touchStart.current && !touchCancelledDrag.current) {
-          /* Pensiunkan dengan waktu pointerdown ini: click lama yang
-             dibuat sebelum pointerdown masih dikenali riwayat token,
-             click tap ini sendiri dibuat sesudahnya jadi tidak cocok.
-             Waktu pointerdown sah ini juga batas relaksasi lapis 20;
-             timeStamp tidak sah dicatat NaN (relaksasi tanpa token
-             sekarang mati, tap sah tetap lolos). */
-          const pointerDownHandlerNow = performance.now();
-          const pointerDownValid = sliderEventTimeOrNull(
-            e.timeStamp, pointerDownHandlerNow);
-          suppressClickLastPointerDownAt.current = pointerDownValid ?? Number.NaN;
-          const identity = bannerControlIdentity(e.target);
-          /* Lapis 24: buang pending sisa pointerup terlewat
-             se-pointerId dan pending cancel duluan saat cap
-             terlampaui (sliderPendingLegitEnqueue). */
-          suppressClickPendingLegit.current = sliderPendingLegitEnqueue(
-            suppressClickPendingLegit.current, {
-              pointerId: e.pointerId,
-              downAt: pointerDownValid ?? pointerDownHandlerNow,
-              upAt: null,
-              upFallback: false,
-              cancelled: false,
-              x: e.clientX,
-              y: e.clientY,
-              upX: e.clientX,
-              upY: e.clientY,
-              targetKind: identity.kind,
-              targetKey: identity.key,
-            });
-          retireSuppressClick(pointerDownValid ?? pointerDownHandlerNow);
+        if (e.isPrimary && e.button === 0 && !touchStart.current && !touchCancelledDrag.current) {
+          suppressClickArmedAt.current = 0;
         }
       }}
       onMouseEnter={() => setHoverPaused(true)}
@@ -1439,111 +560,21 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
            pointerdown tap itu membersihkan token basi duluan. */
         /* Click keyboard (Enter/Space, detail 0) bukan click sintetis
            sesudah sentuhan dan tidak boleh ikut tertelan. */
-        /* Click fallback ditandai eksplisit: timeStamp click tidak sah
-           membuat clickAt = waktu handler, dan handler yang antre
-           >5 detik tidak boleh mengedaluwarsakan token (lihat
-           sliderSuppressClickArmed). TimeStamp click sah yang antre
-           >10 detik tetap dipercaya bila seasal token (lihat
-           sliderClickEventTimeOrNull), jadi umur dihitung dari
-           click dibuat, bukan handler jalan. */
-        const clickHandlerNow = performance.now();
-        const clickValid = sliderClickEventTimeOrNull(
-          e.timeStamp, clickHandlerNow, suppressClickArmedAt.current,
-          suppressClickArmedFallback.current);
-        const clickAt = clickValid ?? clickHandlerNow;
-        const clickFallback = clickValid == null;
-        /* Click lama swipe sebelumnya yang handler-nya antre:
-           cocok jendela token lama di riwayat, termasuk yang baru
-           dibuat sesudah token lama pensiun/sesudah re-arm cepat
-           karena tap-delay browser (lapis 20). Telan tanpa
-           mengonsumsi token sekarang, dan buang entri riwayatnya
-           agar hanya tertelan sekali. */
-        /* Lapis 22: click tap sah yang ditunggu tidak boleh masuk
-           jalur riwayat sama sekali (timeStamp jitter sedikit
-           sebelum pointerdown pun tidak menelannya). Click lain
-           selagi pending belum menghasilkan click adalah penyela:
-           bila cocok jendela token lama, itu click lama dan
-           ditelan tanpa mengonsumsi pending. Pending kedaluwarsa
-           5 detik sesudah down/up menurut waktu click dibuat
-           (bukan handler jalan, antrean handler tidak membasikannya)
-           agar click AT jauh sesudahnya tidak selamanya dianggap
-           penyela. Lapis 23: pemilik pending dipilih jarak
-           terdekat ke titik lepas, bukan pending pertama yang
-           cocok, agar dua tap tertunda tidak saling mengonsumsi;
-           click persis di titik lepas tetap cocok walau dibuat
-           >1 detik sesudah pointerup. */
-        const pendingLegit = suppressClickPendingLegit.current;
-        const pendingIdentity = bannerControlIdentity(e.target);
-        const pendingMatchIndex = sliderPendingLegitClickIndex(
-          e.detail, e.timeStamp, clickHandlerNow, e.clientX, e.clientY,
-          pendingLegit.map((pending) => ({
-            ...pending,
-            /* Lapis 26: pending press luar cocok ke target section
-             mana pun (seret masuk mendarat di section, layout
-             bergeser bisa mendarat di kartu/dot/chevron);
-             bukan jenis target yang membatasi. Lapis 27:
-             pencocokannya dipersempit ≤2px + ≤1 detik agar
-             pending press luar yatim (tanpa click) tidak
-             menampung click lama. */
-          targetMatches: pending.targetKind === 'outside'
-              || (pending.targetKind === pendingIdentity.kind
-                && (pending.targetKind === 'card'
-                  || pending.targetKind === 'section'
-                  || pending.targetKey === pendingIdentity.key)),
-          })));
-        const pendingMatches = pendingMatchIndex >= 0;
-        const pendingOutstanding = pendingLegit.some((pending, index) => (
-          index !== pendingMatchIndex
-          && clickAt - (pending.upAt ?? pending.downAt) <= 5000
-        ));
-        const staleIndex = pendingMatches ? -1 : sliderStaleSuppressClickIndex(
-          e.detail, e.timeStamp, clickHandlerNow,
-          suppressClickPreviousTokens.current, suppressClickArmedAt.current,
-          suppressClickLastPointerDownAt.current,
-          suppressClickRelaxedStaleArmed.current,
-          pendingOutstanding);
-        if (staleIndex >= 0) {
-          suppressClickPreviousTokens.current.splice(staleIndex, 1);
+        if (sliderSuppressClickArmed(e.detail, suppressClickArmedAt.current, Date.now())) {
+          suppressClickArmedAt.current = 0;
           e.preventDefault();
           e.stopPropagation();
           return;
         }
-        /* Click antre lama dari swipe sebelumnya (dibuat jauh sebelum
-           token ini ter-arm ulang) ditelan tanpa mengonsumsi token:
-           click susulan swipe sekarang masih harus ditelan juga.
-           Token kedaluwarsa dibersihkan saat click lewat agar tidak
-           ada token basi tertinggal terpasang. */
-        const clickAction = sliderSuppressClickAction(
-          e.detail, suppressClickArmedAt.current, clickAt,
-          suppressClickArmedFallback.current, clickFallback);
-        if (clickAction === 'suppress' || clickAction === 'suppress-keep') {
-          if (clickAction === 'suppress') {
-            retireSuppressClick(clickAt, true);
-            /* Click pointer pending sendiri sudah terhitung sebagai
-               click swipe yang ditelan; pending itu selesai. Click
-               lama suppress-keep tidak mengonsumsi pending. */
-            if (pendingMatches) {
-              suppressClickPendingLegit.current.splice(pendingMatchIndex, 1);
-            }
-          }
-          e.preventDefault();
-          e.stopPropagation();
-          return;
+        /* Token yang terbukti kedaluwarsa dibersihkan sekarang juga:
+           dibiarkan terpasang, jam yang nanti mundur kembali ke
+           jendelanya bisa menghidupkan token basi itu. Token segar
+           tidak disentuh (click keyboard detail 0 tidak membatalkan
+           penelanan click sintetis berikutnya). */
+        if (suppressClickArmedAt.current > 0
+          && Math.abs(Date.now() - suppressClickArmedAt.current) > 5000) {
+          suppressClickArmedAt.current = 0;
         }
-        if (clickAction === 'pass-clear') retireSuppressClick(clickAt, true);
-        if (pendingMatches) {
-          suppressClickPendingLegit.current.splice(pendingMatchIndex, 1);
-        }
-        if (e.detail > 0) {
-          suppressClickPendingLegit.current = suppressClickPendingLegit.current
-            .filter((pending) => clickAt - (pending.upAt ?? pending.downAt) <= 5000);
-        }
-        /* Lapis 21: click yang lolos (tap sah, atau keyboard
-           detail 0 yang tidak pernah ditelan) adalah click
-           terhitung. Click lama tap-delay detail>0 yang tiba
-           sesudahnya tanpa pointerdown sah baru tetap harus
-           tertelan riwayat, bukan membuka link. */
-        suppressClickRelaxedStaleArmed.current = true;
         /* Klik mouse/sentuh sungguhan (detail > 0) pada dot/chevron:
            fokusnya fokus pointer, autoplay tidak boleh berhenti
            selamanya sesudah pointer pergi. Enter/Space keyboard
@@ -1579,17 +610,16 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
              link bila jari pertama sudah menyeret >16px. */
           if (sliderShouldSuppressClick(0, 0, 0, touchPeak.current.dx, touchPeak.current.dy,
             touchPath.current.length, touchPath.current.peakDistance)) {
-            armSuppressClickEvent(e.timeStamp);
+            armSuppressClick();
             touchCancelledDrag.current = true;
           }
           touchStart.current = null; dragLock.current = null; touchSamples.current = [];
           touchPeak.current = { dx: 0, dy: 0 }; resetTouchPath();
           setDragging(false); snapBack();
         } else {
-          const startT = sliderEventTimeOrNull(e.timeStamp, performance.now());
-          touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: startT };
+          touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
           dragLock.current = null;
-          touchSamples.current = startT == null ? [] : [{ x: e.touches[0].clientX, t: startT }];
+          touchSamples.current = [{ x: e.touches[0].clientX, t: Date.now() }];
           touchPeak.current = { dx: 0, dy: 0 };
           resetTouchPath(e.touches[0].clientX, e.touches[0].clientY);
           touchCancelledDrag.current = false;
@@ -1616,15 +646,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
            seret ragu di atas link banner tunggal lalu lepas bukan tap dan
            tidak boleh membuka link (tap sungguhan tetap membuka). */
         if (count < 2) return;
-        /* Sampel kecepatan hanya dari timeStamp kejadian yang sah:
-           sampel fallback waktu handler yang telat memampatkan
-           interval terhadap touchend ber-timeStamp sah sehingga
-           kecepatan lepas menggelembung (endFlick/veto palsu). */
-        const moveT = sliderEventTimeOrNull(e.timeStamp, performance.now());
-        if (moveT != null) {
-          touchSamples.current = [...touchSamples.current.filter((s) => moveT - s.t >= 0 && moveT - s.t <= 120),
-            { x: e.touches[0].clientX, t: moveT }];
-        }
+        const now = Date.now();
+        touchSamples.current = [...touchSamples.current.filter((s) => now - s.t <= 120),
+          { x: e.touches[0].clientX, t: now }];
         const prevLock = dragLock.current;
         dragLock.current = sliderDirectionLock(dx, dy, dragLock.current);
         /* Kunci vertikal = scroll halaman (touch-pan-y menyerahkannya
@@ -1640,12 +664,12 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
           setDragging(false); snapBack();
         }
       }}
-      onTouchCancel={(e) => {
+      onTouchCancel={() => {
         /* Gesture dibatalkan browser sesudah menyeret: click susulan
            (bila ada) tidak boleh membuka link di bawah jari. */
         if (sliderShouldSuppressClick(0, 0, 0, touchPeak.current.dx, touchPeak.current.dy,
           touchPath.current.length, touchPath.current.peakDistance)) {
-          armSuppressClickEvent(e.timeStamp);
+          armSuppressClick();
         }
         touchStart.current = null; dragLock.current = null; touchSamples.current = [];
         touchPeak.current = { dx: 0, dy: 0 }; resetTouchPath(); touchCancelledDrag.current = false;
@@ -1669,27 +693,20 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
              arm ulang penelan click dari touchend terakhir agar umur
              token dihitung dari lepasnya jari terakhir. */
           if (e.touches.length === 0 && touchCancelledDrag.current) {
-            armSuppressClickEvent(e.timeStamp);
+            armSuppressClick();
             touchCancelledDrag.current = false;
           }
           snapBack(); return;
         }
         const dx = end.clientX - start.x;
         const dy = end.clientY - start.y;
-        /* Kecepatan lepas dari sampel ≤120ms terakhir. Durasi dan
-           kecepatan hanya dihitung bila kedua ujungnya ber-timeStamp
-           kejadian sah: basis campur (satu ujung fallback waktu
-           handler yang telat) memampatkan durasi drag lambat 900ms
-           jadi ≤280ms dan interval kecepatan jadi sempit, keduanya
-           flick palsu — bukan hanya durasi negatif lapis 12.
-           `now` untuk arm token tetap selalu terisi. */
-        const handlerNow = performance.now();
-        const endT = sliderEventTimeOrNull(e.timeStamp, handlerNow);
-        const now = endT ?? handlerNow;
-        const releaseVelocityX = sliderReleaseVelocity(touchSamples.current, end.clientX, endT);
+        /* Kecepatan lepas dari sampel ≤120ms terakhir. */
+        const now = Date.now();
+        const oldest = touchSamples.current.find((s) => now - s.t <= 120);
         touchSamples.current = [];
-        const durationMs = start.t != null && endT != null ? endT - start.t : Number.NaN;
-        const step = sliderSwipeDecision(dx, dy, durationMs, count, releaseVelocityX);
+        const releaseVelocityX = oldest && now > oldest.t
+          ? (end.clientX - oldest.x) / (now - oldest.t) : 0;
+        const step = sliderSwipeDecision(dx, dy, now - start.t, count, releaseVelocityX);
         /* Geser >16px yang tidak jadi swipe (ragu/berubah pikiran) juga
            tidak boleh membuka link/dot di bawah jari saat lepas — termasuk
            seret jauh lalu kembali ke dekat titik awal: posisi lepasnya
@@ -1697,11 +714,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
         if (sliderShouldSuppressClick(step, dx, dy, peak.dx, peak.dy,
           path.length + Math.hypot(end.clientX - path.lastX, end.clientY - path.lastY),
           Math.max(path.peakDistance, Math.hypot(dx, dy)))) {
-          /* Arm dengan `now` yang sama: menghitung ulang waktu event
-             saat timeStamp tidak sah memakai performance.now() yang
-             lebih akhir dari click sintetis, umur token negatif dan
-             click lolos membuka link (fail-open). */
-          armSuppressClick(now, endT == null);
+          armSuppressClick();
         }
         if (step) {
           /* Jangan nol-kan offset dulu: render go() memasang transform
@@ -1732,10 +745,10 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
           style={{ transform: `translateX(calc(-${safeIndex * 100}% + 0px))` }}
         >
           {visible.map((banner, i) => {
-            const isExternal = /^https:\/\//i.test(banner.link);
+            const isExternal = bannerExternalLinkOk(banner.link);
             // Link internal banner dari admin yang route-nya tidak ada
             // tidak ditampilkan, agar user tidak kena link rusak.
-            const linkOk = isExternal || isValidInternalRoute(banner.link);
+            const linkOk = isExternal || (!/^https?:\/\//i.test(banner.link) && isValidInternalRoute(banner.link));
             const cta = banner.link && linkOk && banner.ctaLabel ? (
               <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-slate-900 shadow-sm">
                 {trField(banner.ctaLabel, banner.ctaLabelEn)} <ArrowRight className="h-3.5 w-3.5" />
@@ -1778,9 +791,9 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
                     <Megaphone className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h2 className="break-words text-sm font-extrabold tracking-tight sm:text-base">{trField(banner.title, banner.titleEn)}</h2>
+                    <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-base">{trField(banner.title, banner.titleEn)}</h2>
                     {banner.text && (
-                      <p className="mt-0.5 break-words text-xs leading-relaxed text-white/90 sm:text-sm">{trField(banner.text, banner.textEn)}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/90 sm:text-sm">{trField(banner.text, banner.textEn)}</p>
                     )}
                   </div>
                   {cta && <div className="shrink-0">{cta}</div>}
@@ -1795,18 +808,16 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
           <button
             ref={(el) => { chevronRefs.current[0] = el; }}
             data-banner-chevron
-            data-banner-chevron-index={0}
             type="button" aria-label={tr('Banner sebelumnya')} aria-describedby={hintId} onClick={() => go(safeIndex - 1)}
-            className="absolute left-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white shadow backdrop-blur transition hover:bg-black/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="absolute left-2 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:flex"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
             ref={(el) => { chevronRefs.current[1] = el; }}
             data-banner-chevron
-            data-banner-chevron-index={1}
             type="button" aria-label={tr('Banner berikutnya')} aria-describedby={hintId} onClick={() => go(safeIndex + 1)}
-            className="absolute right-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white shadow backdrop-blur transition hover:bg-black/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="absolute right-2 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur transition hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:flex"
           >
             <ChevronRight className="h-4 w-4" />
           </button>

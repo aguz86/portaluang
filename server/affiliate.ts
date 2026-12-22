@@ -143,6 +143,13 @@ const normalizePlanId = (v: any) => normalizeText(v).toLowerCase();
 const normalizeTxStatus = (v: any) => normalizeText(v).toUpperCase();
 const normalizeEmailBasic = (v: any) => normalizeText(v).toLowerCase().replace(/\.$/, '');
 const isEmailShape = (v: any) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmailBasic(v));
+// PIN tempelan fullwidth/digit non-Latin wajib sama dengan PIN ASCII
+// yang dibuat di form; tanpa ini API langsung menolak PIN benar.
+const normalizePinDigits = (v: any) => String(v || '').normalize('NFKC')
+  .replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\u0e50-\u0e59]/g,
+    (c) => { const n = c.charCodeAt(0);
+      const base = n >= 0x0e50 ? 0x0e50 : n >= 0x09e6 ? 0x09e6 : n >= 0x0966 ? 0x0966 : n >= 0x06f0 ? 0x06f0 : 0x0660;
+      return String(n - base); });
 // Nominal uang: Number("49.000") = 49 (format Indonesia dibaca desimal),
 // Number("1e6")/Number("0x10")/Number(true) juga lolos sebagai nominal
 // sah. Snapshot outbox/baris legacy/pencairan berformat "49.000" dulu
@@ -3816,7 +3823,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   app.post('/api/affiliate/attribute', strict, async (req, res) => {
     try {
       const code = canonicalPuCode(req.body?.code || '');
-      const buyer = String(req.body?.email || '').toLowerCase().trim();
+      const buyer = normalizeEmailBasic(req.body?.email || '');
       if (!code || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyer))
         return res.status(400).json({ success: false, error: 'Kode referral atau email tidak valid.' });
       // Atribusi first-touch tidak bisa diracuni orang lain: hanya pembeli
@@ -3827,8 +3834,12 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         return res.status(buyerAccess.status).json({ success: false, code: buyerAccess.code,
           error: 'Atribusi referral hanya bisa dicatat setelah kamu login sebagai member Portal Uang dengan email yang sama.' });
       const result = await mutateStore(pool, (store) => {
-        if (store.attributions[buyer])
-          return { save: false, value: { alreadyAttributed: true, code: store.attributions[buyer].code } };
+        // Kunci atribusi legacy ber-ejaan varian (kapital/fullwidth/titik
+        // akar) tetap atribusi yang sama: jangan kunci afiliator kedua.
+        const existingAttrKey = Object.keys(store.attributions)
+          .find((k) => normalizeEmailBasic(k) === buyer);
+        if (existingAttrKey)
+          return { save: false, value: { alreadyAttributed: true, code: store.attributions[existingAttrKey].code } };
         const matches = Object.values(store.affiliates).filter((a: any) => canonicalPuCode(a.code) === code && affiliateStatusNorm(a) === 'active');
         if (matches.length > 1) throw httpError(409, { success: false, error: 'Kode referral duplikat ditemukan. Atribusi ditahan, hubungi admin.' });
         const affiliate: any = matches[0];
@@ -3855,7 +3866,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''), message: { success: false, error: 'Terlalu banyak percobaan validasi. Coba lagi nanti.' } });
   app.post('/api/affiliate/validate-email', validateEmailLimiter, async (req, res) => {
     try {
-      const email = String(req.body?.email || '').toLowerCase().trim();
+      const email = normalizeEmailBasic(req.body?.email || '');
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
         return res.status(400).json({ success: false, registered: false, error: 'Format email tidak valid.' });
       const registered = await memberExists(email);
@@ -3879,10 +3890,10 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   // submit dobel gabung dari member yang sama tetap login (idempoten).
   app.post('/api/affiliate/session', strict, async (req, res) => {
     try {
-      const email = String(req.body?.email || '').toLowerCase().trim();
+      const email = normalizeEmailBasic(req.body?.email || '');
       const password = String(req.body?.password || '');
-      const pin = String(req.body?.pin || '');
-      const confirmPin = String(req.body?.confirmPin || '');
+      const pin = normalizePinDigits(req.body?.pin || '');
+      const confirmPin = normalizePinDigits(req.body?.confirmPin || '');
       const jargonPaymentId = normalizeJargonPaymentId(req.body?.jargonPaymentId || req.body?.payoutId);
       const proof = parseProofImage(req.body?.proofImage);
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
@@ -3930,6 +3941,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       // PIN afiliator yang sudah punya PIN wajib cocok; yang belum punya
       // PIN (baru/legacy) membuat PIN dari request ini sesudah password
       // terbukti di atas, disimpan sebelum token diterbitkan di bawah.
+      // Password member terbukti menggantikan syarat token member v43
+      // untuk klaim pertama/kirim ulang bukti (ruling Sam 16:39).
       if (existing?.pinHash && !pinMatches(pin, existing)) return badPin();
       let affiliate: any;
       if (!existing) {
@@ -3967,16 +3980,83 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           return { save: true, value: created };
         });
       } else {
-        if (affiliateStatusNorm(existing) === 'rejected')
-          return res.status(403).json({ success: false, error: 'Pengajuan afiliator ditolak admin. Periksa bukti nomor JargonPayment lalu hubungi admin.' });
-        if (!['active', 'pending'].includes(affiliateStatusNorm(existing)))
+        if (!['active', 'pending', 'rejected'].includes(affiliateStatusNorm(existing)))
           return res.status(403).json({ success: false, error: 'Akun afiliator sedang ditangguhkan. Hubungi admin.' });
         if (isValidPuCode(canonicalPuCode(existing.code))) {
           const recordedJ = normalizeJargonPaymentId(existing.jargonPaymentId || '');
-          if (jargonPaymentId && recordedJ && jargonPaymentId !== recordedJ)
-            return res.status(409).json({ success: false, payoutLocked: payoutLockedStrict(existing), code: canonicalPuCode(existing.code),
-              error: `Nomor JargonPayment tujuan WD sudah tercatat ${recordedJ} dan tidak bisa diganti sendiri. Hubungi admin bila salah.` });
-          affiliate = existing;
+          const locked = payoutLockedStrict(existing);
+          if (locked && jargonPaymentId && recordedJ && jargonPaymentId !== recordedJ)
+            return res.status(409).json({ success: false, payoutLocked: true, code: canonicalPuCode(existing.code),
+              error: `Nomor JargonPayment tujuan WD sudah terverifikasi ${recordedJ} dan terkunci, tidak bisa diganti. WD hanya ke nomor itu.` });
+          // Pending tanpa bukti / bukti ditolak dulu macet selamanya:
+          // login mengabaikan unggahan baru, admin tidak bisa approve
+          // tanpa bukti, dan status rejected menolak semua login.
+          // Sekarang bukti baru (PIN + login member email sama) masuk
+          // antrean approval manual lagi; koreksi nomor J hanya boleh
+          // sebelum terverifikasi/terkunci dan wajib bukti baru yang
+          // menampilkan nomor itu. Sesudah approve, J terkunci final.
+          const needsProof = !locked && (affiliateStatusNorm(existing) !== 'active'
+            || verificationStatusNorm(existing) !== 'approved' || !existing.proofHash
+            || !isValidJargonPaymentId(recordedJ));
+          if (proof && needsProof) {
+            const payoutId = jargonPaymentId || recordedJ;
+            if (!isValidJargonPaymentId(payoutId))
+              return res.status(400).json({ success: false, needJargonPaymentId: true,
+                error: 'Isi nomor JargonPayment tujuan WD (awalan J diikuti angka, contoh J123) yang terlihat di bukti screenshot.' });
+            affiliate = await mutateStore(pool, (store) => {
+              const lookup = findAffiliateByEmail(store, email);
+              if (lookup.count > 1) throw httpError(409, { success: false, error: 'Data afiliator duplikat ditemukan. Hubungi admin.' });
+              const a = lookup.affiliate;
+              if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
+              if (!pinMatches(pin, a)) throw httpError(401, { success: false, error: 'PIN afiliator salah.', badPin: true });
+              if (!['active', 'pending', 'rejected'].includes(affiliateStatusNorm(a)))
+                throw httpError(403, { success: false, error: 'Akun afiliator sedang ditangguhkan. Hubungi admin.' });
+              if (payoutLockedStrict(a)) return { save: false, value: a };
+              if (payoutTaken(store, payoutId, email))
+                throw httpError(409, { success: false, error: 'Nomor JargonPayment tujuan WD ini sudah terikat ke afiliator lain.' });
+              if (proofTaken(store, proof.hash, email))
+                throw httpError(409, { success: false, error: 'Bukti screenshot ini sudah dipakai afiliator lain.' });
+              a.jargonPaymentId = payoutId;
+              a.proofImage = proof.image; a.proofHash = proof.hash; a.proofAt = new Date().toISOString();
+              a.status = 'pending'; a.verificationStatus = 'pending'; a.payoutLocked = false;
+              delete a.verifiedAt; delete a.payoutLockedAt;
+              audit(store, 'affiliate_proof_resubmitted', email, `${canonicalPuCode(a.code)};wd:${payoutId}`);
+              return { save: true, value: a };
+            }).catch((e: any) => { if (e?.body?.badPin) return null; throw e; });
+            if (!affiliate) return badPin();
+          } else if (affiliateStatusNorm(existing) === 'rejected') {
+            return res.status(403).json({ success: false, needProof: true,
+              error: 'Pengajuan afiliator ditolak admin. Unggah bukti screenshot baru yang jelas (nomor J + email sama) di formulir ini untuk diperiksa manual lagi.' });
+          } else if (needsProof && !existing.proofHash) {
+            return res.status(400).json({ success: false, needProof: true,
+              error: 'Bukti screenshot profil JargonPayment belum ada, jadi admin belum bisa menyetujui. Unggah bukti (nomor J + email sama) di formulir ini.' });
+          } else if (!locked && verificationStatusNorm(existing) === 'approved' && existing.proofHash
+              && isValidJargonPaymentId(recordedJ)) {
+            // Legacy: sudah approve manual + bukti ada, tetapi flag kunci
+            // korup ("false"/0) membuat WD terkunci palsu selamanya.
+            // Approval itu sendiri yang mengunci tujuan; perbaiki flag.
+            affiliate = await mutateStore(pool, (store) => {
+              const lookup = findAffiliateByEmail(store, email);
+              if (lookup.count > 1) throw httpError(409, { success: false, error: 'Data afiliator duplikat ditemukan. Hubungi admin.' });
+              const a = lookup.affiliate;
+              if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
+              if (!pinMatches(pin, a)) throw httpError(401, { success: false, error: 'PIN afiliator salah.', badPin: true });
+              if (verificationStatusNorm(a) === 'approved' && a.proofHash
+                  && isValidJargonPaymentId(normalizeJargonPaymentId(a.jargonPaymentId || ''))) {
+                a.jargonPaymentId = normalizeJargonPaymentId(a.jargonPaymentId || '');
+                a.payoutLocked = true; a.payoutLockedAt = a.payoutLockedAt || new Date().toISOString();
+                audit(store, 'affiliate_payout_lock_repaired', email, canonicalPuCode(a.code));
+                return { save: true, value: a };
+              }
+              return { save: false, value: a };
+            }).catch((e: any) => { if (e?.body?.badPin) return null; throw e; });
+            if (!affiliate) return badPin();
+          } else {
+            if (jargonPaymentId && recordedJ && jargonPaymentId !== recordedJ)
+              return res.status(400).json({ success: false, needProof: true, payoutLocked: locked, code: canonicalPuCode(existing.code),
+                error: `Nomor J tercatat ${recordedJ}. Koreksi nomor sebelum terverifikasi wajib unggah bukti screenshot baru yang menampilkan nomor J pengganti.` });
+            affiliate = existing;
+          }
         } else {
           // Migrasi afiliator lama (kode J/acak): sistem beri PUxxxx baru,
           // nomor J lama/baru jadi tujuan WD pending bukti admin.
@@ -4008,7 +4088,10 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             if (affiliateStatusNorm(a) !== 'active') { a.status = 'pending'; a.verificationStatus = 'pending'; }
             if (proof) { a.proofImage = proof.image; a.proofHash = proof.hash; a.proofAt = new Date().toISOString(); }
             for (const attr of Object.values(store.attributions) as any[])
-              if (attr.affiliateEmail === email) attr.code = a.code;
+              // Email atribusi legacy berkapital/zero-width/fullwidth:
+              // perbandingan mentah membuat kode ajakan lama tidak ikut
+              // termigrasi ke PUxxxx baru, referral berikutnya putus.
+              if (normalizeEmailBasic(attr?.affiliateEmail) === normalizeEmailBasic(email)) attr.code = a.code;
             audit(store, 'affiliate_pu_code_assigned', email, `${legacyCode}->${a.code};wd:${payoutId}`);
             return { save: true, value: a };
           });
@@ -4055,8 +4138,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   // bersama password member saat gabung/masuk dan untuk konfirmasi WD.
   app.post('/api/affiliate/pin', strict, auth, async (req: any, res) => {
     try {
-      const currentPin = String(req.body?.currentPin || '');
-      const newPin = String(req.body?.newPin || '');
+      const currentPin = normalizePinDigits(req.body?.currentPin || '');
+      const newPin = normalizePinDigits(req.body?.newPin || '');
       if (!/^\d{6}$/.test(currentPin) || !/^\d{6}$/.test(newPin))
         return res.status(400).json({ success: false, error: 'PIN saat ini dan PIN baru harus 6 digit angka.' });
       if (currentPin === newPin)
@@ -4099,8 +4182,16 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     if (lookup.count > 1) return res.status(409).json({ success: false, error: 'Data afiliator duplikat ditemukan. Hubungi admin.' });
     const a = lookup.affiliate;
     if (!a) return res.status(404).json({ success: false, error: 'Afiliator tidak ditemukan.' });
+    const ownerEmail = normalizeEmailBasic(req.affiliateEmail);
+    // Daftar komisi wajib email ternormalisasi sama seperti saldo:
+    // baris legacy berkapital/zero-width/fullwidth/titik akar dulu
+    // terhitung di saldo tetapi hilang dari daftar + total /me.
+    const ownCommissions = store.commissions
+      .filter((c) => normalizeEmailBasic(c?.affiliateEmail) === ownerEmail);
+    const ownPayouts = store.payouts
+      .filter((p) => normalizeEmailBasic(p?.affiliateEmail) === ownerEmail);
     const referrals = Object.entries(store.attributions)
-      .filter(([, v]: any) => normalizeEmailBasic(v?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail))
+      .filter(([, v]: any) => normalizeEmailBasic(v?.affiliateEmail) === ownerEmail)
       .map(([buyer, v]: any) => ({ buyer: maskEmail(buyer), firstAt: v.firstAt }));
     res.json({
       success: true, version: Number(store.version) || 0, serverTime: new Date().toISOString(),
@@ -4114,13 +4205,12 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       // Saldo KOMISI afiliator saja, terpisah dari saldo/dompet member.
       balance: affiliateBalances(store, req.affiliateEmail),
       referrals: referrals.slice(-20), referralsTotal: referrals.length,
-      commissions: store.commissions
-        .filter((c) => normalizeEmailBasic(c?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail))
-        .map(publicCommission).reverse().slice(0, 50),
-      commissionsTotal: store.commissions.filter((c) => normalizeEmailBasic(c?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail)).length,
-      payouts: store.payouts.filter((p) => normalizeEmailBasic(p?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail))
-        .map(publicPayout).reverse().slice(0, 50),
-      payoutsTotal: store.payouts.filter((p) => normalizeEmailBasic(p?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail)).length,
+      // Payload publik saja: spread baris mentah membocorkan field
+      // internal (cancelReason/idempotencyKey dsb) ke polling klien.
+      commissions: ownCommissions.map(publicCommission).reverse().slice(0, 50),
+      commissionsTotal: ownCommissions.length,
+      payouts: ownPayouts.map(publicPayout).reverse().slice(0, 50),
+      payoutsTotal: ownPayouts.length,
     });
   });
 
@@ -4189,9 +4279,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   app.post('/api/affiliate/payout', payoutLimiter, auth, async (req: any, res) => {
     try {
       const requestedId = normalizeJargonPaymentId(req.body?.payoutId || req.body?.jargonPaymentId);
-      const amount = Math.round(parseMoneyAmount(req.body?.amount));
-      const pin = String(req.body?.pin || '');
-      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').slice(0, 80);
+      // Nominal WD wajib bilangan bulat persis seperti dicentang pengguna:
+      // pecahan 19999,6 dulu dibulatkan server jadi 20000 dan lolos minimum,
+      // kata/slang nominal juga tidak diterima di jalur uang keluar ini.
+      const rawAmount = req.body?.amount;
+      const parsedAmount = typeof rawAmount === 'number' || (typeof rawAmount === 'string' && /^\d+$/.test(rawAmount.trim()))
+        ? Number(rawAmount) : NaN;
+      const amount = Number.isSafeInteger(parsedAmount) ? parsedAmount : NaN;
+      const pin = normalizePinDigits(req.body?.pin || '');
+      const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').trim();
+      if (idempotencyKey.length > 80)
+        return res.status(400).json({ success: false, error: 'Kunci idempotensi pencairan tidak valid.' });
       if (req.body?.confirm !== true)
         return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib dicentang.' });
       if (!/^\d{6}$/.test(pin))
@@ -4212,8 +4310,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       await recordLoginSuccess('affiliate_pin', req, req.affiliateEmail);
       const payout = await mutateStore(pool, (store) => {
         if (idempotencyKey) {
-          const dup = store.payouts.find((p) => normalizeEmailBasic(p?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail) && p.idempotencyKey === idempotencyKey);
-          if (dup) return { save: false, value: { ...dup, transferStatus: payoutTransferStatus(dup), duplicate: true } };
+          const dup = store.payouts.find((p) => normalizeEmailBasic(p?.affiliateEmail) === normalizeEmailBasic(req.affiliateEmail) && String(p?.idempotencyKey || '').trim() === idempotencyKey);
+          if (dup) {
+            // Kunci sama hanya idempoten untuk pengajuan yang sama persis.
+            // Nominal/tujuan beda atau pencairan lama sudah ditolak dulu
+            // dikembalikan success, klien mengira pengajuan baru masuk antrean.
+            if (parseMoneyAmount(dup.amount) !== amount || (requestedId && requestedId !== normalizeJargonPaymentId(dup.payoutId || '')))
+              throw httpError(409, { success: false, error: 'Kunci idempotensi sudah dipakai pengajuan pencairan lain. Muat ulang halaman lalu ajukan lagi.' });
+            if (payoutStatus(dup) === 'rejected')
+              throw httpError(409, { success: false, error: 'Pengajuan pencairan sebelumnya sudah ditolak admin. Muat ulang halaman lalu ajukan pencairan baru.' });
+            return { save: false, value: { ...publicPayout(dup), duplicate: true } };
+          }
         }
         const lookup = findAffiliateByEmail(store, req.affiliateEmail);
         if (lookup.count > 1) throw httpError(409, { success: false, error: 'Data afiliator duplikat ditemukan. Hubungi admin.' });
@@ -4232,8 +4339,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
               : affiliateStatusNorm(a) !== 'active' && payoutLockedStrict(a)
                 ? 'Akun afiliator sedang ditangguhkan. Pencairan tidak bisa diajukan.'
                 : 'Nomor JargonPayment tujuan WD belum terverifikasi/terkunci. Tunggu admin menyetujui bukti sejak awal daftar, lalu WD bisa diajukan.' });
-        if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
-          throw httpError(400, { success: false, error: `Minimal pencairan Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
+        if (!Number.isSafeInteger(amount) || amount < AFFILIATE_MIN_PAYOUT)
+          throw httpError(400, { success: false, error: `Nominal pencairan harus angka bulat rupiah, minimal Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
         const { available, deficit } = affiliateBalances(store, req.affiliateEmail);
         if (deficit > 0)
           throw httpError(400, { success: false, error: 'Ada komisi yang dibatalkan setelah pencairan sebelumnya. Pencairan baru ditahan sampai saldo komisi baru menutup selisihnya.' });
@@ -4272,7 +4379,11 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       codeLocked: strictTrue(a.codeLocked), payoutLocked: payoutLockedStrict(a),
       status: affiliateStatusNorm(a), createdAt: a.createdAt,
       verificationStatus: verificationStatusNorm(a),
-      proofImage: affiliateStatusNorm(a) === 'pending' ? (a.proofImage || '') : '',
+      // Bukti wajib terlihat selama verifikasi belum approved, bukan
+      // hanya status pending: legacy active/suspended + verifikasi
+      // pending dulu tidak menampilkan bukti, admin approve buta /
+      // afiliator macet. Sesudah approved gambar tidak dikirim lagi.
+      proofImage: verificationStatusNorm(a) === 'pending' && typeof a.proofImage === 'string' ? a.proofImage : '',
       proofAt: a.proofAt || '', verifiedAt: a.verifiedAt || '',
       referrals: referralCounts[normalizeEmailBasic(a.email)] || 0,
       balance: affiliateBalances(store, normalizeEmailBasic(a.email)),
@@ -4301,8 +4412,11 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       // depan + batas jumlah (bukti pending adalah data URL besar).
       // Statistik di atas tetap dihitung dari data penuh; total daftar
       // dikirim agar UI jujur soal yang tidak ditampilkan.
-      affiliates: [...affiliates].sort((a: any, b: any) => (({ pending: 0, suspended: 1, active: 2 } as any)[String(a.status || '').trim().toLowerCase()] ?? 3)
-        - (({ pending: 0, suspended: 1, active: 2 } as any)[String(b.status || '').trim().toLowerCase()] ?? 3)).slice(0, 50),
+      affiliates: [...affiliates].sort((a: any, b: any) => {
+        const rank = (x: any) => String(x.verificationStatus || '').trim().toLowerCase() === 'pending' ? 0
+          : (({ pending: 0, suspended: 1, active: 2 } as any)[String(x.status || '').trim().toLowerCase()] ?? 3);
+        return rank(a) - rank(b);
+      }).slice(0, 50),
       affiliatesTotal: affiliates.length,
       commissions: store.commissions.map(publicCommission).reverse()
         .sort((a: any, b: any) => (({ flagged: 0, pending: 1 } as any)[String(a.status || '').trim().toLowerCase()] ?? 2)
@@ -4551,7 +4665,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   });
 
   app.post('/api/admin/affiliate/:code/status', async (req, res) => {
-    const status = String(req.body?.status || '');
+    const status = String(req.body?.status || '').trim().toLowerCase();
     if (!['active', 'suspended', 'rejected'].includes(status))
       return res.status(400).json({ success: false, error: 'Status tidak valid.' });
     try {
@@ -4565,7 +4679,19 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         // approve, lalu tersimpan kanonis sebagai tujuan WD terkunci.
         a.jargonPaymentId = normalizeJargonPaymentId(a.jargonPaymentId || '');
         a.status = status;
-        if (status === 'active') { if (!a.proofHash || !isValidJargonPaymentId(a.jargonPaymentId || '')) throw httpError(400, { success: false, error: 'Bukti screenshot profil JargonPayment wajib diperiksa manual sebelum approve. Afiliator belum mengunggah bukti nomor J + email sama.' }); a.verificationStatus = 'approved'; a.verifiedAt = new Date().toISOString(); a.payoutLocked = isValidJargonPaymentId(a.jargonPaymentId || ''); a.payoutLockedAt = new Date().toISOString(); delete a.proofImage; }
+        if (status === 'active') {
+          // Approval manual wajib gambar bukti yang benar-benar bisa
+          // diperiksa admin dan cocok hash-nya. proofHash saja (gambar
+          // hilang/korup/diganti) tidak boleh jadi approve buta.
+          // Reaktivasi yang sudah approved tidak butuh gambar lagi
+          // (gambar memang dihapus sesudah approval pertama).
+          const proof = parseProofImage(a.proofImage);
+          const proofChecked = verificationStatusNorm(a) === 'approved'
+            ? Boolean(a.proofHash)
+            : Boolean(proof && a.proofHash && proof.hash === a.proofHash);
+          if (!proofChecked || !isValidJargonPaymentId(a.jargonPaymentId || '')) throw httpError(400, { success: false, error: 'Bukti screenshot profil JargonPayment wajib diperiksa manual sebelum approve. Afiliator belum mengunggah bukti nomor J + email sama, atau gambar bukti rusak — minta unggah ulang.' });
+          a.verificationStatus = 'approved'; a.verifiedAt = a.verifiedAt || new Date().toISOString(); a.payoutLocked = true; a.payoutLockedAt = a.payoutLockedAt || new Date().toISOString(); delete a.proofImage;
+        }
         if (status === 'rejected') { a.verificationStatus = 'rejected'; a.verifiedAt = new Date().toISOString(); a.payoutLocked = false; delete a.proofImage; }
         audit(store, 'affiliate_' + status, 'admin', a.code);
         return { save: true, value: null };

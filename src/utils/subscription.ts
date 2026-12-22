@@ -120,7 +120,7 @@ export const syncSubscriptionPlans = async () => {
         if (grouped) {
           // "Rp. 49.000"/"IDR 49.000"/"49.000 rupiah" dari JSON admin
           // sebelumnya NaN dan baris paket dibuang diam-diam.
-          s = s.replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)$/i, '').replace(/,-$/, '');
+          s = s.replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)\.?$/i, '').replace(/,-$/, '').replace(/^([+-])\s+/, '$1').replace(/(\d)_(?=\d)/g, '$1');
           // Format Inggris "49,000"/"349,000.00", Indonesia titik/spasi
           // ribuan "49.000"/"49 000", dan akhiran ",-" ("Rp49.000,-")
           // sebelumnya terbaca 49 atau NaN (baris dibuang): harga tampil
@@ -161,8 +161,10 @@ export const syncSubscriptionPlans = async () => {
         // Ejaan JSON admin lain ("yes"/"on"/"aktif", "no"/"off"/
         // "nonaktif") sebelumnya tidak dikenal lalu field dibuang:
         // paket nonaktif tetap bisa dipilih.
-        if (['true','1','yes','ya','on','aktif','active','enabled','published','live','terbit','tayang','tersedia','available','unggulan','featured','recommended'].includes(s)) return true;
-        if (['false','0','no','tidak','off','nonaktif','non aktif','tidak aktif','inactive','disabled','suspended','ditangguhkan','draft','archived','arsip','pending','menunggu','hidden','tersembunyi','habis','penuh','sold out','tidak tersedia','unavailable'].includes(s)) return false;
+        if (/^0*1$/.test(s)) return true;
+        if (/^0+$/.test(s)) return false;
+        if (['true','1','01','yes','ya','on','aktif','active','enabled','published','live','terbit','tayang','tersedia','available','unggulan','featured','recommended'].includes(s)) return true;
+        if (['false','0','00','no','tidak','off','nonaktif','non aktif','tidak aktif','inactive','disabled','suspended','ditangguhkan','draft','archived','arsip','pending','menunggu','hidden','tersembunyi','habis','penuh','sold out','tidak tersedia','unavailable'].includes(s)) return false;
       }
       return undefined;
     };
@@ -207,7 +209,12 @@ export const syncSubscriptionPlans = async () => {
             p.price = rawPrice > 0 ? Math.min(999999999999, Math.max(1, Math.round(rawPrice))) : 0;
             // Cap 3650 hari selaras batas aktivasi: durasi admin rusak
             // raksasa sebelumnya membuat label/expiry overflow.
-            p.durationDays = Math.min(3650, Math.max(1, Math.round(num(p.durationDays) as number)));
+            // Durasi pecahan admin (0,5/1,5 hari paket custom) sebelumnya
+            // dibulatkan jadi 1/2 hari: kartu + masa aktif menjanjikan
+            // lebih lama dari ketetapan admin, padahal hitung kedaluwarsa
+            // mendukung pecahan dan Pricing menampilkannya presisi.
+            // Pertahankan pecahan, minimum 1 menit.
+            p.durationDays = Math.min(3650, Math.max(1 / 1440, num(p.durationDays) as number));
             const hours = num(p.durationHours);
             // durationHours hanya sah untuk paket pendek (trial 24/48 jam,
             // paket 36 jam) atau yang persis setara durationDays. Field
@@ -215,10 +222,12 @@ export const syncSubscriptionPlans = async () => {
             // 24 sisa trial) sebelumnya menang di hitung kedaluwarsa:
             // kartu menjanjikan 30 hari, masa aktif terpotong jadi 1 hari.
             // Sebaliknya monthly + 1440 jam diam-diam jadi 60 hari.
-            const roundedHours = hours !== null && hours > 0 ? Math.min(3650 * 24, Math.max(1, Math.round(hours))) : null;
+            // Jam pecahan (trial 1,5 jam) tidak dibulatkan jadi 2 jam;
+            // kesetaraan multi-hari toleran float (2,1 hari).
+            const roundedHours = hours !== null && hours > 0 ? Math.min(3650 * 24, Math.max(1 / 60, hours)) : null;
             if (roundedHours !== null && (p.id === 'free_trial' || (p.durationDays <= 2
               ? roundedHours <= Math.max(48, p.durationDays * 24)
-              : roundedHours === p.durationDays * 24))) p.durationHours = roundedHours;
+              : Math.abs(roundedHours - p.durationDays * 24) < 1e-9))) p.durationHours = roundedHours;
             else delete p.durationHours;
             const originalRaw = num(p.originalPrice, true);
             const original = originalRaw !== null ? Math.min(999999999999, Math.round(originalRaw)) : null;
@@ -278,6 +287,9 @@ export const syncSubscriptionPlans = async () => {
             // lama padahal masa aktif mengikuti angka. Samakan angka pada
             // pola bawaan persis; teks custom admin lain tidak disentuh.
             const planHours = typeof p.durationHours === 'number' ? p.durationHours : p.durationDays * 24;
+            const fmtDur = (n: number) => String(Math.round(n * 10000) / 10000).replace('.', ',');
+            const daysText = fmtDur(p.durationDays);
+            const hoursText = fmtDur(planHours);
             const planMonths = Math.max(1, Math.round(p.durationDays / 30));
             // Label Bulan/Tahun bawaan ("6 Bulan", "Aktif 1 Tahun")
             // sebelumnya tidak disamakan: admin mengubah durationDays
@@ -287,19 +299,87 @@ export const syncSubscriptionPlans = async () => {
             const planYears = Math.round(p.durationDays / 365);
             const cleanMonths = Math.abs(p.durationDays - planMonths * 30) <= 5;
             const cleanYears = planYears >= 1 && Math.abs(p.durationDays - planYears * 365) <= 5;
-            const monthLabel = cleanMonths ? `${planMonths} Bulan`
-              : cleanYears ? `${planYears} Tahun` : `${p.durationDays} Hari`;
-            const yearLabel = cleanYears ? `${planYears} Tahun` : monthLabel;
+            let monthLabel = cleanMonths ? `${planMonths} Bulan`
+              : cleanYears ? `${planYears} Tahun` : `${daysText} Hari`;
+            let yearLabel = cleanYears ? `${planYears} Tahun` : monthLabel;
+            // Label desimal bawaan ("1,5 Hari"/"2,5 Jam"/"1,5 Bulan")
+            // sebelumnya tidak cocok pola bilangan bulat: admin mengubah
+            // durasi realtime membuat label desimal lama tetap tampil.
+            // Angka hari juga memakai daysText (koma desimal Indonesia),
+            // bukan durationDays mentah bertitik ("1.5 Hari").
+            // Label Menit bawaan ("90 Menit"/"Aktif 90 Menit") sebelumnya
+            // tidak disamakan: admin mengubah durationHours realtime
+            // membuat kartu tetap menjanjikan menit lama. Di atas
+            // 2 jam label menit jadi ribuan ("2160 Menit"), jatuh ke Jam.
+            const minutesTotal = Math.round(planHours * 60);
+            // Jam bulat kelipatan hari di atas 48 jam sebelumnya jadi
+            // "720 Jam"/"4320 Jam" di badge/fitur bila admin mengubah
+            // durasi trial/paket custom realtime: sebut Hari presisi.
+            const shortHoursLabel = planHours >= 48 && planHours % 24 === 0 ? `${fmtDur(planHours / 24)} Hari`
+              : Number.isInteger(planHours) ? `${hoursText} Jam`
+              : minutesTotal >= 120 ? `${hoursText} Jam`
+              : minutesTotal === 60 ? '1 Jam' : `${minutesTotal} Menit`;
+            // Durasi di bawah sehari jangan tampil "0,5 Hari" di
+            // badge/nama/fitur: bahasa awamnya "12 Jam"/"90 Menit",
+            // selaras label Jam/Menit yang sudah disamakan di atas.
+            const dayLabel = p.durationDays < 1 ? shortHoursLabel : `${daysText} Hari`;
+            if (p.durationDays < 1) { monthLabel = shortHoursLabel; yearLabel = shortHoursLabel; }
             const syncDurationText = (s: string) => s
-              .replace(/^(\d+) Hari$/i, `${p.durationDays} Hari`)
-              .replace(/^Aktif (\d+) Hari$/i, `Aktif ${p.durationDays} Hari`)
-              .replace(/^(\d+) Jam$/i, `${planHours} Jam`)
-              .replace(/^Aktif (\d+) Jam$/i, `Aktif ${planHours} Jam`)
-              .replace(/^Aktif (\d+) jam sejak email terdaftar$/i, `Aktif ${planHours} jam sejak email terdaftar`)
-              .replace(/^(\d+) Bulan$/i, monthLabel)
-              .replace(/^Aktif (\d+) Bulan$/i, `Aktif ${monthLabel}`)
-              .replace(/^(\d+) Tahun$/i, yearLabel)
-              .replace(/^Aktif (\d+) Tahun$/i, `Aktif ${yearLabel}`);
+              .replace(/^(\d+(?:[.,]\d+)?) Menit$/i, shortHoursLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) Menit$/i, `Aktif ${shortHoursLabel}`)
+              .replace(/^Aktif selama (\d+(?:[.,]\d+)?) (?:Menit|Jam)$/i, `Aktif selama ${shortHoursLabel}`)
+              .replace(/^Aktif selama (\d+(?:[.,]\d+)?) Hari$/i, `Aktif selama ${dayLabel}`)
+              .replace(/^Aktif selama (\d+(?:[.,]\d+)?) Bulan$/i, `Aktif selama ${monthLabel}`)
+              .replace(/^Aktif selama (\d+(?:[.,]\d+)?) Tahun$/i, `Aktif selama ${yearLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) Hari$/i, dayLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) Hari$/i, `Aktif ${dayLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) Jam$/i, shortHoursLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) Jam$/i, `Aktif ${shortHoursLabel}`)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) (?:menit|jam|hari) sejak (?:email terdaftar|pendaftaran|pembayaran)$/i, (_m: string) => `Aktif ${shortHoursLabel.toLowerCase()} sejak ${/pembayaran/i.test(_m) ? 'pembayaran' : /pendaftaran/i.test(_m) ? 'pendaftaran' : 'email terdaftar'}`)
+              .replace(/^(\d+(?:[.,]\d+)?) Bulan$/i, monthLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) Bulan$/i, `Aktif ${monthLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) Tahun$/i, yearLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) Tahun$/i, `Aktif ${yearLabel}`)
+              // Label kata/singkatan ("Sebulan"/"Setahun"/"Seminggu"/
+              // "6 bln"/"1 thn") sebelumnya tidak disamakan: admin
+              // mengubah durationDays realtime membuat kartu tetap
+              // menjanjikan durasi lama.
+              .replace(/^Sebulan$/i, monthLabel)
+              .replace(/^Aktif sebulan$/i, `Aktif ${monthLabel}`)
+              .replace(/^Aktif selama sebulan$/i, `Aktif selama ${monthLabel}`)
+              .replace(/^Setahun$/i, yearLabel)
+              .replace(/^Aktif setahun$/i, `Aktif ${yearLabel}`)
+              .replace(/^Aktif selama setahun$/i, `Aktif selama ${yearLabel}`)
+              .replace(/^Seminggu$/i, dayLabel)
+              .replace(/^Aktif seminggu$/i, `Aktif ${dayLabel}`)
+              .replace(/^Aktif selama seminggu$/i, `Aktif selama ${dayLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) bln$/i, monthLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) bln$/i, `Aktif ${monthLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) thn$/i, yearLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) thn$/i, `Aktif ${yearLabel}`)
+              // Kata durasi lain ("Sehari"/"Sejam"/"Setengah Tahun"/
+              // "Semester"/"Triwulan") dan singkatan hr/jm/mnt/bl/th
+              // sebelumnya tetap menjanjikan durasi lama sesudah admin
+              // mengubah durationDays/durationHours realtime.
+              .replace(/^Sehari$/i, dayLabel)
+              .replace(/^Aktif sehari$/i, `Aktif ${dayLabel}`)
+              .replace(/^Aktif selama sehari$/i, `Aktif selama ${dayLabel}`)
+              .replace(/^Sejam$/i, shortHoursLabel)
+              .replace(/^Aktif sejam$/i, `Aktif ${shortHoursLabel}`)
+              .replace(/^Aktif selama sejam$/i, `Aktif selama ${shortHoursLabel}`)
+              .replace(/^(?:Setengah Tahun|Semester|Triwulan|Kuartal)$/i, monthLabel)
+              .replace(/^Aktif (?:setengah tahun|semester|triwulan|kuartal)$/i, `Aktif ${monthLabel}`)
+              .replace(/^Aktif selama (?:setengah tahun|semester|triwulan|kuartal)$/i, `Aktif selama ${monthLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) hr$/i, dayLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) hr$/i, `Aktif ${dayLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) jm$/i, shortHoursLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) jm$/i, `Aktif ${shortHoursLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) mnt$/i, shortHoursLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) mnt$/i, `Aktif ${shortHoursLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) bl$/i, monthLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) bl$/i, `Aktif ${monthLabel}`)
+              .replace(/^(\d+(?:[.,]\d+)?) th$/i, yearLabel)
+              .replace(/^Aktif (\d+(?:[.,]\d+)?) th$/i, `Aktif ${yearLabel}`);
             p.durationShort = syncDurationText(p.durationShort);
             p.durationLabel = syncDurationText(p.durationLabel);
             // Badge/tagline/fitur bawaan juga menjanjikan durasi dan
@@ -317,14 +397,19 @@ export const syncSubscriptionPlans = async () => {
             // dan ekuivalen per 30 hari.
             const perMonth = `Rp${Math.round(cleanMonths ? p.price / planMonths : (p.price * 30) / p.durationDays).toLocaleString('id-ID')}`;
             const syncDefaultCopy = (s: string) => s
-              .replace(/^Uji Coba \d+ Jam$/i, `Uji Coba ${planHours} Jam`)
-              .replace(/^Aktif \d+ jam sejak email terdaftar$/i, `Aktif ${planHours} jam sejak email terdaftar`)
-              .replace(/^Akses penuh ke semua fitur selama \d+ hari$/i, `Akses penuh ke semua fitur selama ${p.durationDays} hari`)
-              .replace(/^Pilihan hemat selama \d+ (?:bulan|hari) untuk membangun disiplin keuangan\.$/i, cleanMonths
+              .replace(/^Uji Coba (?:Gratis )?\d+(?:[.,]\d+)? (?:Jam|Menit|Hari|Bulan|Tahun)$/i, (_m: string) => `Uji Coba ${/gratis/i.test(_m) && p.price === 0 ? 'Gratis ' : ''}${shortHoursLabel}`)
+              .replace(/^Uji Coba (?:Gratis )?(?:Sejam|Sehari|Seminggu|Sebulan|Setahun|Setengah Tahun|Semester|Triwulan|Kuartal)$/i, (_m: string) => `Uji Coba ${/gratis/i.test(_m) && p.price === 0 ? 'Gratis ' : ''}${shortHoursLabel}`)
+              .replace(/^Akses penuh ke semua fitur selama (?:sejam|sehari|seminggu|sebulan|setahun|setengah tahun|semester|triwulan|kuartal)$/i, (_m: string) => `Akses penuh ke semua fitur selama ${(/sebulan|setengah tahun|semester|triwulan|kuartal/i.test(_m) ? monthLabel : /setahun/i.test(_m) ? yearLabel : /sejam/i.test(_m) ? shortHoursLabel : dayLabel).toLowerCase()}`)
+              .replace(/^Aktif \d+(?:[.,]\d+)? (?:menit|jam|hari) sejak (?:email terdaftar|pendaftaran|pembayaran)$/i, (_m: string) => `Aktif ${shortHoursLabel.toLowerCase()} sejak ${/pembayaran/i.test(_m) ? 'pembayaran' : /pendaftaran/i.test(_m) ? 'pendaftaran' : 'email terdaftar'}`)
+              .replace(/^Akses penuh ke semua fitur selama \d+(?:[.,]\d+)? hari$/i, `Akses penuh ke semua fitur selama ${dayLabel.toLowerCase()}`)
+              .replace(/^Akses penuh ke semua fitur selama \d+(?:[.,]\d+)? bulan$/i, `Akses penuh ke semua fitur selama ${monthLabel.toLowerCase()}`)
+              .replace(/^Akses penuh ke semua fitur selama \d+(?:[.,]\d+)? tahun$/i, `Akses penuh ke semua fitur selama ${yearLabel.toLowerCase()}`)
+              .replace(/^Akses penuh ke semua fitur selama \d+(?:[.,]\d+)? (?:jam|menit)$/i, `Akses penuh ke semua fitur selama ${shortHoursLabel.toLowerCase()}`)
+              .replace(/^Pilihan hemat selama \d+(?:[.,]\d+)? (?:bulan|hari) untuk membangun disiplin keuangan\.$/i, cleanMonths
                 ? `Pilihan hemat selama ${planMonths} bulan untuk membangun disiplin keuangan.`
-                : `Pilihan hemat selama ${p.durationDays} hari untuk membangun disiplin keuangan.`)
-              .replace(/^(Nilai terbaik, sekitar )Rp[\d.]+( per bulan, untuk kendali keuangan penuh\.)$/i, `$1${perMonth}$2`)
-              .replace(/^Setara sekitar Rp[\d.]+ per bulan$/i, `Setara sekitar ${perMonth} per bulan`);
+                : `Pilihan hemat selama ${dayLabel.toLowerCase()} untuk membangun disiplin keuangan.`)
+              .replace(/^(Nilai terbaik, sekitar )Rp\s?[\d.,]*\d(?:,-)?( per bulan, untuk kendali keuangan penuh\.)$/i, `$1${perMonth}$2`)
+              .replace(/^Setara sekitar Rp\s?[\d.,]*\d(?:,-)? per bulan$/i, `Setara sekitar ${perMonth} per bulan`);
             p.badge = syncDefaultCopy(p.badge);
             p.tagline = syncDefaultCopy(p.tagline);
             // Fitur dobel salin-tempel admin dibersihkan di sumber
@@ -341,10 +426,27 @@ export const syncSubscriptionPlans = async () => {
             // durationDays realtime tanpa mengganti nama membuat judul
             // kartu, CTA, dan checkout tetap menyebut durasi lama.
             // Samakan hanya pola nama bawaan persis; nama custom utuh.
-            if (/^Paket \d+ Bulan$/i.test(p.name)) p.name = `Paket ${monthLabel}`;
-            else if (/^Paket \d+ Tahun$/i.test(p.name)) p.name = `Paket ${yearLabel}`;
-            else if (/^Paket \d+ Hari$/i.test(p.name)) p.name = `Paket ${p.durationDays} Hari`;
+            if (/^Paket \d+(?:[.,]\d+)? Bulan$/i.test(p.name)) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? Tahun$/i.test(p.name)) p.name = `Paket ${yearLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? Hari$/i.test(p.name)) p.name = `Paket ${dayLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? (?:Jam|Menit)$/i.test(p.name)) p.name = `Paket ${shortHoursLabel}`;
             else if (/^Paket Bulanan$/i.test(p.name) && Math.abs(p.durationDays - 30) > 5) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket Tahunan$/i.test(p.name) && Math.abs(p.durationDays - 365) > 5) p.name = `Paket ${yearLabel}`;
+            else if (/^Paket Semesteran$/i.test(p.name) && Math.abs(p.durationDays - 180) > 5) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket Mingguan$/i.test(p.name) && Math.abs(p.durationDays - 7) > 1) p.name = `Paket ${dayLabel}`;
+            else if (/^Paket Sebulan$/i.test(p.name) && Math.abs(p.durationDays - 30) > 5) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? bln$/i.test(p.name)) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket Setahun$/i.test(p.name) && Math.abs(p.durationDays - 365) > 5) p.name = `Paket ${yearLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? thn$/i.test(p.name)) p.name = `Paket ${yearLabel}`;
+            else if (/^Paket Seminggu$/i.test(p.name) && Math.abs(p.durationDays - 7) > 1) p.name = `Paket ${dayLabel}`;
+            else if (/^Paket Sehari$/i.test(p.name) && Math.abs(planHours - 24) > 1) p.name = `Paket ${dayLabel}`;
+            else if (/^Paket Sejam$/i.test(p.name) && Math.abs(planHours - 1) > 0.1) p.name = `Paket ${shortHoursLabel}`;
+            else if (/^Paket (?:Setengah Tahun|Semester)$/i.test(p.name) && Math.abs(p.durationDays - 180) > 5) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket (?:Triwulan|Kuartal)$/i.test(p.name) && Math.abs(p.durationDays - 90) > 5) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? hr$/i.test(p.name)) p.name = `Paket ${dayLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? (?:jm|mnt)$/i.test(p.name)) p.name = `Paket ${shortHoursLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? bl$/i.test(p.name)) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket \d+(?:[.,]\d+)? th$/i.test(p.name)) p.name = `Paket ${yearLabel}`;
             // Admin bisa memberi harga pada trial realtime: copy bawaan
             // "Gratis" di nama/tagline/fitur tidak boleh tetap menjanjikan
             // gratis di kartu/checkout padahal harga tampil > Rp0 (guard
@@ -352,6 +454,7 @@ export const syncSubscriptionPlans = async () => {
             // kalimat bawaan persis yang diganti; teks custom admin utuh.
             if (p.id === 'free_trial' && p.price > 0) {
               if (/^Uji Coba Gratis$/i.test(p.name)) p.name = 'Uji Coba';
+              p.badge = p.badge.replace(/^Uji Coba Gratis /i, 'Uji Coba ');
               p.tagline = p.tagline.replace(
                 /^Coba semua fitur gratis, tanpa komitmen dan tanpa kartu kredit\.$/i,
                 'Coba semua fitur, tanpa komitmen dan tanpa kartu kredit.',
@@ -374,20 +477,41 @@ export const syncSubscriptionPlans = async () => {
       : [];
     // Respons basi (updatedAt lebih lama dari yang sudah tampil) diabaikan.
     // updatedAt hilang/rusak tidak boleh mereset penanda basi ke ''.
-    const incomingRaw = data?.updatedAt;
-    const incomingMs = typeof incomingRaw === 'number' && Number.isFinite(incomingRaw) && incomingRaw > 0
-      ? (incomingRaw < 1e11 ? incomingRaw * 1000 : incomingRaw)
-      : typeof incomingRaw === 'string' && /^\d+(?:\.\d+)?$/.test(incomingRaw.trim())
-        ? (Number(incomingRaw) < 1e11 ? Number(incomingRaw) * 1000 : Number(incomingRaw))
-        : typeof incomingRaw === 'string' ? Date.parse(incomingRaw) : NaN;
+    // updatedAt ber-zero-width/fullwidth sebelumnya tidak terparse:
+    // penanda basi dilewati, respons lama bisa menimpa harga baru.
+    // updatedAt hanya per baris (tanpa penanda atas) sebelumnya
+    // diabaikan: respons lama bisa menimpa harga baru tanpa terdeteksi
+    // basi. Ambil yang terbaru dari penanda atas + semua baris.
+    const rowUpdatedAts = Array.isArray(data?.data)
+      ? data.data.map((r: any) => r?.updatedAt).filter((v: any) => v !== undefined && v !== null)
+      : [];
+    const incomingCandidates = [data?.updatedAt, ...rowUpdatedAts]
+      .filter((v: any) => v !== undefined && v !== null)
+      .map((v: any) => typeof v === 'string' ? stripInvisibleChars(v) : v);
+    const candidateMs = (x: any): number => typeof x === 'number' && Number.isFinite(x) && x > 0
+      ? (x < 1e11 ? x * 1000 : x)
+      : typeof x === 'string' && /^\d+(?:\.\d+)?$/.test(x.trim())
+        ? (Number(x) < 1e11 ? Number(x) * 1000 : Number(x))
+        : typeof x === 'string' ? Date.parse(x) : NaN;
+    // Satu baris ber-updatedAt jauh masa depan sebelumnya menang
+    // sebagai kandidat terbaru lalu seluruh penanda dibuang, padahal
+    // baris lain membawa updatedAt sah: saring masa depan dulu.
+    const incomingMs = incomingCandidates
+      .map(candidateMs)
+      .filter((ms: number) => Number.isFinite(ms) && ms > 0 && ms <= Date.now() + 7 * 24 * 60 * 60 * 1000)
+      .reduce((best: number, ms: number) => Math.max(best, ms), 0);
     // Timestamp raksasa (> batas Date) sebelumnya membuat
     // toISOString() melempar dan seluruh sync harga gagal; timestamp
     // jauh masa depan (jam server salah) meracuni penanda basi
     // sehingga update harga sah berikutnya selalu dianggap basi.
     // Barisnya tetap diterima, hanya penandanya yang diabaikan.
+    // Penanda masa depan (jam server/baris admin maju beberapa hari)
+    // tidak boleh disimpan apa adanya: sync sah berikutnya berstempel
+    // sekarang akan selalu dianggap basi dan harga membeku sampai
+    // tanggal masa depan itu lewat. Jepit penanda ke sekarang + 5
+    // menit toleransi beda jam; barisnya tetap diterima.
     const incomingAt = Number.isFinite(incomingMs) && incomingMs > 0
-      && incomingMs <= Date.now() + 7 * 24 * 60 * 60 * 1000
-      ? new Date(incomingMs).toISOString() : '';
+      ? new Date(Math.min(incomingMs, Date.now() + 5 * 60 * 1000)).toISOString() : '';
     // Bandingkan epoch, bukan string: ISO ber-offset zona berbeda
     // ("+07:00" vs "Z") urutan leksikografisnya bisa terbalik.
     const stale = incomingAt && pricingUpdatedAt
@@ -467,26 +591,38 @@ export const syncSubscriptionPlans = async () => {
           // lolos regex persis sehingga persen lama tetap tampil sesudah
           // admin mengubah harga realtime. Ganti persennya di tempat,
           // kata promo custom admin dipertahankan.
-          const pctLabel = () => /(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/gi;
+          const pctLabel = () => /(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))/gi;
+          // Bentuk per-bulan lain ("sebulan"/"tiap bulan"/
+          // "per-bulan"/"monthly") dan singkatan "99k" sebelumnya
+          // lolos guard selaras Pricing fallback.
+          // Diskon nominal ("Hemat Rp99.000"/"Hemat 99 ribu") juga
+          // dihitung ulang dari selisih harga coret terbaru, selaras
+          // Pricing fallback. Nominal/persen per bulan tidak disentuh:
+          // itu ekuivalen bulanan, bukan total selisih harga coret.
+          const rpLabel = () => /(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))/gi;
+          const rpText = `Hemat Rp${(p.originalPrice - p.price).toLocaleString('id-ID')}`;
+          const syncDiscount = (s: string) => s.replace(pctLabel(), label).replace(rpLabel(), rpText);
           if (!p.discountText) p.discountText = label;
-          else if (pctLabel().test(p.discountText)) p.discountText = p.discountText.replace(pctLabel(), label);
-          if (pctLabel().test(p.badge || '')) p.badge = p.badge.replace(pctLabel(), label);
+          else p.discountText = syncDiscount(p.discountText);
+          p.badge = syncDiscount(p.badge || '');
           // Persen basi di nama paket ("Paket Hemat 32%") ikut dihitung
           // ulang: judul kartu/CTA/checkout tidak boleh beda dari chip.
-          if (pctLabel().test(p.name || '')) p.name = p.name.replace(pctLabel(), label);
+          p.name = syncDiscount(p.name || '');
           // Persen basi yang sama di tagline/fitur ikut dihitung ulang.
-          if (pctLabel().test(p.tagline || '')) p.tagline = p.tagline.replace(pctLabel(), label);
-          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => pctLabel().test(f) ? f.replace(pctLabel(), label) : f);
+          p.tagline = syncDiscount(p.tagline || '');
+          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => syncDiscount(f));
         } else {
           delete p.originalPrice;
           // Harga coret hilang: frasa Hemat basi ikut dibuang dari teks
           // berimbuhan kata, sisa promo custom tetap tampil.
-          const stripHemat = (s: string) => s.replace(/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/ig, '').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, '').trim();
-          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.discountText || '')) p.discountText = stripHemat(p.discountText);
-          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.badge || '')) p.badge = stripHemat(p.badge);
-          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.name || '')) p.name = stripHemat(p.name) || p.id;
-          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.tagline || '')) p.tagline = stripHemat(p.tagline);
-          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => /(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(f) ? stripHemat(f) : f).filter(Boolean);
+          const hematPattern = () => /(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))/gi;
+          const stripHemat = (s: string) => hematPattern().test(s)
+            ? s.replace(hematPattern(), '').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, '').trim() : s;
+          p.discountText = stripHemat(p.discountText || '');
+          p.badge = stripHemat(p.badge || '');
+          p.name = stripHemat(p.name || '') || p.id;
+          p.tagline = stripHemat(p.tagline || '');
+          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => stripHemat(f)).filter(Boolean);
         }
       });
       RENEWAL_PLANS.length = 0;
@@ -669,7 +805,7 @@ export const calculateSubscriptionExpiration = (
   // durasi dan toISOString() melempar di tengah aktivasi.
   baseTime = Math.min(baseTime, Date.now() + 8000 * 24 * 60 * 60 * 1000);
   if (extendFromExisting) {
-    const rawExtend = String(extendFromExisting).trim();
+    const rawExtend = stripInvisibleChars(String(extendFromExisting)).trim();
     const existingTime = /^\d+(?:\.\d+)?$/.test(rawExtend)
       ? (Number(rawExtend) < 1e11 ? Number(rawExtend) * 1000 : Number(rawExtend))
       : new Date(rawExtend).getTime();
@@ -686,17 +822,30 @@ export const calculateSubscriptionExpiration = (
   // memotong/memanjangkan masa aktif dari yang dijanjikan kartu.
   // Cap selaras normalisasi sync (3650 hari): durasi fallback/paket
   // lokal raksasa sebelumnya overflow Date dan toISOString() melempar.
-  const planDays = typeof plan.durationDays === 'number' && Number.isFinite(plan.durationDays) && plan.durationDays > 0
-    ? Math.min(3650, plan.durationDays) : 1;
-  const planHours = typeof plan.durationHours === 'number' && Number.isFinite(plan.durationHours) && plan.durationHours > 0
-    ? Math.min(3650 * 24, plan.durationHours) : null;
+  // Baris fallback sebelum sync bisa membawa durasi string desimal
+  // koma/fullwidth ("30", "1,5", "４８"): typeof number saja membuat
+  // paket 30 hari jatuh ke 1 hari. Baca desimal polos saja, hex/
+  // notasi ilmiah tetap ditolak.
+  const durNum = (v: unknown): number | null => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    const t = stripInvisibleChars(v).trim();
+    return /^[+-]?\d+(?:[.,]\d+)?$/.test(t) ? Number(t.replace(',', '.')) : null;
+  };
+  const rawPlanDays = durNum(plan.durationDays);
+  const planDays = rawPlanDays !== null && rawPlanDays > 0
+    ? Math.min(3650, Math.max(1 / 1440, rawPlanDays)) : 1;
+  const rawPlanHours = durNum(plan.durationHours);
+  const planHours = rawPlanHours !== null && rawPlanHours > 0
+    ? Math.min(3650 * 24, Math.max(1 / 60, rawPlanHours)) : null;
   const hoursUsable = planHours !== null && (plan.id === 'free_trial'
-    || (planDays <= 2 ? planHours <= Math.max(48, planDays * 24) : planHours === planDays * 24));
+    || (planDays <= 2 ? planHours <= Math.max(48, planDays * 24) : Math.abs(planHours - planDays * 24) < 1e-9));
   if (hoursUsable) {
     endTime = baseTime + (planHours as number) * 60 * 60 * 1000;
-  } else if (plan.id === 'free_trial') {
-    endTime = baseTime + 24 * 60 * 60 * 1000;
   } else {
+    // Trial admin realtime bisa 12 jam/7 hari lewat durationDays saja
+    // tanpa durationHours: sebelumnya dipaksa 24 jam, beda dari kartu.
+    // planDays bawaan 1 hari tetap memberi trial 24 jam lama.
     endTime = baseTime + planDays * 24 * 60 * 60 * 1000;
   }
 
@@ -928,13 +1077,18 @@ export const applyServerSubscription = (serverSub: any): UserSubscription | null
   const expiryMs = parseInstant(serverSub.expiresAt);
   if (!Number.isFinite(expiryMs) || expiryMs <= 0
     || expiryMs > Date.now() + 8000 * 24 * 60 * 60 * 1000) return null;
+  // Status terminal negatif (refund/batal/gagal/pending) dengan expiry
+  // masa depan bukan masa aktif: syncUserSubscriptionFromServer sudah
+  // menolaknya, jalur apply ini sebelumnya tetap menulis status active.
+  const rawStatus = normalizedStatus(serverSub.status);
+  if (['refund','refunded','cancel','cancelled','canceled','pending','failed','failure','void','voided','chargeback','suspended','rejected','denied'].includes(rawStatus)) return null;
   const startMs = parseInstant(serverSub.startDate);
   // Harga/durasi string format Indonesia ("49.000") sebelumnya
   // Number() jadi 49, boolean jadi 1, teks rusak jadi NaN tersimpan.
   const plainNum = (v: any): number | null => {
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
     if (typeof v !== 'string') return null;
-    let s = stripInvisibleChars(v).trim().replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)$/i, '').replace(/,-$/, '');
+    let s = stripInvisibleChars(v).trim().replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)\.?$/i, '').replace(/,-$/, '').replace(/^([+-])\s+/, '$1').replace(/(\d)_(?=\d)/g, '$1');
     if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
     else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(s)) s = s.replace(/[.\s]/g, '').replace(',', '.');
     else if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
@@ -949,22 +1103,32 @@ export const applyServerSubscription = (serverSub: any): UserSubscription | null
     planName: typeof serverSub.planName === 'string' && stripInvisibleChars(serverSub.planName).trim()
       ? [...stripInvisibleChars(serverSub.planName).trim()].slice(0, 80).join('') : plan.name,
     // Harga positif di bawah Rp0,5 tidak membulat jadi gratis.
-    price: priceRaw !== null && priceRaw >= 0
-      ? (priceRaw > 0 ? Math.min(999999999999, Math.max(1, Math.round(priceRaw))) : 0) : plan.price,
-    durationDays: daysRaw !== null && daysRaw > 0
-      ? Math.min(3650, Math.round(daysRaw)) : plan.durationDays,
+    price: (() => {
+      const raw = priceRaw !== null && priceRaw >= 0 ? priceRaw : plainNum(plan.price);
+      return raw !== null && raw > 0 ? Math.min(999999999999, Math.max(1, Math.round(raw))) : 0;
+    })(),
+    durationDays: (() => {
+      const raw = daysRaw !== null && daysRaw > 0 ? daysRaw : plainNum(plan.durationDays);
+      return raw !== null && raw > 0 ? Math.min(3650, Math.max(1 / 1440, raw)) : 1;
+    })(),
     // durationHours basi pada paket multi-hari (monthly + 24 jam)
     // tidak boleh ikut tersimpan lalu memotong masa aktif di
     // permukaan yang membacanya mentah; selaras normalisasi sync.
     durationHours: (() => {
-      const days = daysRaw !== null && daysRaw > 0 ? Math.min(3650, Math.round(daysRaw)) : plan.durationDays;
-      const hours = hoursRaw !== null && hoursRaw > 0
-        ? Math.min(3650 * 24, Math.round(hoursRaw)) : plan.durationHours;
+      const rawDays = daysRaw !== null && daysRaw > 0 ? daysRaw : plainNum(plan.durationDays);
+      const days = rawDays !== null && rawDays > 0 ? Math.min(3650, Math.max(1 / 1440, rawDays)) : 1;
+      const rawHours = hoursRaw !== null && hoursRaw > 0 ? hoursRaw : plainNum(plan.durationHours);
+      const hours = rawHours !== null && rawHours > 0
+        ? Math.min(3650 * 24, Math.max(1 / 60, rawHours)) : undefined;
       if (typeof hours !== 'number') return undefined;
-      return plan.id === 'free_trial' || (days <= 2 ? hours <= Math.max(48, days * 24) : hours === days * 24)
+      return plan.id === 'free_trial' || (days <= 2 ? hours <= Math.max(48, days * 24) : Math.abs(hours - days * 24) < 1e-9)
         ? hours : undefined;
     })(),
-    startDate: Number.isFinite(startMs) && startMs > 0
+    // startDate raksasa (> batas Date) sebelumnya membuat
+    // toISOString() melempar RangeError; start sesudah expiry juga
+    // baris korup. Keduanya jatuh ke sekarang.
+    startDate: Number.isFinite(startMs) && startMs > 0 && startMs <= expiryMs
+      && startMs <= Date.now() + 8000 * 24 * 60 * 60 * 1000
       ? new Date(startMs).toISOString() : new Date().toISOString(),
     expiresAt: new Date(expiryMs).toISOString(),
     status: expiryMs > Date.now() ? 'active' : 'expired',
@@ -1003,7 +1167,7 @@ export const claimTrialFromServer = async (
   name?: string,
   city?: string
 ): Promise<{ ok: boolean; subscription: UserSubscription | null; error?: string; code?: string }> => {
-  const cleanEmail = typeof email === 'string' ? stripInvisibleChars(email).trim().toLowerCase() : '';
+  const cleanEmail = typeof email === 'string' ? stripInvisibleChars(email).trim().toLowerCase().replace(/\.+$/, '') : '';
   if (!cleanEmail) return { ok: false, subscription: null, error: 'Email belum terisi untuk mengaktifkan uji coba gratis.' };
   // Fetch macet tanpa timeout membuat tombol klaim loading selamanya.
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -1014,8 +1178,8 @@ export const claimTrialFromServer = async (
       headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
       body: JSON.stringify({
         email: cleanEmail,
-        name: typeof name === 'string' ? name : undefined,
-        city: typeof city === 'string' ? city : undefined,
+        name: typeof name === 'string' ? [...stripInvisibleChars(name).trim()].slice(0, 100).join('') || undefined : undefined,
+        city: typeof city === 'string' ? [...stripInvisibleChars(city).trim()].slice(0, 100).join('') || undefined : undefined,
       }),
       signal: controller?.signal,
     });
@@ -1029,9 +1193,11 @@ export const claimTrialFromServer = async (
     return {
       ok: false,
       subscription: null,
-      error: typeof data?.error === 'string' && data.error.trim()
-        ? data.error : 'Uji coba gratis belum bisa diaktifkan.',
-      code: typeof data?.code === 'string' ? data.code : undefined,
+      error: typeof data?.error === 'string' && stripInvisibleChars(data.error).trim()
+        ? [...stripInvisibleChars(data.error).trim()].slice(0, 300).join('')
+        : 'Uji coba gratis belum bisa diaktifkan.',
+      code: typeof data?.code === 'string' && stripInvisibleChars(data.code).trim()
+        ? [...stripInvisibleChars(data.code).trim()].slice(0, 80).join('') : undefined,
     };
   } catch {
     return { ok: false, subscription: null, error: 'Gagal terhubung ke server untuk mengaktifkan uji coba gratis.' };
@@ -1220,9 +1386,24 @@ export const activateUserPlan = (
     : new Date(baseExpiry.getTime() + bonusDays * 24 * 60 * 60 * 1000).toISOString();
   // Nominal korup (NaN/negatif/string dari transaksi) tidak masuk
   // subscription/riwayat; jatuh ke harga paket tersync.
+  // Harga paket fallback sebelum sync bisa string tergrup ("49.000"):
+  // nominal riwayat/subscription wajib number bilangan bulat, bukan
+  // string mentah yang membuat total UI NaN/100x lipat.
+  const amountNum = (v: unknown): number | null => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    let t = stripInvisibleChars(v).trim().replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)\.?$/i, '').replace(/,-$/, '');
+    if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+    else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(t)) t = t.replace(/[.\s]/g, '').replace(',', '.');
+    else if (/^[+-]?\d+,\d+$/.test(t)) t = t.replace(',', '.');
+    return /^[+-]?\d+(?:\.\d+)?$/.test(t) ? Number(t) : null;
+  };
+  const planPriceNum = amountNum(plan.price);
+  const fallbackAmount = planPriceNum !== null && planPriceNum > 0
+    ? Math.min(999999999999, Math.max(1, Math.round(planPriceNum))) : 0;
   const actualAmount = typeof customAmount === 'number' && Number.isFinite(customAmount) && customAmount >= 0
     ? (customAmount > 0 ? Math.min(999999999999, Math.max(1, Math.round(customAmount))) : 0)
-    : plan.price;
+    : fallbackAmount;
 
   if (plan.id === 'free_trial') {
     markTrialAsUsed(currentProfile.email);
@@ -1233,7 +1414,10 @@ export const activateUserPlan = (
     planName: plan.name,
     price: actualAmount,
     durationDays: (snapshotDurationDays ?? plan.durationDays ?? 0) + bonusDays,
-    durationHours: plan.durationHours,
+    // Bonus/snapshot mengubah total durasi: durationHours lama paket
+    // pendek (36 jam + bonus 7 hari) tidak boleh ikut tersimpan lalu
+    // memotong masa aktif di permukaan yang membacanya mentah.
+    durationHours: snapshotDurationDays === null && bonusDays === 0 ? plan.durationHours : undefined,
     startDate: now.toISOString(),
     expiresAt: expiresAtISO,
     status: 'active',
@@ -1257,7 +1441,9 @@ export const activateUserPlan = (
     }
   } catch { /* registry gagal tulis: riwayat tetap jadi bukti */ }
 
-  const originalAmount = Math.min(999999999999, Math.max(plan.originalPrice || plan.price, actualAmount));
+  const originalNum = amountNum(plan.originalPrice);
+  const originalAmount = Math.min(999999999999, Math.max(
+    originalNum !== null && originalNum > 0 ? Math.round(originalNum) : fallbackAmount, actualAmount));
   const paymentRecord: PaymentRecord = {
     id: 'pay_' + invId,
     invoiceId: invId,
@@ -1325,7 +1511,10 @@ export const getPaymentHistory = (): PaymentRecord[] => {
     {
       id: 'pay_init',
       invoiceId: sub.invoiceId || `INV-${new Date().getFullYear()}01-0001`,
-      date: new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(sub.startDate)),
+      // startDate korup dari baris lokal sebelumnya membuat
+      // Intl.format melempar RangeError dan menjatuhkan riwayat.
+      date: (() => { const d = new Date(sub.startDate); return Number.isFinite(d.getTime())
+        ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).format(d) : '—'; })(),
       planId: sub.planId,
       planName: sub.planName,
       amount: sub.price,
@@ -1411,7 +1600,7 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
   const expireTime = /^\d+(?:\.\d+)?$/.test(rawExpiry)
     ? (Number(rawExpiry) < 1e11 ? Number(rawExpiry) * 1000 : Number(rawExpiry))
     : rawExpiry ? new Date(rawExpiry).getTime() : NaN;
-  if (!Number.isFinite(expireTime) || expireTime <= 0 || expireTime > 8.64e15) {
+  if (!Number.isFinite(expireTime) || expireTime <= 0 || expireTime > Date.now() + 8000 * 24 * 60 * 60 * 1000) {
     return {
       text: 'Masa aktif telah berakhir',
       isExpired: true,
@@ -1447,8 +1636,12 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
   if (diffDays >= 1) {
+    // 1 hari 23 jam sebelumnya tampil "1 hari lagi" (kurang hampir
+    // sehari): sebut jam sisanya untuk sisa di bawah sebulan
+    // (7 hari 23 jam juga kurang hampir sehari dari klaimnya).
+    const remHours = diffHours % 24;
     return {
-      text: `${diffDays} hari lagi`,
+      text: diffDays < 30 && remHours > 0 ? `${diffDays} hari ${remHours} jam lagi` : `${diffDays} hari lagi`,
       isExpired: false,
       isUrgent: diffDays <= 2,
       formattedExpiry
@@ -1462,7 +1655,11 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
     };
   } else {
     return {
-      text: `${diffHours} jam ${diffMins} menit lagi`,
+      // "0 jam 45 menit" / "1 jam 0 menit" janggal: sebut unit
+      // yang benar-benar ada saja.
+      text: diffHours === 0 ? `${diffMins} menit lagi`
+        : diffMins === 0 ? `${diffHours} jam lagi`
+        : `${diffHours} jam ${diffMins} menit lagi`,
       isExpired: false,
       isUrgent: true,
       formattedExpiry
@@ -1546,7 +1743,7 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
     const serverDaysRaw = rawServerSub ? serverNum(rawServerSub.durationDays) : null;
     const serverHoursRaw = rawServerSub ? serverNum(rawServerSub.durationHours) : null;
     const serverDays = serverDaysRaw !== null && serverDaysRaw > 0
-      ? Math.min(3650, Math.round(serverDaysRaw)) : serverPlan?.durationDays;
+      ? Math.min(3650, Math.max(1 / 1440, serverDaysRaw)) : serverPlan?.durationDays;
     const serverText = (v: any, cap: number): string | undefined =>
       typeof v === 'string' && stripInvisibleChars(v).trim()
         ? [...stripInvisibleChars(v).trim()].slice(0, cap).join('') : undefined;
@@ -1555,7 +1752,8 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
       serverExpiryMs <= Date.now() + 8000 * 24 * 60 * 60 * 1000 &&
       statusProvesActivation(rawServerSub.status);
     const validServerSub: UserSubscription | null = serverSubValid ? {
-      ...rawServerSub,
+      // Tanpa spread mentah: field internal/tak dikenal dari payload
+      // server tidak ikut tersimpan ke localStorage/profil lokal.
       // planId kanonis ("Monthly" dari server) agar lookup berikutnya ketemu.
       planId: serverPlan!.id,
       planName: serverText(rawServerSub.planName, 80) || serverPlan!.name,
@@ -1569,13 +1767,18 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
       // durationHours basi paket multi-hari tidak ikut tersimpan.
       durationHours: (() => {
         const hours = serverHoursRaw !== null && serverHoursRaw > 0
-          ? Math.min(3650 * 24, Math.round(serverHoursRaw)) : serverPlan!.durationHours;
+          ? Math.min(3650 * 24, Math.max(1 / 60, serverHoursRaw)) : serverPlan!.durationHours;
         if (typeof hours !== 'number' || typeof serverDays !== 'number') return undefined;
         return serverPlan!.id === 'free_trial'
-          || (serverDays <= 2 ? hours <= Math.max(48, serverDays * 24) : hours === serverDays * 24)
+          || (serverDays <= 2 ? hours <= Math.max(48, serverDays * 24) : Math.abs(hours - serverDays * 24) < 1e-9)
           ? hours : undefined;
       })(),
+      // startDate raksasa di atas batas Date membuat toISOString()
+      // melempar dan seluruh sync (termasuk invoice) gagal; start
+      // sesudah expiry juga korup. Jatuh ke sekarang.
       startDate: Number.isFinite(serverStartMs) && serverStartMs > 0
+        && serverStartMs <= serverExpiryMs
+        && serverStartMs <= Date.now() + 8000 * 24 * 60 * 60 * 1000
         ? new Date(serverStartMs).toISOString() : new Date().toISOString(),
       expiresAt: new Date(serverExpiryMs).toISOString(),
       paymentMethod: serverText(rawServerSub.paymentMethod, 80),
@@ -1664,12 +1867,30 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
       subscription: validServerSub,
       invoices: serverInvoicesRaw.filter((inv: any) =>
         !inv?.userEmail || canonicalEmailKey(inv.userEmail) === targetKey),
-      compensationNotice: data.compensationNotice && typeof data.compensationNotice === 'object'
-        && !Array.isArray(data.compensationNotice)
-        && typeof data.compensationNotice.id === 'string'
-        && typeof data.compensationNotice.bonusDays === 'number'
-        && Number.isFinite(data.compensationNotice.bonusDays)
-        ? data.compensationNotice : null,
+      // Notice kompensasi korup (bonus negatif/raksasa, id/alasan
+      // raksasa berkarakter tak terlihat, tanggal rusak) tidak boleh
+      // tampil sebagai bonus nyata ke pengguna.
+      compensationNotice: (() => {
+        const n = data.compensationNotice;
+        if (!n || typeof n !== 'object' || Array.isArray(n)) return null;
+        const id = serverText(n.id, 120);
+        const reason = serverText(n.reason, 300) || '';
+        const bonus = serverNum(n.bonusDays);
+        const newExpiryMs = parseServerInstant(n.newExpiresAt);
+        const createdMs = parseServerInstant(n.createdAt);
+        if (!id || bonus === null || bonus <= 0 || bonus > 3650
+          || !Number.isFinite(newExpiryMs) || newExpiryMs <= 0
+          || newExpiryMs > Date.now() + 8000 * 24 * 60 * 60 * 1000) return null;
+        return {
+          id,
+          bonusDays: bonus,
+          reason,
+          newExpiresAt: new Date(newExpiryMs).toISOString(),
+          createdAt: Number.isFinite(createdMs) && createdMs > 0
+            && createdMs <= Date.now() + 8000 * 24 * 60 * 60 * 1000
+            ? new Date(createdMs).toISOString() : new Date().toISOString(),
+        };
+      })(),
     };
   } catch (err) {
     console.error('Failed to sync subscription from server', err);

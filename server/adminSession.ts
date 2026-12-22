@@ -33,10 +33,19 @@ let legacyRevokedBeforeCache: { at: number; before: number } | null = null;
 
 const readState = async (pool: Pool, id: string): Promise<any> => {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [id]);
-  let data = r.rows.length > 0 ? r.rows[0].data : null;
-  if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-  return data;
+  let data = Array.isArray(r?.rows) && r.rows.length > 0 ? r.rows[0]?.data : null;
+  // jsonb string polos / double-encoded jalur lama: parse berulang
+  // maks 2x, selain itu null (jangan crash / jangan anggap sah).
+  for (let i = 0; i < 2 && typeof data === 'string'; i += 1) {
+    try { data = JSON.parse(data); } catch { data = null; break; }
+  }
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
 };
+
+// Salin-tempel fullwidth/zero-width pada email admin: bentuk kanonis
+// sama saat tanda tangan dan verifikasi, alamat rusak tetap ditolak.
+const cleanAdminEmail = (raw: unknown): string =>
+  String(raw || '').normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').trim().toLowerCase();
 
 export const resolveAdminSessionSecret = async (
   pool: Pool,
@@ -125,7 +134,7 @@ export const signAdminToken = (secret: string, email: string, ttlMs: number): { 
   const exp = Date.now() + clampAdminTtlMs(ttlMs);
   const jti = crypto.randomBytes(16).toString('hex');
   const payload = Buffer.from(
-    JSON.stringify({ scope: 'admin', email: String(email || '').trim(), iat: Date.now(), exp, twoFactor: true, jti }),
+    JSON.stringify({ scope: 'admin', email: cleanAdminEmail(email).slice(0, 254), iat: Date.now(), exp, twoFactor: true, jti }),
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(`admin-session:${payload}`).digest('base64url');
   return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), jti };
@@ -143,7 +152,7 @@ export const verifyAdminTokenWithSecret = (secret: string, raw: string): AdminSe
   try {
     const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (d.scope !== 'admin' || d.twoFactor !== true || !Number.isFinite(d.exp) || Date.now() > d.exp) return null;
-    const email = String(d.email || '').trim();
+    const email = cleanAdminEmail(d.email);
     if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(email)) return null;
     // iat wajib dan umur token dibatasi 25 jam (pengaturan sesi maks
     // 24 jam): token bertanda tangan sah tapi berumur absurd (mis.
@@ -185,9 +194,12 @@ const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]>
   }
   const now = Date.now();
   const seen = new Set<string>();
+  const maxExp = now + 26 * 60 * 60_000; // token maks hidup 25 jam
   const items: Revocation[] = (Array.isArray(data?.items) ? data.items : [])
-    .filter((i: any) => typeof i?.jti === 'string' && i.jti && Number.isFinite(Number(i.exp)) && Number(i.exp) > now)
-    .map((i: any) => ({ jti: String(i.jti).toLowerCase(), exp: Number(i.exp) }))
+    .filter((i: any) => typeof i?.jti === 'string' && i.jti.trim()
+      && (typeof i.exp === 'number' || (typeof i.exp === 'string' && /^\d+(\.\d+)?$/.test(i.exp.trim())))
+      && Number.isFinite(Number(i.exp)) && Number(i.exp) > now && Number(i.exp) <= maxExp)
+    .map((i: any) => ({ jti: String(i.jti).trim().toLowerCase(), exp: Number(i.exp) }))
     .sort((x: Revocation, y: Revocation) => y.exp - x.exp)
     .filter((i: Revocation) => (seen.has(i.jti) ? false : (seen.add(i.jti), true)))
     .slice(0, 5000);
@@ -209,7 +221,8 @@ const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]>
 // Token lama tanpa jti tetap bisa dicabut saat logout: identitas
 // pencabutannya hash token itu sendiri (token mentah tidak disimpan).
 export const adminTokenRevocationId = (jti: string, rawToken = ''): string =>
-  String(jti || '').toLowerCase() || (rawToken ? `tok:${crypto.createHash('sha256').update(rawToken).digest('hex')}` : '');
+  String(jti || '').trim().toLowerCase()
+  || (String(rawToken || '').trim() ? `tok:${crypto.createHash('sha256').update(String(rawToken).trim()).digest('hex')}` : '');
 
 export const isAdminTokenRevoked = async (pool: Pool, jti: string, rawToken = ''): Promise<boolean> => {
   const id = adminTokenRevocationId(jti, rawToken);
@@ -221,7 +234,7 @@ export const isAdminTokenRevoked = async (pool: Pool, jti: string, rawToken = ''
 export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, rawToken = ''): Promise<void> => {
   const id = adminTokenRevocationId(jti, rawToken);
   if (!id) return;
-  const safeExp = Number.isFinite(exp) && exp > Date.now() ? Math.floor(exp) : Date.now() + 25 * 60 * 60_000;
+  const safeExp = Number.isFinite(exp) && exp > Date.now() ? Math.min(Math.floor(exp), Date.now() + 25 * 60 * 60_000) : Date.now() + 25 * 60 * 60_000;
   // Append atomik di SQL (bukan read-modify-write): dua logout/dua
   // instance bersamaan tidak saling menimpa pencabutan. Sekalian buang
   // yang kedaluwarsa dan cap 5000 exp terbaru.
@@ -238,7 +251,7 @@ export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, raw
            WHERE jsonb_typeof(elem) = 'object'
              AND coalesce(elem->>'jti', '') <> '' AND elem->>'jti' <> $2
              AND coalesce(elem->>'exp', '') ~ '^[0-9]+(\.[0-9]+)?$'
-             AND (elem->>'exp')::numeric > $4
+             AND (elem->>'exp')::numeric > $4 AND (elem->>'exp')::numeric <= $4 + 93600000
            UNION ALL
            SELECT jsonb_build_object('jti', $2::text, 'exp', $3::bigint)
          ) merged
@@ -249,7 +262,7 @@ export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, raw
     [REVOCATIONS_KEY, id, safeExp, Date.now()],
   );
   revocationGeneration += 1;
-  recentRevocations = [...recentRevocations.filter((i) => i.jti !== id && i.exp > Date.now()), { jti: id, exp: safeExp }];
+  recentRevocations = [...recentRevocations.filter((i) => i.jti !== id && i.exp > Date.now()), { jti: id, exp: safeExp }].slice(-5000);
   if (revocationCache) {
     const now = Date.now();
     revocationCache = {
@@ -281,8 +294,13 @@ export const isLegacyAdminTokenRevoked = async (pool: Pool, iat: number): Promis
   if (!legacyRevokedBeforeCache || Date.now() - legacyRevokedBeforeCache.at >= 15_000) {
     try {
       const data = await readState(pool, LEGACY_REVOKED_BEFORE_KEY);
-      const before = Number(data?.before || 0);
-      legacyRevokedBeforeCache = { at: Date.now(), before: Number.isFinite(before) && before > 0 ? before : 0 };
+      const rawBefore = data?.before;
+      const before = typeof rawBefore === 'number' || (typeof rawBefore === 'string' && /^\d+$/.test(rawBefore.trim()))
+        ? Number(rawBefore) : 0;
+      legacyRevokedBeforeCache = {
+        at: Date.now(),
+        before: Number.isFinite(before) && before > 0 ? Math.min(before, Date.now() + 5 * 60_000) : 0,
+      };
     } catch (err) {
       // DB hiccup: pakai cache terakhir; tanpa cache lempar (503
       // fail-closed di middleware), jangan anggap legacy sah.
@@ -325,7 +343,8 @@ export const adminTokenCandidates = (
 // mencoba semuanya, yang sah yang menang.
 export const readAdminSessionCookies = (cookieHeader: string | undefined): string[] => {
   const out: string[] = [];
-  for (const part of String(cookieHeader || '').split(';')) {
+  for (const part of String(cookieHeader || '').slice(0, 65536).split(';')) {
+    if (out.length >= 32) break; // cookie duplikat massal tidak memaksa scan tanpa batas
     const [name, ...rest] = part.trim().split('=');
     if (name.trim() === ADMIN_SESSION_COOKIE && rest.length > 0) {
       const raw = rest.join('=').trim().replace(/^"(.*)"$/, '$1');
@@ -342,16 +361,64 @@ export const readAdminSessionCookie = (cookieHeader: string | undefined): string
 // yang pernah tercatat) tidak akan pernah cocok dengan IP publik Sam
 // dan hanya mengunci pemiliknya. Aturan seperti itu diabaikan dengan
 // peringatan log; aturan publik/CIDR publik tetap ditegakkan penuh.
+const stripFormatChars = (raw: string): string =>
+  raw.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+
+// Uraikan IPv6 (termasuk embedded IPv4 dan mapped heksadesimal) jadi
+// 8 grup 16-bit; bentuk rusak -> null. Tanpa ini loopback bentuk
+// panjang 0:0:...:1, ::ffff:7f00:1, fe90::/fea0:: (fe80::/10) tidak
+// dikenali privat dan whitelist privat-saja mengunci pemilik.
+const parseIpv6Groups = (addr: string): number[] | null => {
+  let a = addr.toLowerCase().split('%')[0];
+  const v4 = a.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (v4) {
+    const oct = v4[2].split('.').map(Number);
+    if (oct.some((o) => o > 255)) return null;
+    a = `${v4[1]}${((oct[0] << 8) | oct[1]).toString(16)}:${((oct[2] << 8) | oct[3]).toString(16)}`;
+  }
+  const halves = a.split('::');
+  if (halves.length > 2) return null;
+  const side = (t: string): number[] | null => {
+    if (!t) return [];
+    const parts = t.split(':');
+    if (parts.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+    return parts.map((g) => parseInt(g, 16));
+  };
+  const left = side(halves[0]);
+  const right = halves.length === 2 ? side(halves[1]) : [];
+  if (!left || !right) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  if (left.length + right.length > 7) return null;
+  return [...left, ...Array(8 - left.length - right.length).fill(0), ...right];
+};
+
+const isPrivateV4Octets = (oct: number[]): boolean => {
+  const [a, b] = oct;
+  return a === 0 || a === 10 || a === 127
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254);
+};
+
 export const isPrivateOrLoopbackRule = (rule: string): boolean => {
-  const addr = String(rule || '').trim().toLowerCase().split('/')[0];
-  const bare = addr.replace(/^::ffff:/, '');
-  if (bare === 'localhost' || bare === '::1' || bare === '::' || bare === '0.0.0.0') return true;
-  if (/^127\./.test(bare) || /^10\./.test(bare) || /^192\.168\./.test(bare) || /^0\./.test(bare)) return true;
-  const m = bare.match(/^172\.(\d+)\./);
-  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
-  const cg = bare.match(/^100\.(\d+)\./); // CGNAT 100.64.0.0/10
-  if (cg && Number(cg[1]) >= 64 && Number(cg[1]) <= 127) return true;
-  if (/^169\.254\./.test(bare) || bare.startsWith('fe80:') || /^f[cd][0-9a-f]{0,2}:/.test(bare)) return true;
+  const addr = stripFormatChars(String(rule || '')).trim().toLowerCase().split('/')[0]
+    .replace(/^\[(.*)\]$/, '$1').split('%')[0];
+  if (addr === 'localhost') return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
+    const oct = addr.split('.').map(Number); // 010.0.0.1 = 10.0.0.1 desimal
+    return oct.every((o) => o <= 255) && isPrivateV4Octets(oct);
+  }
+  const g = parseIpv6Groups(addr);
+  if (!g) return false;
+  if (g.every((x) => x === 0)) return true; // ::
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1 bentuk apa pun
+  // IPv4-mapped ::ffff:a.b.c.d / ::ffff:7f00:1
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return isPrivateV4Octets([g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255]);
+  }
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
   return false;
 };
 
@@ -364,7 +431,7 @@ const isValidWhitelistRuleShape = (rule: string): boolean => {
   if (!m) return false;
   const addr = m[1].replace(/^\[(.*)\]$/, '$1').split('%')[0];
   const isV4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(addr) && addr.split('.').every((o) => Number(o) <= 255);
-  const isV6 = addr.includes(':') && /^[0-9a-f:]+$/i.test(addr);
+  const isV6 = !isV4 && parseIpv6Groups(addr) !== null;
   if (!isV4 && !isV6) return false;
   if (m[2] !== undefined) {
     const prefix = Number(m[2]);
@@ -376,9 +443,13 @@ const isValidWhitelistRuleShape = (rule: string): boolean => {
 export const effectiveWhitelistRules = (rules: string[]): { rules: string[]; ignoredPrivateOnly: boolean } => {
   // Aturan kosong/spasi/'*' bukan aturan pembatas: jangan sampai
   // aturan spasi saja mengunci pemilik (tidak akan pernah cocok IP).
+  // Salin-tempel fullwidth/zero-width dinormalisasi agar aturan sah
+  // benar ditegakkan (bukan dibuang diam-diam jadi allow-all), dan
+  // kurung [::1] dilepas agar matcher menerima bentuk kanonis.
   const clean = Array.from(new Set(
     (Array.isArray(rules) ? rules : [])
-      .map((r) => String(r || '').trim().toLowerCase().replace(/%[^/]*/, ''))
+      .map((r) => stripFormatChars(String(r || '')).trim().toLowerCase().replace(/%[^/]*/, '')
+        .replace(/^\[(.+)\](\/\d+)?$/, '$1$2'))
       .filter((r) => r && r !== '*' && isValidWhitelistRuleShape(r)),
   ));
   if (clean.length > 0 && clean.every(isPrivateOrLoopbackRule)) {

@@ -2,8 +2,20 @@
 // ratusan digit bisa tampil "∞" di input lalu tersimpan salah).
 const MAX_RP_DIGITS = 15;
 
-const cleanRpDigits = (value: string): string =>
-  value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, MAX_RP_DIGITS);
+const cleanRpDigits = (value: string): string => {
+  // Tempelan dari bank/invoice ("Rp 349.000,00", digit fullwidth
+  // "４９０００") sebelumnya: desimal sen ikut jadi digit sehingga
+  // nominal 100x lipat, fullwidth terstrip kosong. Normalisasi NFKC
+  // dulu, lalu buang ekor desimal 1-2 digit di belakang pemisah
+  // terakhir bila bentuknya desimal Indonesia (koma, atau titik
+  // sesudah grup ribuan koma Inggris). Grup ribuan 3 digit utuh.
+  let s = String(value).normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  s = s.replace(/^(?:rp\.?|idr)\s*/i, '').replace(/\s*(?:rupiah)$/i, '').trim();
+  const dec = s.match(/^(\d{1,3}(?:\.\d{3})+|\d+),(\d{1,2})$/)
+    || s.match(/^(\d{1,3}(?:,\d{3})+)\.(\d{1,2})$/);
+  if (dec) s = dec[1];
+  return s.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, MAX_RP_DIGITS);
+};
 
 export const formatRpInput = (value: string | number): string => {
   if (value === undefined || value === null) return '';
@@ -11,7 +23,9 @@ export const formatRpInput = (value: string | number): string => {
     if (!Number.isFinite(value)) return '';
     // Saldo minus yang ditampilkan tanda minusnya dipertahankan;
     // sebelumnya saldo -5.000 tampil 5.000 seolah positif.
-    const digits = cleanRpDigits(String(Math.trunc(Math.abs(value))));
+    // String(1e21) = "1e+21" -> digit "121" salah total; BigInt
+    // menjaga digit utuh sebelum dipotong batas 15 digit.
+    const digits = cleanRpDigits(String(BigInt(Math.trunc(Math.abs(value)))));
     if (!digits) return '';
     const formatted = parseInt(digits, 10).toLocaleString('id-ID');
     return value < 0 && digits !== '0' ? `-${formatted}` : formatted;

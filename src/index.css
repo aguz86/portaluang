@@ -2750,3 +2750,43 @@ td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-de
 .pu-affiliate-shell img{max-width:100%;height:auto}
 @media(max-width:420px){.pu-affiliate-balance{grid-template-columns:1fr 1fr}.pu-affiliate-balance>*:last-child{grid-column:span 2}}
 @media(prefers-reduced-motion:reduce){.pu-affiliate-shell *{transition:none!important}}
+
+/* Batch4 merge header v68: blok safe-area antrean (non-hero) ditempel di EOF; #pu-main antrean disesuaikan ke id head #main-content. */
+
+/* Safe-area atas/bawah PWA standalone (QC v59, superset v58):
+   viewport-fit=cover membuat header sticky mulai dari tepi atas
+   layar; di PWA terpasang (status bar tembus pandang) brand/chip
+   bisa masuk area notch/dynamic island karena hanya padding
+   kiri/kanan yang menghormati safe-area. Di browser biasa
+   env(safe-area-inset-top) = 0, header/hero tidak berubah.
+   Drawer/dropdown dikurangi inset yang sama agar tidak melewati
+   bawah viewport, dan scroll-margin main ikut agar skip-link/
+   anchor tidak tertutup header yang lebih tinggi.
+   Footer: padding bawah lama tetap (24/32px, float WA 80/96px)
+   tidak menghitung home indicator (inset bawah ~34px): copyright
+   bisa di bawah indikator, dan float WA (bottom inset + tinggi
+   48px = tepi atas 82px) menimpa 2px baris copyright karena
+   padding footer hanya 80px. Sekarang padding bawah footer
+   mengikuti inset; varian float memberi ruang float + margin. */
+nav.pu-topnav { padding-top: env(safe-area-inset-top); }
+nav.pu-topnav .pu-nav-drawer {
+  max-height: calc(100dvh - 4.5rem - env(safe-area-inset-top));
+}
+nav.pu-topnav .pu-account-menu {
+  max-height: calc(100dvh - 5.5rem - env(safe-area-inset-top));
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  nav.pu-topnav .pu-nav-drawer {
+    max-height: calc(100dvh - 3.5rem - env(safe-area-inset-top));
+  }
+  nav.pu-topnav .pu-account-menu {
+    max-height: calc(100dvh - 4.5rem - env(safe-area-inset-top));
+  }
+}
+#main-content { scroll-margin-top: calc(5rem + env(safe-area-inset-top)); }
+.pu-footer { padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+.pu-footer-wa { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+@media (min-width: 640px) {
+  .pu-footer { padding-bottom: max(2rem, env(safe-area-inset-bottom)); }
+  .pu-footer-wa { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+}

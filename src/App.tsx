@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useNavigationType } from 'react-router-dom';
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
@@ -121,31 +121,94 @@ const LegacyAppRedirect = ({ to }: { to: string }) => {
   return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
 };
 
+/* Storage can throw in private mode / with cookies blocked. These helpers
+   keep a blocked storage from white-screening the whole app: referral
+   attribution is best-effort, never a reason to crash every page. */
+const storageGet = (store: Storage, key: string): string | null => {
+  try { return store.getItem(key); } catch { return null; }
+};
+const storageSet = (store: Storage, key: string, value: string) => {
+  try { store.setItem(key, value); } catch { /* abaikan */ }
+};
+/* Same referral shape the auth lane accepts: PU + 4-10 digits, tolerating
+   "PU-0001" / spaces. Anything else is not stored, so a garbage ?ref=
+   cannot overwrite a valid code or poison checkout attribution. */
+const normalizeRefCode = (raw: string | null): string => {
+  const clean = (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^PU\d{4,10}$/.test(clean) ? clean : '';
+};
+
 function AppRoutes() {
   const location = useLocation();
+  const navigationType = useNavigationType();
   useEffect(() => { preloadMainRoutesWhenIdle(); }, []);
-  const isAffiliateHost = window.location.hostname === 'affiliate.portaluang.id';
-  const ref = new URLSearchParams(window.location.search).get('ref');
-  if (ref) localStorage.setItem('pu_affiliate_ref', ref.trim().toUpperCase());
-  const storedRef = localStorage.getItem('pu_affiliate_ref');
-  if (storedRef) {
+
+  /* React Router keeps the old scroll position on navigation: tapping a
+     footer link landed mid-page on the next screen. Scroll to top on a
+     real page change (PUSH/REPLACE), leave back/forward (POP) and the
+     first load to the browser, and honour #hash anchors once the lazy
+     page has rendered. */
+  const prevPathname = useRef(location.pathname);
+  useEffect(() => {
+    const changed = prevPathname.current !== location.pathname;
+    prevPathname.current = location.pathname;
+    if (!changed || navigationType === 'POP') return;
+    if (location.hash) {
+      const id = decodeURIComponent(location.hash.slice(1));
+      let tries = 0;
+      const timer = window.setInterval(() => {
+        const el = document.getElementById(id);
+        if (el) { el.scrollIntoView(); window.clearInterval(timer); }
+        else if (++tries >= 10) window.clearInterval(timer);
+      }, 100);
+      return () => window.clearInterval(timer);
+    }
+    window.scrollTo(0, 0);
+  }, [location.pathname, location.hash, navigationType]);
+
+  /* Referral capture + attribution as an effect, not render side effects
+     (render ran it repeatedly and unguarded localStorage could throw).
+     The "attributed" flag is only set after the server accepts, so a
+     transient failure can retry on the next visit instead of losing the
+     attribution for the whole session. */
+  useEffect(() => {
+    const ref = normalizeRefCode(new URLSearchParams(window.location.search).get('ref'));
+    if (ref) storageSet(localStorage, 'pu_affiliate_ref', ref);
+    const storedRef = ref || normalizeRefCode(storageGet(localStorage, 'pu_affiliate_ref'));
+    if (!storedRef) return;
     try {
       // Atribusi hanya untuk akun yang sedang masuk. Profil basi akun A
       // sesudah logout/ganti akun tidak boleh mengklaim referral atas
       // nama A, dan penanda sesi per akun+ref agar B tetap teratribusi.
+      // Penanda hanya dipasang sesudah server menerima (res.ok), jadi
+      // kegagalan sesaat bisa dicoba lagi kunjungan berikutnya.
       const identity = getCurrentAuthIdentity();
       const attributedKey = identity.key ? `pu_affiliate_attributed:${identity.key}:${storedRef}` : '';
-      if (identity.email && attributedKey && !sessionStorage.getItem(attributedKey)) {
-        sessionStorage.setItem(attributedKey, '1');
-        let deviceId = localStorage.getItem('pu_device_id');
-        if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem('pu_device_id', deviceId); }
-        const memberToken = localStorage.getItem('auraledger_auth_token') || '';
-        if (!memberToken) { sessionStorage.removeItem(attributedKey); }
-        else fetch('/api/affiliate/attribute', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
-          body: JSON.stringify({ code: storedRef, email: identity.email, deviceId }) }).catch(() => {});
+      const memberToken = storageGet(localStorage, 'auraledger_auth_token') || '';
+      if (!identity.email || !attributedKey || !memberToken) return;
+      if (storageGet(sessionStorage, attributedKey)) return;
+      let deviceId = storageGet(localStorage, 'pu_device_id') || '';
+      if (!deviceId) {
+        deviceId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : Math.random().toString(36).slice(2);
+        storageSet(localStorage, 'pu_device_id', deviceId);
       }
-    } catch {}
-  }
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      fetch('/api/affiliate/attribute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+        body: JSON.stringify({ code: storedRef, email: identity.email, deviceId }),
+        signal: controller.signal,
+      })
+        .then((res) => { if (res.ok) storageSet(sessionStorage, attributedKey, '1'); })
+        .catch(() => { /* coba lagi kunjungan berikutnya */ })
+        .finally(() => window.clearTimeout(timeout));
+    } catch { /* storage/profil rusak: lewati atribusi */ }
+  }, [location.search]);
+
+  const isAffiliateHost = window.location.hostname === 'affiliate.portaluang.id';
   return (
       <MaintenanceGate>
         {/* Keyed by pathname: a route change shows the clean loading

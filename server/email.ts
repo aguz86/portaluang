@@ -22,22 +22,32 @@ export interface EmailTemplateItem {
   bodyEn?: string;
 }
 
+
+const cleanInvisible=(v:any)=>String(v??'').normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g,'');
+const strictBool=(v:any,d=false)=>{if(typeof v==='boolean')return v;if(typeof v==='number')return v===1?true:v===0?false:d;const t=cleanInvisible(v).trim().toLowerCase().replace(/[-_]+/g,' ');if(['true','1','yes','ya','on','aktif','enabled'].includes(t))return true;if(['false','0','no','tidak','off','nonaktif','disabled',''].includes(t))return false;return d};
+const cleanText=(v:any,max=300,fb='')=>{if(typeof v!=='string'&&typeof v!=='number')return fb;const t=cleanInvisible(v).replace(/[\u0000-\u001F\u007F]/g,' ').replace(/\s+/g,' ').trim();return [...(t||fb)].slice(0,max).join('')};
+const cleanBody=(v:any,max=20000,fb='')=>{if(typeof v!=='string')return fb;const t=cleanInvisible(v).replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim();return [...(t||fb)].slice(0,max).join('')};
+const validEmail=(v:any)=>{const e=cleanInvisible(v).trim().toLowerCase();return e.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(e)&&!e.includes('..')?e:''};
+const safeHttpUrl=(v:any,fb='https://portaluang.id')=>{try{const u=new URL(cleanInvisible(v).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return fb;return u.toString().replace(/\/+$/,'')}catch{return fb}};
+const parseAmount=(v:any)=>{if(typeof v==='number')return Number.isFinite(v)&&v>0?Math.round(v):0;const t=cleanInvisible(v).trim().replace(/^(?:rp\.?|idr)\s*/i,'').replace(/\s*(?:rupiah|,00|\.-)$/i,'');if(!/^(?:\d+|\d{1,3}(?:[., ]\d{3})+)$/.test(t))return 0;const n=Number(t.replace(/[., ]/g,''));return Number.isSafeInteger(n)&&n>0?n:0};
+const fmtDate=(v:any,locale:string)=>{const d=typeof v==='number'?new Date(v<1e11?v*1000:v):new Date(cleanInvisible(v).trim());return Number.isFinite(d.getTime())&&d.getUTCFullYear()>=2020&&d.getUTCFullYear()<=2100?d.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}):'-'};
+
 export type EmailLanguage = 'id' | 'en';
 export const normalizeEmailLanguage = (value: any): EmailLanguage =>
-  String(value || '').toLowerCase().startsWith('en') ? 'en' : 'id';
+  /^(en|english)([-_]|$)/.test(cleanInvisible(value).trim().toLowerCase()) ? 'en' : 'id';
 export const localizedEmailTemplate = (tpl: EmailTemplateItem, lang: EmailLanguage) => ({
-  subject: lang === 'en' && tpl.subjectEn?.trim() ? tpl.subjectEn : tpl.subject,
-  title: lang === 'en' && tpl.titleEn?.trim() ? tpl.titleEn : tpl.title,
-  body: lang === 'en' && tpl.bodyEn?.trim() ? tpl.bodyEn : tpl.body,
+  subject: cleanText(lang === 'en' && tpl?.subjectEn?.trim() ? tpl.subjectEn : tpl?.subject,300),
+  title: cleanText(lang === 'en' && tpl?.titleEn?.trim() ? tpl.titleEn : tpl?.title,300),
+  body: cleanBody(lang === 'en' && tpl?.bodyEn?.trim() ? tpl.bodyEn : tpl?.body),
 });
 export async function resolveEmailLanguage(pool: any, email: string, data: any = {}): Promise<EmailLanguage> {
   const explicit = data?.language ?? data?.lang ?? data?.locale;
   if (explicit) return normalizeEmailLanguage(explicit);
   if (!pool || !email) return 'id';
   try {
-    const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [String(email).trim().toLowerCase()]);
+    const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [validEmail(email)]);
     let saved = res.rows[0]?.data;
-    if (typeof saved === 'string') saved = JSON.parse(saved);
+    if (typeof saved === 'string') { try{saved=JSON.parse(saved)}catch{saved={}} } if(!saved||typeof saved!=='object'||Array.isArray(saved))saved={};
     return normalizeEmailLanguage(saved?.language || saved?.notificationSettings?.telegramLanguage);
   } catch { return 'id'; }
 }
@@ -285,15 +295,15 @@ export async function getEmailTemplates(pool?: any): Promise<EmailTemplatesMap> 
         ? JSON.parse(res.rows[0].data)
         : res.rows[0].data;
       (Object.keys(merged) as AutoEmailTemplateKey[]).forEach((key) => {
-        if (saved[key] && typeof saved[key] === 'object') {
+        if (saved && typeof saved==='object' && !Array.isArray(saved) && saved[key] && typeof saved[key] === 'object' && !Array.isArray(saved[key])) {
           merged[key] = {
-            enabled: saved[key].enabled !== undefined ? Boolean(saved[key].enabled) : merged[key].enabled,
-            subject: typeof saved[key].subject === 'string' && saved[key].subject.trim() ? saved[key].subject : merged[key].subject,
-            title: typeof saved[key].title === 'string' && saved[key].title.trim() ? saved[key].title : merged[key].title,
-            body: typeof saved[key].body === 'string' && saved[key].body.trim() ? saved[key].body : merged[key].body,
-            subjectEn: typeof saved[key].subjectEn === 'string' && saved[key].subjectEn.trim() ? saved[key].subjectEn : merged[key].subjectEn,
-            titleEn: typeof saved[key].titleEn === 'string' && saved[key].titleEn.trim() ? saved[key].titleEn : merged[key].titleEn,
-            bodyEn: typeof saved[key].bodyEn === 'string' && saved[key].bodyEn.trim() ? saved[key].bodyEn : merged[key].bodyEn,
+            enabled: saved[key].enabled !== undefined ? strictBool(saved[key].enabled, merged[key].enabled) : merged[key].enabled,
+            subject: cleanText(saved[key].subject,300,merged[key].subject||''),
+            title: cleanText(saved[key].title,300,merged[key].title||''),
+            body: cleanBody(saved[key].body,20000,merged[key].body||''),
+            subjectEn: cleanText(saved[key].subjectEn,300,merged[key].subjectEn||''),
+            titleEn: cleanText(saved[key].titleEn,300,merged[key].titleEn||''),
+            bodyEn: cleanBody(saved[key].bodyEn,20000,merged[key].bodyEn||''),
           };
         }
       });
@@ -320,34 +330,34 @@ export async function getEmailConfig(pool?: any): Promise<ResolvedEmailConfig> {
     }
   }
 
-  const appName = dbSettings.appName || 'Portal Uang';
-  const appVersion = dbSettings.appVersion || '1.0.0';
-  const appUrl = (process.env.APP_URL || 'https://portaluang.id').replace(/\/+$/, '');
+  const appName = cleanText(dbSettings.appName,80,'Portal Uang');
+  const appVersion = cleanText(dbSettings.appVersion,30,'1.0.0');
+  const appUrl = safeHttpUrl(process.env.APP_URL || 'https://portaluang.id');
 
   // All integration credentials & server endpoints MUST come from Environment Variables
   const apiBaseUrl = normalizeBaseUrl(process.env.RESEND_BASE_URL || '');
   const apiKey = (process.env.RESEND_API_KEY || '').trim();
 
   const smtpHost = (process.env.SMTP_HOST || '').trim();
-  const smtpPort = parseInt(String(process.env.SMTP_PORT || '587'), 10) || 587;
-  const smtpSecure = process.env.SMTP_SECURE === 'true' || smtpPort === 465;
-  const smtpAllowSelfSigned = process.env.SMTP_ALLOW_SELF_SIGNED === 'true';
-  const smtpNoAuth = process.env.SMTP_NO_AUTH === 'true';
+  const _sp=cleanInvisible(process.env.SMTP_PORT||'587').trim(); const smtpPort=/^\d+$/.test(_sp)&&Number(_sp)>=1&&Number(_sp)<=65535?Number(_sp):587;
+  const smtpSecure = strictBool(process.env.SMTP_SECURE,false) || smtpPort === 465;
+  const smtpAllowSelfSigned = strictBool(process.env.SMTP_ALLOW_SELF_SIGNED,false);
+  const smtpNoAuth = strictBool(process.env.SMTP_NO_AUTH,false);
   const smtpUser = (process.env.SMTP_USER || '').trim();
   const smtpPass = (process.env.SMTP_PASS || '').trim();
 
   const defaultFromAddress = smtpUser && smtpUser.includes('@')
     ? smtpUser
-    : (dbSettings.supportEmail || 'noreply@portaluang.id');
+    : (validEmail(dbSettings.supportEmail) || 'noreply@portaluang.id');
   const from = (
     process.env.EMAIL_FROM ||
     dbSettings.emailFrom ||
     `${appName} <${defaultFromAddress}>`
-  ).trim();
+  ).replace(/[\r\n]+/g,' ').trim().slice(0,254);
 
   const provider: EmailProviderMode =
-    dbSettings.emailProvider === 'freeresend' || dbSettings.emailProvider === 'smtp'
-      ? dbSettings.emailProvider
+    ['freeresend','smtp'].includes(cleanInvisible(dbSettings.emailProvider).trim().toLowerCase())
+      ? cleanInvisible(dbSettings.emailProvider).trim().toLowerCase() as EmailProviderMode
       : 'auto';
 
   return {
@@ -365,20 +375,20 @@ export async function getEmailConfig(pool?: any): Promise<ResolvedEmailConfig> {
     appName,
     appVersion,
     appUrl,
-    emailOtpEnabled: dbSettings.emailOtpEnabled !== false,
-    emailWelcomeEnabled: dbSettings.emailWelcomeEnabled !== false,
-    emailRenewalReminderEnabled: dbSettings.emailRenewalReminderEnabled !== false,
+    emailOtpEnabled: strictBool(dbSettings.emailOtpEnabled,true),
+    emailWelcomeEnabled: strictBool(dbSettings.emailWelcomeEnabled,true),
+    emailRenewalReminderEnabled: strictBool(dbSettings.emailRenewalReminderEnabled,true),
   };
 }
 
 export function extractSenderEmailAddress(cfg: ResolvedEmailConfig): string {
   const envMerchant = (process.env.DUITKU_NOTIFY_EMAIL || '').trim();
-  if (envMerchant && envMerchant.includes('@')) return envMerchant;
+  const _em=validEmail(envMerchant); if(_em)return _em;
 
   const angleMatch = cfg.from.match(/<([^>]+@[^>]+)>/);
-  if (angleMatch?.[1]) return angleMatch[1].trim();
-  if (cfg.from.includes('@') && !cfg.from.includes(' ')) return cfg.from.trim();
-  if (cfg.smtpUser && cfg.smtpUser.includes('@')) return cfg.smtpUser.trim();
+  const _am=validEmail(angleMatch?.[1]); if(_am)return _am;
+  const _fm=validEmail(cfg.from); if(_fm)return _fm;
+  const _su=validEmail(cfg.smtpUser); if(_su)return _su;
   return 'billing@portaluang.id';
 }
 
@@ -492,6 +502,7 @@ async function sendViaSmtp(cfg: ResolvedEmailConfig, payload: SendEmailPayload):
 }
 
 export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<SendEmailResult> {
+  const to=validEmail(payload?.to); if(!to)return{success:false,error:'Alamat email tujuan tidak valid.'}; payload={...payload,to,subject:cleanText(payload.subject,300,'Portal Uang')};
   const cfg = await getEmailConfig(pool);
 
   const hasFreeResend = Boolean(cfg.apiBaseUrl && cfg.apiKey);
@@ -565,17 +576,17 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
 
 export function wrapEmailLayout(appName: string, title: string, contentHtml: string, appUrl: string, lang: EmailLanguage = 'id'): string {
   return `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #0c0a09; color: #e7e5e4; padding: 32px 16px;">
+    <div style="font-family: 'Microsoft YaHei', sans-serif; background-color: #0c0a09; color: #e7e5e4; padding: 32px 16px;">
       <div style="max-width: 560px; margin: 0 auto; background-color: #1c1917; border: 1px solid #292524; border-radius: 16px; overflow: hidden;">
         <div style="padding: 24px 28px; border-bottom: 1px solid #292524; background: linear-gradient(135deg, #1c1917 0%, #292524 100%);">
-          <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #f59e0b;">${escapeHtml(appName)}</div>
+          <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #2563EB;">${escapeHtml(appName)}</div>
           <h1 style="margin: 6px 0 0; font-size: 20px; color: #ffffff; font-weight: 800;">${escapeHtml(title)}</h1>
         </div>
         <div style="padding: 28px; font-size: 14px; line-height: 1.65; color: #d6d3d1;">
           ${contentHtml}
         </div>
         <div style="padding: 18px 28px; border-top: 1px solid #292524; background-color: #141210; font-size: 12px; color: #78716c; text-align: center;">
-          ${lang === 'en' ? 'Automatic email from' : 'Email otomatis dari'} <a href="${escapeHtml(appUrl)}" style="color: #f59e0b; text-decoration: none; font-weight: 600;">${escapeHtml(appName)}</a>.
+          ${lang === 'en' ? 'Automatic email from' : 'Email otomatis dari'} <a href="${escapeHtml(appUrl)}" style="color: #2563EB; text-decoration: none; font-weight: 600;">${escapeHtml(appName)}</a>.
         </div>
       </div>
     </div>
@@ -594,18 +605,16 @@ export const sendNotificationEmail = async (
   const locale = lang === 'en' ? 'en-GB' : 'id-ID';
 
   const vars: Record<string, string> = {
-    name: String(data.name || email),
+    name: cleanText(data.name,100,validEmail(email)||'Pengguna'),
     email: String(email),
     otp: String(data.otp || ''),
     planName: String(data.planName || 'Pro'),
-    amount: Number(data.amount || 0).toLocaleString(locale),
-    expiresAt: data.expiresAt
-      ? new Date(data.expiresAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
-      : '-',
-    daysLeft: String(data.daysLeft ?? 3),
+    amount: parseAmount(data.amount).toLocaleString(locale),
+    expiresAt: fmtDate(data.expiresAt,locale),
+    daysLeft: String(Math.max(0,Math.min(3650,Math.floor(parseAmount(data.daysLeft ?? 3))))),
     invoiceId: String(data.invoiceId || '-'),
     resetCode: String(data.resetCode || ''),
-    verifyUrl: String(data.verifyUrl || ''),
+    verifyUrl: data.verifyUrl ? safeHttpUrl(data.verifyUrl,'') : '',
     appName: cfg.appName,
     appVersion: cfg.appVersion,
     appUrl: cfg.appUrl,
@@ -631,7 +640,7 @@ export const sendNotificationEmail = async (
     const title = lang === 'en' ? 'PIN Reset Request' : 'Permintaan Reset PIN';
     const bodyHtml = `
       <p>${lang === 'en' ? 'We received your PIN reset request. Use this code:' : 'Permintaan reset PIN telah kami terima. Gunakan kode berikut:'}</p>
-      <div style="margin: 20px 0; padding: 16px; background-color: #0c0a09; border: 1px solid #f59e0b; border-radius: 12px; text-align: center; font-size: 24px; font-weight: 800; color: #fbbf24;">
+      <div style="margin: 20px 0; padding: 16px; background-color: #0c0a09; border: 1px solid #2563EB; border-radius: 12px; text-align: center; font-size: 24px; font-weight: 800; color: #60A5FA;">
         ${escapeHtml(vars.resetCode)}
       </div>
     `;
@@ -656,21 +665,21 @@ export const sendNotificationEmail = async (
   let extraHtml = '';
   if (type === 'otp') {
     extraHtml = `
-      <div style="margin: 20px 0; padding: 18px; background-color: #0c0a09; border: 2px dashed #f59e0b; border-radius: 12px; text-align: center;">
-        <div style="font-size: 32px; font-weight: 900; letter-spacing: 0.3em; color: #fbbf24; font-family: monospace;">${escapeHtml(vars.otp)}</div>
+      <div style="margin: 20px 0; padding: 18px; background-color: #0c0a09; border: 2px dashed #2563EB; border-radius: 12px; text-align: center;">
+        <div style="font-size: 32px; font-weight: 900; letter-spacing: 0.3em; color: #60A5FA; font-family: monospace;">${escapeHtml(vars.otp)}</div>
         <div style="font-size: 12px; color: #a8a29e; margin-top: 6px;">${lang === 'en' ? 'Valid for 10 minutes' : 'Berlaku 10 menit'}</div>
       </div>
     `;
   } else if (type === 'signup') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/login" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Go to Dashboard' : 'Masuk ke Dashboard'}</a>
+        <a href="${escapeHtml(cfg.appUrl)}/login" style="display: inline-block; padding: 12px 24px; background-color: #2563EB; color: #ffffff; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Go to Dashboard' : 'Masuk ke Dashboard'}</a>
       </div>
     `;
   } else if (type === 'renewal') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/app/dashboard" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Open the App' : 'Buka Aplikasi'}</a>
+        <a href="${escapeHtml(cfg.appUrl)}/app/dashboard" style="display: inline-block; padding: 12px 24px; background-color: #2563EB; color: #ffffff; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Open the App' : 'Buka Aplikasi'}</a>
       </div>
     `;
   } else if (type === 'verify_email' && vars.verifyUrl) {
@@ -682,7 +691,7 @@ export const sendNotificationEmail = async (
   } else if (type === 'expiry_reminder') {
     extraHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(cfg.appUrl)}/checkout?mode=renew" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Renew Your Plan Now' : 'Perpanjang Paket Sekarang'}</a>
+        <a href="${escapeHtml(cfg.appUrl)}/checkout?mode=renew" style="display: inline-block; padding: 12px 24px; background-color: #2563EB; color: #ffffff; font-weight: 800; text-decoration: none; border-radius: 10px;">${lang === 'en' ? 'Renew Your Plan Now' : 'Perpanjang Paket Sekarang'}</a>
       </div>
     `;
   }
@@ -715,12 +724,10 @@ export async function sendCustomBroadcastEmail(
   const locale = lang === 'en' ? 'en-GB' : 'id-ID';
 
   const vars: Record<string, string> = {
-    name: String(recipient.name || recipient.email),
+    name: cleanText(recipient.name,100,validEmail(recipient.email)||'Pengguna'),
     email: String(recipient.email),
     planName: String(recipient.planName || 'Member'),
-    expiresAt: recipient.expiresAt
-      ? new Date(recipient.expiresAt).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
-      : '-',
+    expiresAt: fmtDate(recipient.expiresAt,locale),
     appName: cfg.appName,
     appVersion: cfg.appVersion,
     appUrl: cfg.appUrl,
@@ -733,12 +740,10 @@ export async function sendCustomBroadcastEmail(
   let ctaHtml = '';
   if (template.ctaText && template.ctaText.trim()) {
     const rawUrl = (template.ctaUrl || cfg.appUrl).trim();
-    const resolvedUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
-      ? rawUrl
-      : `${cfg.appUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+    const resolvedUrl = /^https?:\/\//i.test(rawUrl) ? safeHttpUrl(rawUrl,cfg.appUrl) : (rawUrl.startsWith('/')&&!rawUrl.startsWith('//')&&!rawUrl.includes('\\') ? `${cfg.appUrl}${rawUrl}` : cfg.appUrl);
     ctaHtml = `
       <div style="margin-top: 22px;">
-        <a href="${escapeHtml(resolvedUrl)}" style="display: inline-block; padding: 12px 24px; background-color: #f59e0b; color: #0c0a09; font-weight: 800; text-decoration: none; border-radius: 10px;">${escapeHtml(lang === 'en' && template.ctaTextEn?.trim() ? template.ctaTextEn.trim() : template.ctaText.trim())}</a>
+        <a href="${escapeHtml(resolvedUrl)}" style="display: inline-block; padding: 12px 24px; background-color: #2563EB; color: #ffffff; font-weight: 800; text-decoration: none; border-radius: 10px;">${escapeHtml(lang === 'en' && template.ctaTextEn?.trim() ? template.ctaTextEn.trim() : template.ctaText.trim())}</a>
       </div>
     `;
   }

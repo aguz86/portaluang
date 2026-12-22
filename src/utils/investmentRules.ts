@@ -104,12 +104,29 @@ export const CATEGORY_RULES: Record<InvestmentCategory, CategoryRule> = {
  * Validasi kuantitas + harga + total untuk satu transaksi.
  * Mengembalikan pesan error bahasa awam, atau null bila sah.
  */
+const CATEGORY_ALIASES: Record<string, InvestmentCategory> = {
+  saham: 'saham',
+  reksadana: 'reksadana',
+  reksa_dana: 'reksadana',
+  obligasi: 'obligasi',
+  sbn: 'obligasi',
+  logam_mulia: 'logam_mulia',
+  emas: 'logam_mulia',
+};
+
 export function validateInvestmentInput(
   category: InvestmentCategory,
   quantity: number,
   price: number,
   type: 'buy' | 'sell'
 ): string | null {
+  // Kategori/tipe data lama berkapital/ber-spasi ("Saham", "logam mulia",
+  // "Sell") sebelumnya ditolak tidak dikenal atau melewati minimum beli.
+  const normCategory = typeof category === 'string'
+    ? CATEGORY_ALIASES[category.normalize('NFKC').trim().toLowerCase().replace(/[\s-]+/g, '_')]
+    : undefined;
+  const normType = typeof type === 'string' ? type.trim().toLowerCase() : '';
+  if (normCategory) category = normCategory;
   const rule = CATEGORY_RULES[category];
   // Kategori asing dari data lama sebelumnya membuat rule undefined lalu crash.
   if (!rule) {
@@ -130,7 +147,7 @@ export function validateInvestmentInput(
 
   if (category === 'saham') {
     if (!Number.isInteger(quantity)) {
-      return `Saham BEI dibeli per lot utuh: minimal 1 lot (100 lembar), kelipatan 1 lot. ${quantity} lot tidak sah, bulatkan ke lot utuh.`;
+      return `Saham BEI dibeli per lot utuh: minimal 1 lot (100 lembar), kelipatan 1 lot. ${String(quantity).replace('.', ',')} lot tidak sah, bulatkan ke lot utuh.`;
     }
     if (!isValidBeiPrice(price)) {
       const tick = beiTickSize(price);
@@ -144,15 +161,22 @@ export function validateInvestmentInput(
     return 'SBN ritel dibeli per unit utuh: 1 unit = Rp1.000.000, minimal 1 unit dan kelipatannya.';
   }
 
+  if (category === 'reksadana') {
+    const steps = Math.round(quantity * 10000);
+    if (Math.abs(quantity * 10000 - steps) > Math.max(1e-6, quantity * 1e-9)) {
+      return 'Reksa dana diisi dalam unit kelipatan 0,0001 unit.';
+    }
+  }
+
   if (category === 'logam_mulia') {
     const hundredths = Math.round(quantity * 100);
-    if (Math.abs(quantity * 100 - hundredths) > 1e-9 || quantity < 0.01) {
+    if (Math.abs(quantity * 100 - hundredths) > Math.max(1e-9, quantity * 1e-12) || quantity < 0.01) {
       return 'Emas diisi dalam gram dengan kelipatan 0,01 gram (tabungan emas) atau pecahan fisik mulai 0,5 gram.';
     }
   }
 
   const total = quantity * price;
-  if (type === 'buy' && rule.minTotalBuy > 0 && total < rule.minTotalBuy) {
+  if (normType === 'buy' && rule.minTotalBuy > 0 && total < rule.minTotalBuy) {
     return `Pembelian minimal kategori ini Rp${rule.minTotalBuy.toLocaleString('id-ID')}. Total kamu Rp${Math.round(total).toLocaleString('id-ID')}, tambah kuantitasnya ya.`;
   }
   return null;

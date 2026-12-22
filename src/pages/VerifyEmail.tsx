@@ -12,11 +12,11 @@ type VerifyResult = { ok: boolean; retryable: boolean; errorText: string };
 // sebenarnya terverifikasi. Hasil sukses/gagal permanen diingat per token
 // selama sesi halaman; hasil retryable (5xx/429/jaringan) tidak diingat
 // agar tombol Coba Lagi benar-benar mencoba lagi.
-const verifyCache = new Map<string, Promise<VerifyResult>>();
+const verifyCache = new Map<string, { promise: Promise<VerifyResult>; settled: boolean }>();
 
 function verifyTokenOnce(cleanToken: string): Promise<VerifyResult> {
   const cached = verifyCache.get(cleanToken);
-  if (cached) return cached;
+  if (cached) return cached.promise;
   const promise = (async (): Promise<VerifyResult> => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
@@ -33,7 +33,9 @@ function verifyTokenOnce(cleanToken: string): Promise<VerifyResult> {
       return {
         ok: false,
         retryable: canRetry,
-        errorText: typeof data?.error === "string" && data.error.trim() ? Array.from(data.error.trim()).slice(0, 300).join("") : "Tautan tidak valid atau sudah kadaluarsa.",
+        // Pesan yang hanya berisi karakter format/bidi sesudah dibersihkan
+        // menjadi kosong: jangan tampilkan paragraf error kosong.
+        errorText: (() => { const clean = typeof data?.error === "string" ? data.error.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : ""; return clean ? Array.from(clean).slice(0, 300).join("") : "Tautan tidak valid atau sudah kadaluarsa."; })(),
       };
     } catch {
       return { ok: false, retryable: true, errorText: "Gagal terhubung ke server. Periksa koneksi lalu coba lagi." };
@@ -41,8 +43,21 @@ function verifyTokenOnce(cleanToken: string): Promise<VerifyResult> {
       clearTimeout(timer);
     }
   })();
-  verifyCache.set(cleanToken, promise);
-  void promise.then((r) => { if (r.retryable) verifyCache.delete(cleanToken); });
+  // Cache dibatasi 20 entri selesai: entri yang masih berjalan tidak
+  // boleh dibuang, karena mount ganda token yang sama sesudahnya akan
+  // mengirim token sekali pakai itu untuk kedua kalinya.
+  if (verifyCache.size >= 20) {
+    for (const [key, entry] of verifyCache) {
+      if (verifyCache.size < 20) break;
+      if (entry.settled) verifyCache.delete(key);
+    }
+  }
+  const entry = { promise, settled: false };
+  verifyCache.set(cleanToken, entry);
+  void promise.then((r) => {
+    entry.settled = true;
+    if (r.retryable && verifyCache.get(cleanToken) === entry) verifyCache.delete(cleanToken);
+  });
   return promise;
 }
 
@@ -50,20 +65,46 @@ function verifyTokenOnce(cleanToken: string): Promise<VerifyResult> {
 // seperti halaman auth lain; next dari tautan email tidak boleh hilang
 // saat token dibersihkan dari alamat browser.
 function safeNextPath(value: string) {
+  // Salin-tempel fullwidth/zero-width dinormalisasi dulu; cek keamanan
+  // di bawah tetap berlaku pada bentuk ternormalisasi.
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
   if (!value || value.length > 512) return "";
-  if (!/^\/(checkout|app|affiliate)(\/|\?|$)/.test(value)) return "";
-  if (/[\\\s\u0000-\u001f]/.test(value) || /%(2e|2f|5c)/i.test(value)) return "";
+  // Relatif tanpa garis miring awal / segmen pertama berkapital dari
+  // tautan email salin-tempel dikanonikkan seperti halaman auth lain.
+  if (/^(checkout|app|affiliate)(\/|\?|#|$)/i.test(value)) value = "/" + value;
+  const cap = value.match(/^\/(checkout|app|affiliate)(?=\/|\?|#|$)/i);
+  if (cap) value = "/" + cap[1].toLowerCase() + value.slice(1 + cap[1].length);
+  if (!/^\/(checkout|app|affiliate)(\/|\?|#|$)/.test(value)) return "";
+  // Karakter kontrol (mentah/ter-encode) ditolak di mana pun, tetapi
+  // %2e/%2f/%5c dan backslash hanya berbahaya di pathname: di query/
+  // fragment itu nilai data sah (mis. ?plan=a%2Fb) yang sebelumnya
+  // membuang tujuan affiliate/checkout ke dashboard.
+  if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
+  if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
   if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
   if (pathname.includes("//")) return "";
   return value;
 }
 
 export default function VerifyEmail() {
-  const { token } = useParams();
+  const { token: tokenParam } = useParams();
   const [searchParams] = useSearchParams();
+  // Tautan email lama/klien lain bisa berbentuk /verify-email?token=...
+  // bukan /verify-email/<token>: terima keduanya agar tautan sah tidak
+  // tampil "Verifikasi Gagal" tanpa pernah dikirim ke server. Token
+  // tetap dibersihkan dari alamat sesudah hasil permanen seperti biasa.
+  // Sebagian klien email/tautan lama menaruh token di fragment
+  // (/verify-email#token=...): baca juga bentuk itu agar tautan sah
+  // tidak tampil gagal tanpa dikirim. Token tetap dibersihkan dari
+  // alamat sesudah hasil permanen (replaceState membuang fragment).
+  const hashToken = typeof window !== "undefined" ? (window.location.hash.match(/^#token=([^&#]+)/)?.[1] || "") : "";
+  let decodedHashToken = hashToken;
+  try { decodedHashToken = decodeURIComponent(hashToken); } catch { /* bentuk rusak divalidasi apa adanya */ }
+  const token = tokenParam || searchParams.get("token") || decodedHashToken || "";
   const safeNext = safeNextPath(searchParams.get("next") || "");
   const loginHref = safeNext ? `/login?next=${encodeURIComponent(safeNext)}` : "/login";
+  const registerHref = safeNext ? `/register?next=${encodeURIComponent(safeNext)}` : "/register";
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
   // Coba Lagi hanya masuk akal untuk gangguan jaringan/server (5xx/timeout);
@@ -85,7 +126,7 @@ export default function VerifyEmail() {
       // tidak perlu dikirim ke server: langsung gagal jujur dan token
       // dibersihkan dari alamat browser seperti token tidak valid lain.
       if (!cleanToken || cleanToken.length > 512 || /[\s\u0000-\u001f\u007f]/.test(cleanToken)) {
-        try { window.history.replaceState(null, "", "/verify-email"); } catch { /* abaikan */ }
+        try { window.history.replaceState(null, "", safeNext ? `/verify-email?next=${encodeURIComponent(safeNext)}` : "/verify-email"); } catch { /* abaikan */ }
         if (!cancelled) { setRetryable(false); setStatus("error"); }
         return;
       }
@@ -94,14 +135,14 @@ export default function VerifyEmail() {
       // Token sekali pakai jangan tinggal di riwayat/alamat browser;
       // saat retryable token dipertahankan agar Coba Lagi tetap bisa jalan.
       if (result.ok || !result.retryable) {
-        try { window.history.replaceState(null, "", "/verify-email"); } catch { /* abaikan */ }
+        try { window.history.replaceState(null, "", safeNext ? `/verify-email?next=${encodeURIComponent(safeNext)}` : "/verify-email"); } catch { /* abaikan */ }
       }
       setRetryable(result.retryable);
       if (!result.ok) setErrorText(result.errorText);
       setStatus(result.ok ? "success" : "error");
     })();
     return () => { cancelled = true; };
-  }, [token, attempt]);
+  }, [token, attempt, safeNext]);
 
   return (
     <LandingLayout>
@@ -149,7 +190,7 @@ export default function VerifyEmail() {
                 Masuk ke Login
               </Link>
               <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-slate-500">
-                <Link to="/register" className="inline-flex min-h-[44px] items-center px-2 text-[#2563EB] hover:text-[#1D4ED8] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Daftar akun baru</Link>
+                <Link to={registerHref} className="inline-flex min-h-[44px] items-center px-2 text-[#2563EB] hover:text-[#1D4ED8] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Daftar akun baru</Link>
                 <span aria-hidden="true">&bull;</span>
                 <Link to="/contact" className="inline-flex min-h-[44px] items-center px-2 text-[#2563EB] hover:text-[#1D4ED8] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Hubungi Bantuan</Link>
               </div>

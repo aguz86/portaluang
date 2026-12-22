@@ -16,7 +16,10 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 function serverText(value: unknown, fallback: string) {
   // Pesan server dipotong 300 karakter: payload rusak/raksasa tidak boleh
   // membuat banner error memenuhi layar HP dan menenggelamkan form.
-  return typeof value === "string" && value.trim() ? Array.from(value.trim()).slice(0, 300).join("") : fallback;
+  // Karakter kontrol/bidi dari payload rusak dibuang: pesan tidak boleh
+  // membalik urutan teks banner atau menyembunyikan sebagian kalimat.
+  const clean = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : "";
+  return clean ? Array.from(clean).slice(0, 300).join("") : fallback;
 }
 
 // Email hasil salin-tempel dari WhatsApp/email lain bisa membawa karakter
@@ -24,7 +27,39 @@ function serverText(value: unknown, fallback: string) {
 // NFKC + buang zero-width dulu agar alamat yang sebenarnya sah tidak
 // ditolak, dan bentuk yang dikirim ke server sama dengan yang divalidasi.
 function cleanEmail(value: string) {
-  return value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim().toLowerCase();
+  // Salin-tempel dari header email bisa berbentuk "Nama <nama@email.com>"
+  // dan domain bisa membawa titik akar FQDN (nama@email.com.): keduanya
+  // alamat yang sama, sebelumnya ditolak padahal OTP/server mengenalnya.
+  // Titik akar hanya satu yang dibuang; ".." di akhir tetap tidak valid.
+  const normalized = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+  // Bentuk angle hanya diterima bila seluruh isian memang header email
+  // ("Nama <email>" / "<email>"): teks bebas yang memuat <email> di tengah
+  // kalimat tidak boleh diam-diam memilih alamat itu. Tautan mailto:
+  // hasil salin dari halaman kontak adalah alamat yang sama.
+  // Display name berkutip boleh memuat @ ("Budi @ kantor" <email>),
+  // tetapi alamat telanjang di depan kurung tetap ditolak agar dua
+  // alamat tidak diam-diam memilih yang di kurung. Bentuk
+  // <mailto:email> dan mailto:<email> hasil salin tautan juga alamat sama.
+  // Display name berkutip boleh memuat kutip ter-escape ("Budi \"Boss\" @
+  // kantor") dan bentuk kutip tunggal dari klien email lain ('Budi @
+  // kantor'): keduanya header sah yang sebelumnya ditolak. Alamat
+  // telanjang ber-@ di depan kurung tetap ditolak (dua alamat).
+  const angle = normalized.match(/^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^<>@"])*<([^<>]+)>$/);
+  let raw = angle ? angle[1].trim() : normalized;
+  const isMailto = /^mailto:/i.test(raw);
+  if (isMailto) raw = raw.replace(/^mailto:/i, "").split(/[?#]/)[0].trim();
+  if (/^<[^<>]+>$/.test(raw)) raw = raw.slice(1, -1).trim();
+  let decoded = raw;
+  if (isMailto) { try { decoded = decodeURIComponent(raw); } catch { /* bentuk rusak tetap divalidasi apa adanya */ } }
+  // Salin dari kalimat/chat bisa terbungkus kurung "(nama@email.com)"
+  // atau membawa tanda baca akhir kalimat "nama@email.com," / ");":
+  // domain sah tidak pernah berakhir tanda baca itu, jadi buang agar
+  // alamat yang sama tidak ditolak. Titik akar FQDN tetap ditangani
+  // sesudahnya dan ".." di akhir tetap tidak valid.
+  decoded = decoded.trim();
+  if (/^\([^()\s]+\)$/.test(decoded) || /^\[[^\[\]\s]+\]$/.test(decoded)) decoded = decoded.slice(1, -1).trim();
+  decoded = decoded.replace(/[,;:)\]}]+$/, "");
+  return decoded.trim().toLowerCase().replace(/@([^@]+)\.$/, "@$1");
 }
 
 // Email divalidasi setegas email akun: regex longgar lama menerima titik
@@ -54,10 +89,27 @@ function isValidEmail(value: string) {
 function safeNextPath(value: string, prefixes: string) {
   // Param next raksasa dari tautan luar tidak boleh jadi href/navigate
   // ribuan karakter: rute internal sah jauh di bawah batas ini.
+  // Tautan hasil salin-tempel bisa fullwidth (／ａｐｐ) / ber-zero-width:
+  // normalisasi dulu, lalu semua cek keamanan di bawah tetap berlaku
+  // pada bentuk ternormalisasi (／app/%２ｅ%２ｅ/admin tetap ditolak).
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
   if (value.length > 512) return "";
-  if (!new RegExp(`^/(${prefixes})(/|\\?|$)`).test(value)) return "";
-  if (/[\\\s\u0000-\u001f]/.test(value) || /%(2e|2f|5c)/i.test(value)) return "";
+  // Tautan salin-tempel bisa relatif tanpa garis miring awal
+  // ("app/dashboard") atau berkapital di segmen pertama
+  // ("/APP/dashboard", router tidak peka kapital): kanonikkan hanya
+  // segmen prefix sah, sisa path/query/fragment tidak diubah.
+  const rel = value.match(new RegExp(`^(${prefixes})(/|\\?|#|$)`, "i"));
+  if (rel) value = "/" + value;
+  const cap = value.match(new RegExp(`^/(${prefixes})(?=/|\\?|#|$)`, "i"));
+  if (cap) value = "/" + cap[1].toLowerCase() + value.slice(1 + cap[1].length);
+  if (!new RegExp(`^/(${prefixes})(/|\\?|#|$)`).test(value)) return "";
+  // Karakter kontrol (mentah/ter-encode) ditolak di mana pun, tetapi
+  // %2e/%2f/%5c dan backslash hanya berbahaya di pathname: di query/
+  // fragment itu nilai data sah (mis. ?plan=a%2Fb) yang sebelumnya
+  // membuang tujuan affiliate/checkout ke dashboard.
+  if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
+  if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
   if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
   if (pathname.includes("//")) return "";
   return value;
@@ -73,13 +125,74 @@ function normalizeDigits(value: string) {
   });
 }
 
+// Tempel OTP dari SMS/email berformat ("Kode OTP Anda 123456, berlaku
+// 5 menit") sebelumnya semua digit digabung lalu dipotong 6 pertama:
+// digit tanggal/nomor di depan kode bisa menggeser kode yang terkirim.
+// Ambil urutan 6 digit mandiri pertama; bentuk terpisah "123-456"
+// tetap digabung seperti sebelumnya.
+function cleanOtpInput(value: string) {
+  const normalized = normalizeDigits(value);
+  // Tempel SMS/email bisa memuat angka 6 digit lain sebelum kode
+  // ("Transaksi Rp500000. Kode OTP Anda 123456"): kode yang mengikuti
+  // kata kunci OTP/kode/verifikasi didahulukan, termasuk bentuk
+  // terpisah "123 456"/"123-456" sesudah kata kunci. Tanpa kata kunci
+  // (ketik manual / "123456 adalah kode OTP") perilaku lama tetap.
+  // Kata kunci wajib berdiri sendiri: "barcode 123456" / "kodepos
+  // 123456" sebelumnya ikut memicu dan memilih angka sesudahnya,
+  // mengalahkan kode OTP asli di belakang. Bentuk "kodenya"/"OTP-nya"
+  // dan "OTP123456" tetap dikenali.
+  for (const kw of normalized.matchAll(/\b(?:otp|kode|verifikasi|verification|code)(?:nya|-nya|s)?(?![a-z])/gi)) {
+    // "123456 adalah kode OTP, berlaku sampai 202612": kata kunci
+    // sesudah kode tidak boleh membuat tanggal di belakangnya
+    // dipilih; lewati kata kunci bentuk "adalah/is your ...".
+    if (/(adalah|is your|is the)\b[^0-9]*$/i.test(normalized.slice(Math.max(0, kw.index - 24), kw.index)) || /your\s*$/i.test(normalized.slice(Math.max(0, kw.index - 16), kw.index))) continue;
+    const window = normalized.slice(kw.index, kw.index + 80);
+    // Bentuk terpisah sesudah kata kunci juga 123.456, 12 34 56, dan
+    // 1 2 3 4 5 6 (format SMS umum): sebelumnya hanya 123456/123-456
+    // yang dikenali sehingga tempelan berformat dengan angka lain di
+    // depan memilih angka yang salah.
+    // Yang dipilih kemunculan paling awal di jendela, bukan pola
+    // pertama: "OTP 12 34 56 berlaku 202612" kodenya bentuk terpisah
+    // di depan, bukan tanggal 6 digit di belakang.
+    const near = [/(?:^|\D)(\d{6})(?!\d)/, /(?:^|\D)(\d{3}[\s.-]\d{3})(?!\d)/,
+      /(?:^|\D)(\d{2}[\s-]\d{2}[\s-]\d{2})(?!\d)/, /(?:^|\D)(\d(?:[\s-]\d){5})(?!\d)/]
+      .map((re) => window.match(re))
+      .filter(Boolean)
+      .sort((a, b) => (a!.index! + a![0].length - a![1].length) - (b!.index! + b![0].length - b![1].length))[0];
+    if (near) return near[1].replace(/\D/g, "");
+  }
+  const standalone = normalized.match(/(?:^|\D)(\d{6})(?!\d)/);
+  return (standalone ? standalone[1] : normalized.replace(/\D/g, "")).slice(0, 6);
+}
+
 // Cooldown kirim ulang mengikuti tenggat server bila ada (429/retryAfter):
 // tombol yang aktif lagi sebelum server mengizinkan hanya menghasilkan
 // error rate-limit berulang yang membingungkan.
 function retryAfterSeconds(data: any, res: Response) {
-  const raw = data?.retryAfterSeconds ?? data?.retryAfter ?? res.headers.get("retry-after");
-  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.min(600, Math.max(5, Math.ceil(n))) : 0;
+  // Server memakai field retryAfterSec; bentuk lain tetap diterima.
+  // Kandidat dicoba berurutan: nilai body 0/rusak tidak boleh menutupi
+  // header Retry-After yang sah.
+  const candidates = [data?.retryAfterSeconds, data?.retryAfterSec, data?.retryAfter, res.headers.get("retry-after")];
+  for (const raw of candidates) {
+    let n = NaN;
+    if (typeof raw === "number") n = raw;
+    else if (typeof raw === "string") {
+      const t = raw.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+      if (/^\d+(\.\d+)?$/.test(t)) n = Number(t);
+      // Tanggal hanya bentuk HTTP-date/ISO datetime yang jelas: string
+      // sampah seperti "2027-01-01" sebelumnya terparse Date.parse
+      // jadi tanggal masa depan dan mengunci tombol kirim ulang 600 detik.
+      else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(t)
+        || /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/.test(t)
+        || /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(t)
+        || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(t)) {
+        const dateMs = Date.parse(t);
+        if (Number.isFinite(dateMs)) n = (dateMs - Date.now()) / 1000;
+      }
+    }
+    if (Number.isFinite(n) && n > 0) return Math.min(600, Math.max(5, Math.ceil(n)));
+  }
+  return 0;
 }
 
 export default function ForgotPassword() {
@@ -115,6 +228,9 @@ export default function ForgotPassword() {
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  // Guard ref sinkron anti dobel-kirim: state loading belum tentu
+  // ter-render saat klik/Enter kedua datang di tick yang sama.
+  const authInFlightRef = useRef(false);
   const [error, setError] = useState("");
   const [errorSeq, setErrorSeq] = useState(0);
   // Error yang sama persis berulang (klik lagi tanpa mengubah isian)
@@ -129,14 +245,17 @@ export default function ForgotPassword() {
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
   }, [error, errorSeq]);
-  const passwordValid = newPassword.length >= 8 && newPassword.length <= 64 && /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword) && /\d/.test(newPassword) && /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(newPassword);
+  // Panjang per code point, bukan unit UTF-16: emoji terhitung 1 karakter
+  // seperti bunyi kriterianya, selaras Register.
+  const passwordValid = Array.from(newPassword).length >= 8 && Array.from(newPassword).length <= 64 && /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword) && /\d/.test(newPassword) && /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(newPassword);
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (loading || (resendCooldown > 0 && cleanEmail(email) === lastOtpEmailRef.current)) return;
+    if (loading || authInFlightRef.current || (resendCooldown > 0 && cleanEmail(email) === lastOtpEmailRef.current)) return;
     if (!isValidEmail(email)) { showError("Masukkan alamat email yang valid, misalnya nama@email.com"); return; }
     setError("");
     setInfo("");
+    authInFlightRef.current = true;
     setLoading(true);
     try {
       const res = await fetchWithTimeout("/api/auth/send-otp", {
@@ -166,16 +285,18 @@ export default function ForgotPassword() {
     } catch {
       showError("Gagal terhubung ke server.");
     } finally {
+      authInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || authInFlightRef.current) return;
     if (!/^\d{6}$/.test(otp.trim())) { showError("Masukkan kode OTP 6 digit dari email kamu."); return; }
     if (!passwordValid) { showError("Kata sandi baru harus 8–64 karakter dan memuat huruf besar, huruf kecil, angka, serta karakter spesial."); return; }
     setError("");
+    authInFlightRef.current = true;
     setLoading(true);
     try {
       const res = await fetchWithTimeout("/api/auth/reset-password", {
@@ -196,6 +317,7 @@ export default function ForgotPassword() {
     } catch {
       showError("Gagal terhubung ke server.");
     } finally {
+      authInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -275,7 +397,7 @@ export default function ForgotPassword() {
                   required
                   disabled={loading}
                   value={otp}
-                  onChange={(e) => { setOtp(normalizeDigits(e.target.value).replace(/\D/g, "").slice(0, 6)); setError(""); }}
+                  onChange={(e) => { setOtp(cleanOtpInput(e.target.value)); setError(""); }}
                   placeholder="123456"
                   className="w-full min-h-[48px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3 text-slate-900 font-mono text-center tracking-[0.4em] text-lg outline-none tabular-nums"
                 />

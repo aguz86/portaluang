@@ -43,7 +43,10 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 function serverText(value: unknown, fallback: string) {
   // Pesan server dipotong 300 karakter: payload rusak/raksasa tidak boleh
   // membuat banner error memenuhi layar HP dan menenggelamkan form.
-  return typeof value === "string" && value.trim() ? Array.from(value.trim()).slice(0, 300).join("") : fallback;
+  // Karakter kontrol/bidi dari payload rusak dibuang: pesan tidak boleh
+  // membalik urutan teks banner atau menyembunyikan sebagian kalimat.
+  const clean = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : "";
+  return clean ? Array.from(clean).slice(0, 300).join("") : fallback;
 }
 
 // Email hasil salin-tempel dari WhatsApp/email lain bisa membawa karakter
@@ -51,7 +54,39 @@ function serverText(value: unknown, fallback: string) {
 // NFKC + buang zero-width dulu agar alamat yang sebenarnya sah tidak
 // ditolak, dan bentuk yang dikirim ke server sama dengan yang divalidasi.
 function cleanEmail(value: string) {
-  return value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim().toLowerCase();
+  // Salin-tempel dari header email bisa berbentuk "Nama <nama@email.com>"
+  // dan domain bisa membawa titik akar FQDN (nama@email.com.): keduanya
+  // alamat yang sama, sebelumnya ditolak padahal OTP/server mengenalnya.
+  // Titik akar hanya satu yang dibuang; ".." di akhir tetap tidak valid.
+  const normalized = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+  // Bentuk angle hanya diterima bila seluruh isian memang header email
+  // ("Nama <email>" / "<email>"): teks bebas yang memuat <email> di tengah
+  // kalimat tidak boleh diam-diam memilih alamat itu. Tautan mailto:
+  // hasil salin dari halaman kontak adalah alamat yang sama.
+  // Display name berkutip boleh memuat @ ("Budi @ kantor" <email>),
+  // tetapi alamat telanjang di depan kurung tetap ditolak agar dua
+  // alamat tidak diam-diam memilih yang di kurung. Bentuk
+  // <mailto:email> dan mailto:<email> hasil salin tautan juga alamat sama.
+  // Display name berkutip boleh memuat kutip ter-escape ("Budi \"Boss\" @
+  // kantor") dan bentuk kutip tunggal dari klien email lain ('Budi @
+  // kantor'): keduanya header sah yang sebelumnya ditolak. Alamat
+  // telanjang ber-@ di depan kurung tetap ditolak (dua alamat).
+  const angle = normalized.match(/^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^<>@"])*<([^<>]+)>$/);
+  let raw = angle ? angle[1].trim() : normalized;
+  const isMailto = /^mailto:/i.test(raw);
+  if (isMailto) raw = raw.replace(/^mailto:/i, "").split(/[?#]/)[0].trim();
+  if (/^<[^<>]+>$/.test(raw)) raw = raw.slice(1, -1).trim();
+  let decoded = raw;
+  if (isMailto) { try { decoded = decodeURIComponent(raw); } catch { /* bentuk rusak tetap divalidasi apa adanya */ } }
+  // Salin dari kalimat/chat bisa terbungkus kurung "(nama@email.com)"
+  // atau membawa tanda baca akhir kalimat "nama@email.com," / ");":
+  // domain sah tidak pernah berakhir tanda baca itu, jadi buang agar
+  // alamat yang sama tidak ditolak. Titik akar FQDN tetap ditangani
+  // sesudahnya dan ".." di akhir tetap tidak valid.
+  decoded = decoded.trim();
+  if (/^\([^()\s]+\)$/.test(decoded) || /^\[[^\[\]\s]+\]$/.test(decoded)) decoded = decoded.slice(1, -1).trim();
+  decoded = decoded.replace(/[,;:)\]}]+$/, "");
+  return decoded.trim().toLowerCase().replace(/@([^@]+)\.$/, "@$1");
 }
 
 // Email divalidasi setegas email akun: regex longgar lama menerima titik
@@ -81,10 +116,27 @@ function isValidEmail(value: string) {
 function safeNextPath(value: string, prefixes: string) {
   // Param next raksasa dari tautan luar tidak boleh jadi href/navigate
   // ribuan karakter: rute internal sah jauh di bawah batas ini.
+  // Tautan hasil salin-tempel bisa fullwidth (／ａｐｐ) / ber-zero-width:
+  // normalisasi dulu, lalu semua cek keamanan di bawah tetap berlaku
+  // pada bentuk ternormalisasi (／app/%２ｅ%２ｅ/admin tetap ditolak).
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
   if (value.length > 512) return "";
-  if (!new RegExp(`^/(${prefixes})(/|\\?|$)`).test(value)) return "";
-  if (/[\\\s\u0000-\u001f]/.test(value) || /%(2e|2f|5c)/i.test(value)) return "";
+  // Tautan salin-tempel bisa relatif tanpa garis miring awal
+  // ("app/dashboard") atau berkapital di segmen pertama
+  // ("/APP/dashboard", router tidak peka kapital): kanonikkan hanya
+  // segmen prefix sah, sisa path/query/fragment tidak diubah.
+  const rel = value.match(new RegExp(`^(${prefixes})(/|\\?|#|$)`, "i"));
+  if (rel) value = "/" + value;
+  const cap = value.match(new RegExp(`^/(${prefixes})(?=/|\\?|#|$)`, "i"));
+  if (cap) value = "/" + cap[1].toLowerCase() + value.slice(1 + cap[1].length);
+  if (!new RegExp(`^/(${prefixes})(/|\\?|#|$)`).test(value)) return "";
+  // Karakter kontrol (mentah/ter-encode) ditolak di mana pun, tetapi
+  // %2e/%2f/%5c dan backslash hanya berbahaya di pathname: di query/
+  // fragment itu nilai data sah (mis. ?plan=a%2Fb) yang sebelumnya
+  // membuang tujuan affiliate/checkout ke dashboard.
+  if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
+  if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
   if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
   if (pathname.includes("//")) return "";
   return value;
@@ -96,9 +148,9 @@ function planBoolValue(v: unknown): boolean | null {
   if (v === false || v === 0) return false;
   if (v === true || v === 1) return true;
   if (typeof v === "string") {
-    const t = v.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim().toLowerCase();
-    if (["false", "0", "no", "off", "nonaktif", "inactive", "disabled", "tidak"].includes(t)) return false;
-    if (["true", "1", "yes", "on", "aktif", "active", "enabled", "ya"].includes(t)) return true;
+    const t = v.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim().toLowerCase().replace(/[-_]+/g, " ");
+    if (["false", "0", "00", "no", "off", "nonaktif", "non aktif", "tidak aktif", "inactive", "disabled", "tidak"].includes(t)) return false;
+    if (["true", "1", "01", "yes", "on", "aktif", "active", "enabled", "ya"].includes(t)) return true;
   }
   return null;
 }
@@ -116,19 +168,30 @@ function planPrice(v: unknown): number | null {
     else if (/^\d{1,3}([,]\d{3})+(\.\d{1,2})?$/.test(t)) n = Number(t.replace(/,/g, ""));
     else if (/^\d+(\.\d+)?$/.test(t)) n = Number(t);
   }
-  if (n === null || !Number.isFinite(n) || n < 0) return null;
+  if (n === null || !Number.isFinite(n) || n < 0 || n > 100000000000) return null;
   return n === 0 ? 0 : Math.max(1, Math.round(n));
 }
 
 // Teks paket admin/fallback non-string (objek/angka) tidak boleh dirender
 // sebagai child React / "[object Object]": hanya string, dipotong aman.
 function planText(v: unknown, fallback: string, max = 120) {
-  return typeof v === "string" && v.trim() ? Array.from(v.trim()).slice(0, max).join("") : fallback;
+  // Teks yang hanya berisi karakter format/bidi/kontrol dianggap kosong:
+  // sebelumnya lolos trim lalu tampil pill/judul kosong atau membalik
+  // urutan teks kartu paket.
+  const clean = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : "";
+  return clean ? Array.from(clean).slice(0, max).join("") : fallback;
 }
 
 // Paket nonaktif/tidak tersedia/kuota habis dari admin realtime tidak boleh
 // bisa dipilih di Register (Pricing sudah menonaktifkannya): tanpa guard ini
 // pengguna mendaftar untuk paket yang baru ditolak di checkout.
+// Nama/kota hasil tempel dibersihkan dari karakter kontrol/bidi/format
+// dan fullwidth dinormalisasi, agar yang divalidasi, dihitung batas
+// 100 karakter, dan disimpan server adalah bentuk yang sama.
+function cleanPersonText(value: string) {
+  return value.normalize("NFKC").replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function planSelectable(plan: any) {
   if (!plan) return false;
   // Boolean admin bentuk string/angka ("false"/0) dari data fallback
@@ -141,7 +204,7 @@ function planSelectable(plan: any) {
   // walau remainingQuota parsial bertentangan.
   // Kuota bentuk string desimal polos ("0"/"10") dari admin/fallback
   // ikut terbaca; hex/notasi ilmiah data rusak tetap ditolak.
-  const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : null;
+  const finite = (v: unknown) => { if (typeof v === "number") return Number.isFinite(v) ? v : null; if (typeof v !== "string") return null; const t = v.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim(); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
   const quota = finite(plan.quota);
   if (quota !== null && quota < 1) return false;
   const remaining = finite(plan.remainingQuota);
@@ -169,7 +232,9 @@ function trialFallbackPlanId(): SubscriptionPlanId | "" {
 // huruf persis. Belum ketemu bisa berarti sync pricing belum selesai.
 function resolvePlanId(raw: string | null | undefined): SubscriptionPlanId | "" {
   if (!raw) return "";
-  const clean = raw.replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+  // ?plan=ｍｏｎｔｈｌｙ fullwidth hasil salin-tempel adalah paket yang
+  // sama; id custom tetap dicocokkan persis sesudah normalisasi ini.
+  const clean = raw.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
   if (!clean) return "";
   const lower = clean.toLowerCase();
   const canonical = ["free_trial", "monthly", "semi_annual", "annual"].includes(lower) ? lower : clean;
@@ -193,10 +258,97 @@ function normalizeDigits(value: string) {
   });
 }
 
+// Tempel OTP dari SMS/email berformat ("Kode OTP Anda 123456, berlaku
+// 5 menit") sebelumnya semua digit digabung lalu dipotong 6 pertama:
+// digit tanggal/nomor di depan kode bisa menggeser kode yang terkirim.
+// Ambil urutan 6 digit mandiri pertama; bentuk terpisah "123-456"
+// tetap digabung seperti sebelumnya.
+function cleanOtpInput(value: string) {
+  const normalized = normalizeDigits(value);
+  // Tempel SMS/email bisa memuat angka 6 digit lain sebelum kode
+  // ("Transaksi Rp500000. Kode OTP Anda 123456"): kode yang mengikuti
+  // kata kunci OTP/kode/verifikasi didahulukan, termasuk bentuk
+  // terpisah "123 456"/"123-456" sesudah kata kunci. Tanpa kata kunci
+  // (ketik manual / "123456 adalah kode OTP") perilaku lama tetap.
+  // Kata kunci wajib berdiri sendiri: "barcode 123456" / "kodepos
+  // 123456" sebelumnya ikut memicu dan memilih angka sesudahnya,
+  // mengalahkan kode OTP asli di belakang. Bentuk "kodenya"/"OTP-nya"
+  // dan "OTP123456" tetap dikenali.
+  for (const kw of normalized.matchAll(/\b(?:otp|kode|verifikasi|verification|code)(?:nya|-nya|s)?(?![a-z])/gi)) {
+    // "123456 adalah kode OTP, berlaku sampai 202612": kata kunci
+    // sesudah kode tidak boleh membuat tanggal di belakangnya
+    // dipilih; lewati kata kunci bentuk "adalah/is your ...".
+    if (/(adalah|is your|is the)\b[^0-9]*$/i.test(normalized.slice(Math.max(0, kw.index - 24), kw.index)) || /your\s*$/i.test(normalized.slice(Math.max(0, kw.index - 16), kw.index))) continue;
+    const window = normalized.slice(kw.index, kw.index + 80);
+    // Bentuk terpisah sesudah kata kunci juga 123.456, 12 34 56, dan
+    // 1 2 3 4 5 6 (format SMS umum): sebelumnya hanya 123456/123-456
+    // yang dikenali sehingga tempelan berformat dengan angka lain di
+    // depan memilih angka yang salah.
+    // Yang dipilih kemunculan paling awal di jendela, bukan pola
+    // pertama: "OTP 12 34 56 berlaku 202612" kodenya bentuk terpisah
+    // di depan, bukan tanggal 6 digit di belakang.
+    const near = [/(?:^|\D)(\d{6})(?!\d)/, /(?:^|\D)(\d{3}[\s.-]\d{3})(?!\d)/,
+      /(?:^|\D)(\d{2}[\s-]\d{2}[\s-]\d{2})(?!\d)/, /(?:^|\D)(\d(?:[\s-]\d){5})(?!\d)/]
+      .map((re) => window.match(re))
+      .filter(Boolean)
+      .sort((a, b) => (a!.index! + a![0].length - a![1].length) - (b!.index! + b![0].length - b![1].length))[0];
+    if (near) return near[1].replace(/\D/g, "");
+  }
+  const standalone = normalized.match(/(?:^|\D)(\d{6})(?!\d)/);
+  return (standalone ? standalone[1] : normalized.replace(/\D/g, "")).slice(0, 6);
+}
+
+// Tempel kode referral bisa berupa tautan afiliator utuh
+// (https://portaluang.id/register?ref=PU0001) atau kalimat
+// ("Kode referral saya PU0001"): sebelumnya semua huruf/angka
+// digabung lalu dipotong 12 sehingga kode sah hancur jadi
+// "HTTPSPORTALU". Kode PU+4-10 digit yang berdiri sendiri
+// diekstrak; ketik manual parsial tetap apa adanya, dan kode
+// kelebihan digit tidak dipotong diam-diam jadi kode afiliator
+// lain (validasi format saat blur/daftar yang menolaknya).
+function cleanReferralInput(value: string) {
+  let text = normalizeDigits(value);
+  if (text.includes("%")) { try { text = decodeURIComponent(text); } catch { /* bentuk rusak divalidasi apa adanya */ } }
+  const upper = text.toUpperCase();
+  const found = upper.match(/(?:^|[^A-Z0-9])(PU\d{4,10})(?![A-Z0-9])/);
+  if (found) return found[1];
+  return upper.replace(/[^A-Z0-9]/g, "").slice(0, 20);
+}
+
 function retryAfterSeconds(data: any, res: Response) {
-  const raw = data?.retryAfterSeconds ?? data?.retryAfter ?? res.headers.get("retry-after");
-  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN;
-  return Number.isFinite(n) && n > 0 ? Math.min(600, Math.max(5, Math.ceil(n))) : 0;
+  // Server memakai field retryAfterSec; bentuk lain tetap diterima.
+  // Kandidat dicoba berurutan: nilai body 0/rusak tidak boleh menutupi
+  // header Retry-After yang sah.
+  const candidates = [data?.retryAfterSeconds, data?.retryAfterSec, data?.retryAfter, res.headers.get("retry-after")];
+  for (const raw of candidates) {
+    let n = NaN;
+    if (typeof raw === "number") n = raw;
+    else if (typeof raw === "string") {
+      const t = raw.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+      if (/^\d+(\.\d+)?$/.test(t)) n = Number(t);
+      // Tanggal hanya bentuk HTTP-date/ISO datetime yang jelas: string
+      // sampah seperti "2027-01-01" sebelumnya terparse Date.parse
+      // jadi tanggal masa depan dan mengunci tombol kirim ulang 600 detik.
+      else if (/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(t)
+        || /^[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT$/.test(t)
+        || /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(t)
+        || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(t)) {
+        const dateMs = Date.parse(t);
+        if (Number.isFinite(dateMs)) n = (dateMs - Date.now()) / 1000;
+      }
+    }
+    if (Number.isFinite(n) && n > 0) return Math.min(600, Math.max(5, Math.ceil(n)));
+  }
+  return 0;
+}
+
+// Token sesi/claim dari payload rusak tidak boleh tersimpan apa adanya:
+// spasi tepi membuat header Authorization beda dari token asli, spasi/
+// kontrol di tengah dan token raksasa adalah payload korup, bukan sesi sah.
+function cleanAuthToken(value: unknown) {
+  if (typeof value !== "string") return "";
+  const token = value.trim();
+  return token && token.length <= 8192 && !/[\s\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/.test(token) ? token : "";
 }
 
 export default function Register() {
@@ -236,7 +388,10 @@ export default function Register() {
   const [name, setName] = useState("");
   const [city, setCity] = useState("");
   const [referralCode, setReferralCode] = useState(() =>
-    (() => { const v=(searchParams.get("ref") || storageGet("pu_affiliate_ref") || "").normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, ""); return /^PU\d{4,10}$/.test(v) ? v : ""; })());
+    // Digit non-Latin (Arab-Indic dll) dari tautan/storage dinormalisasi
+    // seperti isian manual: ?ref=PU٠٠٠١ sebelumnya hilang diam-diam.
+    // Param tidak valid jatuh ke kode sah tersimpan, tidak menimpanya.
+    (() => { const norm = (raw: string | null) => { const v = cleanReferralInput(raw || ""); return /^PU\d{4,10}$/.test(v) ? v : ""; }; return norm(searchParams.get("ref")) || norm(storageGet("pu_affiliate_ref")); })());
   const [referralMsg, setReferralMsg] = useState("");
   // Status valid referral disimpan eksplisit, bukan ditebak dari isi pesan:
   // pesan server "Kode referral tidak valid, ..." mengandung "valid,"
@@ -252,6 +407,10 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Guard ref sinkron anti dobel-submit Daftar: state submitting belum
+  // tentu ter-render saat Enter/klik kedua datang di tick yang sama.
+  // (Verifikasi/kirim ulang OTP sudah dijaga otpBusyRef di bawah.)
+  const registerInFlightRef = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
 
   // OTP Verification State
@@ -362,7 +521,7 @@ export default function Register() {
     const prevFocus = document.activeElement instanceof HTMLElement
       ? document.activeElement : null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.repeat && !e.isComposing && e.keyCode !== 229) {
         // Sama seperti tap backdrop: jangan tutup di tengah
         // verifikasi/kirim ulang, error hasil request bisa hilang
         // di modal tertutup dan user terdampar.
@@ -1063,20 +1222,26 @@ export default function Register() {
   }, [plansVersion, selectedPlanId, formBusy, isTrialUsedForEmail]);
 
   const criteria = {
-    length: password.length >= 8 && password.length <= 64,
+    // Panjang dihitung per code point, bukan unit UTF-16: emoji di kata
+    // sandi sebelumnya terhitung 2 sehingga 6 karakter tampil memenuhi
+    // "8 karakter" lalu ditolak server, dan 33 emoji ditolak UI padahal
+    // masih di bawah batas 64 karakter.
+    length: Array.from(password).length >= 8 && Array.from(password).length <= 64,
     lowercase: /[a-z]/.test(password),
     uppercase: /[A-Z]/.test(password),
     number: /\d/.test(password),
-    special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password),
+    special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(password),
   };
 
   const isPasswordValid = Object.values(criteria).every(Boolean);
   const emailValid = isValidEmail(email);
   const plansAvailable = SUBSCRIPTION_PLANS.length > 0;
+  const cleanedName = cleanPersonText(name);
+  const cleanedCity = cleanPersonText(city);
   const missingFields = [
-    !/[\p{L}]/u.test(name) ? "nama lengkap (huruf, bukan simbol saja)" : Array.from(name.trim().replace(/\s+/g, " ")).length > 100 ? "nama lengkap maksimal 100 karakter (pendekkan nama yang ditempel)" : "",
+    !/[\p{L}]/u.test(cleanedName) ? "nama lengkap (huruf, bukan simbol saja)" : Array.from(cleanedName).length > 100 ? "nama lengkap maksimal 100 karakter (pendekkan nama yang ditempel)" : "",
     !emailValid ? "email yang valid" : "",
-    !/[\p{L}]/u.test(city) ? "kota domisili (huruf, bukan simbol saja)" : Array.from(city.trim().replace(/\s+/g, " ")).length > 100 ? "kota domisili maksimal 100 karakter (pendekkan isian yang ditempel)" : "",
+    !/[\p{L}]/u.test(cleanedCity) ? "kota domisili (huruf, bukan simbol saja)" : Array.from(cleanedCity).length > 100 ? "kota domisili maksimal 100 karakter (pendekkan isian yang ditempel)" : "",
     !isPasswordValid ? "kata sandi yang memenuhi semua kriteria keamanan" : "",
     !plansAvailable ? "paket berlangganan yang tersedia (semua paket sedang tidak tersedia, hubungi bantuan)" : "",
     plansAvailable && !planSelectable(SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId)) ? "paket lain yang masih tersedia (paket terpilih sedang tidak tersedia atau kuotanya habis)" : "",
@@ -1089,6 +1254,12 @@ export default function Register() {
     durationShort: "-", durationDays: 0, price: 0, tagline: "", features: [] as string[],
   };
 
+  // Data fallback/admin sebelum sync pricing bisa memuat id paket dobel:
+  // kartu dobel membuat key React bentrok dan dua kartu tampil terpilih/
+  // Paling Populer sekaligus. Baris pertama menang, selaras lane pricing;
+  // badge populer hanya paket tersedia pertama yang memintanya.
+  const uniquePlans = SUBSCRIPTION_PLANS.filter((plan, i, arr) => arr.findIndex((x) => x.id === plan.id) === i);
+  const firstPopularPlanId = uniquePlans.find((plan) => planSelectable(plan) && !(plan.id === "free_trial" && isTrialUsedForEmail) && planBoolValue(plan.popular) === true && planText(plan.badge, "", 60))?.id;
   const selectedPlanName = planText(selectedPlan.name, "Paket", 80);
   const selectedPlanDuration = planText(selectedPlan.durationLabel, planText(selectedPlan.durationShort, "-", 80), 80);
   const selectedPlanPrice = planPrice(selectedPlan.price);
@@ -1099,8 +1270,8 @@ export default function Register() {
     const submittedEmail = cleanEmail(email);
     // Nama/kota hasil tempel bisa memuat baris baru/spasi beruntun di tengah:
     // rapikan jadi satu spasi agar tersimpan dan tampil normal.
-    const cleanName = name.trim().replace(/\s+/g, " ");
-    const cleanCity = city.trim().replace(/\s+/g, " ");
+    const cleanName = cleanPersonText(name);
+    const cleanCity = cleanPersonText(city);
     let serverSubscription: any = null;
     // Kredensial server dibuat lebih dulu. Akun lama tanpa bukti OTP
     // (email belum aktif) tetap jalan alur lama agar tidak terputus;
@@ -1112,8 +1283,9 @@ export default function Register() {
         body: JSON.stringify({ email: submittedEmail, password, name: cleanName, city: cleanCity, claimToken, planId: selectedPlanId, website: honeypot }),
       });
       const data = await safeParseJson(res);
-      if (res.ok && data?.success === true && typeof data.token === "string" && data.token.trim()) {
-        await setUserAuthSession(submittedEmail, true, data.token, data.expiresAt);
+      const authToken = cleanAuthToken(data?.token);
+      if (res.ok && data?.success === true && authToken) {
+        await setUserAuthSession(submittedEmail, true, authToken, data.expiresAt);
         if (data.subscription) serverSubscription = data.subscription;
         if (data.trialError) {
           showError(serverText(data.trialError, "Uji coba gratis sudah pernah dipakai untuk email ini.") + " Silakan pilih paket berbayar.");
@@ -1141,9 +1313,12 @@ export default function Register() {
       // Math.random().toString(36).slice(2) bisa kosong/sangat pendek
       // (mis. hasil 0): deviceId kosong membuat atribusi referral
       // tidak bisa dibedakan antar perangkat.
-      if (!deviceId || deviceId.length < 8) { deviceId = Array.from({ length: 16 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join(""); storageSet("pu_device_id", deviceId); }
+      if (!deviceId || !/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) { deviceId = Array.from({ length: 16 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join(""); storageSet("pu_device_id", deviceId); }
+      // keepalive: navigate ke checkout/affiliate tepat sesudah ini
+      // tidak boleh membatalkan atribusi referral yang belum terkirim.
       fetch("/api/affiliate/attribute", {
         method: "POST",
+        keepalive: true,
         headers: { "Content-Type": "application/json", ...(localStorage.getItem("auraledger_auth_token") ? { Authorization: `Bearer ${localStorage.getItem("auraledger_auth_token")}` } : {}) },
         body: JSON.stringify({ code: cleanRef, email: submittedEmail, deviceId }),
       }).catch(() => {});
@@ -1151,6 +1326,7 @@ export default function Register() {
 
     fetch("/api/notify/signup", {
       method: "POST",
+      keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: submittedEmail,
@@ -1224,7 +1400,7 @@ export default function Register() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: cleanEmail(email),
-          name: name.trim().replace(/\s+/g, " "),
+          name: cleanPersonText(name),
           purpose: "register",
           website: honeypot,
         }),
@@ -1324,7 +1500,7 @@ export default function Register() {
         showOtpError(serverText(data?.error, "Kode OTP salah atau sudah kadaluarsa."));
         refocusOtpInput(true);
       } else {
-        const claim = typeof data?.claimToken === "string" && data.claimToken.trim() ? data.claimToken : "";
+        const claim = cleanAuthToken(data?.claimToken);
         if (await completeRegistration(claim || undefined)) {
           setOtpModalOpen(false);
         } else if (claim) {
@@ -1347,13 +1523,14 @@ export default function Register() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || otpLoading) return;
+    if (submitting || otpLoading || registerInFlightRef.current) return;
+    registerInFlightRef.current = true;
     setSubmitting(true);
-    try { await handleRegisterInner(); } finally { setSubmitting(false); }
+    try { await handleRegisterInner(); } finally { registerInFlightRef.current = false; setSubmitting(false); }
   };
   const handleRegisterInner = async () => {
 
-    if (!/[\p{L}]/u.test(name)) {
+    if (!/[\p{L}]/u.test(cleanPersonText(name))) {
       showError("Mohon masukkan nama lengkap kamu (huruf, bukan simbol saja)");
       return;
     }
@@ -1375,13 +1552,25 @@ export default function Register() {
       return;
     }
 
-    if (!/[\p{L}]/u.test(city)) {
+    if (!/[\p{L}]/u.test(cleanPersonText(city))) {
       showError("Mohon masukkan kota domisili kamu (huruf, bukan simbol saja)");
       return;
     }
 
     if (!selectedPlanId) {
       showError("Wajib memilih salah satu paket berlangganan untuk melanjutkan");
+      return;
+    }
+
+    // Cek ulang saat submit, bukan hanya missingFields/tombol disabled:
+    // paket bisa dinonaktifkan/kuota habis realtime sesudah render, dan
+    // Enter di isian bisa men-submit walau tombol Daftar disabled.
+    if (Array.from(cleanPersonText(name)).length > 100 || Array.from(cleanPersonText(city)).length > 100) {
+      showError("Nama lengkap dan kota domisili maksimal 100 karakter. Pendekkan isian yang ditempel.");
+      return;
+    }
+    if (!plansAvailable || !planSelectable(SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId))) {
+      showError("Paket terpilih sedang tidak tersedia atau kuotanya habis. Pilih paket lain yang masih tersedia.");
       return;
     }
 
@@ -1421,7 +1610,7 @@ export default function Register() {
       <div className="flex-1 pt-10 pb-24 sm:pt-14 sm:pb-24 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full touch-pan-y">
         <div className="text-center mb-10">
           <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2 break-words [overflow-wrap:anywhere]">
-            Pendaftaran Akun {typeof settings?.appName === "string" && settings.appName.trim() ? Array.from(settings.appName.trim()).slice(0, 80).join("") : "Portal Uang"}
+            Pendaftaran Akun {planText(settings?.appName, "Portal Uang", 80)}
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
             Buat Akun &amp; Mulai Kendalikan Keuangan
@@ -1439,7 +1628,8 @@ export default function Register() {
         )}
 
         <form noValidate aria-busy={formBusy} onSubmit={handleRegister} className="space-y-8">
-          <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+          {/* Nama honeypot jangan "website": autofill profil browser bisa mengisinya dan pendaftaran sah ditolak bot-check tanpa penjelasan. Field JSON server tetap website. */}
+              <input type="text" name="pu_hp_x" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
           {/* STEP 1: PILIH PAKET BERLANGGANAN */}
           <div className="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6 pb-4 border-b border-slate-100">
@@ -1456,7 +1646,7 @@ export default function Register() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {SUBSCRIPTION_PLANS.map((plan) => {
+              {uniquePlans.map((plan) => {
                 const isSelected = selectedPlanId === plan.id;
                 const isTrial = plan.id === "free_trial";
                 const isTrialDisabled = isTrial && isTrialUsedForEmail;
@@ -1505,8 +1695,8 @@ export default function Register() {
 
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-lg font-extrabold text-slate-900 min-w-0 break-words [overflow-wrap:anywhere]">{planText(plan.name, "Paket", 80)}</h3>
-                        {planBoolValue(plan.popular) === true && planText(plan.badge, "", 60) && (
-                          <span className="text-[10px] font-bold uppercase text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                        {plan.id === firstPopularPlanId && planText(plan.badge, "", 60) && (
+                          <span className="text-[10px] font-bold uppercase text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 min-w-0 break-words [overflow-wrap:anywhere]">
                             {planText(plan.badge, "", 60)}
                           </span>
                         )}
@@ -1557,7 +1747,7 @@ export default function Register() {
                     </div>
 
                     <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
-                      {(Array.isArray(plan.features) ? plan.features.filter((f) => typeof f === "string") : []).slice(0, 3).map((feat, i) => (
+                      {[...new Set(Array.isArray(plan.features) ? plan.features.map((f) => planText(f, "", 200)).filter(Boolean) : [])].slice(0, 3).map((feat, i) => (
                         <div key={i} className="text-[11px] text-slate-600 flex items-start gap-1.5">
                           <CheckCircle2 aria-hidden="true"
                             className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
@@ -1686,7 +1876,7 @@ export default function Register() {
                   type="text"
                   disabled={formBusy}
                   value={referralCode}
-                  onChange={(e) => { setReferralCode(normalizeDigits(e.target.value).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12)); referralSeqRef.current += 1; setReferralMsg(""); setReferralValid(false); }}
+                  onChange={(e) => { setReferralCode(cleanReferralInput(e.target.value)); referralSeqRef.current += 1; setReferralMsg(""); setReferralValid(false); }}
                   onBlur={async () => {
                     const code = referralCode.trim().toUpperCase();
                     if (!code) return;
@@ -1982,7 +2172,7 @@ export default function Register() {
                   aria-label="Kode verifikasi OTP 6 digit"
                   disabled={otpLoading || !!pendingClaimToken}
                   value={otpCode}
-                  onChange={(e) => { setOtpCode(normalizeDigits(e.target.value).replace(/\D/g, "").slice(0, 6)); setOtpError(""); }}
+                  onChange={(e) => { setOtpCode(cleanOtpInput(e.target.value)); setOtpError(""); }}
                   placeholder="••••••"
                   className="w-full min-h-[52px] scroll-mb-28 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-3 py-2.5 text-slate-900 font-mono text-lg sm:text-2xl text-center tracking-[0.3em] [text-indent:0.3em] outline-none tabular-nums"
                 />

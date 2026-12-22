@@ -74,16 +74,41 @@ const decryptBackup = (stored: any): any => {
   return JSON.parse(plain);
 };
 // Baris pengaturan yang mungkin memuat field secret versi lama.
-const SETTINGS_KEYS = new Set(['global_settings', 'marketing_settings', 'cms_settings']);
-const SECRET_FIELD = /(password|passwd|secret|token|api[-_]?key|smtp[-_]?pass|private[-_]?key)/i;
-const sanitizeRowData = (id: string, data: any): any => {
-  if (!SETTINGS_KEYS.has(id) || !data || typeof data !== 'object' || Array.isArray(data)) return data;
-  const copy = { ...data };
-  for (const key of Object.keys(copy)) {
-    if (SECRET_FIELD.test(key)) delete copy[key];
+const SETTINGS_KEYS = new Set(['global_settings', 'marketing_settings', 'cms_settings', 'site_settings', 'session_settings', 'error_monitor_config']);
+const SECRET_FIELD = /(password|passwd|secret|token|api[-_]?key|smtp[-_]?pass|private[-_]?key|credential|bearer|authorization)/i;
+// Secret bisa bersarang (mis. global_settings.email.smtpPass); buang rekursif.
+const stripSecrets = (value: any, depth = 0): any => {
+  if (!value || typeof value !== 'object' || depth > 8) return value;
+  if (Array.isArray(value)) return value.map((v) => stripSecrets(v, depth + 1));
+  const copy: Record<string, any> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (!SECRET_FIELD.test(key)) copy[key] = stripSecrets(v, depth + 1);
   }
   return copy;
 };
+const sanitizeRowData = (id: string, data: any): any =>
+  SETTINGS_KEYS.has(id) ? stripSecrets(data) : data;
+// Nilai jsonb berupa string polos dikembalikan pg sebagai string; jangan
+// di-parse jadi null (data hilang di backup). Hanya string JSON objek/array
+// yang di-parse; string rusak berbentuk {/[ membuat backup gagal jujur.
+const parseRowData = (data: unknown): any => {
+  if (typeof data !== 'string') return data ?? null;
+  const t = data.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return data;
+  return JSON.parse(data);
+};
+const validIso = (v: unknown): string | null => {
+  if (typeof v !== 'string') return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && /^\d{4}-\d{2}-\d{2}T/.test(v) ? new Date(t).toISOString() : null;
+};
+const plainInt = (v: unknown): number | null => {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+};
+const strictTrue = (v: unknown): boolean => v === true || v === 1 || v === 'true';
+const BACKUP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export type BackupSchedule = 'off' | 'every30m' | 'daily' | 'weekly';
 export type BackupTrigger = 'manual' | 'auto' | 'pre-restore';
@@ -178,7 +203,11 @@ const parseJson = (data: unknown): any => {
 const safeError = (err: any): string =>
   String(err?.message || err || 'Kesalahan tidak dikenal')
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi, '[url disembunyikan]')
-    .replace(/(password|secret|token)\s*[:=]\s*[^\s,;]+/gi, '$1=[disembunyikan]')
+    .replace(/(password|secret|token|api[-_]?key)\s*[:=]\s*[^\s,;]+/gi, '$1=[disembunyikan]')
+    .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [disembunyikan]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '[kunci disembunyikan]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[token disembunyikan]')
+    .replace(/[^\s:@/]+:[^\s@/]+@/g, '[kredensial disembunyikan]@')
     .slice(0, 300);
 
 const isBackupRowId = (id: string): boolean => Boolean(id) && !isExcludedRowId(id);
@@ -216,26 +245,35 @@ export function computeNextRun(schedule: BackupSchedule, from = new Date()): str
 
 async function loadSettings(pool: any): Promise<BackupSettings> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [SETTINGS_KEY]);
-  const raw = parseJson(r.rows[0]?.data) || {};
+  const parsed = parseJson(r.rows[0]?.data);
+  const raw = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   // Migrasi sekali: pengaturan lama (harian/mingguan, sering mati) atau
   // belum pernah disimpan -> autobackup setiap 30 menit aktif. Sesudah
   // versi ini tersimpan, pilihan admin berikutnya dihormati apa adanya.
   const migrated = Number(raw.version) < SETTINGS_VERSION;
+  const rawSchedule = typeof raw.schedule === 'string' ? raw.schedule.trim().toLowerCase() : '';
   const schedule: BackupSchedule = migrated
     ? 'every30m'
-    : ['off', 'every30m', 'daily', 'weekly'].includes(raw.schedule)
-      ? raw.schedule
+    : ['off', 'every30m', 'daily', 'weekly'].includes(rawSchedule)
+      ? (rawSchedule as BackupSchedule)
       : DEFAULT_SETTINGS.schedule;
   const settings: BackupSettings = {
     version: SETTINGS_VERSION,
-    autoEnabled: migrated ? true : raw.autoEnabled === true && schedule !== 'off',
+    autoEnabled: migrated ? true : strictTrue(raw.autoEnabled) && schedule !== 'off',
     schedule,
-    retention: Math.min(MAX_RETENTION, Math.max(1, Number(raw.retention) || DEFAULT_RETENTION)),
-    lastRunAt: raw.lastRunAt || null,
+    retention: Math.min(MAX_RETENTION, Math.max(1, plainInt(raw.retention) ?? DEFAULT_RETENTION)),
+    lastRunAt: validIso(raw.lastRunAt),
     lastStatus: raw.lastStatus === 'success' || raw.lastStatus === 'failed' ? raw.lastStatus : null,
-    lastError: String(raw.lastError || ''),
-    nextRunAt: raw.nextRunAt || null,
+    lastError: typeof raw.lastError === 'string' ? raw.lastError.slice(0, 300) : '',
+    nextRunAt: validIso(raw.nextRunAt),
   };
+  // nextRunAt korup/jauh masa depan sebelumnya membuat autobackup tidak
+  // pernah jatuh tempo lagi; hitung ulang bila di luar jendela jadwal.
+  if (settings.autoEnabled && settings.nextRunAt) {
+    const maxAhead = schedule === 'every30m' ? 2 * 60 * 60 * 1000
+      : schedule === 'daily' ? 2 * 24 * 60 * 60 * 1000 : 8 * 24 * 60 * 60 * 1000;
+    if (new Date(settings.nextRunAt).getTime() - Date.now() > maxAhead) settings.nextRunAt = null;
+  }
   if (settings.autoEnabled && !settings.nextRunAt) {
     settings.nextRunAt = computeNextRun(settings.schedule);
   }
@@ -260,9 +298,27 @@ async function loadIndex(pool: any): Promise<BackupMeta[]> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [INDEX_KEY]);
   const raw = parseJson(r.rows[0]?.data);
   const list = Array.isArray(raw?.backups) ? raw.backups : [];
-  return list
-    .filter((b: any) => b && typeof b === 'object' && b.id && b.createdAt)
-    .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const seen = new Set<string>();
+  const out: BackupMeta[] = [];
+  for (const b of list) {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) continue;
+    const id = typeof b.id === 'string' ? b.id.trim() : '';
+    const createdAt = validIso(b.createdAt);
+    if (!BACKUP_ID_RE.test(id) || !createdAt || seen.has(id)) continue;
+    if (b.status !== 'success' && b.status !== 'failed') continue;
+    seen.add(id);
+    const num = (v: unknown) => Math.max(0, plainInt(v) ?? 0);
+    out.push({
+      id, createdAt,
+      trigger: ['manual', 'auto', 'pre-restore'].includes(b.trigger) ? b.trigger : 'manual',
+      status: b.status,
+      rowCount: num(b.rowCount), userCount: num(b.userCount), sizeBytes: num(b.sizeBytes),
+      checksum: typeof b.checksum === 'string' && /^[a-f0-9]{64}$/i.test(b.checksum) ? b.checksum.toLowerCase() : '',
+      error: typeof b.error === 'string' ? b.error.slice(0, 300) : '',
+    });
+    if (out.length >= 100) break;
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 async function saveIndex(pool: any, backups: BackupMeta[]) {
@@ -277,16 +333,16 @@ async function saveIndex(pool: any, backups: BackupMeta[]) {
 // `busy` dipakai penjadwal: giliran autobackup DILEWATI (bukan diantrekan)
 // bila proses sebelumnya masih berjalan, jadi tidak pernah bertumpuk.
 let mutex: Promise<unknown> = Promise.resolve();
-let busy = false;
+let pending = 0;
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  pending += 1; // antrean pun sibuk: tick/manual tidak menumpuk di belakang restore
   const run = mutex.then(async () => {
-    busy = true;
-    try { return await fn(); } finally { busy = false; }
+    try { return await fn(); } finally { pending -= 1; }
   });
   mutex = run.catch(() => {});
   return run;
 }
-export const isDbBackupBusy = (): boolean => busy;
+export const isDbBackupBusy = (): boolean => pending > 0;
 
 async function pruneBackups(pool: any, retention: number, keepIds = new Set<string>()): Promise<BackupMeta[]> {
   const index = await loadIndex(pool);
@@ -306,7 +362,7 @@ async function pruneBackups(pool: any, retention: number, keepIds = new Set<stri
   return next;
 }
 
-async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta> {
+async function runBackup(pool: any, trigger: BackupTrigger, keepIds = new Set<string>()): Promise<BackupMeta> {
   if (!hasRealDb()) {
     throw new Error('DATABASE_URL Supabase belum terpasang, backup tidak bisa disimpan. Pasang DATABASE_URL di Environment Variables lalu redeploy.');
   }
@@ -315,7 +371,8 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
   try {
     const r = await pool.query('SELECT id, data FROM app_state ORDER BY id');
     const rows = (r.rows || [])
-      .map((row: any) => ({ id: String(row.id), data: sanitizeRowData(String(row.id), parseJson(row.data)) }))
+      .filter((row: any) => typeof row?.id === 'string' && row.id.trim() === row.id && row.id)
+      .map((row: any) => ({ id: row.id, data: sanitizeRowData(row.id, parseRowData(row.data)) }))
       .filter((row: any) => isBackupRowId(row.id));
     const payload = { id, createdAt, trigger, rows };
     const serialized = JSON.stringify(payload);
@@ -349,7 +406,7 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
     const settings = await loadSettings(pool);
     const index = await loadIndex(pool);
     await saveIndex(pool, [meta, ...index]);
-    await pruneBackups(pool, settings.retention, new Set([id]));
+    await pruneBackups(pool, settings.retention, new Set([id, ...keepIds]));
     await saveSettings(pool, {
       ...settings,
       lastRunAt: createdAt,
@@ -388,21 +445,31 @@ const ELIGIBLE_SQL = `id NOT IN ('admin_auth_credentials','admin_2fa','admin_ses
   AND id NOT LIKE 'otp_%' AND id NOT LIKE 'db_backup_%' AND id NOT LIKE 'user_auth_%'
   AND id NOT LIKE 'invoice_pin_%' AND id NOT LIKE 'cms_media_blob_%' AND id NOT LIKE 'admin_totp_replay_%'`;
 
-async function restorePayload(pool: any, payload: any, expectedChecksum?: string): Promise<{ restoredRows: number; deletedRows: number; safetyBackupId: string }> {
+async function restorePayload(pool: any, payload: any, expectedChecksum?: string, keepBackupId?: string): Promise<{ restoredRows: number; deletedRows: number; safetyBackupId: string }> {
   if (!payload || !Array.isArray(payload.rows)) {
     throw new Error('Backup tidak ditemukan atau isinya rusak. Restore dibatalkan, data saat ini tidak diubah.');
   }
+  if (payload.rows.length > 10000) {
+    throw new Error('Backup berisi terlalu banyak baris, restore dibatalkan demi keamanan.');
+  }
+  // Verifikasi checksum metadata (diteruskan pemanggil dari indeks/header
+  // offsite): isi korup/tertamper tidak dipulihkan.
   if (expectedChecksum) {
     const actual = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     if (actual !== expectedChecksum) throw new Error('Checksum backup tidak cocok. Restore dibatalkan, data saat ini tidak diubah.');
   }
-  const rows = payload.rows
-    .map((row: any) => ({ id: String(row?.id || ''), data: sanitizeRowData(String(row?.id || ''), row?.data ?? null) }))
-    .filter((row: any) => isBackupRowId(row.id));
+  const byId = new Map<string, any>();
+  for (const row of payload.rows) {
+    const id = typeof row?.id === 'string' ? row.id : '';
+    if (!isBackupRowId(id) || !('data' in (row || {}))) continue;
+    byId.set(id, { id, data: sanitizeRowData(id, row.data ?? null) }); // duplikat: terakhir menang, bukan error SQL
+  }
+  const rows = [...byId.values()];
   if (!rows.length) {
     throw new Error('Backup ini tidak berisi baris database yang sah. Restore dibatalkan.');
   }
-  const safety = await runBackup(pool, 'pre-restore');
+  // Backup pengaman kondisi saat ini dulu; sumber restore jangan ter-prune.
+  const safety = await runBackup(pool, 'pre-restore', new Set(keepBackupId ? [keepBackupId] : []));
   const r = await pool.query(
     `WITH incoming AS (
        SELECT x.id, x.data FROM jsonb_to_recordset($1::jsonb) AS x(id text, data jsonb)
@@ -436,7 +503,7 @@ async function restoreBackup(pool: any, backupId: string) {
   catch { throw new Error('Backup gagal didekripsi (kunci berubah atau isi rusak). Restore dibatalkan, data saat ini tidak diubah.'); }
   const index = await loadIndex(pool);
   const meta = index.find((b) => b.id === backupId);
-  return restorePayload(pool, payload, meta?.checksum || undefined);
+  return restorePayload(pool, payload, meta?.checksum || undefined, backupId);
 }
 
 async function restoreOffsite(pool: any) {
@@ -482,7 +549,7 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
         storage: hasRealDb() ? 'supabase' : 'not_configured',
         offsiteConfigured: isOffsiteConfigured(),
         autoIntervalMinutes: AUTO_BACKUP_INTERVAL_MINUTES,
-        busy,
+        busy: pending > 0,
         settings,
         backups,
         restoreConfirmText: RESTORE_CONFIRM_TEXT,
@@ -495,7 +562,7 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
   });
 
   app.post('/api/admin/db-backup/run', async (_req, res) => {
-    if (busy) {
+    if (pending > 0) {
       return res.status(409).json({ success: false, error: 'Backup/restore sebelumnya masih berjalan. Tunggu selesai, tidak dibuat antrean bertumpuk.' });
     }
     try {
@@ -514,14 +581,15 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
           error: 'DATABASE_URL Supabase belum terpasang, jadwal backup tidak bisa disimpan permanen.',
         });
       }
-      const schedule: BackupSchedule = ['off', 'every30m', 'daily', 'weekly'].includes(req.body?.schedule)
-        ? req.body.schedule
-        : 'every30m';
-      const autoEnabled = req.body?.autoEnabled === true && schedule !== 'off';
-      const retention = Math.min(
-        MAX_RETENTION,
-        Math.max(1, Math.floor(Number(req.body?.retention) || DEFAULT_RETENTION)),
-      );
+      const rawSchedule = typeof req.body?.schedule === 'string' ? req.body.schedule.trim().toLowerCase() : '';
+      if (!['off', 'every30m', 'daily', 'weekly'].includes(rawSchedule)
+        || typeof req.body?.autoEnabled !== 'boolean'
+        || plainInt(req.body?.retention) === null) {
+        return res.status(400).json({ success: false, error: 'Jadwal, status otomatis, atau retensi backup tidak sah.' });
+      }
+      const schedule = rawSchedule as BackupSchedule;
+      const autoEnabled = req.body.autoEnabled === true && schedule !== 'off';
+      const retention = Math.min(MAX_RETENTION, Math.max(1, plainInt(req.body.retention) as number));
       const saved = await withLock(async () => {
         const prev = await loadSettings(pool);
         const next: BackupSettings = {
@@ -546,7 +614,7 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
     try {
       const backupId = String(req.body?.backupId || '').trim();
       const confirm = String(req.body?.confirm || '').trim();
-      if (!backupId) {
+      if (!BACKUP_ID_RE.test(backupId)) {
         return res.status(400).json({ success: false, error: 'Pilih backup yang akan dipulihkan.' });
       }
       if (confirm !== RESTORE_CONFIRM_TEXT) {
@@ -599,6 +667,9 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
         return res.status(503).json({ success: false, error: 'DATABASE_URL Supabase belum terpasang.' });
       }
       const id = String(req.params.id || '').trim();
+      if (!BACKUP_ID_RE.test(id)) {
+        return res.status(400).json({ success: false, error: 'ID backup tidak sah.' });
+      }
       await withLock(async () => {
         await pool.query('DELETE FROM app_state WHERE id = $1', [PAYLOAD_PREFIX + id]);
         const index = await loadIndex(pool);
@@ -618,13 +689,13 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
   // di menu admin + /api/health).
   const tick = async () => {
     try {
-      if (!hasRealDb() || busy) return;
+      if (!hasRealDb() || pending > 0) return;
       const settings = await loadSettings(pool);
       if (!settings.autoEnabled) return;
       const due = !settings.lastRunAt
         || !settings.nextRunAt
         || new Date(settings.nextRunAt).getTime() <= Date.now();
-      if (!due || busy) return;
+      if (!due || pending > 0) return;
       await withLock(() => runBackup(pool, 'auto'));
       console.log('[DB Backup] Autobackup selesai.');
     } catch (err: any) {

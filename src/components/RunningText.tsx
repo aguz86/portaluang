@@ -27,13 +27,58 @@ const ITEMS_AFTER_TRIAL_EN = [
   'Calm money, clear decisions',
 ];
 
-// Angka admin bisa datang sebagai string JSON ("0"); boolean/null/"" bukan
-// angka sah (Number(null) dan Number("") sama-sama 0, jangan dianggap gratis).
+// Angka admin bisa datang sebagai string JSON ("0", "49.000", "Rp 0,00",
+// fullwidth hasil salin-tempel); boolean/null/""/array/objek bukan angka
+// sah (Number(null) dan Number("") sama-sama 0, jangan dianggap gratis),
+// dan hex/notasi ilmiah data rusak ("0x18", "1e3") tidak boleh jadi
+// harga/durasi nyata. Selaras parser lane pricing.
+const stripInvisible = (value: string): string =>
+  value.normalize('NFKC').replace(/[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '');
+
 const asFiniteNumber = (value: unknown): number | null => {
-  if (typeof value === 'boolean' || value === null || value === undefined || value === '') return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  let text = stripInvisible(value).trim().toLowerCase();
+  text = text.replace(/^(?:rp\.?|idr)\s*/, '').replace(/\s*rupiah\.?$/, '').trim();
+  if (!text) return null;
+  const sign = text.startsWith('-') ? -1 : 1;
+  if (text.startsWith('-') || text.startsWith('+')) text = text.slice(1).trim();
+  let num: number | null = null;
+  if (/^\d{1,3}(?:[. ]\d{3})+(?:,\d+)?$/.test(text)) {
+    // Tergrup Indonesia: "49.000", "349.000,00", "49 000".
+    num = Number(text.replace(/[. ]/g, '').replace(',', '.'));
+  } else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(text)) {
+    // Tergrup Inggris: "49,000", "349,000.00".
+    num = Number(text.replace(/,/g, ''));
+  } else if (/^\d+(?:[.,]\d+)?$/.test(text)) {
+    // Desimal polos, koma Indonesia diterima: "1,5" hari, "0,5" jam.
+    num = Number(text.replace(',', '.'));
+  }
+  return num !== null && Number.isFinite(num) ? sign * num : null;
 };
+
+// Boolean admin bentuk string/angka ("false"/0/"nonaktif") sebelumnya
+// truthy di cek `=== false`, jadi trial yang dimatikan admin tetap
+// dijanjikan strip. Nilai tak dikenal = null (fail-closed: tanpa klaim),
+// selaras normalisasi lane pricing.
+const asPlanBool = (value: unknown): boolean | null => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1 ? true : value === 0 ? false : null;
+  if (typeof value !== 'string') return null;
+  const text = stripInvisible(value).trim().toLowerCase().replace(/[-_]+/g, ' ');
+  if (!text) return null;
+  if (/^0+$/.test(text)) return false;
+  if (/^0*1$/.test(text)) return true;
+  if (['true', 'yes', 'on', 'ya', 'aktif', 'active', 'enabled', 'published', 'live', 'terbit', 'tersedia'].includes(text)) return true;
+  if (['false', 'no', 'off', 'tidak', 'nonaktif', 'tidak aktif', 'inactive', 'disabled', 'suspended', 'draft', 'archived', 'pending', 'hidden', 'habis', 'sold out', 'tidak tersedia'].includes(text)) return false;
+  return null;
+};
+
+// Id bawaan berkapital/zero-width/fullwidth ("Free_Trial\u200b") adalah
+// paket yang sama, selaras findPlanById lane pricing; tanpa ini klaim
+// trial hilang diam-diam dari strip walau Pricing menampilkannya.
+const isFreeTrialId = (value: unknown): boolean =>
+  typeof value === 'string' && stripInvisible(value).trim().toLowerCase() === 'free_trial';
 
 /**
  * Klaim uji coba di strip publik harus ikut data admin/Supabase realtime
@@ -43,11 +88,26 @@ const asFiniteNumber = (value: unknown): number | null => {
  * Mengembalikan null bila trial tidak boleh dijanjikan.
  */
 const trialClaim = (lang: string): string | null => {
-  const trial = SUBSCRIPTION_PLANS.find((plan) => plan.id === 'free_trial');
+  const trial = SUBSCRIPTION_PLANS.find((plan) => isFreeTrialId(plan.id));
   if (!trial) return null;
   if (asFiniteNumber(trial.price) !== 0) return null;
-  if (trial.isActive === false || trial.available === false) return null;
-  const remaining = asFiniteNumber(trial.remainingQuota);
+  // Absen = bawaan aktif; bentuk string/angka nonaktif dan nilai tak
+  // dikenal tidak boleh dijanjikan (fail-closed).
+  for (const flag of [trial.isActive, trial.available]) {
+    if (flag === undefined || flag === null || flag === '') continue;
+    if (asPlanBool(flag) !== true) return null;
+  }
+  // Sisa kuota: remainingQuota eksplisit menang; baris fallback sebelum
+  // sync bisa hanya membawa quota/sold/reserved, jadi hitung turunannya
+  // agar kuota habis tidak tetap dijanjikan. Kuota null = tanpa batas.
+  let remaining = asFiniteNumber(trial.remainingQuota);
+  if (remaining === null && trial.quota !== null && trial.quota !== undefined) {
+    const quota = asFiniteNumber(trial.quota);
+    if (quota === null) return null;
+    const sold = asFiniteNumber(trial.soldCount) ?? 0;
+    const reserved = asFiniteNumber(trial.reservedCount) ?? 0;
+    remaining = quota - Math.max(0, sold) - Math.max(0, reserved);
+  }
   if (remaining !== null && remaining < 1) return null;
 
   const hoursRaw = asFiniteNumber(trial.durationHours);
@@ -57,18 +117,29 @@ const trialClaim = (lang: string): string | null => {
     : daysRaw !== null && daysRaw > 0
       ? daysRaw * 24
       : null;
-  if (hours === null) return null;
+  // Durasi mustahil (>366 hari) data rusak, jangan dijanjikan.
+  if (hours === null || hours > 366 * 24) return null;
 
-  const roundedHours = Math.round(hours);
+  // Jangan membulatkan naik: trial 1,5 jam sebelumnya dijanjikan "2 jam"
+  // dan 47,6 jam jadi "2 hari". Potong ke menit penuh, lalu format
+  // presisi selaras label Pricing (pecahan <2 jam = menit).
+  const totalMinutes = Math.floor(hours * 60);
+  if (totalMinutes < 1) return null;
+  const trimDecimal = (value: number, separator: string): string =>
+    (Math.floor(value * 100) / 100).toFixed(2).replace(/\.?0+$/, '').replace('.', separator);
   if (lang === 'en') {
-    const duration = roundedHours !== 24 && roundedHours % 24 === 0
-      ? `${roundedHours / 24}-day`
-      : `${roundedHours}-hour`;
+    const duration = totalMinutes % (24 * 60) === 0 && totalMinutes !== 24 * 60
+      ? `${totalMinutes / (24 * 60)}-day`
+      : totalMinutes < 120
+        ? `${totalMinutes}-minute`
+        : `${trimDecimal(totalMinutes / 60, '.')}-hour`;
     return `Free ${duration} trial, no credit card needed`;
   }
-  const duration = roundedHours !== 24 && roundedHours % 24 === 0
-    ? `${roundedHours / 24} hari`
-    : `${roundedHours} jam`;
+  const duration = totalMinutes % (24 * 60) === 0 && totalMinutes !== 24 * 60
+    ? `${totalMinutes / (24 * 60)} hari`
+    : totalMinutes < 120
+      ? `${totalMinutes} menit`
+      : `${trimDecimal(totalMinutes / 60, ',')} jam`;
   return `Uji coba gratis ${duration}, tanpa kartu kredit`;
 };
 
@@ -151,7 +222,7 @@ export const RunningText: React.FC = () => {
     <div
       role="region"
       aria-label={lang === 'en' ? 'Portal Uang highlights' : 'Sorotan Portal Uang'}
-      className="running-text relative border-b border-blue-100 bg-[#EFF6FF]"
+      className="running-text relative border-b border-blue-100 bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB]"
       tabIndex={0}
     >
       <div

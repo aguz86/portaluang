@@ -698,25 +698,146 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
   // Entri tidak sah dilewati agar entri sah berikutnya tetap tampil.
   let whatsapp: string | undefined;
   for (const s of socials) {
-    const rawActive = (s as any)?.active;
-    const isActive = rawActive === true
-      || (typeof rawActive === 'string' && rawActive.trim().toLowerCase() === 'true');
-    if (s?.platform !== 'whatsapp' || !isActive || typeof s.url !== 'string') continue;
-    if (s.url.trim().length > 2048) continue;
+    // Samakan normalisasi SocialIcons: platform kapital ("WhatsApp")
+    // dulu membuat float hilang, active string "false" yang truthy
+    // membuat float tetap tampil walau admin menonaktifkan.
+    const rawPlatform: unknown = s?.platform;
+    const rawActive: unknown = s?.active;
+    // Alias platform lama ("WA", "Whats-App", "Whats App") selaras
+    // SocialIcons; dulu float hilang walau ikon footer tampil.
+    // Rentang strip lama \u2060-\uFEFF menelan hampir semua
+    // aksara (mis. huruf Han), jadi platform "whatsapp<Han>" dan
+    // active "true<Han>" terbaca sah di float padahal ikon
+    // SocialIcons menolaknya. Samakan set karakter format
+    // dengan stripFormat SocialIcons.
+    const stripWaFormat = (v: string) => v
+      .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/gu, '');
+    // Digit non-Latin nomor WA (Arab-Indic/Devanagari/Bengali/
+    // Thai) selaras SocialIcons: dulu terstrip \D sehingga
+    // float hilang padahal nomor yang sama.
+    const normalizeWaDigits = (v: string) => v
+      .replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (ch) => {
+        const c = ch.charCodeAt(0);
+        const base = c >= 0x0E50 ? 0x0E50 : c >= 0x09E6 ? 0x09E6
+          : c >= 0x0966 ? 0x0966 : c >= 0x06F0 ? 0x06F0 : 0x0660;
+        return String(c - base);
+      });
+    const platformKey = typeof rawPlatform === 'string'
+      ? stripWaFormat(rawPlatform.normalize('NFKC')).trim().toLowerCase().replace(/[\s_-]+/g, '') : '';
+    const isWhatsapp = platformKey === 'whatsapp' || platformKey === 'wa';
+    // Active numerik/string longgar (1/"1"/"ya"/"aktif"/"on")
+    // selaras SocialIcons; "false"/0 tetap nonaktif.
+    const isActive = rawActive === true || rawActive === 1
+      || (typeof rawActive === 'string'
+        && ['true', '1', 'ya', 'aktif', 'on', 'yes'].includes(stripWaFormat(rawActive.normalize('NFKC')).trim().toLowerCase()));
+    if (!isWhatsapp || !isActive || typeof s.url !== 'string') continue;
+    // URL raksasa dari data rusak tidak dirender jadi href float,
+    // selaras cap ikon footer SocialIcons v55; entri sah
+    // berikutnya tetap dicoba.
+    // Set format yang sama dengan cleanUrl SocialIcons: karakter
+    // format di path (mis. hangul filler/variation selector
+    // sebelum nomor) dulu dibuang ikon tetapi tidak float,
+    // sehingga ikon tampil dan float hilang untuk URL yang sama.
+    const waClean = stripWaFormat(s.url).replace(/[\uFF01-\uFF5E\u3002]/g, (ch) => ch === '\u3002' ? '.' : String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    if (waClean.trim().length > 2048) continue;
     try {
-      const waUrl = new URL(s.url.trim());
+      // Alamat WhatsApp tanpa skema (wa.me/628...) atau
+      // protocol-relative yang ditempel admin dulu gagal parse
+      // dan float hilang walau ikon footer tampil; lengkapi
+      // https untuk bentuk host bertitik, validasi host/nomor
+      // di bawah tetap menolak penyamar.
+      const waRaw = waClean.trim();
+      const waNormalized = waRaw.startsWith('//')
+        ? `https:${waRaw}`
+        : /^[a-z0-9-]+(\.[a-z0-9-]+)+(?::\d+)?([/?#]|$)/i.test(waRaw)
+          ? `https://${waRaw}`
+          : waRaw;
+      const waUrl = new URL(waNormalized);
+      // Titik akar FQDN (wa.me.) adalah host resmi yang sama;
+      // tanpa normalisasi float hilang bila admin menempel bentuk itu.
       const waHost = waUrl.hostname.replace(/\.$/, '');
-      const waPhoneRaw = (waUrl.searchParams.get('phone') || '').trim();
-      const waPhone = waPhoneRaw.replace(/\D/g, '');
-      const waPhoneOk = /^\+?[\d\s()-]+$/.test(waPhoneRaw)
+      // Float berlabel "Hubungi Admin" wajib benar-benar menuju
+      // nomor admin: wa.me/ tanpa nomor atau whatsapp.com polos
+      // dulu tetap tampil tetapi hanya membuka halaman depan
+      // WhatsApp. wa.me wajib path nomor; whatsapp.com wajib
+      // parameter phone nomor (bentuk api.whatsapp.com/send).
+      // Selaras SocialIcons: whatsapp.com hanya click-to-chat
+      // /send (whatsapp.com/download?phone=... dulu membuka
+      // halaman unduh), parameter phone wajib bentuk nomor
+      // format internasional tanpa awalan 0, dan tautan bisnis
+      // wa.me/message/<kode> yang sah tidak hilang dari float.
+      const waPhoneRaw = normalizeWaDigits((waUrl.searchParams.get('phone') || '').trim());
+      // Awalan panggilan internasional 00 (00628...) selaras ikon
+      // SocialIcons v65: buang agar tidak ditolak awalan 0.
+      const waPhoneDigits = waPhoneRaw.replace(/\D/g, '');
+      const waPhone = waPhoneDigits.startsWith('00') ? waPhoneDigits.slice(2) : waPhoneDigits;
+      // Tempelan wa.me/+628..., wa.me/00628..., digit ter-encode
+      // persen selaras ikon v65: kanonikkan path digit polos agar
+      // float tidak hilang walau ikon footer tampil.
+      if (waUrl.hostname.replace(/\.$/, '') === 'wa.me'
+        || waUrl.hostname.replace(/\.$/, '') === 'www.wa.me') {
+        let waDecodedPath = waUrl.pathname;
+        try { waDecodedPath = decodeURIComponent(waUrl.pathname); } catch { /* biarkan */ }
+        // Nomor berformat pemisah (wa.me/62 813-…, wa.me/(+62)813.…)
+        // selaras ikon SocialIcons v66: kanonikkan digit polos
+        // agar float tidak hilang walau ikon tampil; katalog
+        // wa.me/c/ tetap bukan float, nomor lokal 08… ditolak.
+        // Pemisah en/em dash + digit non-Latin selaras ikon v67.
+        // Varian hyphen Word/kontak serta garis miring/garis
+        // bawah (wa.me/62/813_1234) selaras ikon v68.
+        const waFormatted = waDecodedPath.match(/^\/((?:\+\(?|\(\+|\(|\+)?[0-9\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59][0-9\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59\s().\u2010\u2011\u2012\u2013\u2014\u2015\u2212/_-]*[0-9\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59])\/?$/);
+        if (waFormatted) {
+          let waDigits = normalizeWaDigits(waFormatted[1]).replace(/\D/g, '');
+          if (waDigits.startsWith('00')) waDigits = waDigits.slice(2);
+          if (/^[1-9]\d{4,14}$/.test(waDigits)) waUrl.pathname = `/${waDigits}`;
+        }
+      }
+      // Awalan (+62) + pemisah en/em dash pada phone= selaras
+      // ikon SocialIcons v67; varian hyphen serta garis
+      // miring/garis bawah selaras ikon v68. Tanda + di tengah
+      // tetap ditolak.
+      const waPhoneOk = /^(?:\+\(?|\(\+|\(|\+)?[\d\s().\u2010\u2011\u2012\u2013\u2014\u2015\u2212/_-]+$/.test(waPhoneRaw)
         && waPhone.length >= 5 && waPhone.length <= 15 && !waPhone.startsWith('0');
-      const waIsMe = waHost === 'wa.me' || waHost.endsWith('.wa.me');
+      // www.wa.me host resmi yang sama dan ikon footer
+      // SocialIcons menerimanya; float dulu hilang untuk bentuk
+      // itu walau ikon tampil. Subdomain wa.me lain
+      // (chat/api.wa.me/<nomor>) bukan click-to-chat resmi dan
+      // dulu lolos float+ikon; samakan persis SocialIcons.
+      const waIsMe = waHost === 'wa.me' || waHost === 'www.wa.me';
+      // Kode bisnis/QR simbol saja ("message/-----") bukan
+      // tautan sah, selaras SocialIcons.
+      const waCodeOk = (re: RegExp) => re.test(waUrl.pathname)
+        && /[A-Za-z0-9]/.test(waUrl.pathname.split('/').filter(Boolean).pop() || '');
+      // Bentuk /send hanya sah di host click-to-chat resmi
+      // (whatsapp.com, www, api): subdomain lain yang ditempel
+      // admin (chat/business.whatsapp.com/send?phone=...) dulu
+      // lolos float+ikon padahal bukan alamat chat, selaras
+      // SocialIcons.
+      const waSendHost = ['whatsapp.com', 'www.whatsapp.com', 'api.whatsapp.com'].includes(waHost);
       const waHasNumber = waIsMe
         ? /^\/[1-9]\d{4,14}\/?$/.test(waUrl.pathname)
-          || /^\/message\/[A-Za-z0-9_-]{5,64}\/?$/.test(waUrl.pathname)
-          || /^\/qr\/[A-Za-z0-9_-]{5,64}\/?$/.test(waUrl.pathname)
-        : /^\/send\/?$/.test(waUrl.pathname) && waPhoneOk;
-      if (waUrl.protocol === 'https:' && !waUrl.username && !waUrl.password && (!waUrl.port || waUrl.port === '443') && waHasNumber && (waIsMe || waHost === 'whatsapp.com' || waHost.endsWith('.whatsapp.com'))) {
+          || waCodeOk(/^\/message\/[A-Za-z0-9_-]{5,64}\/?$/)
+          // wa.me/qr/<kode> tautan QR resmi yang membuka chat
+          // admin, sah untuk float. Katalog wa.me/c/<nomor>,
+          // channel, dan undangan grup chat.whatsapp.com hanya
+          // ikon footer: bukan chat admin, float menolaknya.
+          || waCodeOk(/^\/qr\/[A-Za-z0-9_-]{5,64}\/?$/)
+        : waSendHost && /^\/send\/?$/.test(waUrl.pathname) && waPhoneOk;
+      // Tempelan lama http://wa.me/<nomor> dulu float hilang
+      // walau ikon footer (v64) meng-upgrade host resmi persis
+      // ke https; samakan di sini. Href float selalu https,
+      // port 80 bawaan http dibuang, port/skema lain ditolak.
+      if (['https:', 'http:'].includes(waUrl.protocol) && !waUrl.username && !waUrl.password
+        && (!waUrl.port || waUrl.port === '443' || (waUrl.protocol === 'http:' && waUrl.port === '80'))
+        && waHasNumber && (waIsMe || waSendHost)) {
+        if (waUrl.protocol === 'http:') {
+          waUrl.protocol = 'https:';
+          if (waUrl.port === '80') waUrl.port = '';
+        }
+        // Bentuk /send: phone ditulis ulang digit kanonis.
+        if (/^\/send\/?$/.test(waUrl.pathname) && waPhoneOk) {
+          waUrl.searchParams.set('phone', waPhone);
+        }
         whatsapp = waUrl.toString();
         break;
       }
@@ -836,7 +957,12 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       }
     };
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !(showDropdown || mobileMenuOpen)) return;
+      // Escape hasil key-repeat/komposisi IME (membatalkan
+      // komposisi aksara) bukan perintah menutup menu: dulu
+      // drawer/dropdown ikut tertutup dan fokus dicuri ke
+      // tombol header. Escape biasa tetap menutup.
+      if (event.key !== 'Escape' || event.repeat || event.isComposing
+        || event.keyCode === 229 || !(showDropdown || mobileMenuOpen)) return;
       // Hanya tangani bila fokus memang di menu/tombol pembukanya.
       // Escape dari input/konten utama (mis. menutup saran browser)
       // tidak boleh menutup menu diam-diam apalagi mencuri fokus
@@ -1259,20 +1385,66 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
   // detik dibaca benar (detik <1e11, milidetik selebihnya); nilai di
   // luar rentang Date dianggap tidak terbukti.
   const rawExpiresAt: unknown = rawSub?.expiresAt;
-  const rawExpiresText = typeof rawExpiresAt === 'string' ? rawExpiresAt.trim() : '';
+  // Epoch sebagai string ("1798765432000") dulu terparse tanggal
+  // tidak sah sehingga chip jatuh ke akun gratis, dan epoch detik
+  // (1798765432) terbaca milidetik Januari 1970 sehingga langsung
+  // "Kedaluwarsa". Angka/string angka di bawah 1e11 adalah detik
+  // (milidetik masa kini ~1,7e12), selebihnya milidetik; nilai di
+  // luar rentang Date sah dianggap tidak terbukti.
+  // Salin-tempel/API fullwidth + zero-width ("２０２７-…",
+  // "free＿trial", "ａｃｔｉｖｅ") dulu membuat tanggal tidak
+  // terparse (chip akun gratis) dan status/planId tidak dikenali
+  // (chip Kedaluwarsa/PRO padahal trial aktif), selaras
+  // normalisasi sosmed/auth. Tanggal kalender mustahil
+  // (2026-02-31, 2026-04-31) dulu di-rollover Date jadi awal
+  // Maret/Mei sehingga masa aktif korup tampil lebih lama;
+  // komponen wajib cocok, offset zona wajib sah (maks +14:00).
+  const stripSubFormat = (v: string) => v.normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, '');
+  const rawExpiresText = typeof rawExpiresAt === 'string' ? stripSubFormat(rawExpiresAt).trim() : '';
   const numericExpiresAt = typeof rawExpiresAt === 'number'
     ? rawExpiresAt
     : /^\d+(?:\.\d+)?$/.test(rawExpiresText) ? Number(rawExpiresText) : NaN;
+  const isoExpires = rawExpiresText.match(/^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?\s*([Zz]|[+-]\d{2}:?\d{2})?)?$/);
+  const isoExpiresOk = !!isoExpires && (() => {
+    const [, y, mo, d, hh = '0', mm = '0', ss = '0', zone] = isoExpires;
+    const probe = new Date(Date.UTC(+y, +mo - 1, +d));
+    if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1 || probe.getUTCDate() !== +d) return false;
+    if (+mm > 59 || +ss > 60 || +hh > 24 || (+hh === 24 && (+mm !== 0 || +ss !== 0))) return false;
+    if (zone && zone.toUpperCase() !== 'Z') {
+      const zm = zone.match(/^[+-](\d{2}):?(\d{2})$/);
+      if (!zm || +zm[2] > 59 || +zm[1] * 60 + +zm[2] > 14 * 60) return false;
+    }
+    return true;
+  })();
   const parsedExpiresAt = Number.isFinite(numericExpiresAt) && numericExpiresAt > 0
     ? (numericExpiresAt < 1e11 ? numericExpiresAt * 1000 : numericExpiresAt)
-    : rawExpiresText ? new Date(rawExpiresText).getTime() : NaN;
+    : isoExpiresOk ? new Date(rawExpiresText).getTime() : NaN;
   const subExpiresAt = parsedExpiresAt <= 8.64e15 ? parsedExpiresAt : NaN;
   const subscription = rawSub && Number.isFinite(subExpiresAt) ? rawSub : null;
-  const subStatus = typeof rawSub?.status === 'string' ? rawSub.status.trim().toLowerCase() : '';
-  const subPlanId = typeof rawSub?.planId === 'string' ? rawSub.planId.trim().toLowerCase() : '';
-  const subExpired = !!subscription && (nowMs > subExpiresAt || (subStatus !== '' && subStatus !== 'active'));
-  // Chip berubah saat masa aktif habis di tab yang sama: bangun tepat
-  // pada kedaluwarsa / hitungan hari PRO berkurang, bukan tiap menit.
+  // Status/planId payload parsial: kapital/spasi ("Active",
+  // " FREE_TRIAL ") dulu dianggap kedaluwarsa/bukan trial, dan
+  // status hilang (undefined) juga langsung "Kedaluwarsa" walau
+  // tanggal masih jauh. Normalisasi trim/lowercase; status
+  // kosong tidak mengalahkan tanggal kedaluwarsa yang sah,
+  // status eksplisit non-active tetap kedaluwarsa.
+  const subStatus = typeof rawSub?.status === 'string'
+    ? stripSubFormat(rawSub.status).trim().toLowerCase().replace(/[\s-]+/g, '_') : '';
+  // Pemisah planId ("free-trial", "free trial") bentuk yang sama
+  // dengan id kanonis free_trial; id custom lain tidak diubah
+  // artinya karena hanya dibandingkan dengan free_trial.
+  const subPlanId = typeof rawSub?.planId === 'string'
+    ? stripSubFormat(rawSub.planId).trim().toLowerCase().replace(/[\s-]+/g, '_') : '';
+  const subExpired = !!subscription && (nowMs > subExpiresAt
+    || (subStatus !== '' && !['active', 'aktif', 'trialing'].includes(subStatus)));
+  // Chip langganan harus berubah saat masa aktif habis di tab yang
+  // sama: sebelumnya Date.now() hanya dibaca saat render lain
+  // kebetulan terjadi, jadi tab landing yang dibiarkan terbuka
+  // tetap menampilkan Trial/PRO sesudah kedaluwarsa. Jadwalkan
+  // bangun tepat pada perubahan teks berikutnya (kedaluwarsa,
+  // atau hitungan hari PRO berkurang), bukan render ulang seluruh
+  // layout tiap menit; kembali ke tab juga menyegarkan nowMs
+  // lewat syncAuth, dan delay dijepit batas setTimeout browser.
   useEffect(() => {
     if (!subscription || subExpired) return;
     const remainingMs = subExpiresAt - nowMs;
@@ -1311,15 +1483,76 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     { to: '/visi-misi', label: t('nav.vision') },
     { to: '/faq', label: t('nav.faq') },
   ];
-  const isNavActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
-  const contactEmail = typeof site.contactEmail === 'string' ? site.contactEmail.trim() : '';
+  // Rute React Router tidak peka huruf besar dan menerima garis
+  // miring akhir (/Blog/, /PRICING): pathname mentah sebelumnya
+  // membuat menu halaman yang sedang dibuka tidak ter-highlight
+  // dan aria-current hilang. Normalisasi sekali untuk penanda aktif.
+  // Pathname ter-encode (/%62log) dan garis miring ganda
+  // (//blog) menuju halaman yang sama tetapi dulu menu tidak
+  // ter-highlight; decode aman (encoding rusak dibiarkan),
+  // rapikan slash beruntun sebelum dibandingkan.
+  const currentPath = (() => {
+    let p = location.pathname;
+    try { p = decodeURIComponent(p); } catch { /* biarkan apa adanya */ }
+    return p.toLowerCase().replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+  })();
+  const isNavActive = (to: string) => currentPath === to || currentPath.startsWith(`${to}/`);
+  // aria-current="page" hanya untuk halaman itu sendiri; link induk
+  // di subhalaman (Blog saat artikel, Legal saat /legal/privacy/…)
+  // sebelumnya ikut mengaku halaman saat ini ke screen reader.
+  // Induk aktif memakai aria-current="true", gaya visual tetap sama.
+  const ariaCurrent = (to: string) => (currentPath === to ? 'page' as const : isNavActive(to) ? true : undefined);
+  // Email kontak salin-tempel fullwidth/zero-width
+  // ("admin＠portaluang．id") dulu hilang dari footer;
+  // normalisasi NFKC + buang format, validasi ketat tetap.
+  const contactEmail = typeof site.contactEmail === 'string'
+    ? site.contactEmail.normalize('NFKC').replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, '').trim() : '';
   const rawVersion = (typeof settings.appVersion === 'string' || (typeof settings.appVersion === 'number' && Number.isFinite(settings.appVersion)))
     ? String(settings.appVersion) : '';
-  const appVersion = Array.from(rawVersion.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\uFEFF]/gu, '').trim().replace(/^v/i, '')).slice(0, 32).join('').trim();
-  const contactEmailValid = contactEmail.length <= 254 && !contactEmail.includes('..')
-    && /^[^\s@?#]+@[^\s@?#]+\.[^\s@?#]+$/.test(contactEmail)
-    && contactEmail.split('@')[0].length <= 64;
-
+  const versionChars = Array.from(rawVersion.normalize('NFKC').replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, '').trim().replace(/^v/i, ''));
+  // Versi >32 karakter dulu dipotong diam-diam lalu tampil
+  // sebagai versi lain yang salah di footer; lebih jujur
+  // disembunyikan daripada menampilkan nomor versi terpotong.
+  const cleanedVersion = versionChars.length <= 32 ? versionChars.join('').trim() : '';
+  // Versi simbol saja ("!!!", "---") atau ber-spasi dari admin/API
+  // rusak sebelumnya tampil "v!!!" di footer; hanya bentuk versi
+  // wajar yang tampil. Segmen titik/dash/plus juga tidak boleh
+  // kosong: "1..2", "1.", "1-", "1+" dulu lolos pola longgar v47.
+  const appVersion = /^\d[\p{L}\p{N}]*(?:\.[\p{L}\p{N}]+)*(?:[-+][\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+)*)?$/u.test(cleanedVersion) ? cleanedVersion : '';
+  // Email kontak footer: pola longgar lama menerima .admin@,
+  // admin.@, admin@-domain-.com, dan karakter parameter mailto
+  // (&subject=) sehingga tautan mailto rusak/menyesatkan.
+  // Samakan ketegasan email akun: lokal tanpa titik tepi/dobel,
+  // domain berlabel sah + TLD huruf/punycode IDN (xn--...).
+  // Lokal Unicode/plus di href mailto di-encodeURIComponent agar
+  // klien email tidak membuka alamat rusak; tampilan tetap asli.
+  const contactParts = contactEmail.split('@');
+  const contactLocal = contactParts[0] || '';
+  const contactDomain = (contactParts[1] || '').toLowerCase();
+  const contactEmailValid = contactEmail.length <= 254
+    && contactParts.length === 2
+    && contactLocal.length >= 1 && contactLocal.length <= 64
+    && /^[\p{L}\p{N}](?:[\p{L}\p{N}._+\-]*[\p{L}\p{N}])?$/u.test(contactLocal)
+    && !contactLocal.includes('..')
+    && /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$/.test(contactDomain);
+  // Tab keluar dari dropdown/drawer lanjut ke elemen fokus pertama
+  // konten utama yang benar-benar terlihat: querySelector polos
+  // bisa memilih elemen responsif yang sedang display:none
+  // (focus() diam-diam gagal, fokus jatuh ke body), dan halaman
+  // tanpa elemen fokus sama sekali juga menjatuhkan fokus.
+  // Saring yang terlihat; bila tidak ada, fokus ke main itu sendiri.
+  const focusFirstInMain = () => {
+    const candidates = document.querySelectorAll<HTMLElement>('#main-content a[href], #main-content button:not([disabled]), #main-content input:not([disabled]), #main-content select:not([disabled]), #main-content textarea:not([disabled]), #main-content [tabindex]:not([tabindex="-1"])');
+    const visible = Array.from(candidates).find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+    (visible || document.getElementById('main-content'))?.focus();
+  };
+  // Aktivasi link header/footer menutup drawer + dropdown akun:
+  // efek ganti rute hanya jalan bila pathname berubah, jadi klik
+  // brand/nav/footer menuju halaman yang sedang dibuka (terutama
+  // Enter keyboard, tanpa pointerdown di luar menu) dulu
+  // membiarkan drawer/dropdown sticky tetap terbuka menutupi
+  // konten. Link eksternal/mailto footer ikut menutup, sama
+  // seperti pointerdown di luar header untuk mouse/sentuh.
   const closeMenusOnLink = (e: React.MouseEvent) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if ((e.target as Element).closest('a[href]')) {
@@ -1341,11 +1574,11 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       data-accent="blue"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
-      <a href="#main-content" onClick={(e) => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); setShowDropdown(false); setMobileMenuOpen(false); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView(); }} className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[60] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:ring-offset-2">
+      <a href="#main-content" onClick={(e) => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); setShowDropdown(false); setMobileMenuOpen(false); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView(); }} className="sr-only print:hidden focus:not-sr-only focus:absolute focus:left-[max(0.75rem,env(safe-area-inset-left))] focus:top-[max(0.75rem,env(safe-area-inset-top))] focus:z-[60] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:ring-offset-2">
         {lang === 'en' ? 'Skip to main content' : 'Lewati ke konten utama'}
       </a>
       {/* Unified Top Navigation (Strict 3 Zones) */}
-      <nav ref={navRef} onClickCapture={closeMenusOnLink} aria-label={lang === 'en' ? 'Primary' : 'Utama'} className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
+      <nav ref={navRef} onClickCapture={closeMenusOnLink} aria-label={lang === 'en' ? 'Primary' : 'Utama'} className="pu-topnav pu-topbar print:hidden border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="pu-topbar-inner max-w-7xl mx-auto px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 lg:px-8">
           <div className="pu-topbar-row flex flex-nowrap justify-between h-16 items-center gap-1.5 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
@@ -1382,7 +1615,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     ref={accountButtonRef}
                     type="button"
                     onClick={() => { setMobileMenuOpen(false); setShowDropdown(!showDropdown); }}
-                    onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const last = e.key === 'ArrowUp'; setMobileMenuOpen(false); setShowDropdown(true); requestAnimationFrame(() => { const items = document.querySelectorAll<HTMLElement>('#pu-account-menu [role="menuitem"]'); items[last ? items.length - 1 : 0]?.focus(); }); } }}
+                    onKeyDown={(e) => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.repeat && !e.nativeEvent.isComposing) { e.preventDefault(); const last = e.key === 'ArrowUp'; setMobileMenuOpen(false); setShowDropdown(true); requestAnimationFrame(() => { const items = document.querySelectorAll<HTMLElement>('#pu-account-menu [role="menuitem"]'); items[last ? items.length - 1 : 0]?.focus(); }); } }}
                     aria-haspopup="menu" aria-expanded={showDropdown} aria-controls="pu-account-menu" title={accountLabel} aria-label={`${lang === 'en' ? 'Account' : 'Akun'} ${accountLabel}`} className="flex items-center gap-1 px-1.5 min-[340px]:px-2 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[44px] min-w-0 max-w-full whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     <div className="flex items-center gap-1.5 min-w-0 whitespace-nowrap">
@@ -1502,6 +1735,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 ref={mobileToggleRef}
                 type="button"
                 onClick={() => { setShowDropdown(false); setMobileMenuOpen((v) => !v); }}
+                onKeyDown={(e) => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.repeat && !e.nativeEvent.isComposing) { e.preventDefault(); const last = e.key === 'ArrowUp'; setShowDropdown(false); setMobileMenuOpen(true); requestAnimationFrame(() => { const items = document.querySelectorAll<HTMLElement>('#pu-nav-drawer a[href], #pu-nav-drawer button:not([disabled])'); items[last ? items.length - 1 : 0]?.focus(); }); } }}
                 aria-expanded={mobileMenuOpen} aria-controls="pu-nav-drawer" className="pu-nav-toggle lg:hidden inline-flex items-center justify-center w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                 aria-label={mobileMenuOpen ? (lang === 'en' ? 'Close menu' : 'Tutup menu') : (lang === 'en' ? 'Open menu' : 'Buka menu')}
               >
@@ -1512,7 +1746,54 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
 
           {/* Mobile Drawer */}
           {mobileMenuOpen && (
-            <div id="pu-nav-drawer" role="group" aria-label={lang === 'en' ? 'Navigation menu' : 'Menu navigasi'} className="pu-nav-drawer pu-drawer lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
+            <div id="pu-nav-drawer" role="group" aria-label={lang === 'en' ? 'Navigation menu' : 'Menu navigasi'}
+              onKeyDown={(e) => {
+                const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])'));
+                const idx = items.indexOf(document.activeElement as HTMLElement);
+                if (!items.length) return;
+                // Panah/Home/End di drawer selaras menu akun: dulu
+                // hanya Tab yang jalan, pengguna keyboard yang
+                // membuka drawer dengan Enter harus Tab satu-satu
+                // melewati semua tautan. Berputar di tepi drawer.
+                if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+                  e.preventDefault();
+                  const next = e.key === 'Home' || (e.key === 'ArrowDown' && idx < 0) ? 0
+                    : e.key === 'End' || (e.key === 'ArrowUp' && idx < 0) ? items.length - 1
+                    : (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                  items[next]?.focus();
+                  return;
+                }
+                if (e.key !== 'Tab') return;
+                // Fokus belum di item mana pun (klik padding drawer):
+                // Tab lama lolos ke konten utama tetapi drawer sticky
+                // tetap terbuka menutupi konten, Shift+Tab kembali ke
+                // hamburger dengan drawer tetap terbuka. Samakan tepi
+                // drawer: Tab menutup lalu ke konten, Shift+Tab
+                // menutup lalu ke hamburger.
+                if (idx < 0) {
+                  e.preventDefault();
+                  setMobileMenuOpen(false);
+                  if (e.shiftKey) mobileToggleRef.current?.focus();
+                  else focusFirstInMain();
+                  return;
+                }
+                // Tab melewati tepi drawer menutupnya: sebelumnya
+                // fokus pindah ke konten utama tetapi drawer sticky
+                // tetap terbuka menutupi konten yang sedang dibaca
+                // keyboard. Shift+Tab dari item pertama kembali ke
+                // hamburger; Tab dari item terakhir lanjut ke elemen
+                // fokus pertama konten utama (atau main itu sendiri).
+                if (e.shiftKey && idx === 0) {
+                  e.preventDefault();
+                  setMobileMenuOpen(false);
+                  mobileToggleRef.current?.focus();
+                } else if (!e.shiftKey && idx === items.length - 1) {
+                  e.preventDefault();
+                  setMobileMenuOpen(false);
+                  focusFirstInMain();
+                }
+              }}
+              className="pu-nav-drawer pu-drawer lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn motion-reduce:animate-none max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
               {navLinks.map((item) => {
                 const active = isNavActive(item.to);
                 return (
@@ -1571,9 +1852,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       <main id="main-content" tabIndex={-1} className="pu-container flex-1 flex flex-col min-w-0 outline-none scroll-mt-20">{children}</main>
 
       {/* Unified Light Footer — omitted entirely on payment/checkout so the
-          page stays focused (no Produk/Perusahaan/Legal columns). */}
+          page stays focused (no Produk/Perusahaan/Legal columns).
+          Print: header sticky, footer, float WhatsApp, dan
+          skip-link disembunyikan (print:hidden) agar cetakan
+          halaman (harga/FAQ/legal) tidak tertimpa chrome layar;
+          konten main tetap tercetak utuh. */}
       {!hideFooter && (
-      <footer onClickCapture={closeMenusOnLink} className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:pt-8 sm:pb-24">
+      <footer onClickCapture={closeMenusOnLink} className={`print:hidden border-t border-slate-200/80 bg-white pt-6 sm:pt-8 ${whatsapp ? 'pu-footer-wa' : 'pu-footer'}`}>
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-4 md:gap-y-6">
           <div className="col-span-2 md:col-span-1">
             <div className="pu-brand-footer mb-3 min-w-0 [&_a]:rounded-xl [&_a]:focus-visible:outline-none [&_a]:focus-visible:ring-2 [&_a]:focus-visible:ring-[#2563EB] [&_a]:focus-visible:ring-offset-2">
@@ -1629,7 +1914,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
         </div>
 
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] leading-relaxed text-slate-600">
-          <span className="pu-copyright min-w-0 break-words [overflow-wrap:anywhere]" title={`${brandName}. ${lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}`}>&copy; {Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric'}).format(new Date()))} {brandName}. {lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}</span>
+          {/* Tahun dari nowMs (disegarkan syncAuth saat kembali ke tab),
+              bukan new Date() render, agar konsisten dengan chip. */}
+          <span className="pu-copyright min-w-0 break-words [overflow-wrap:anywhere]" title={`${brandName}. ${lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}`}>&copy; {Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric'}).format(new Date(nowMs)))} {brandName}. {lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}</span>
 
 
           {appVersion && <span title={`v${appVersion}`} className="font-mono min-w-0 max-w-[45%] truncate whitespace-nowrap rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-slate-600">v{appVersion}</span>}
@@ -1643,7 +1930,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           href={whatsapp}
           target="_blank"
           rel="noopener noreferrer"
-          className="pu-wa group fixed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 bg-[#25D366] text-white w-12 h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center"
+          className="pu-wa fixed print:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 bg-[#25D366] text-white w-12 h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all motion-reduce:transition-none motion-reduce:hover:scale-100 flex items-center justify-center group"
           aria-label={lang === 'en' ? 'WhatsApp Admin (opens in new tab)' : 'WhatsApp Admin (buka tab baru)'}
         >
           <FaWhatsapp aria-hidden="true" className="w-6 h-6" />

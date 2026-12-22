@@ -7,13 +7,23 @@ import {
   HandCoins, Building2, CircleDollarSign,
 } from 'lucide-react';
 
+/* Teks data rusak/salin-tempel: hanya string, NFKC (fullwidth -> ASCII),
+   karakter format/bidi/kontrol dibuang, cap per code point. Nama objek/angka
+   dari payload korup tidak crash render alt/title. */
+const FORMAT_RE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g;
+function cleanText(value: unknown, cap = 120): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.normalize('NFKC').replace(FORMAT_RE, '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return [...cleaned].slice(0, cap).join('');
+}
+
 /* Logo merek bank/minimarket/e-wallet lokal (SVG di public/assets/brands,
    digambar menyerupai identitas perusahaan: nama, warna merek, bentuk khas).
    Tidak ada hotlink eksternal. */
 const BANK_BADGES: Array<[RegExp, string]> = [
   [/\bbca\b/i, 'bca'], [/\bbri\b/i, 'bri'], [/\bbni\b/i, 'bni'],
   [/mandiri/i, 'mandiri'], [/cimb/i, 'cimb'], [/permata/i, 'permata'],
-  [/danamon/i, 'danamon'], [/maybank/i, 'maybank'], [/\bbsi\b|syariah/i, 'bsi'],
+  [/danamon/i, 'danamon'], [/maybank/i, 'maybank'], [/\bbsi\b|bank syariah indonesia/i, 'bsi'],
   [/jenius/i, 'jenius'], [/\bdana\b/i, 'dana'], [/\bovo\b/i, 'ovo'],
   [/gopay|go-pay/i, 'gopay'], [/shopeepay|shopee/i, 'shopeepay'],
   [/linkaja|link aja/i, 'linkaja'], [/kredivo/i, 'kredivo'],
@@ -25,8 +35,8 @@ const BANK_BADGES: Array<[RegExp, string]> = [
   [/bank mega|\bmega\b/i, 'mega'], [/panin/i, 'panin'], [/\bbjb\b|jabar banten/i, 'bjb'],
   [/bank jatim|jatim/i, 'jatim'], [/btpn|smbc indonesia/i, 'btpn'], [/\bsmbc\b/i, 'smbc'],
   [/\buob\b/i, 'uob'], [/hsbc/i, 'hsbc'], [/\bdbs\b/i, 'dbs'], [/muamalat/i, 'muamalat'],
-  [/seabank|sea bank/i, 'seabank'], [/\bblu\b/i, 'blu'], [/allo/i, 'allo'],
-  [/aladin/i, 'aladin'], [/amar/i, 'amar'], [/superbank/i, 'superbank'],
+  [/seabank|sea bank/i, 'seabank'], [/\bblu\b/i, 'blu'], [/\ballo\b|allo bank/i, 'allo'],
+  [/aladin/i, 'aladin'], [/\bamar\b/i, 'amar'], [/superbank/i, 'superbank'],
   [/\bkrom\b/i, 'krom'], [/line bank/i, 'linebank'], [/doku/i, 'doku'],
   [/\bflip\b/i, 'flip'], [/sakuku/i, 'sakuku'], [/i\.saku|isaku/i, 'isaku'],
   [/pospay|pos pay/i, 'pospay'], [/lawson/i, 'lawson'], [/circle k/i, 'circlek'],
@@ -41,13 +51,14 @@ const BANK_BADGES: Array<[RegExp, string]> = [
   [/standard chartered|stanchart/i, 'stanchart'], [/citibank|\bciti\b/i, 'citi'],
   [/commonwealth|commbank/i, 'commonwealth'], [/rabobank/i, 'rabobank'],
   [/resona/i, 'resona'], [/mizuho/i, 'mizuho'], [/pegadaian/i, 'pegadaian'],
-  [/tring/i, 'tring'], [/astrapay|astra pay/i, 'astrapay'], [/paytren/i, 'paytren'],
+  [/\btring\b/i, 'tring'], [/astrapay|astra pay/i, 'astrapay'], [/paytren/i, 'paytren'],
   [/alfamidi/i, 'alfamidi'],
 ];
 
 export function bankBadgeSrc(name?: string): string | null {
-  if (!name) return null;
-  const hit = BANK_BADGES.find(([re]) => re.test(name));
+  const clean = cleanText(name);
+  if (!clean) return null;
+  const hit = BANK_BADGES.find(([re]) => re.test(clean));
   return hit ? `/assets/brands/${hit[1]}.svg` : null;
 }
 
@@ -55,28 +66,28 @@ export const BankBadge: React.FC<{ name?: string; className?: string }> = ({ nam
   const src = bankBadgeSrc(name);
   const [errorSrc, setErrorSrc] = React.useState<string | null>(null);
   if (!src || errorSrc === src) return null;
-  return <img src={src} alt={name || 'Bank'} className={`${className} rounded-md object-contain bg-white`} loading="lazy" onError={() => setErrorSrc(src)} />;
+  return <img src={src} alt={cleanText(name) || 'Bank'} className={`${className} rounded-md object-contain bg-white`} loading="lazy" onError={() => setErrorSrc(src)} />;
 };
 
 /* Icon kategori/subkategori relevan dari kata kunci nama kategori. */
 const CATEGORY_ICONS: Array<[RegExp, React.ElementType, string]> = [
-  [/gaji|pemasukan|pendapatan|bonus|thr|usaha|bisnis|freelance/i, Briefcase, 'bg-emerald-50 text-emerald-600'],
-  [/sewa|kontrakan|tempat tinggal|rumah|kpr/i, Home, 'bg-amber-50 text-amber-600'],
-  [/listrik|air|pln|pdam|gas/i, Zap, 'bg-yellow-50 text-yellow-600'],
-  [/belanja|dapur|sembako|supermarket|minimarket|grocer/i, ShoppingCart, 'bg-sky-50 text-sky-600'],
+  [/gaji|pemasukan|pendapatan|bonus|\bthr\b|usaha|bisnis|freelance/i, Briefcase, 'bg-emerald-50 text-emerald-600'],
   [/makan|kuliner|resto|warteg|jajan/i, UtensilsCrossed, 'bg-orange-50 text-orange-600'],
   [/kopi|kafe|cafe/i, Coffee, 'bg-amber-50 text-amber-700'],
-  [/transport|ojek|grab|gojek|kereta|bus|tol|parkir/i, Bus, 'bg-indigo-50 text-indigo-600'],
+  [/sewa|kontrakan|tempat tinggal|rumah|kpr/i, Home, 'bg-amber-50 text-amber-600'],
+  [/listrik|\bair\b|\bpln\b|\bpdam\b|\bgas\b/i, Zap, 'bg-yellow-50 text-yellow-600'],
+  [/belanja|dapur|sembako|supermarket|minimarket|grocer/i, ShoppingCart, 'bg-sky-50 text-sky-600'],
+  [/transport|ojek|grab|gojek|kereta|\bbus\b|\btol\b|parkir/i, Bus, 'bg-indigo-50 text-indigo-600'],
   [/bensin|bbm|spbu|pertamina/i, Fuel, 'bg-rose-50 text-rose-600'],
-  [/kesehatan|obat|dokter|rs|bpjs|klinik/i, HeartPulse, 'bg-rose-50 text-rose-600'],
+  [/kesehatan|obat|dokter|rumah sakit|\brs\b|\bbpjs\b|klinik/i, HeartPulse, 'bg-rose-50 text-rose-600'],
   [/pendidikan|sekolah|kuliah|kursus|buku/i, GraduationCap, 'bg-violet-50 text-violet-600'],
   [/hadiah|kado|donasi|zakat|sedekah|amal/i, Gift, 'bg-pink-50 text-pink-600'],
-  [/liburan|travel|tiket|hotel|pesawat/i, Plane, 'bg-cyan-50 text-cyan-600'],
+  [/liburan|travel|tiket|hotel|pesawat/i, Plane, 'bg-blue-50 text-[#2563EB]'],
   [/internet|wifi|indihome/i, Wifi, 'bg-blue-50 text-blue-600'],
-  [/pulsa|paket data|telepon|hp|ponsel/i, Smartphone, 'bg-blue-50 text-blue-600'],
+  [/pulsa|paket data|telepon|\bhp\b|ponsel/i, Smartphone, 'bg-blue-50 text-blue-600'],
   [/pakaian|fashion|baju|sepatu/i, ShoppingBag, 'bg-fuchsia-50 text-fuchsia-600'],
   [/anak|bayi|susu|popok/i, Baby, 'bg-pink-50 text-pink-600'],
-  [/hewan|kucing|anjing|pet/i, PawPrint, 'bg-amber-50 text-amber-600'],
+  [/hewan|kucing|anjing|\bpet\b/i, PawPrint, 'bg-amber-50 text-amber-600'],
   [/olahraga|gym|fitness/i, Dumbbell, 'bg-lime-50 text-lime-700'],
   [/hiburan|film|bioskop|netflix|game/i, Film, 'bg-purple-50 text-purple-600'],
   [/musik|spotify|konser/i, Music, 'bg-purple-50 text-purple-600'],
@@ -89,7 +100,7 @@ const CATEGORY_ICONS: Array<[RegExp, React.ElementType, string]> = [
 ];
 
 export const CategoryIcon: React.FC<{ category?: string; group?: string; size?: 'sm' | 'md' }> = ({ category, group, size = 'md' }) => {
-  const text = `${group || ''} ${category || ''}`;
+  const text = `${cleanText(group)} ${cleanText(category)}`;
   const hit = CATEGORY_ICONS.find(([re]) => re.test(text));
   const Icon = hit ? hit[1] : ReceiptText;
   const tone = hit ? hit[2] : 'bg-slate-100 text-slate-600';
@@ -108,14 +119,15 @@ export const AccountIcon: React.FC<{ name?: string; type?: string; category?: st
   if (src && errorSrc !== src) {
     return (
       <span className="h-10 min-w-10 px-1.5 rounded-2xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
-        <img src={src} alt={name || 'Bank'} className="h-6 w-auto max-w-[64px] object-contain" loading="lazy" onError={() => setErrorSrc(src)} />
+        <img src={src} alt={cleanText(name) || 'Bank'} className="h-6 w-auto max-w-[64px] object-contain" loading="lazy" onError={() => setErrorSrc(src)} />
       </span>
     );
   }
-  const isDebt = category === 'liability';
+  const kind = cleanText(type, 40).toLowerCase().replace(/[\s-]+/g, '_');
+  const isDebt = cleanText(category, 40).toLowerCase() === 'liability';
   const Icon = isDebt
-    ? type === 'mortgage' ? Building2 : type === 'auto_loan' ? Car : type === 'student_loan' ? GraduationCap : CreditCard
-    : type === 'cash' ? Banknote : type === 'investment' ? TrendingUp : type === 'savings' ? PiggyBank : Wallet;
+    ? kind === 'mortgage' ? Building2 : kind === 'auto_loan' ? Car : kind === 'student_loan' ? GraduationCap : CreditCard
+    : kind === 'cash' ? Banknote : kind === 'investment' ? TrendingUp : kind === 'savings' ? PiggyBank : Wallet;
   const tone = isDebt ? 'bg-rose-50 text-rose-600' : 'bg-blue-50 text-[#2563EB]';
   return (
     <span className={`w-10 h-10 rounded-2xl ${tone} flex items-center justify-center shrink-0`} aria-hidden="true">
@@ -173,25 +185,26 @@ const TICKER_BRANDS: Record<string, string> = {
 };
 export const TickerBadge: React.FC<{ ticker?: string; name?: string; size?: 'sm' | 'md' }> = ({ ticker, name, size = 'md' }) => {
   const [errorCode, setErrorCode] = React.useState<string | null>(null);
-  const code = String(ticker || '').replace(/\.JK$/i, '').trim().toUpperCase();
+  const code = cleanText(ticker, 20).replace(/\s+/g, '').replace(/\.JK$/i, '').toUpperCase();
+  const cleanName = cleanText(name);
   const brand = TICKER_BRANDS[code];
   const box = size === 'sm' ? 'h-8 w-14' : 'h-11 w-[72px]';
   if (brand && errorCode !== code) {
     return (
-      <span className={`${box} rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden`} title={code || name}>
-        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" onError={() => setErrorCode(code)} />
+      <span className={`${box} rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden`} title={code || cleanName}>
+        <img src={`/assets/brands/${brand}.svg`} alt={cleanName || code} className="h-full w-full object-contain" loading="lazy" onError={() => setErrorCode(code)} />
       </span>
     );
   }
   const initials = code
-    ? code.slice(0, 4)
-    : String(name || '?').replace(/^(PT|Beli|Jual)\s+/i, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+    ? [...code].slice(0, 4).join('')
+    : cleanName.replace(/^(PT|Beli|Jual)\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?';
   const textSize = initials.length > 3 ? (size === 'sm' ? 'text-[10px]' : 'text-[11px]') : (size === 'sm' ? 'text-xs' : 'text-sm');
   return (
     <span
       className={`${box} ${textSize} rounded-xl bg-gradient-to-br from-slate-700 to-slate-900 text-white font-extrabold tracking-widest flex items-center justify-center shrink-0 ring-1 ring-slate-300/60 shadow-sm`}
-      aria-label={code ? `Ticker ${code}` : name}
-      title={code || name}
+      aria-label={code ? `Ticker ${code}` : cleanName || undefined}
+      title={code || cleanName}
     >
       {initials}
     </span>

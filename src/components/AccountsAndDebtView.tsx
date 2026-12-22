@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Account, AccountCategory, AccountType, Transaction, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput, jakartaTodayStr } from '../utils/format';
 import { AccountIcon, BankBadge, DebtIcon } from './FinanceIcon';
@@ -15,6 +15,37 @@ import {
   Pencil,
   X,
 } from 'lucide-react';
+
+// --- Guard data korup (polling realtime/DB lama): baris rusak tidak crash,
+// saldo string tergrup terbaca benar, kategori kapital tidak hilang,
+// APR koma desimal/fullwidth terbaca, tags non-array tidak crash.
+const cleanText = (v: unknown, cap = 120): string =>
+  typeof v === 'string'
+    ? Array.from(v.normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, cap).join('')
+    : '';
+const cleanSignedAmount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.min(Math.max(Math.round(v), -1e15), 1e15) : 0;
+  if (typeof v !== 'string') return 0;
+  const t = v.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim().replace(/^(rp|idr)\s*/i, '').replace(/,-$/, '');
+  if (!/^-?\d{1,3}([.,]\d{3})*(,00)?$|^-?\d+(,00)?$/.test(t)) return 0;
+  const n = Number(t.replace(/[.,](?=\d{3}(\D|$))/g, '').replace(/,00$/, ''));
+  return Number.isFinite(n) ? Math.min(Math.max(n, -1e15), 1e15) : 0;
+};
+const cleanApr = (v: unknown): number => {
+  const t = typeof v === 'string' ? v.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff%\s]/g, '').replace(',', '.') : v;
+  const n = typeof t === 'number' ? t : typeof t === 'string' && /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+  return Number.isFinite(n) ? Math.min(200, Math.max(0, n)) : 0;
+};
+const jakartaTodayParts = (): { y: number; m: number } => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value);
+    if (get('year') > 0 && get('month') >= 1 && get('month') <= 12) return { y: get('year'), m: get('month') };
+  } catch { /* jatuh ke lokal */ }
+  const n = new Date();
+  return { y: n.getFullYear(), m: n.getMonth() + 1 };
+};
+const MONTHS_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 
 interface AccountsAndDebtViewProps {
   accounts: Account[];
@@ -41,26 +72,68 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   onDeleteAccount,
   onAddTransaction,
 }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const seenAcc = new Set<string>();
+  const safeAccounts = (Array.isArray(accounts) ? accounts : [])
+    .filter((a: any) => {
+      if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !a.id || seenAcc.has(a.id)) return false;
+      seenAcc.add(a.id);
+      return true;
+    })
+    .map((a: any) => {
+      const category = cleanText(a.category, 40).toLowerCase() === 'liability' ? 'liability' as const : 'asset' as const;
+      const balance = cleanSignedAmount(a.balance);
+      return {
+        ...a,
+        id: a.id as string,
+        name: cleanText(a.name) || (category === 'liability' ? 'Utang' : 'Dompet'),
+        category,
+        type: (cleanText(a.type, 40).toLowerCase().replace(/[\s-]+/g, '_') || 'checking') as AccountType,
+        institution: cleanText(a.institution) || undefined,
+        // Sisa utang selalu positif; saldo aset boleh negatif (overdraft).
+        balance: category === 'liability' ? Math.abs(balance) : balance,
+        apr: cleanApr(a.apr),
+        minPayment: Math.abs(cleanSignedAmount(a.minPayment)),
+      };
+    });
+  const safeTransactions = (Array.isArray(transactions) ? transactions : [])
+    .filter((tx: any) => tx && typeof tx === 'object' && typeof tx.id === 'string' && tx.id)
+    .map((tx: any) => ({
+      ...tx,
+      accountId: typeof tx.accountId === 'string' ? tx.accountId : '',
+      type: cleanText(tx.type, 40).toLowerCase(),
+      category: cleanText(tx.category, 60),
+      payee: cleanText(tx.payee),
+      notes: cleanText(tx.notes, 300),
+      amount: Math.abs(cleanSignedAmount(tx.amount)),
+      tags: Array.isArray(tx.tags) ? tx.tags.filter((t: any) => typeof t === 'string') : [],
+    }));
   const [reconcileConfirmId, setReconcileConfirmId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [formError, setFormError] = useState('');
+  const [editError, setEditError] = useState('');
+  const [shareMsg, setShareMsg] = useState('');
+  const submitGuard = useRef(false);
+  const reconcileGuard = useRef(new Set<string>());
 
   // Rekonsiliasi aman: pembelian investasi versi lama (tanpa tag investasi-v2)
   // memotong saldo dua kali. Deteksi per dompet, tawarkan koreksi sekali saja
   // dengan konfirmasi manual user dan transaksi audit. Data tidak diubah diam-diam.
   const reconciledSourceIds = new Set(
-    transactions
-      .filter((tx) => tx.tags?.includes('rekonsiliasi-investasi'))
+    safeTransactions
+      .filter((tx) => tx.tags.includes('rekonsiliasi-investasi'))
       .flatMap((tx) => (tx.tags || []).filter((tag) => tag.startsWith('sumber:')).map((tag) => tag.slice(7)))
   );
-  const legacyByAccount = accounts
+  const legacyByAccount = safeAccounts
     .filter((acc) => acc.category === 'asset')
     .map((acc) => {
-      const legacy = transactions.filter(
+      const legacy = safeTransactions.filter(
         (tx) =>
           tx.accountId === acc.id &&
           tx.type === 'expense' &&
-          tx.category === 'Investasi' &&
+          tx.category.toLowerCase() === 'investasi' &&
           /pembelian/i.test(`${tx.payee} ${tx.notes || ''}`) &&
-          !tx.tags?.includes('investasi-v2') &&
+          !tx.tags.includes('investasi-v2') &&
           !reconciledSourceIds.has(tx.id)
       );
       return { acc, legacy, total: legacy.reduce((sum, tx) => sum + tx.amount, 0) };
@@ -68,7 +141,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
     .filter((row) => row.legacy.length > 0 && row.total > 0);
 
   const handleReconcile = (acc: Account, legacy: Transaction[], total: number) => {
-    if (!onAddTransaction) return;
+    if (!onAddTransaction || reconcileGuard.current.has(acc.id)) return;
+    reconcileGuard.current.add(acc.id);
     onAddTransaction({
       date: jakartaTodayStr(),
       amount: total,
@@ -112,30 +186,51 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   const [editApr, setEditApr] = useState('0');
   const [editMinPayment, setEditMinPayment] = useState('0');
 
-  const editingAccount = accounts.find((a) => a.id === editingBalanceId) || null;
+  const editingAccount = safeAccounts.find((a) => a.id === editingBalanceId) || null;
 
   const handleOpenEditBalance = (acc: Account) => {
     setEditingBalanceId(acc.id);
-    setEditBalanceValue(formatRpInput(acc.balance));
+    setEditError('');
+    setEditBalanceValue(acc.balance < 0 ? `-${formatRpInput(Math.abs(acc.balance))}` : formatRpInput(acc.balance));
     setEditName(acc.name);
     setEditType(acc.type);
     setEditInstitution(acc.institution || '');
-    setEditApr(String(acc.apr || 0));
+    setEditApr(String(acc.apr || 0).replace('.', ','));
     setEditMinPayment(formatRpInput(acc.minPayment || 0));
   };
 
   const handleSaveBalance = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingBalanceId || !editingAccount) return;
-    if (!editName.trim() || !editBalanceValue.trim()) return;
-    onUpdateAccount(editingBalanceId, {
-      name: editName.trim(),
-      type: editType,
-      balance: parseRpInput(editBalanceValue),
-      institution: editInstitution.trim(),
-      apr: editingAccount.category === 'liability' ? parseFloat(editApr) || 0 : editingAccount.apr,
-      minPayment: editingAccount.category === 'liability' ? parseRpInput(editMinPayment) : editingAccount.minPayment,
-    });
+    if (!editingBalanceId || !editingAccount || submitGuard.current) return;
+    const cleanName = cleanText(editName);
+    const raw = editBalanceValue.trim();
+    // Kosong bukan Rp0: jangan hapus saldo diam-diam. Minus sah untuk aset.
+    if (!/[\p{L}\p{N}]/u.test(cleanName)) { setEditError('Nama wajib diisi huruf/angka.'); return; }
+    if (!raw || !/^-?[\d.]+$/.test(raw)) { setEditError('Nominal baru wajib angka. Kosong tidak disimpan sebagai Rp0.'); return; }
+    const parsed = raw.startsWith('-') ? -parseRpInput(raw.slice(1)) : parseRpInput(raw);
+    if (!Number.isFinite(parsed)) { setEditError('Nominal baru tidak terbaca, periksa lagi.'); return; }
+    const isLiability = editingAccount.category === 'liability';
+    const value = isLiability ? Math.abs(parsed) : parsed;
+    const aprValue = isLiability ? cleanApr(editApr) : editingAccount.apr;
+    if (isLiability && editApr.trim() && aprValue <= 0 && !/^0([.,]0+)?$/.test(editApr.normalize('NFKC').trim())) {
+      setEditError('Bunga p.a tidak terbaca, contoh 12,5 untuk 12,5%.'); return;
+    }
+    const minValue = isLiability ? parseRpInput(editMinPayment) : editingAccount.minPayment;
+    if (isLiability && value > 0 && minValue > value) {
+      setEditError('Cicilan minimum tidak boleh lebih besar dari sisa utang.'); return;
+    }
+    submitGuard.current = true;
+    try {
+      onUpdateAccount(editingBalanceId, {
+        name: cleanName,
+        type: editType,
+        balance: Math.round(value),
+        institution: cleanText(editInstitution),
+        apr: aprValue,
+        minPayment: minValue,
+      });
+    } finally { window.setTimeout(() => { submitGuard.current = false; }, 800); }
+    setEditError('');
     setEditingBalanceId(null);
   };
 
@@ -146,37 +241,59 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   const [apr, setApr] = useState('0');
   const [minPayment, setMinPayment] = useState('0');
 
-  const assets = accounts.filter((a) => a.category === 'asset');
-  const debts = accounts.filter((a) => a.category === 'liability');
+  const assets = safeAccounts.filter((a) => a.category === 'asset');
+  const debts = safeAccounts.filter((a) => a.category === 'liability');
 
   const totalAssets = assets.reduce((sum, a) => sum + a.balance, 0);
   const totalDebts = debts.reduce((sum, a) => sum + a.balance, 0);
 
   const handleCreateAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-
-    onAddAccount({
-      name: name.trim(),
-      category,
-      type,
-      balance: parseRpInput(balance) || 0,
-      apr: Math.min(100, Math.max(0, parseFloat(apr) || 0)) || undefined,
-      minPayment: parseRpInput(minPayment) || undefined,
-    });
-
+    if (submitGuard.current) return;
+    const cleanName = cleanText(name);
+    const nominal = parseRpInput(balance);
+    const aprValue = category === 'liability' ? cleanApr(apr) : 0;
+    const minValue = category === 'liability' ? parseRpInput(minPayment) : 0;
+    if (!/[\p{L}\p{N}]/u.test(cleanName)) { setFormError('Nama wajib diisi huruf/angka.'); return; }
+    if (!Number.isFinite(nominal) || nominal < 0) { setFormError('Saldo/sisa utang tidak terbaca.'); return; }
+    if (category === 'liability' && nominal <= 0) { setFormError('Sisa utang harus lebih dari Rp0.'); return; }
+    if (category === 'liability' && apr.trim() && aprValue <= 0 && !/^0([.,]0+)?$/.test(apr.normalize('NFKC').trim())) {
+      setFormError('Bunga p.a tidak terbaca, contoh 12,5 untuk 12,5%.'); return;
+    }
+    if (category === 'liability' && minValue > nominal) {
+      setFormError('Cicilan minimum tidak boleh lebih besar dari sisa utang.'); return;
+    }
+    submitGuard.current = true;
+    try {
+      onAddAccount({
+        name: cleanName,
+        category,
+        type,
+        balance: Math.round(nominal),
+        apr: aprValue || undefined,
+        minPayment: minValue || undefined,
+      });
+    } finally {
+      window.setTimeout(() => { submitGuard.current = false; }, 800);
+    }
     setName('');
+    setBalance('5.000.000');
+    setApr('0');
+    setMinPayment('0');
+    setFormError('');
     setIsAdding(false);
   };
 
   // Debt Payoff Simulator Math
   const simulatePayoff = (strategy: 'avalanche' | 'snowball', initialDebts: typeof debts, extra: number) => {
-    let currentDebts = initialDebts.map((d) => ({
-      ...d,
-      balance: Math.abs(d.balance),
-      apr: d.apr || 0,
-      minPayment: d.minPayment || Math.max(Math.abs(d.balance) * 0.06, 50000),
-    }));
+    let currentDebts = initialDebts
+      .map((d) => ({
+        ...d,
+        balance: Math.abs(cleanSignedAmount(d.balance)),
+        apr: cleanApr(d.apr),
+        minPayment: Math.abs(cleanSignedAmount(d.minPayment)) || Math.max(Math.abs(cleanSignedAmount(d.balance)) * 0.06, 50000),
+      }))
+      .filter((d) => d.balance > 0.01);
 
     const fixedTotalMonthlyPayment = currentDebts.reduce((sum, d) => sum + d.minPayment, 0) + extra;
 
@@ -217,13 +334,12 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
       currentDebts = currentDebts.filter((d) => d.balance > 0.01);
     }
 
-    return { months, totalInterest: totalInterestPaid };
+    return { months, totalInterest: totalInterestPaid, paidOff: currentDebts.length === 0 };
   };
 
-  const totalMinPayment = debts.reduce(
-    (sum, d) => sum + (d.minPayment || Math.max(Math.abs(d.balance) * 0.06, 50000)),
-    0
-  );
+  const totalMinPayment = debts
+    .filter((d) => d.balance > 0)
+    .reduce((sum, d) => sum + (d.minPayment || Math.max(Math.abs(d.balance) * 0.06, 50000)), 0);
   const totalMonthlyDebtPool = totalMinPayment + extraPayment;
 
   const currentSim = simulatePayoff(payoffStrategy, debts, extraPayment);
@@ -235,20 +351,46 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   });
 
   const monthsToPayoff = currentSim.months;
-  const estimatedPayoffDate = new Date();
-  estimatedPayoffDate.setMonth(estimatedPayoffDate.getMonth() + monthsToPayoff);
+  const payoffParts = jakartaTodayParts();
+  const payoffTotalMonths = payoffParts.y * 12 + (payoffParts.m - 1) + monthsToPayoff;
+  const estimatedPayoffLabel = `${MONTHS_ID[payoffTotalMonths % 12]} ${Math.floor(payoffTotalMonths / 12)}`;
+  const progressPct = baselineSim.months > 0
+    ? Math.min(100, Math.max(4, Math.round((1 - currentSim.months / Math.max(baselineSim.months, 1)) * 100) || 4))
+    : 100;
 
   const monthsSaved = Math.max(0, baselineSim.months - currentSim.months);
   const interestSaved = Math.max(0, baselineSim.totalInterest - currentSim.totalInterest);
 
-  const handleSharePlan = () => {
-    const text = `Rencana Bebas Utang Saya!\nDengan strategi ${payoffStrategy === 'avalanche' ? 'Bunga Tertinggi Dulu' : 'Saldo Terkecil Dulu'} dan tambahan dana Rp ${extraPayment.toLocaleString('id-ID')}/bln, saya akan lunas dalam ${monthsToPayoff} bulan (hemat ${monthsSaved} bulan)! Dibuat via Portal Uang.`;
-    if (navigator.share) {
-      navigator.share({ title: 'Rencana Bebas Utang', text }).catch(() => {});
-    } else if (navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
+  const handleSharePlan = async () => {
+    const horizon = currentSim.paidOff ? `lunas dalam ${monthsToPayoff} bulan (hemat ${monthsSaved} bulan)` : 'belum lunas dalam 30 tahun, perlu dana ekstra lebih besar';
+    const text = `Rencana Bebas Utang Saya!\nDengan strategi ${payoffStrategy === 'avalanche' ? 'Bunga Tertinggi Dulu' : 'Saldo Terkecil Dulu'} dan tambahan dana Rp ${extraPayment.toLocaleString('id-ID')}/bln, saya ${horizon}! Dibuat via Portal Uang.`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Rencana Bebas Utang', text });
+        setShareMsg('Rencana dibagikan.');
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        setShareMsg('Rencana tersalin, siap ditempel.');
+      } else {
+        setShareMsg('Browser ini tidak mendukung bagikan/salin otomatis.');
+      }
+    } catch (err: any) {
+      // Batal membagikan bukan error; kegagalan salin diberitahu jujur.
+      if (err?.name !== 'AbortError') setShareMsg('Gagal membagikan/menyalin, coba lagi.');
     }
   };
+
+  useEffect(() => {
+    if (!isAdding && !editingBalanceId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.repeat && !(e as any).isComposing) {
+        setIsAdding(false);
+        setEditingBalanceId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isAdding, editingBalanceId]);
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -270,6 +412,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             onClick={() => {
               setCategory('asset');
               setType('checking');
+              setFormError('');
               setIsAdding(true);
             }}
             className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
@@ -282,6 +425,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             onClick={() => {
               setCategory('liability');
               setType('credit_card');
+              setFormError('');
               setIsAdding(true);
             }}
             className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
@@ -308,7 +452,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </div>
               {reconcileConfirmId === acc.id ? (
                 <span className="flex gap-2">
-                  <button type="button" onClick={() => handleReconcile(acc, legacy, total)} className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white">
+                  <button type="button" onClick={() => handleReconcile(acc as Account, legacy as Transaction[], total)} className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white">
                     Ya, perbaiki sekali
                   </button>
                   <button type="button" onClick={() => setReconcileConfirmId(null)} className="min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">
@@ -329,14 +473,12 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
       {assets.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {assets.slice(0, 3).map((acc, idx) => (
-            <div
+            <button
+              type="button"
               key={acc.id}
-              role="button"
-              tabIndex={0}
-              aria-label={`Ubah saldo ${acc.name}`}
               onClick={() => handleOpenEditBalance(acc)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleOpenEditBalance(acc); } }}
-              className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${CARD_GRADIENTS[idx % CARD_GRADIENTS.length]} p-5 text-white shadow-md cursor-pointer hover:scale-[1.01] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2`}
+              aria-label={`Ubah saldo ${acc.name}`}
+              className={`relative w-full text-left overflow-hidden rounded-3xl bg-gradient-to-br ${CARD_GRADIENTS[idx % CARD_GRADIENTS.length]} p-5 text-white shadow-md cursor-pointer hover:scale-[1.01] transition-transform focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:ring-offset-2`}
             >
               <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full bg-white/10 blur-xl" />
               <div className="flex items-center justify-between mb-6 relative z-10">
@@ -351,7 +493,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   {formatRupiah(acc.balance)}
                 </p>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -361,7 +503,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
           <form
             onSubmit={handleCreateAccount}
-            className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
+            className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto"
+            role="dialog" aria-modal="true" aria-label={category === 'asset' ? 'Tambah Rekening Baru' : 'Tambah Utang Baru'} noValidate
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-lg">
@@ -378,14 +521,15 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
             <div className="space-y-4">
               <div>
-                <label htmlFor="accountsanddebtview-field-1" className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor={`${uid}-acc-name`} className="text-xs font-semibold text-slate-600 block mb-1.5">
                   {category === 'asset' ? 'Nama Rekening' : 'Nama Pinjaman/Utang'}
                 </label>
                 <div className="flex items-center gap-3">
                   <AccountIcon name={name} type={type} category={category} />
                   <span className="text-xs text-slate-500">{name.trim() ? 'Icon mengikuti nama bank/utang ini' : 'Icon muncul mengikuti nama yang diketik'}</span>
                 </div>
-                <input id="accountsanddebtview-field-1"
+                <input
+                  id={`${uid}-acc-name`} maxLength={120} autoComplete="off"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -396,8 +540,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </div>
 
               <div>
-                <label htmlFor="accountsanddebtview-field-2" className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
-                <select id="accountsanddebtview-field-2"
+                <label htmlFor={`${uid}-acc-type`} className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+                <select
+                  id={`${uid}-acc-type`}
                   value={type}
                   onChange={(e) => setType(e.target.value as AccountType)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -421,10 +566,11 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </div>
 
               <div>
-                <label htmlFor="accountsanddebtview-field-3" className="text-xs font-semibold text-slate-600 block mb-1.5">
+                <label htmlFor={`${uid}-acc-balance`} className="text-xs font-semibold text-slate-600 block mb-1.5">
                   {category === 'asset' ? 'Saldo (Rp)' : 'Sisa Utang (Rp)'}
                 </label>
-                <input id="accountsanddebtview-field-3"
+                <input
+                  id={`${uid}-acc-balance`} maxLength={19}
                   type="text"
                   inputMode="numeric"
                   value={balance}
@@ -437,10 +583,12 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               {category === 'liability' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="accountsanddebtview-field-4" className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
-                    <input id="accountsanddebtview-field-4"
-                      type="number"
-                      step="0.01"
+                    <label htmlFor={`${uid}-acc-apr`} className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
+                    <input
+                      id={`${uid}-acc-apr`} maxLength={8}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="misal 12,5"
                       value={apr}
                       onChange={(e) => setApr(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -448,8 +596,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor="accountsanddebtview-field-5" className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
-                    <input id="accountsanddebtview-field-5"
+                    <label htmlFor={`${uid}-acc-min`} className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
+                    <input
+                      id={`${uid}-acc-min`} maxLength={19}
                       type="text"
                       inputMode="numeric"
                       value={minPayment}
@@ -461,6 +610,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               )}
             </div>
 
+            {formError && (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{formError}</p>
+            )}
             <div className="sheet-actions flex gap-3 pt-2">
               <button
                 type="button"
@@ -561,20 +713,20 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
           {/* Result Big Numbers */}
           <div className="text-center py-6 border-y border-slate-100">
             <div className="text-5xl sm:text-6xl font-black text-slate-900 tabular-nums flex items-baseline justify-center gap-2.5">
-              {monthsToPayoff}{' '}
+              {currentSim.paidOff ? monthsToPayoff : '>360'}{' '}
               <span className="text-xl sm:text-2xl text-slate-400 font-bold uppercase tracking-wide">
                 Bulan
               </span>
             </div>
 
             <div className="w-full max-w-xs h-2 bg-slate-100 rounded-full mx-auto mt-4 mb-3 overflow-hidden">
-              <div className="h-full bg-[#2563EB] rounded-full" style={{ width: '60%' }} />
+              <div className="h-full bg-[#2563EB] rounded-full" style={{ width: `${progressPct}%` }} />
             </div>
 
             <div className="text-sm text-slate-500">
               Estimasi bebas utang:{' '}
               <span className="text-[#2563EB] font-bold">
-                {estimatedPayoffDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
+                {currentSim.paidOff ? estimatedPayoffLabel : 'belum lunas dalam 30 tahun — cicilan belum menutup bunga, tambah dana ekstra'}
               </span>
             </div>
 
@@ -606,7 +758,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   max="10000000"
                   step="100000"
                   value={extraPayment}
-                  onChange={(e) => setExtraPayment(parseInt(e.target.value, 10))}
+                  onChange={(e) => { const v = Number(e.target.value); setExtraPayment(Number.isFinite(v) ? Math.min(10000000, Math.max(0, Math.round(v))) : 0); }}
                   className="w-full accent-[#2563EB] h-2 bg-slate-200 rounded-lg cursor-pointer mb-2"
                 />
                 <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
@@ -645,6 +797,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               <Share2 className="w-4 h-4" />
               <span>Bagikan Rencana Bebas Utang</span>
             </button>
+            {shareMsg && <p role="status" className="text-center text-xs font-semibold text-[#1D4ED8]">{shareMsg}</p>}
           </div>
         </div>
       )}
@@ -688,7 +841,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                     >
                       <span className="text-slate-400 text-xs font-mono">Rp</span>
                       <span className="text-xs font-mono font-bold text-emerald-600 tabular-nums group-hover:underline">
-                        {formatRpInput(acc.balance)}
+                        {acc.balance < 0 ? `-${formatRpInput(Math.abs(acc.balance))}` : formatRpInput(acc.balance)}
                       </span>
                     </button>
 
@@ -704,10 +857,13 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onDeleteAccount(acc.id)}
-                      className="w-11 h-11 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center justify-center shrink-0"
-                      title="Hapus Rekening"
-                      aria-label={`Hapus rekening ${acc.name}`}
+                      onClick={() => confirmDeleteId === acc.id
+                        ? (() => { onDeleteAccount(acc.id); setConfirmDeleteId(null); })()
+                        : setConfirmDeleteId(acc.id)}
+                      onBlur={() => setConfirmDeleteId((cur) => (cur === acc.id ? null : cur))}
+                      className={`w-11 h-11 rounded-xl transition-all flex items-center justify-center shrink-0 ${confirmDeleteId === acc.id ? 'bg-rose-600 text-white' : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'}`}
+                      title={confirmDeleteId === acc.id ? 'Klik lagi untuk yakin hapus' : 'Hapus Rekening'}
+                      aria-label={confirmDeleteId === acc.id ? `Yakin hapus rekening ${acc.name}? Klik lagi untuk menghapus` : `Hapus rekening ${acc.name}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -761,7 +917,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                     >
                       <span className="text-slate-400 text-xs font-mono">Rp</span>
                       <span className="text-xs font-mono font-bold text-rose-600 tabular-nums group-hover:underline">
-                        {formatRpInput(acc.balance)}
+                        {acc.balance < 0 ? `-${formatRpInput(Math.abs(acc.balance))}` : formatRpInput(acc.balance)}
                       </span>
                     </button>
 
@@ -777,10 +933,13 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onDeleteAccount(acc.id)}
-                      className="w-11 h-11 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all flex items-center justify-center shrink-0"
-                      title="Hapus Utang"
-                      aria-label={`Hapus utang ${acc.name}`}
+                      onClick={() => confirmDeleteId === acc.id
+                        ? (() => { onDeleteAccount(acc.id); setConfirmDeleteId(null); })()
+                        : setConfirmDeleteId(acc.id)}
+                      onBlur={() => setConfirmDeleteId((cur) => (cur === acc.id ? null : cur))}
+                      className={`w-11 h-11 rounded-xl transition-all flex items-center justify-center shrink-0 ${confirmDeleteId === acc.id ? 'bg-rose-600 text-white' : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'}`}
+                      title={confirmDeleteId === acc.id ? 'Klik lagi untuk yakin hapus' : 'Hapus Utang'}
+                      aria-label={confirmDeleteId === acc.id ? `Yakin hapus utang ${acc.name}? Klik lagi untuk menghapus` : `Hapus utang ${acc.name}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -795,7 +954,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
       {/* Edit Balance Modal */}
       {editingBalanceId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden max-h-[92dvh] overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden max-h-[calc(100dvh-2rem)] overflow-y-auto" role="dialog" aria-modal="true" aria-label={editingAccount?.category === 'liability' ? 'Ubah Utang' : 'Ubah Rekening'}>
             <div className="p-5 border-b border-slate-100 flex justify-between items-center">
               <h3 className="font-bold text-slate-900">{editingAccount?.category === 'liability' ? 'Ubah Utang' : 'Ubah Rekening'}</h3>
               <button
@@ -807,10 +966,11 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveBalance} className="p-5 space-y-4">
+            <form onSubmit={handleSaveBalance} className="p-5 space-y-4" noValidate>
               <div>
-                <label htmlFor="accountsanddebtview-field-6" className="text-xs font-semibold text-slate-600 block mb-1.5">Nama</label>
-                <input id="accountsanddebtview-field-6"
+                <label htmlFor={`${uid}-edit-name`} className="text-xs font-semibold text-slate-600 block mb-1.5">Nama</label>
+                <input
+                  id={`${uid}-edit-name`} maxLength={120} autoComplete="off"
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
@@ -819,8 +979,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 />
               </div>
               <div>
-                <label htmlFor="accountsanddebtview-field-7" className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
-                <select id="accountsanddebtview-field-7"
+                <label htmlFor={`${uid}-edit-type`} className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis</label>
+                <select
+                  id={`${uid}-edit-type`}
                   value={editType}
                   onChange={(e) => setEditType(e.target.value as AccountType)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
@@ -844,8 +1005,9 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                 </select>
               </div>
               <div>
-                <label htmlFor="accountsanddebtview-field-8" className="text-xs font-semibold text-slate-600 block mb-1.5">Bank / Lembaga (opsional)</label>
-                <input id="accountsanddebtview-field-8"
+                <label htmlFor={`${uid}-edit-institution`} className="text-xs font-semibold text-slate-600 block mb-1.5">Bank / Lembaga (opsional)</label>
+                <input
+                  id={`${uid}-edit-institution`} maxLength={120} autoComplete="off"
                   type="text"
                   value={editInstitution}
                   onChange={(e) => setEditInstitution(e.target.value)}
@@ -856,30 +1018,38 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
               {editingAccount?.category === 'liability' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="accountsanddebtview-field-9" className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
-                    <input id="accountsanddebtview-field-9" type="number" step="0.01" min="0" max="100" value={editApr} onChange={(e) => setEditApr(e.target.value)}
+                    <label htmlFor={`${uid}-edit-apr`} className="text-xs font-semibold text-slate-600 block mb-1.5">Bunga p.a (%)</label>
+                    <input id={`${uid}-edit-apr`} type="text" inputMode="decimal" maxLength={8} placeholder="misal 12,5" value={editApr} onChange={(e) => setEditApr(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
                   </div>
                   <div>
-                    <label htmlFor="accountsanddebtview-field-10" className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
-                    <input id="accountsanddebtview-field-10" type="text" inputMode="numeric" value={editMinPayment} onChange={(e) => setEditMinPayment(formatRpInput(e.target.value))}
+                    <label htmlFor={`${uid}-edit-min`} className="text-xs font-semibold text-slate-600 block mb-1.5">Cicilan Min/bln (Rp)</label>
+                    <input id={`${uid}-edit-min`} type="text" inputMode="numeric" maxLength={19} value={editMinPayment} onChange={(e) => setEditMinPayment(formatRpInput(e.target.value))}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
                   </div>
                 </div>
               )}
               <div>
-                <label htmlFor="accountsanddebtview-field-11" className="text-xs font-semibold text-slate-600 block mb-1.5">{editingAccount?.category === 'liability' ? 'Sisa Utang (Rp)' : 'Saldo (Rp)'}</label>
-                <input id="accountsanddebtview-field-11"
+                <label htmlFor={`${uid}-edit-balance`} className="text-xs font-semibold text-slate-600 block mb-1.5">{editingAccount?.category === 'liability' ? 'Sisa Utang (Rp)' : 'Saldo (Rp)'}</label>
+                <input
+                  id={`${uid}-edit-balance`} maxLength={20}
                   type="text"
                   inputMode="numeric"
                   value={editBalanceValue}
-                  onChange={(e) => setEditBalanceValue(formatRpInput(e.target.value))}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setEditBalanceValue(raw.startsWith('-') ? `-${formatRpInput(raw.slice(1))}` : formatRpInput(raw));
+                    if (editError) setEditError('');
+                  }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                   autoFocus
                   required
                 />
               </div>
 
+              {editError && (
+                <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{editError}</p>
+              )}
               <div className="sheet-actions flex gap-3 pt-2">
                 <button
                   type="button"

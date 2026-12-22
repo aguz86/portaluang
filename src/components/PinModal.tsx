@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, Lock, ShieldCheck, AlertCircle } from 'lucide-react';
 import { hashPin } from '../utils/crypto';
 import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
@@ -101,9 +101,33 @@ const pinLockKey = (emailKey: string) => (emailKey ? `portal_uang_pin_lock:${ema
 // ditebak tanpa batas selama tab hidup.
 const pinLockMemory = new Map<string, { fails: number; lockedUntil: number }>();
 const sanitizePinLockField = (value: unknown, max: number): number => {
-  const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+  // Hanya desimal polos: hex "0x10"/notasi ilmiah "1e3" dari catatan korup
+  // dulu terbaca 16/1000 kegagalan dan langsung mengunci akun.
+  const text = typeof value === 'number' ? String(value)
+    : typeof value === 'string' ? value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim() : '';
+  if (!/^\d+(\.\d+)?$/.test(text)) return 0;
+  const n = Number(text);
   return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.ceil(n))) : 0;
 };
+// lockedUntil sah paling jauh 15 menit dari sekarang (kunci terpanjang).
+// Nilai korup jauh masa depan dulu dijepit ke sekarang+15 menit pada
+// SETIAP baca, jadi tidak pernah kedaluwarsa dan akun terkunci selamanya
+// walau PIN benar. Di luar jendela sah = catatan korup, abaikan.
+const sanitizeLockedUntil = (value: unknown): number => {
+  const n = sanitizePinLockField(value, Number.MAX_SAFE_INTEGER);
+  return n > 0 && n <= Date.now() + 15 * 60 * 1000 + 60 * 1000 ? n : 0;
+};
+// Tempel PIN fullwidth/digit non-Latin (keyboard HP lain) dulu terstrip
+// kosong sehingga PIN sah terasa ditolak; normalisasi seperti lane lain.
+const normalizePinDigits = (value: string): string =>
+  value.normalize('NFKC')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0966-\u096f]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+    .replace(/[\u09e6-\u09ef]/g, (d) => String(d.charCodeAt(0) - 0x09e6))
+    .replace(/[\u0e50-\u0e59]/g, (d) => String(d.charCodeAt(0) - 0x0e50))
+    .replace(/[^0-9]/g, '')
+    .slice(0, 8);
 const readPinLock = (emailKey: string): { fails: number; lockedUntil: number } => {
   let stored = { fails: 0, lockedUntil: 0 };
   try {
@@ -114,7 +138,7 @@ const readPinLock = (emailKey: string): { fails: number; lockedUntil: number } =
       // baru. fails dibulatkan ke atas 0..1000, kunci maks 15 menit.
       stored = {
         fails: sanitizePinLockField(parsed.fails, 1000),
-        lockedUntil: sanitizePinLockField(parsed.lockedUntil, Date.now() + 15 * 60 * 1000),
+        lockedUntil: sanitizeLockedUntil(parsed.lockedUntil),
       };
     }
   } catch { /* catatan kunci korup: cadangan memori tetap dipakai */ }
@@ -155,12 +179,30 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const restoreFocusRef = useRef<Element | null>(null);
 
   // Komponen tetap terpasang saat modal tertutup: PIN yang diketik tidak
   // boleh tertinggal tampil pada pembukaan berikutnya (browser bersama).
   useEffect(() => {
     if (!isOpen) { setPin(''); setConfirmPin(''); setError(''); }
   }, [isOpen, mode]);
+
+  // Escape menutup (abaikan key-repeat/IME), fokus kembali ke pemanggil
+  // sesudah modal tertutup agar keyboard tidak hilang ke body.
+  useEffect(() => {
+    if (!isOpen) return;
+    restoreFocusRef.current = document.activeElement;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.repeat && !e.isComposing) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      const el = restoreFocusRef.current as HTMLElement | null;
+      if (el && document.contains(el) && typeof el.focus === 'function') el.focus();
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -262,7 +304,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
           </p>
 
           {error && (
-            <div role="alert" className="flex items-start gap-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-sm">
+            <div role="alert" id={`pinmodal-${uid}-error`} className="flex items-start gap-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-sm">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <p>{error}</p>
             </div>
@@ -270,33 +312,33 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
           <div className="space-y-3">
             <div>
-              <label htmlFor="pinmodal-field-1" className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">PIN (Min. 4 Digit)</label>
-              <input id="pinmodal-field-1"
+              <label htmlFor={`pinmodal-${uid}-1`} className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">PIN (Min. 4 Digit)</label>
+              <input id={`pinmodal-${uid}-1`}
                 type="password"
                 inputMode="numeric"
                 value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
+                onChange={(e) => { setPin(normalizePinDigits(e.target.value)); if (error) setError(''); }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                 placeholder="••••"
                 autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+                aria-invalid={!!error}
+                aria-describedby={error ? `pinmodal-${uid}-error` : undefined}
                 autoFocus
-                maxLength={8}
               />
             </div>
 
             {mode === 'setup' && (
               <div>
-                <label htmlFor="pinmodal-field-2" className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">Konfirmasi PIN</label>
-                <input id="pinmodal-field-2"
+                <label htmlFor={`pinmodal-${uid}-2`} className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">Konfirmasi PIN</label>
+                <input id={`pinmodal-${uid}-2`}
                   type="password"
                   inputMode="numeric"
                   value={confirmPin}
-                  onChange={(e) => setConfirmPin(e.target.value.replace(/[^0-9]/g, ''))}
+                  onChange={(e) => { setConfirmPin(normalizePinDigits(e.target.value)); if (error) setError(''); }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                   placeholder="••••"
                   autoComplete="new-password"
-                  maxLength={8}
-                />
+                  />
               </div>
             )}
           </div>

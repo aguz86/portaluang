@@ -19,7 +19,10 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 function serverText(value: unknown, fallback: string) {
   // Pesan server dipotong 300 karakter: payload rusak/raksasa tidak boleh
   // membuat banner error memenuhi layar HP dan menenggelamkan form.
-  return typeof value === "string" && value.trim() ? Array.from(value.trim()).slice(0, 300).join("") : fallback;
+  // Karakter kontrol/bidi dari payload rusak dibuang: pesan tidak boleh
+  // membalik urutan teks banner atau menyembunyikan sebagian kalimat.
+  const clean = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : "";
+  return clean ? Array.from(clean).slice(0, 300).join("") : fallback;
 }
 
 // Email hasil salin-tempel dari WhatsApp/email lain bisa membawa karakter
@@ -27,7 +30,39 @@ function serverText(value: unknown, fallback: string) {
 // NFKC + buang zero-width dulu agar alamat yang sebenarnya sah tidak
 // ditolak, dan bentuk yang dikirim ke server sama dengan yang divalidasi.
 function cleanEmail(value: string) {
-  return value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim().toLowerCase();
+  // Salin-tempel dari header email bisa berbentuk "Nama <nama@email.com>"
+  // dan domain bisa membawa titik akar FQDN (nama@email.com.): keduanya
+  // alamat yang sama, sebelumnya ditolak padahal OTP/server mengenalnya.
+  // Titik akar hanya satu yang dibuang; ".." di akhir tetap tidak valid.
+  const normalized = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
+  // Bentuk angle hanya diterima bila seluruh isian memang header email
+  // ("Nama <email>" / "<email>"): teks bebas yang memuat <email> di tengah
+  // kalimat tidak boleh diam-diam memilih alamat itu. Tautan mailto:
+  // hasil salin dari halaman kontak adalah alamat yang sama.
+  // Display name berkutip boleh memuat @ ("Budi @ kantor" <email>),
+  // tetapi alamat telanjang di depan kurung tetap ditolak agar dua
+  // alamat tidak diam-diam memilih yang di kurung. Bentuk
+  // <mailto:email> dan mailto:<email> hasil salin tautan juga alamat sama.
+  // Display name berkutip boleh memuat kutip ter-escape ("Budi \"Boss\" @
+  // kantor") dan bentuk kutip tunggal dari klien email lain ('Budi @
+  // kantor'): keduanya header sah yang sebelumnya ditolak. Alamat
+  // telanjang ber-@ di depan kurung tetap ditolak (dua alamat).
+  const angle = normalized.match(/^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^<>@"])*<([^<>]+)>$/);
+  let raw = angle ? angle[1].trim() : normalized;
+  const isMailto = /^mailto:/i.test(raw);
+  if (isMailto) raw = raw.replace(/^mailto:/i, "").split(/[?#]/)[0].trim();
+  if (/^<[^<>]+>$/.test(raw)) raw = raw.slice(1, -1).trim();
+  let decoded = raw;
+  if (isMailto) { try { decoded = decodeURIComponent(raw); } catch { /* bentuk rusak tetap divalidasi apa adanya */ } }
+  // Salin dari kalimat/chat bisa terbungkus kurung "(nama@email.com)"
+  // atau membawa tanda baca akhir kalimat "nama@email.com," / ");":
+  // domain sah tidak pernah berakhir tanda baca itu, jadi buang agar
+  // alamat yang sama tidak ditolak. Titik akar FQDN tetap ditangani
+  // sesudahnya dan ".." di akhir tetap tidak valid.
+  decoded = decoded.trim();
+  if (/^\([^()\s]+\)$/.test(decoded) || /^\[[^\[\]\s]+\]$/.test(decoded)) decoded = decoded.slice(1, -1).trim();
+  decoded = decoded.replace(/[,;:)\]}]+$/, "");
+  return decoded.trim().toLowerCase().replace(/@([^@]+)\.$/, "@$1");
 }
 
 // Email divalidasi setegas email akun: regex longgar lama menerima titik
@@ -57,13 +92,39 @@ function isValidEmail(value: string) {
 function safeNextPath(value: string, prefixes: string) {
   // Param next raksasa dari tautan luar tidak boleh jadi href/navigate
   // ribuan karakter: rute internal sah jauh di bawah batas ini.
+  // Tautan hasil salin-tempel bisa fullwidth (／ａｐｐ) / ber-zero-width:
+  // normalisasi dulu, lalu semua cek keamanan di bawah tetap berlaku
+  // pada bentuk ternormalisasi (／app/%２ｅ%２ｅ/admin tetap ditolak).
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
   if (value.length > 512) return "";
-  if (!new RegExp(`^/(${prefixes})(/|\\?|$)`).test(value)) return "";
-  if (/[\\\s\u0000-\u001f]/.test(value) || /%(2e|2f|5c)/i.test(value)) return "";
+  // Tautan salin-tempel bisa relatif tanpa garis miring awal
+  // ("app/dashboard") atau berkapital di segmen pertama
+  // ("/APP/dashboard", router tidak peka kapital): kanonikkan hanya
+  // segmen prefix sah, sisa path/query/fragment tidak diubah.
+  const rel = value.match(new RegExp(`^(${prefixes})(/|\\?|#|$)`, "i"));
+  if (rel) value = "/" + value;
+  const cap = value.match(new RegExp(`^/(${prefixes})(?=/|\\?|#|$)`, "i"));
+  if (cap) value = "/" + cap[1].toLowerCase() + value.slice(1 + cap[1].length);
+  if (!new RegExp(`^/(${prefixes})(/|\\?|#|$)`).test(value)) return "";
+  // Karakter kontrol (mentah/ter-encode) ditolak di mana pun, tetapi
+  // %2e/%2f/%5c dan backslash hanya berbahaya di pathname: di query/
+  // fragment itu nilai data sah (mis. ?plan=a%2Fb) yang sebelumnya
+  // membuang tujuan affiliate/checkout ke dashboard.
+  if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
+  if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
   if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
   if (pathname.includes("//")) return "";
   return value;
+}
+
+// Token sesi/claim dari payload rusak tidak boleh tersimpan apa adanya:
+// spasi tepi membuat header Authorization beda dari token asli, spasi/
+// kontrol di tengah dan token raksasa adalah payload korup, bukan sesi sah.
+function cleanAuthToken(value: unknown) {
+  if (typeof value !== "string") return "";
+  const token = value.trim();
+  return token && token.length <= 8192 && !/[\s\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/.test(token) ? token : "";
 }
 
 export default function Login() {
@@ -74,7 +135,7 @@ export default function Login() {
   const en = lang === "en";
   const nextParam = searchParams.get("next") || "";
   const safeNext = safeNextPath(nextParam, "checkout|app|affiliate");
-  const nextPlan = safeNext ? new URLSearchParams(safeNext.split("?")[1] || "").get("plan") : null;
+  const nextPlan = safeNext ? new URLSearchParams((safeNext.split("?")[1] || "").split("#")[0]).get("plan") : null;
 
   // Email dari alur lupa kata sandi (?email=) didahulukan bila valid agar
   // pengguna tidak mengetik ulang; param rusak diabaikan, pakai email teringat.
@@ -95,8 +156,10 @@ export default function Login() {
       try {
         const res = await fetchWithTimeout("/api/session-settings", {}, 8000);
         const data = await safeParseJson(res);
-        const days = typeof data?.userRememberDays === "number" || (typeof data?.userRememberDays === "string" && /^\d+(\.\d+)?$/.test(data.userRememberDays.trim()))
-          ? Number(data.userRememberDays) : NaN;
+        // Angka hasil salin-tempel admin (fullwidth/zero-width) tetap
+        // terbaca; hex/notasi ilmiah data rusak tetap ditolak.
+        const daysText = typeof data?.userRememberDays === "string" ? data.userRememberDays.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim() : "";
+        const days = typeof data?.userRememberDays === "number" ? data.userRememberDays : /^\d+(\.\d+)?$/.test(daysText) ? Number(daysText) : NaN;
         if (!cancelled && res.ok && data?.success === true && Number.isFinite(days)) {
           setRememberDays(Math.min(90, Math.max(1, Math.floor(days))));
         }
@@ -113,11 +176,18 @@ export default function Login() {
   // ulang karena state/node tidak berubah: seq memaksa keduanya jalan lagi.
   const showError = (msg: string) => { setError(msg); setErrorSeq((s) => s + 1); };
   const [claimRequired, setClaimRequired] = useState(false);
+  // Guard ref sinkron: state loading belum tentu ter-render saat Enter/klik
+  // kedua datang di tick yang sama, dua request login bisa terkirim.
+  const loginInFlightRef = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
   }, [error, errorSeq]);
-  const appName = typeof settings?.appName === "string" && settings.appName.trim() ? Array.from(settings.appName.trim()).slice(0, 80).join("") : "Portal Uang";
+  // appName admin hanya berisi karakter format/bidi tidak boleh tampil
+  // kosong/membalik teks judul: bersihkan seperti pesan server, lalu
+  // jatuh ke nama bawaan bila tidak ada huruf yang tersisa.
+  const appNameClean = typeof settings?.appName === "string" ? settings.appName.replace(/[\u0000-\u001f\u007f\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, " ").replace(/\s+/g, " ").trim() : "";
+  const appName = appNameClean ? Array.from(appNameClean).slice(0, 80).join("") : "Portal Uang";
   // Email valid yang sudah diketik dibawa ke Register (sama seperti ke
   // lupa kata sandi) agar pengguna tidak mengetik ulang; email rusak tidak.
   const registerHref = (() => { const params = new URLSearchParams(); if (nextPlan) params.set("plan", nextPlan); if (safeNext) params.set("next", safeNext); if (isValidEmail(email)) params.set("email", cleanEmail(email)); const qs = params.toString(); return qs ? `/register?${qs}` : "/register"; })();
@@ -127,7 +197,7 @@ export default function Login() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || loginInFlightRef.current) return;
     setError("");
     if (!isValidEmail(email)) {
       showError(en ? "Enter a valid email address, e.g. name@email.com" : "Masukkan alamat email yang valid, misalnya nama@email.com");
@@ -142,6 +212,7 @@ export default function Login() {
     // benar-benar diautentikasi server, bukan isian yang diganti di tengah jalan.
     const submittedEmail = cleanEmail(email);
     const submittedRememberMe = rememberMe;
+    loginInFlightRef.current = true;
     setLoading(true);
     setClaimRequired(false);
 
@@ -152,8 +223,9 @@ export default function Login() {
         body: JSON.stringify({ email: submittedEmail, password, rememberMe: submittedRememberMe }),
       });
       const data = await safeParseJson(res);
-      if (res.ok && data?.success === true && typeof data.token === "string" && data.token.trim()) {
-        await setUserAuthSession(submittedEmail, submittedRememberMe, data.token, data.expiresAt);
+      const authToken = cleanAuthToken(data?.token);
+      if (res.ok && data?.success === true && authToken) {
+        await setUserAuthSession(submittedEmail, submittedRememberMe, authToken, data.expiresAt);
         navigate(safeNext || "/app/dashboard");
         return;
       }
@@ -170,6 +242,7 @@ export default function Login() {
       showError(en ? "Could not connect to the server. Check your connection and try again." : "Gagal terhubung ke server. Periksa koneksi lalu coba lagi.");
       return;
     } finally {
+      loginInFlightRef.current = false;
       setLoading(false);
     }
   };

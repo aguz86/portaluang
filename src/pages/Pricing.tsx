@@ -41,16 +41,30 @@ export default function Pricing() {
   // akan dituju sesi ini (checkout bila login, register bila belum) dan
   // jangan bakar kuota HP pada hemat data / jaringan 2G.
   useEffect(() => {
-    const conn = (navigator as any).connection;
-    if (conn?.saveData || /(^|-)2g$/.test(String(conn?.effectiveType || ""))) return;
+    const slowNet = () => {
+      const conn = (navigator as any).connection;
+      return !!conn?.saveData || /(^|-)2g$/.test(String(conn?.effectiveType || ""));
+    };
+    if (slowNet()) return;
     const preload = () => {
+      // Jaringan bisa turun ke 2G/hemat data/tab disembunyikan sesudah
+      // penjadwalan idle: cek ulang agar preload tidak bakar kuota HP.
+      if (document.hidden || slowNet()) return;
       // Chunk gagal dimuat (deploy baru di tengah sesi) tidak boleh
       // jadi unhandled rejection; klik CTA tetap memuat rute aslinya.
       if (isAuth) void import("./Checkout").catch(() => {});
       else void import("./Register").catch(() => {});
     };
     const ric = (window as any).requestIdleCallback as undefined | ((cb: () => void) => number);
-    if (ric) { const id = ric(preload); return () => (window as any).cancelIdleCallback?.(id); }
+    if (ric) {
+      try {
+        // requestIdleCallback lepas ikatan window bisa melempar
+        // Illegal invocation di webview: panggil dengan this=window,
+        // gagal jatuh ke timer biasa.
+        const id = ric.call(window, preload);
+        return () => { try { (window as any).cancelIdleCallback?.call(window, id); } catch {} };
+      } catch { /* jatuh ke timer di bawah */ }
+    }
     const id = window.setTimeout(preload, 300);
     return () => window.clearTimeout(id);
   }, [isAuth]);
@@ -65,8 +79,10 @@ export default function Pricing() {
     if (value === 0) return false;
     if (typeof value === "string") {
       const v = stripInvisibleChars(value).trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
-      if (["true","1","yes","ya","on","aktif","active","enabled","published","live","terbit","tayang","tersedia","available","unggulan","featured","recommended"].includes(v)) return true;
-      if (["false","0","no","tidak","off","nonaktif","non aktif","tidak aktif","inactive","disabled","suspended","ditangguhkan","draft","archived","arsip","pending","menunggu","hidden","tersembunyi","habis","penuh","sold out","tidak tersedia","unavailable"].includes(v)) return false;
+      if (/^0*1$/.test(v)) return true;
+      if (/^0+$/.test(v)) return false;
+      if (["true","1","01","yes","ya","on","aktif","active","enabled","published","live","terbit","tayang","tersedia","available","unggulan","featured","recommended"].includes(v)) return true;
+      if (["false","0","00","no","tidak","off","nonaktif","non aktif","tidak aktif","inactive","disabled","suspended","ditangguhkan","draft","archived","arsip","pending","menunggu","hidden","tersembunyi","habis","penuh","sold out","tidak tersedia","unavailable"].includes(v)) return false;
     }
     return undefined;
   };
@@ -76,7 +92,7 @@ export default function Pricing() {
     // Selaras parser sync: format Inggris "49,000", awalan "Rp."/"IDR",
     // dan akhiran "rupiah" di baris fallback sebelumnya tampil rusak/
     // tidak tersedia padahal sync menerima angka yang sama.
-    let v = stripInvisibleChars(value).trim().replace(/^(?:rp|idr)\.?\s*/i, "").replace(/\s*(?:idr|rupiah)$/i, "").replace(/,-$/, "");
+    let v = stripInvisibleChars(value).trim().replace(/^(?:rp|idr)\.?\s*/i, "").replace(/\s*(?:idr|rupiah)\.?$/i, "").replace(/,-$/, "").replace(/^([+-])\s+/, "$1").replace(/(\d)_(?=\d)/g, "$1");
     if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(v)) v = v.replace(/,/g, "");
     else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(v)) v = v.replace(/[.\s]/g, "").replace(",", ".");
     else if (/^[+-]?\d+,\d+$/.test(v)) v = v.replace(",", ".");
@@ -139,10 +155,21 @@ export default function Pricing() {
     const lower = clean.toLowerCase();
     return ["free_trial", "monthly", "semi_annual", "annual"].includes(lower) ? lower : clean;
   };
+  // Urutan kartu ikut sortOrder admin juga di baris fallback sebelum
+  // sync pertama (sync sudah mengurutkan; fallback mentah sebelumnya
+  // tampil urutan array walau admin menetapkan sortOrder lain).
+  // sortOrder string/fullwidth terbaca planNum, tanpa sortOrder di
+  // belakang mempertahankan urutan asal (sort stabil).
   const plans = [...new Map(SUBSCRIPTION_PLANS
     .map((plan) => ({ plan, id: canonicalPlanId(plan?.id) }))
     .filter(({ plan, id }) => !!plan && !!id)
-    .map(({ plan, id }) => [id, { ...plan, id }] as const)).values()];
+    .map(({ plan, id }) => [id, { ...plan, id }] as const)).values()]
+    .sort((a, b) => {
+      const sa = planNum(a.sortOrder); const sb = planNum(b.sortOrder);
+      const va = sa === null ? Number.POSITIVE_INFINITY : Math.min(1000000, Math.max(-1000000, sa));
+      const vb = sb === null ? Number.POSITIVE_INFINITY : Math.min(1000000, Math.max(-1000000, sb));
+      return va === vb ? 0 : va - vb;
+    });
   const trialPlan = plans.find((plan) => plan.id === "free_trial");
   const trialAvailable = !!trialPlan && !planUnavailable(trialPlan);
   // Copy "gratis" hanya bila trial benar Rp0: admin bisa mengubah harga
@@ -154,9 +181,10 @@ export default function Pricing() {
   // durationHours menang bila ada: baris admin durationDays=1 +
   // durationHours=48 tidak boleh diklaim "24 jam" di copy/CTA.
   const trialHours = planNum(trialPlan?.durationHours);
+  const trialDays = planNum(trialPlan?.durationDays);
   const trialIs24h = trialHours !== null
-    ? trialHours === 24
-    : planNum(trialPlan?.durationDays) === 1;
+    ? Math.abs(trialHours - 24) < 1e-9
+    : trialDays !== null && Math.abs(trialDays - 1) < 1e-9;
   const priceLocale = en ? "en-US" : "id-ID";
   const savedPlan = plans.find((plan) => plan.id === getSavedSelectedPlan());
   // Tanpa fallback "monthly" paksa: bila semua paket nonaktif/kuota habis,
@@ -209,15 +237,26 @@ export default function Pricing() {
             // tampil, atau buang frasanya bila harga coret sudah tidak
             // ada. Selaras normalisasi sync subscription.
             const syncDiscountText = (value: string): string => {
-              const pctPattern = /(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/gi;
+              const pctPattern = /(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|\d+(?:[.,]\d+)?\s*(?:%|(?:persen|percent)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))/gi;
+              // Bentuk per-bulan lain ("sebulan"/"tiap bulan"/
+              // "per-bulan"/"monthly") dan singkatan "99k" sebelumnya
+              // lolos guard: ekuivalen bulanan diganti total, atau
+              // nominal k basi tidak dihitung ulang.
+              // Diskon nominal ("Hemat Rp99.000"/"Hemat 99 ribu")
+              // sebelumnya tidak dihitung ulang atau sisa "rb"
+              // menempel sesudah nominal baru. Nominal/persen per
+              // bulan tidak disentuh: itu ekuivalen bulanan, bukan
+              // total selisih harga coret.
+              const rpPattern = /(?:hemat|diskon|potongan(?:\s+harga)?|save)(?:\s+(?:hingga|sampai|s\.?d\.?|up\s+to))?\s*(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))|(?:(?:rp|idr)\.?\s*[\d.,]*\d(?:,-)?(?:\s*(?:rb|ribu|jt|juta|k)\b)?|[\d.,]*\d\s*(?:rb|ribu|jt|juta|k|rupiah|idr)\b)\s*(?:hemat|diskon|potongan(?:\s+harga)?|off)(?![\d.,A-Za-z])(?!\s*(?:(?:\/|per[-\s]+)(?:menit|mnt|jam|hari|minggu|bulan|bln|kuartal|triwulan|semester|tahun|thn|minute|hour|day|week|month|quarter|year|annum)\b|se(?:menit|jam|hari|minggu|bulan|tahun)(?:nya)?\b|(?:tiap|setiap)\s+(?:menit|jam|hari|minggu|bulan|kuartal|triwulan|semester|tahun)\b|(?:daily|weekly|monthly|quarterly|semiannually|annually|yearly)\b))/gi;
               if (originalNum !== null && priceNum !== null && originalNum > priceNum) {
                 const pct = Math.round((1 - priceNum / originalNum) * 100);
                 const label = en
                   ? `Save ${priceNum > 0 ? Math.min(99, Math.max(1, pct)) : 100}%`
                   : `Hemat ${priceNum > 0 ? Math.min(99, Math.max(1, pct)) : 100}%`;
-                return value.replace(pctPattern, label);
+                const rpLabel = `${en ? "Save" : "Hemat"} Rp ${(originalNum - priceNum).toLocaleString(priceLocale)}`;
+                return value.replace(pctPattern, label).replace(rpPattern, rpLabel);
               }
-              return value.replace(pctPattern, "")
+              return value.replace(pctPattern, "").replace(rpPattern, "")
                 .replace(/\s{2,}/g, " ")
                 .replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, "")
                 .trim();
@@ -229,22 +268,86 @@ export default function Pricing() {
               .replace(/^Uji Coba Gratis$/i, "Free Trial")
               .replace(/^Uji Coba$/i, "Trial")
               .replace(/^Paket Bulanan$/i, "Monthly Plan")
+              .replace(/^Paket Tahunan$/i, "Annual Plan")
+              .replace(/^Paket Semesteran$/i, "6-Month Plan")
+              .replace(/^Paket Mingguan$/i, "Weekly Plan")
+              .replace(/^Paket 1[.,]0 (?:Bulan|Tahun|Hari|Jam|Menit)$/i, (_m) => `1-${/bulan/i.test(_m) ? "Month" : /tahun/i.test(_m) ? "Year" : /hari/i.test(_m) ? "Day" : /jam/i.test(_m) ? "Hour" : "Minute"} Plan`)
+              .replace(/^Paket (\d+)[.,](\d+) Bulan$/i, "$1.$2-Month Plan")
               .replace(/^Paket (\d+) Bulan$/i, "$1-Month Plan")
+              .replace(/^Paket (\d+)[.,](\d+) Tahun$/i, "$1.$2-Year Plan")
               .replace(/^Paket (\d+) Tahun$/i, "$1-Year Plan")
+              .replace(/^Paket (\d+)[.,](\d+) Hari$/i, "$1.$2-Day Plan")
               .replace(/^Paket (\d+) Hari$/i, "$1-Day Plan")
+              .replace(/^Paket (\d+)[.,](\d+) Jam$/i, "$1.$2-Hour Plan")
+              .replace(/^Paket (\d+) Jam$/i, "$1-Hour Plan")
+              .replace(/^Paket (\d+)[.,](\d+) Menit$/i, "$1.$2-Minute Plan")
+              .replace(/^Paket (\d+) Menit$/i, "$1-Minute Plan")
+              // Singkatan admin "Paket 6 bln"/"Paket 1 thn" sebelumnya
+              // tetap Indonesia di judul kartu + CTA mode EN.
+              .replace(/^Paket 1 bln$/i, "1-Month Plan")
+              .replace(/^Paket (\d+) bln$/i, "$1-Month Plan")
+              .replace(/^Paket 1 thn$/i, "1-Year Plan")
+              .replace(/^Paket (\d+) thn$/i, "$1-Year Plan")
+              .replace(/^Paket Sebulan$/i, "1-Month Plan")
+              .replace(/^Paket Setahun$/i, "1-Year Plan")
+              .replace(/^Paket Seminggu$/i, "Weekly Plan")
+              .replace(/^Paket Sehari$/i, "1-Day Plan")
+              .replace(/^Paket Sejam$/i, "1-Hour Plan")
+              .replace(/^Paket (?:Setengah Tahun|Semester)$/i, "6-Month Plan")
+              .replace(/^Paket (?:Triwulan|Kuartal)$/i, "3-Month Plan")
+              .replace(/^Paket 1 hr$/i, "1-Day Plan")
+              .replace(/^Paket (\d+) hr$/i, "$1-Day Plan")
+              .replace(/^Paket 1 jm$/i, "1-Hour Plan")
+              .replace(/^Paket (\d+) jm$/i, "$1-Hour Plan")
+              .replace(/^Paket 1 mnt$/i, "1-Minute Plan")
+              .replace(/^Paket (\d+) mnt$/i, "$1-Minute Plan")
+              .replace(/^Paket 1 bl$/i, "1-Month Plan")
+              .replace(/^Paket (\d+) bl$/i, "$1-Month Plan")
+              .replace(/^Paket 1 th$/i, "1-Year Plan")
+              .replace(/^Paket (\d+) th$/i, "$1-Year Plan")
               : rawPlanName) || (en ? "Plan" : "Paket");
             // Shell EN: label bawaan sistem (Hemat, durasi, badge umum)
             // diterjemahkan; nama/tagline/fitur custom admin apa adanya.
             const enLabel = (s: string) => !en ? s : s
-              .replace(/(?:hemat|diskon)\s*(\d+(?:[.,]\d+)?)\s*%/gi, (_m, pct) => `Save ${String(pct).replace(",", ".")}%`)
+              .replace(/(?:hemat|diskon|potongan(?:\s+harga)?)\s*(\d+(?:[.,]\d+)?)\s*(?:%|persen|percent)/gi, (_m, pct) => `Save ${String(pct).replace(",", ".")}%`)
               // Tunggal dulu: pola jamak di bawah membuat "1 hours"/
               // "Active for 1 days" untuk paket 1 jam/1 hari admin.
+              .replace(/^1[.,]0 (?:Menit|Jam|Hari|Bulan|Tahun)$/i, (_m) => `1 ${/menit/i.test(_m) ? "minute" : /jam/i.test(_m) ? "hour" : /hari/i.test(_m) ? "day" : /bulan/i.test(_m) ? "month" : "year"}`)
+              .replace(/^Aktif 1[.,]0 (?:Menit|Jam|Hari|Bulan|Tahun)$/i, (_m) => `Active for 1 ${/menit/i.test(_m) ? "minute" : /jam/i.test(_m) ? "hour" : /hari/i.test(_m) ? "day" : /bulan/i.test(_m) ? "month" : "year"}`)
               .replace(/^1 Menit$/i, "1 minute")
               .replace(/^(\d+) Menit$/i, "$1 minutes")
               .replace(/^(\d+)[.,](\d+) Jam$/i, "$1.$2 hours")
               .replace(/^(\d+)[.,](\d+) Hari$/i, "$1.$2 days")
+              // Label desimal berawalan Aktif + menit/bulan/tahun
+              // desimal sebelumnya tetap Indonesia di mode EN.
+              .replace(/^Aktif (\d+)[.,](\d+) Jam$/i, "Active for $1.$2 hours")
+              .replace(/^Aktif (\d+)[.,](\d+) Hari$/i, "Active for $1.$2 days")
+              .replace(/^Aktif (\d+)[.,](\d+) Bulan$/i, "Active for $1.$2 months")
+              .replace(/^Aktif (\d+)[.,](\d+) Tahun$/i, "Active for $1.$2 years")
+              .replace(/^(\d+)[.,](\d+) Bulan$/i, "$1.$2 months")
+              .replace(/^(\d+)[.,](\d+) Tahun$/i, "$1.$2 years")
+              .replace(/^(\d+)[.,](\d+) Menit$/i, "$1.$2 minutes")
+              .replace(/^Aktif (\d+)[.,](\d+) Menit$/i, "Active for $1.$2 minutes")
+              .replace(/^Uji Coba (\d+) Menit$/i, "$1-minute trial")
+              .replace(/^Uji Coba (\d+)[.,](\d+) Menit$/i, "$1.$2-minute trial")
+              .replace(/^Uji Coba 1 Hari$/i, "1-day trial")
+              .replace(/^Uji Coba (\d+) Hari$/i, "$1-day trial")
+              .replace(/^Uji Coba (\d+)[.,](\d+) Hari$/i, "$1.$2-day trial")
+              .replace(/^Aktif selama 1[.,]0 (?:Jam|Hari|Bulan|Tahun|Menit)$/i, (_m) => `Active for 1 ${/menit/i.test(_m) ? "minute" : /jam/i.test(_m) ? "hour" : /hari/i.test(_m) ? "day" : /bulan/i.test(_m) ? "month" : "year"}`)
+              .replace(/^Aktif selama (\d+)[.,](\d+) (?:Jam|Hari|Bulan|Tahun|Menit)$/i, (_m, a, b) => `Active for ${a}.${b} ${/menit/i.test(_m) ? "minutes" : /jam/i.test(_m) ? "hours" : /hari/i.test(_m) ? "days" : /bulan/i.test(_m) ? "months" : "years"}`)
+              .replace(/^Aktif selama 1 (?:Jam|Hari|Bulan|Tahun|Menit)$/i, (_m) => `Active for 1 ${/menit/i.test(_m) ? "minute" : /jam/i.test(_m) ? "hour" : /hari/i.test(_m) ? "day" : /bulan/i.test(_m) ? "month" : "year"}`)
+              .replace(/^Aktif selama (\d+) (?:Jam|Hari|Bulan|Tahun|Menit)$/i, (_m, n) => `Active for ${n} ${/menit/i.test(_m) ? "minutes" : /jam/i.test(_m) ? "hours" : /hari/i.test(_m) ? "days" : /bulan/i.test(_m) ? "months" : "years"}`)
+              .replace(/^Aktif 1 Menit$/i, "Active for 1 minute")
+              .replace(/^Aktif (\d+) Menit$/i, "Active for $1 minutes")
+              .replace(/^Uji Coba (\d+)[.,](\d+) Jam$/i, "$1.$2-hour trial")
+              .replace(/^Aktif (\d+)[.,](\d+) jam sejak email terdaftar$/i, "Active for $1.$2 hours from sign-up")
               .replace(/^Uji Coba 1 Jam$/i, "1-hour trial")
               .replace(/^Aktif 1 jam sejak email terdaftar$/i, "Active for 1 hour from sign-up")
+              // Trial admin 90 menit/7 hari: label sejak email
+              // terdaftar berunit menit/hari sebelumnya tetap Indonesia.
+              .replace(/^Aktif 1 (?:menit|hari) sejak email terdaftar$/i, (_m) => `Active for 1 ${/menit/i.test(_m) ? "minute" : "day"} from sign-up`)
+              .replace(/^Aktif (\d+)[.,](\d+) (?:menit|hari) sejak email terdaftar$/i, (_m, a, b) => `Active for ${a}.${b} ${/menit/i.test(_m) ? "minutes" : "days"} from sign-up`)
+              .replace(/^Aktif (\d+) (?:menit|hari) sejak email terdaftar$/i, (_m, n) => `Active for ${n} ${/menit/i.test(_m) ? "minutes" : "days"} from sign-up`)
               .replace(/^Aktif 1 Hari$/i, "Active for 1 day")
               .replace(/^Aktif 1 Jam$/i, "Active for 1 hour")
               .replace(/^1 Jam$/i, "1 hour")
@@ -255,6 +358,63 @@ export default function Pricing() {
               .replace(/^Aktif 1 Tahun$/i, "Active for 1 year")
               .replace(/^Uji Coba (\d+) Jam$/i, "$1-hour trial")
               .replace(/^Fleksibel$/i, "Flexible")
+              // Label durasi kata/singkatan admin sebelumnya tetap
+              // Indonesia di mode EN (badge + kanan atas kartu).
+              .replace(/^Sebulan$/i, "1 month")
+              .replace(/^Setahun$/i, "1 year")
+              .replace(/^Seminggu$/i, "1 week")
+              .replace(/^Aktif sebulan$/i, "Active for 1 month")
+              .replace(/^Aktif setahun$/i, "Active for 1 year")
+              .replace(/^Aktif seminggu$/i, "Active for 1 week")
+              .replace(/^1 bln$/i, "1 month")
+              .replace(/^(\d+) bln$/i, "$1 months")
+              .replace(/^1 thn$/i, "1 year")
+              .replace(/^(\d+) thn$/i, "$1 years")
+              .replace(/^Aktif 1 bln$/i, "Active for 1 month")
+              .replace(/^Aktif (\d+) bln$/i, "Active for $1 months")
+              .replace(/^Aktif 1 thn$/i, "Active for 1 year")
+              .replace(/^Aktif (\d+) thn$/i, "Active for $1 years")
+              .replace(/^Sehari$/i, "1 day")
+              .replace(/^Sejam$/i, "1 hour")
+              .replace(/^(?:Setengah Tahun|Semester)$/i, "6 months")
+              .replace(/^(?:Triwulan|Kuartal)$/i, "3 months")
+              .replace(/^Aktif sehari$/i, "Active for 1 day")
+              .replace(/^Aktif sejam$/i, "Active for 1 hour")
+              .replace(/^Aktif (?:setengah tahun|semester)$/i, "Active for 6 months")
+              .replace(/^Aktif (?:triwulan|kuartal)$/i, "Active for 3 months")
+              .replace(/^1 hr$/i, "1 day")
+              .replace(/^(\d+) hr$/i, "$1 days")
+              .replace(/^1 jm$/i, "1 hour")
+              .replace(/^(\d+) jm$/i, "$1 hours")
+              .replace(/^1 mnt$/i, "1 minute")
+              .replace(/^(\d+) mnt$/i, "$1 minutes")
+              .replace(/^1 bl$/i, "1 month")
+              .replace(/^(\d+) bl$/i, "$1 months")
+              .replace(/^1 th$/i, "1 year")
+              .replace(/^(\d+) th$/i, "$1 years")
+              .replace(/^Aktif 1 hr$/i, "Active for 1 day")
+              .replace(/^Aktif (\d+) hr$/i, "Active for $1 days")
+              .replace(/^Aktif 1 jm$/i, "Active for 1 hour")
+              .replace(/^Aktif (\d+) jm$/i, "Active for $1 hours")
+              .replace(/^Aktif 1 mnt$/i, "Active for 1 minute")
+              .replace(/^Aktif (\d+) mnt$/i, "Active for $1 minutes")
+              .replace(/^Aktif 1 bl$/i, "Active for 1 month")
+              .replace(/^Aktif (\d+) bl$/i, "Active for $1 months")
+              .replace(/^Aktif 1 th$/i, "Active for 1 year")
+              .replace(/^Aktif (\d+) th$/i, "Active for $1 years")
+              // Badge bawaan admin lain sebelumnya tetap Indonesia di
+              // mode EN walau planBool mengenalinya sebagai populer.
+              .replace(/^Unggulan$/i, "Featured")
+              .replace(/^Rekomendasi$/i, "Recommended")
+              .replace(/^Terlaris$/i, "Best Seller")
+              .replace(/^Terbatas$/i, "Limited")
+              .replace(/^Baru$/i, "New")
+              .replace(/^Promo Terbatas$/i, "Limited Promo")
+              .replace(/^Paling Laris$/i, "Best Seller")
+              .replace(/^Favorit$/i, "Favorite")
+              .replace(/^Pilihan Terbaik$/i, "Best Choice")
+              .replace(/^Penawaran Terbatas$/i, "Limited Offer")
+              .replace(/^Hemat Besar$/i, "Big Savings")
               .replace(/^Aktif (\d+) jam sejak email terdaftar$/i, "Active for $1 hours from sign-up")
               .replace(/^Aktif (\d+) Hari$/i, "Active for $1 days")
               .replace(/^Aktif (\d+) Jam$/i, "Active for $1 hours")
@@ -264,27 +424,68 @@ export default function Pricing() {
               .replace(/^(\d+) Tahun$/i, "$1 years")
               .replace(/^Aktif (\d+) Bulan$/i, "Active for $1 months")
               .replace(/^Aktif (\d+) Tahun$/i, "Active for $1 years")
+              .replace(/^Uji Coba Gratis 1[.,]0 (?:Jam|Hari|Menit)$/i, (_m) => `Free 1-${/menit/i.test(_m) ? "minute" : /hari/i.test(_m) ? "day" : "hour"} trial`)
+              .replace(/^Uji Coba Gratis (\d+)[.,](\d+) (?:Jam|Hari|Menit)$/i, (_m, a, b) => `Free ${a}.${b}-${/menit/i.test(_m) ? "minute" : /hari/i.test(_m) ? "day" : "hour"} trial`)
+              .replace(/^Uji Coba Gratis (\d+) (?:Jam|Hari|Menit)$/i, (_m, n) => `Free ${n}-${/menit/i.test(_m) ? "minute" : /hari/i.test(_m) ? "day" : "hour"} trial`)
+              .replace(/^Aktif (\d+)[.,](\d+) (?:jam|hari|menit) sejak (?:pembayaran|pendaftaran)$/i, (_m, a, b) => `Active for ${a}.${b} ${/menit/i.test(_m) ? "minutes" : /hari/i.test(_m) ? "days" : "hours"} from ${/pembayaran/i.test(_m) ? "payment" : "sign-up"}`)
+              .replace(/^Aktif (\d+) (?:jam|hari|menit) sejak (?:pembayaran|pendaftaran)$/i, (_m, n) => `Active for ${n} ${/menit/i.test(_m) ? "minutes" : /hari/i.test(_m) ? "days" : "hours"} from ${/pembayaran/i.test(_m) ? "payment" : "sign-up"}`)
               .replace(/^Uji Coba Gratis$/i, "Free Trial");
             // Isi kartu bawaan sistem (tagline + fitur) sebelumnya tetap
             // Indonesia penuh di mode EN. Terjemahkan hanya kalimat
             // bawaan persis (angka durasi/harga ikut nilai realtime);
             // teks custom admin lain apa adanya.
+            // Nominal per bulan berdesimal sen ("Rp 29.083,50"/
+            // "Rp 29,083.00") sebelumnya semua pemisah dibuang jadi
+            // 100x lipat di mode EN. Pemisah terakhir ber-2 digit = sen.
+            const enRpAmount = (amt: string) => {
+              let v = String(amt).trim();
+              const sen = v.match(/^(.*)[.,](\d{2})$/);
+              if (sen && /[.,]/.test(sen[1])) v = `${sen[1].replace(/[.,]/g, "")}.${sen[2]}`;
+              else if (sen && sen[1].length <= 3) v = `${sen[1]}.${sen[2]}`;
+              else v = v.replace(/[.,]/g, "");
+              const n = Number(v);
+              return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : amt;
+            };
             const enCopy = (s: string) => !en ? s : s
               .replace(/^Coba semua fitur gratis, tanpa komitmen dan tanpa kartu kredit\.$/i, "Try every feature free, no commitment and no credit card.")
               .replace(/^Coba semua fitur, tanpa komitmen dan tanpa kartu kredit\.$/i, "Try every feature, no commitment and no credit card.")
               .replace(/^Pilihan fleksibel per bulan untuk mengelola arus kas pribadi\.$/i, "A flexible monthly option for managing your personal cash flow.")
+              .replace(/^Pilihan hemat selama (\d+)[.,](\d+) bulan untuk membangun disiplin keuangan\.$/i, "A money-saving $1.$2-month option for building financial discipline.")
               .replace(/^Pilihan hemat selama (\d+) bulan untuk membangun disiplin keuangan\.$/i, "A money-saving $1-month option for building financial discipline.")
+              .replace(/^Pilihan hemat selama (\d+)[.,](\d+) hari untuk membangun disiplin keuangan\.$/i, "A money-saving $1.$2-day option for building financial discipline.")
               .replace(/^Pilihan hemat selama (\d+) hari untuk membangun disiplin keuangan\.$/i, "A money-saving $1-day option for building financial discipline.")
-              .replace(/^Nilai terbaik, sekitar Rp([\d.]+) per bulan, untuk kendali keuangan penuh\.$/i, (_m, amt) => `Best value, about Rp ${Number(String(amt).replace(/\./g, "")).toLocaleString("en-US")} per month, for full control of your finances.`)
+              .replace(/^Nilai terbaik, sekitar Rp\s?([\d.,]+)(?:,-)? per bulan, untuk kendali keuangan penuh\.$/i, (_m, amt) => `Best value, about Rp ${enRpAmount(amt)} per month, for full control of your finances.`)
               .replace(/^Akses penuh ke semua fitur unggulan$/i, "Full access to all key features")
+              .replace(/^Aktif (\d+)[.,](\d+) jam sejak email terdaftar$/i, "Active for $1.$2 hours from sign-up")
               .replace(/^Aktif (\d+) jam sejak email terdaftar$/i, "Active for $1 hours from sign-up")
               .replace(/^Anggaran terencana dan banyak dompet$/i, "Planned budgets and multiple wallets")
               .replace(/^Asisten keuangan AI dan bot Telegram$/i, "AI finance assistant and Telegram bot")
               .replace(/^Gratis, tanpa biaya tersembunyi$/i, "Free, no hidden fees")
               .replace(/^Tanpa biaya tersembunyi$/i, "No hidden fees")
               .replace(/^Aktif 1 jam sejak email terdaftar$/i, "Active for 1 hour from sign-up")
+              .replace(/^Aktif 1 (?:menit|hari) sejak email terdaftar$/i, (_m) => `Active for 1 ${/menit/i.test(_m) ? "minute" : "day"} from sign-up`)
+              .replace(/^Aktif (\d+)[.,](\d+) (?:menit|hari) sejak email terdaftar$/i, (_m, a, b) => `Active for ${a}.${b} ${/menit/i.test(_m) ? "minutes" : "days"} from sign-up`)
+              .replace(/^Aktif (\d+) (?:menit|hari) sejak email terdaftar$/i, (_m, n) => `Active for ${n} ${/menit/i.test(_m) ? "minutes" : "days"} from sign-up`)
               .replace(/^Akses penuh ke semua fitur selama 1 hari$/i, "Full access to all features for 1 day")
+              .replace(/^Akses penuh ke semua fitur selama sehari$/i, "Full access to all features for 1 day")
+              .replace(/^Akses penuh ke semua fitur selama sejam$/i, "Full access to all features for 1 hour")
+              .replace(/^Akses penuh ke semua fitur selama seminggu$/i, "Full access to all features for 1 week")
+              .replace(/^Akses penuh ke semua fitur selama sebulan$/i, "Full access to all features for 1 month")
+              .replace(/^Akses penuh ke semua fitur selama setahun$/i, "Full access to all features for 1 year")
+              .replace(/^Akses penuh ke semua fitur selama (?:setengah tahun|semester)$/i, "Full access to all features for 6 months")
+              .replace(/^Akses penuh ke semua fitur selama (?:triwulan|kuartal)$/i, "Full access to all features for 3 months")
+              .replace(/^Akses penuh ke semua fitur selama (\d+) menit$/i, "Full access to all features for $1 minutes")
+              .replace(/^Akses penuh ke semua fitur selama (\d+) jam$/i, "Full access to all features for $1 hours")
+              .replace(/^Akses penuh ke semua fitur selama (\d+)[.,](\d+) hari$/i, "Full access to all features for $1.$2 days")
               .replace(/^Akses penuh ke semua fitur selama (\d+) hari$/i, "Full access to all features for $1 days")
+              .replace(/^Akses penuh ke semua fitur selama (\d+)[.,](\d+) jam$/i, "Full access to all features for $1.$2 hours")
+              .replace(/^Akses penuh ke semua fitur selama (\d+)[.,](\d+) menit$/i, "Full access to all features for $1.$2 minutes")
+              .replace(/^Akses penuh ke semua fitur selama (\d+)[.,](\d+) bulan$/i, "Full access to all features for $1.$2 months")
+              .replace(/^Akses penuh ke semua fitur selama (\d+) bulan$/i, "Full access to all features for $1 months")
+              .replace(/^Akses penuh ke semua fitur selama (\d+)[.,](\d+) tahun$/i, "Full access to all features for $1.$2 years")
+              .replace(/^Akses penuh ke semua fitur selama (\d+) tahun$/i, "Full access to all features for $1 years")
+              .replace(/^Aktif (\d+)[.,](\d+) (?:jam|hari|menit) sejak (?:pembayaran|pendaftaran)$/i, (_m, a, b) => `Active for ${a}.${b} ${/menit/i.test(_m) ? "minutes" : /hari/i.test(_m) ? "days" : "hours"} from ${/pembayaran/i.test(_m) ? "payment" : "sign-up"}`)
+              .replace(/^Aktif (\d+) (?:jam|hari|menit) sejak (?:pembayaran|pendaftaran)$/i, (_m, n) => `Active for ${n} ${/menit/i.test(_m) ? "minutes" : /hari/i.test(_m) ? "days" : "hours"} from ${/pembayaran/i.test(_m) ? "payment" : "sign-up"}`)
               .replace(/^Konsultasi dengan penasihat keuangan AI$/i, "Consultations with the AI finance advisor")
               .replace(/^Pencatatan cepat melalui bot Telegram$/i, "Quick logging via the Telegram bot")
               .replace(/^Sinkronisasi di banyak perangkat$/i, "Sync across multiple devices")
@@ -293,7 +494,7 @@ export default function Pricing() {
               .replace(/^Pelacak investasi saham dan logam mulia$/i, "Stock and precious-metal investment tracker")
               .replace(/^Panduan melunasi utang dari saldo terkecil$/i, "Debt payoff guide starting from the smallest balance")
               .replace(/^Unduh laporan keuangan dalam format Excel dan PDF$/i, "Download financial reports in Excel and PDF")
-              .replace(/^Setara sekitar Rp([\d.]+) per bulan$/i, (_m, amt) => `Equivalent to about Rp ${Number(String(amt).replace(/\./g, "")).toLocaleString("en-US")} per month`)
+              .replace(/^Setara sekitar Rp\s?([\d.,]+)(?:,-)? per bulan$/i, (_m, amt) => `Equivalent to about Rp ${enRpAmount(amt)} per month`)
               .replace(/^Akses prioritas ke fitur AI terbaru$/i, "Priority access to the newest AI features")
               .replace(/^Penyimpanan cadangan cloud tanpa batas$/i, "Unlimited cloud backup storage")
               .replace(/^Konsultasi dan bantuan prioritas 24\/7$/i, "Priority consultation and support 24/7");
@@ -304,20 +505,50 @@ export default function Pricing() {
             // bukan "2 Hari". Jam hanya menang bila sah untuk paket
             // pendek/setara durationDays, selaras guard sync/aktivasi.
             const usableHours = rawHours !== null && rawHours > 0 && rawHours <= 3650 * 24
-              && (isTrial || rawHours <= 48 || (rawDays !== null && rawHours === rawDays * 24))
+              && (isTrial || (rawDays !== null && rawDays <= 2 && rawHours <= Math.max(48, rawDays * 24))
+                || (rawDays !== null && Math.abs(rawHours - rawDays * 24) < 1e-9))
               ? rawHours : null;
-            const formatHours = (hours: number) => Number.isInteger(hours)
-              ? `${hours} Jam`
-              : `${Math.round(hours * 60)} Menit`;
-            const formatDays = (days: number) => `${String(days).replace(".", en ? "." : ",")} Hari`;
-            const durationShort = enLabel(planText(plan.durationShort, 40))
+            // Jam pecahan besar sebelumnya jadi ribuan menit
+            // (36,5 jam -> "2190 Menit"); di bawah 2 jam menit presisi
+            // (90 Menit), selebihnya jam desimal koma selaras sync.
+            const formatHours = (hours: number) => {
+              if (hours >= 48 && hours % 24 === 0) return `${String(Math.round((hours / 24) * 10000) / 10000).replace(".", ",")} Hari`;
+              if (Number.isInteger(hours)) return `${hours} Jam`;
+              if (hours < 2) {
+                const mins = Math.max(1, Math.round(hours * 60));
+                // 1,999 jam membulat 120 Menit / 0,999 jam 60 Menit:
+                // tampilkan jam utuhnya, bukan menit yang setara jam.
+                if (mins >= 120) return "2 Jam";
+                if (mins === 60) return "1 Jam";
+                return `${mins} Menit`;
+              }
+              return `${String(Math.round(hours * 10000) / 10000).replace(".", ",")} Jam`;
+            };
+            const formatDays = (days: number) => days < 1 / 1440
+              ? "1 Menit"
+              // Di bawah sehari bahasa awamnya Jam/Menit, bukan
+              // "0,5 Hari" (selaras label sync subscription).
+              : days < 1 ? formatHours(days * 24)
+              : `${String(Math.round(days * 10000) / 10000).replace(".", en ? "." : ",")} Hari`;
+            const rawDurationShort = planText(plan.durationShort, 40);
+            const durationShort = enLabel(rawDays !== null && rawDays > 0 && rawDays < 1
+                && /^\d+(?:[.,]\d+)? Hari$/i.test(rawDurationShort)
+                ? formatDays(rawDays) : rawDurationShort)
               || (usableHours !== null ? enLabel(formatHours(usableHours))
                 : rawDays !== null && rawDays > 0 && rawDays <= 3650 ? enLabel(formatDays(rawDays)) : "");
             // Tanpa fallback durationShort: label kosong sebelumnya
             // menampilkan durasi yang sama dua kali (kanan atas kartu
             // dan baris jam di bawah harga).
-            const durationLabel = enLabel(planText(plan.durationLabel, 80))
-              || (durationShort ? (en ? `Active for ${durationShort.replace(/^\d+/, (n) => n)}` : `Aktif ${durationShort}`) : "");
+            // durationShort custom bisa sudah frasa penuh ("Aktif 30 Hari"):
+            // fallback jangan menggandakan awalan "Aktif Aktif...".
+            const rawDurationLabel = planText(plan.durationLabel, 80);
+            const durationLabel = enLabel(rawDays !== null && rawDays > 0 && rawDays < 1
+                && /^Aktif(?: selama)? \d+(?:[.,]\d+)? Hari$/i.test(rawDurationLabel)
+                ? `Aktif ${formatDays(rawDays)}` : rawDurationLabel)
+              || (durationShort
+                ? (/^(?:aktif|active\b)/i.test(durationShort) ? durationShort
+                  : en ? `Active for ${durationShort}` : `Aktif ${durationShort}`)
+                : "");
             const tagline = enCopy(syncDiscountText(planText(plan.tagline)));
             const discountText = enLabel(syncDiscountText(planText(plan.discountText, 80)));
             const rawBadge = enLabel(syncDiscountText(planText(plan.badge, 60)));

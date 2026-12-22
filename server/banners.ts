@@ -61,10 +61,10 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
   {
     id: 'banner-paket',
     title: 'Mulai dari Uji Coba Gratis',
-    text: 'Coba semua fitur selama 24 jam, lalu lanjutkan hanya jika terasa membantu.',
+    text: 'Coba semua fitur pada masa uji coba, lalu lanjutkan hanya jika terasa membantu.',
     ctaLabel: 'Lihat Paket',
     titleEn: 'Start with a Free Trial',
-    textEn: 'Try every feature for 24 hours, then continue only if it truly helps.',
+    textEn: 'Try every feature during the trial, then continue only if it truly helps.',
     ctaLabelEn: 'View Plans',
     link: '/pricing',
     color: 'ungu',
@@ -74,17 +74,48 @@ export const DEFAULT_BANNERS: HomeBanner[] = [
   },
 ];
 
-const cleanText = (value: unknown, max: number) =>
-  String(value ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+const cleanText = (value: unknown, max: number) => {
+  // Hanya string yang sah: objek/angka/boolean dari data rusak
+  // sebelumnya jadi teks "[object Object]"/"123" dan lolos sebagai
+  // judul banner publik.
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/<[^>]*>/g, '').replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim();
+  // Potong per code point agar emoji di tepi batas tidak terbelah
+  // jadi karakter rusak.
+  return [...text].slice(0, max).join('').trim();
+};
+
+// Host privat/loopback/link-local/metadata tidak boleh jadi tujuan banner
+// publik (ikon resmi menuju alamat internal/penyamar).
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  return host === '::1' || host.startsWith('fe8') || host.startsWith('fe9') ||
+    host.startsWith('fea') || host.startsWith('feb') || host.startsWith('fc') || host.startsWith('fd');
+}
 
 function cleanLink(value: unknown): string | null {
-  const link = String(value ?? '').trim().slice(0, 500);
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string') return null;
+  const link = value.trim();
+  // Tautan kepanjangan ditolak, bukan dipotong diam-diam jadi URL lain.
+  if (link.length > 500) return null;
   if (!link) return '';
+  // Spasi/karakter kontrol/backslash/kutip di tengah tautan membuat href
+  // rusak atau menyamar; tolak, jangan simpan ke banner publik.
+  if (/[\s\u0000-\u001F\u007F\\"'`<>]/.test(link)) return null;
   // Tautan internal aplikasi: hanya route yang benar-benar ada,
   // agar admin tidak menyimpan link rusak ke banner publik.
   if (link.startsWith('/') && !link.startsWith('//')) {
-    const path = link.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
-    const publicRoutes = ['/', '/affiliate', '/program-afiliasi', '/pricing', '/landing/pro', '/features', '/about', '/visi-misi', '/faq', '/blog', '/contact', '/login', '/register', '/checkout', '/forgot-password', '/legal/privacy', '/legal/terms'];
+    // Router tidak peka huruf besar; "/PRICING" sah seperti "/pricing".
+    const path = (link.split(/[?#]/)[0].replace(/\/+$/, '') || '/').toLowerCase();
+    const publicRoutes = ['/', '/affiliate', '/afiliasi', '/program-afiliasi', '/pricing', '/harga', '/landing/pro', '/features', '/fitur', '/about', '/tentang', '/visi-misi', '/faq', '/blog', '/contact', '/kontak', '/login', '/register', '/checkout', '/forgot-password', '/legal/privacy', '/legal/terms'];
     const appRoutes = ['dashboard', 'budget', 'transactions', 'transactions/new', 'bills', 'goals', 'investments', 'accounts', 'net-worth', 'payday', 'profile', 'reports', 'settings', 'guide', 'settings/telegram', 'billing/checkout', 'billing/success'];
     if (publicRoutes.includes(path)) return link;
     if (path === '/app') return link;
@@ -94,26 +125,43 @@ function cleanLink(value: unknown): string | null {
   // Tautan luar hanya https, tanpa kredensial tertanam.
   try {
     const url = new URL(link);
-    if (url.protocol === 'https:' && !url.username && !url.password) return url.toString();
+    if (url.protocol === 'https:' && !url.username && !url.password && !isPrivateHost(url.hostname)) return url.toString();
   } catch { /* invalid */ }
   return null;
 }
 
-export function sanitizeBanners(input: unknown): { banners: HomeBanner[] } | { error: string } {
+export function sanitizeBanners(
+  input: unknown,
+  opts?: { salvage?: boolean },
+): { banners: HomeBanner[] } | { error: string } {
   if (!Array.isArray(input)) return { error: 'Data banner harus berupa daftar.' };
-  if (input.length > MAX_BANNERS) return { error: `Maksimal ${MAX_BANNERS} banner.` };
+  // Mode salvage (muat data tersimpan): baris rusak dilewati per baris agar
+  // satu banner korup tidak mengosongkan semua banner publik; simpan admin
+  // tetap ketat menolak seluruh payload.
+  const salvage = opts?.salvage === true;
+  if (!salvage && input.length > MAX_BANNERS) return { error: `Maksimal ${MAX_BANNERS} banner.` };
 
   const seen = new Set<string>();
   const banners: HomeBanner[] = [];
-  for (let i = 0; i < input.length; i++) {
+  for (let i = 0; i < input.length && banners.length < MAX_BANNERS; i++) {
     const raw: any = input[i] || {};
     const title = cleanText(raw.title, 80);
     const text = cleanText(raw.text, 180);
     const ctaLabel = cleanText(raw.ctaLabel, 32);
     const link = cleanLink(raw.link);
-    if (!title) return { error: `Banner ke-${i + 1}: judul wajib diisi.` };
-    if (link === null) return { error: `Banner ke-${i + 1}: tautan harus diawali / atau https:// yang sah.` };
-    if (link && !ctaLabel) return { error: `Banner ke-${i + 1}: teks tombol wajib diisi bila ada tautan.` };
+    // Judul simbol/emoji saja tampil sebagai banner kosong makna.
+    if (!title || !/[\p{L}\p{N}]/u.test(title)) {
+      if (salvage) continue;
+      return { error: `Banner ke-${i + 1}: judul wajib diisi.` };
+    }
+    if (link === null) {
+      if (salvage) continue;
+      return { error: `Banner ke-${i + 1}: tautan harus diawali / atau https:// yang sah.` };
+    }
+    if (link && !ctaLabel) {
+      if (salvage) continue;
+      return { error: `Banner ke-${i + 1}: teks tombol wajib diisi bila ada tautan.` };
+    }
 
     let id = cleanText(raw.id, 64).replace(/[^a-zA-Z0-9_-]/g, '');
     if (!id || seen.has(id)) id = `banner-${crypto.randomUUID()}`;
@@ -128,10 +176,21 @@ export function sanitizeBanners(input: unknown): { banners: HomeBanner[] } | { e
       textEn: cleanText(raw.textEn, 180),
       ctaLabelEn: cleanText(raw.ctaLabelEn, 32),
       link,
-      color: (BANNER_COLORS as readonly string[]).includes(raw.color) ? raw.color : 'biru',
-      placement: (BANNER_PLACEMENTS as readonly string[]).includes(raw.placement) ? raw.placement : 'both',
-      active: raw.active !== false,
-      order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : i + 1,
+      color: (BANNER_COLORS as readonly string[]).includes(String(raw.color ?? '').trim().toLowerCase())
+        ? String(raw.color).trim().toLowerCase()
+        : 'biru',
+      placement: (BANNER_PLACEMENTS as readonly string[]).includes(String(raw.placement ?? '').trim().toLowerCase())
+        ? String(raw.placement).trim().toLowerCase()
+        : 'both',
+      // String "false"/"0"/"nonaktif" dari data lama/API parsial sebelumnya
+      // truthy sehingga banner yang dinonaktifkan admin tetap tampil publik.
+      active: !(raw.active === false || raw.active === 0 ||
+        ['false', '0', 'no', 'off', 'tidak', 'nonaktif', 'inactive'].includes(String(raw.active ?? '').trim().toLowerCase())),
+      order: typeof raw.order === 'number' && Number.isFinite(raw.order)
+        ? raw.order
+        : typeof raw.order === 'string' && /^[+-]?\d+(\.\d+)?$/.test(raw.order.trim())
+          ? Number(raw.order.trim())
+          : i + 1,
     });
   }
   banners.sort((a, b) => a.order - b.order);
@@ -141,12 +200,15 @@ export function sanitizeBanners(input: unknown): { banners: HomeBanner[] } | { e
 
 async function loadBanners(pool: any): Promise<HomeBanner[]> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [STORE_KEY]);
-  let data = r.rows[0]?.data;
+  let data = r?.rows?.[0]?.data;
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
   // Belum pernah diatur admin: tampilkan banner bawaan.
-  if (!Array.isArray(data)) return DEFAULT_BANNERS;
-  const clean = sanitizeBanners(data);
-  return 'banners' in clean ? clean.banners : DEFAULT_BANNERS;
+  if (!Array.isArray(data)) return DEFAULT_BANNERS.map((b) => ({ ...b }));
+  const clean = sanitizeBanners(data, { salvage: true });
+  // Data tersimpan rusak (mis. >12 baris/judul kosong) tidak
+  // menghidupkan lagi banner bawaan yang mungkin sudah dihapus admin;
+  // tampil kosong jujur, admin bisa simpan ulang dari daftar kosong.
+  return 'banners' in clean ? clean.banners : [];
 }
 
 async function saveBanners(pool: any, banners: HomeBanner[]) {
@@ -162,7 +224,10 @@ export function registerBannerRoutes(app: express.Express, pool: any) {
   // beranda membuat perubahan admin tampil realtime tanpa reload.
   app.get('/api/banners', async (req, res) => {
     try {
-      const placement = String(req.query.placement || 'both');
+      const rawPlacement = Array.isArray(req.query.placement) ? req.query.placement[0] : req.query.placement;
+      const placement = (BANNER_PLACEMENTS as readonly string[]).includes(String(rawPlacement ?? '').trim().toLowerCase())
+        ? String(rawPlacement).trim().toLowerCase()
+        : 'both';
       const banners = (await loadBanners(pool)).filter(
         (b) => b.active && (placement === 'both' || b.placement === 'both' || b.placement === placement),
       );

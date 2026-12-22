@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId, useMemo } from 'react';
 import {
   Area,
   AreaChart,
@@ -28,6 +28,29 @@ export interface ExpenseSlice {
 
 const CHART_COLORS = ['#2563EB', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#06B6D4', '#EF4444'];
 
+
+// Nominal grafik adalah besaran (pemasukan/pengeluaran), bukan saldo:
+// data rusak (NaN/Infinity/negatif/objek/boolean) tidak boleh membuat
+// sumbu meloncat atau batang terbalik. String tergrup sah dari data
+// lama ("49.000", "Rp 349.000,00", "49,000") tetap terbaca benar;
+// hex/notasi ilmiah ditolak jadi 0, selaras parser nominal lane lain.
+const chartAmount = (val: unknown): number => {
+  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : 0;
+  if (typeof val !== 'string') return 0;
+  const s = val.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+    .replace(/^(?:rp\.?|idr)\s*/i, '').replace(/\s*(?:rupiah)$/i, '').trim();
+  if (!/^\+?\d{1,3}(?:[., ]\d{3})+(?:[.,]\d{1,2})?$|^\+?\d+(?:[.,]\d{1,2})?$/.test(s)) return 0;
+  const grouped = s.replace(/^\+/, '').replace(/[., ](?=\d{3}(?:[., ]|$))/g, '');
+  const n = Number(grouped.replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const cleanLabel = (val: unknown, fallback: string): string => {
+  if (typeof val !== 'string') return fallback;
+  const s = val.replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '').trim();
+  return s ? Array.from(s).slice(0, 40).join('') : fallback;
+};
+
 const tooltipStyle = {
   backgroundColor: 'var(--ut-tooltip-bg)',
   borderColor: 'var(--ut-tooltip-border)',
@@ -37,84 +60,145 @@ const tooltipStyle = {
   color: 'var(--ut-ink)',
 };
 
-const axisTickFormatter = (val: number) => {
+export const axisTickFormatter = (val: number) => {
   const n = Number.isFinite(val) ? val : 0;
   const abs = Math.abs(n);
-  if (abs >= 1000000) {
-    const jt = n / 1000000;
+  // Pembulatan tidak boleh menghasilkan "1000rb"/"1000Jt": naikkan
+  // satuan bila hasil bulat menyentuh 1000 (999.999 -> 1Jt).
+  if (abs >= 999500000) {
+    const m = Math.round((n / 1000000000) * 10) / 10;
+    return `${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(1).replace('.', ',')}M`;
+  }
+  if (abs >= 999500) {
+    const jt = Math.round((n / 1000000) * 10) / 10;
     return `${Number.isInteger(jt) ? jt.toFixed(0) : jt.toFixed(1).replace('.', ',')}Jt`;
   }
   if (abs >= 1000) return `${Math.round(n / 1000)}rb`;
   return `${Math.round(n)}`;
 };
 
-const tooltipFormatter = (val: number) => formatRupiah(Number.isFinite(val) ? val : 0);
+const tooltipFormatter = (val: number) => formatRupiah(chartAmount(val));
 
 export const CashFlowChart: React.FC<{
   data: CashFlowPoint[];
   style: 'area' | 'bar';
   incomeLabel: string;
   expenseLabel: string;
-}> = ({ data, style, incomeLabel, expenseLabel }) => (
-  <ResponsiveContainer width="100%" height="100%">
-    {style === 'bar' ? (
-      <BarChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
-        <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
-        <YAxis stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
-        <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-        <Bar dataKey="income" name={incomeLabel} fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
-        <Bar dataKey="expense" name={expenseLabel} fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
-      </BarChart>
-    ) : (
-      <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-        <defs>
-          <linearGradient id="cobaltIncomeGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#2563EB" stopOpacity={0.26} />
-            <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
-          </linearGradient>
-          <linearGradient id="slateExpenseGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#94A3B8" stopOpacity={0.24} />
-            <stop offset="95%" stopColor="#94A3B8" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
-        <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
-        <YAxis stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
-        <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
-        <Area type="monotone" dataKey="income" name={incomeLabel} stroke="#2563EB" fillOpacity={1} fill="url(#cobaltIncomeGrad)" strokeWidth={2.5} />
-        <Area type="monotone" dataKey="expense" name={expenseLabel} stroke="#64748B" fillOpacity={1} fill="url(#slateExpenseGrad)" strokeWidth={2.5} />
-      </AreaChart>
-    )}
-  </ResponsiveContainer>
-);
+}> = ({ data, style, incomeLabel, expenseLabel }) => {
+  // ID gradien unik per instance: dua grafik area dalam satu halaman
+  // (Beranda + Laporan) sebelumnya berbagi id yang sama, grafik kedua
+  // memakai definisi pertama dan bisa kehilangan isi saat yang pertama
+  // unmount.
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const incomeGradId = `cobaltIncomeGrad-${uid}`;
+  const expenseGradId = `slateExpenseGrad-${uid}`;
+  const safeData = useMemo(
+    () =>
+      (Array.isArray(data) ? data : [])
+        .filter((p) => p && typeof p === 'object')
+        .slice(-24)
+        .map((p) => ({
+          month: cleanLabel(p.month, '-'),
+          income: chartAmount(p.income),
+          expense: chartAmount(p.expense),
+        })),
+    [data]
+  );
+  const totalIncome = safeData.reduce((sum, p) => sum + p.income, 0);
+  const totalExpense = safeData.reduce((sum, p) => sum + p.expense, 0);
+  return (
+    <div
+      className="h-full w-full"
+      role="img"
+      aria-label={`${cleanLabel(incomeLabel, 'Pemasukan')} ${formatRupiah(totalIncome)}, ${cleanLabel(expenseLabel, 'Pengeluaran')} ${formatRupiah(totalExpense)}`}
+    >
+      <ResponsiveContainer width="100%" height="100%">
+        {style === 'bar' ? (
+          <BarChart data={safeData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
+            <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
+            <YAxis width={44} stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
+            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <Bar dataKey="income" name={incomeLabel} fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
+            <Bar dataKey="expense" name={expenseLabel} fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
+          </BarChart>
+        ) : (
+          <AreaChart data={safeData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id={incomeGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#2563EB" stopOpacity={0.26} />
+                <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
+              </linearGradient>
+              <linearGradient id={expenseGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#94A3B8" stopOpacity={0.24} />
+                <stop offset="95%" stopColor="#94A3B8" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
+            <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
+            <YAxis width={44} stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
+            <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+            <Area type="monotone" dataKey="income" name={incomeLabel} stroke="#2563EB" fillOpacity={1} fill={`url(#${incomeGradId})`} strokeWidth={2.5} />
+            <Area type="monotone" dataKey="expense" name={expenseLabel} stroke="#64748B" fillOpacity={1} fill={`url(#${expenseGradId})`} strokeWidth={2.5} />
+          </AreaChart>
+        )}
+      </ResponsiveContainer>
+    </div>
+  );
+};
 
 export const ExpenseDonutChart: React.FC<{ data: ExpenseSlice[] }> = ({ data }) => {
-  const safeData = (Array.isArray(data) ? data : []).filter(
-    (slice) => slice && Number.isFinite(slice.value) && slice.value > 0
-  );
+  const safeData = useMemo(() => {
+    // Nama kategori sama digabung satu irisan (sebelumnya dua irisan
+    // terbaca sebagai kategori berbeda di tooltip), nama non-string
+    // tidak tampil "[object Object]".
+    const byName = new Map<string, number>();
+    for (const slice of Array.isArray(data) ? data : []) {
+      if (!slice || typeof slice !== 'object') continue;
+      const value = chartAmount(slice.value);
+      if (value <= 0) continue;
+      const name = cleanLabel(slice.name, 'Lainnya');
+      byName.set(name, (byName.get(name) || 0) + value);
+    }
+    return Array.from(byName, ([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 12);
+  }, [data]);
+  const total = safeData.reduce((sum, s) => sum + s.value, 0);
   return (
-  <ResponsiveContainer width="100%" height="100%">
-    <PieChart>
-      <Pie
-        data={safeData}
-        cx="50%"
-        cy="50%"
-        innerRadius={52}
-        outerRadius={76}
-        paddingAngle={3}
-        dataKey="value"
-        stroke="none"
-      >
-        {safeData.map((_, index) => (
-          <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-        ))}
-      </Pie>
-      <Tooltip
-        contentStyle={{ ...tooltipStyle, borderRadius: '12px' }}
-        formatter={tooltipFormatter}
-      />
-    </PieChart>
-  </ResponsiveContainer>
+    <div
+      className="h-full w-full"
+      role="img"
+      aria-label={safeData.map((s) => `${s.name} ${formatRupiah(s.value)}`).join(', ') || 'Tidak ada data pengeluaran'}
+    >
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie
+            data={safeData}
+            cx="50%"
+            cy="50%"
+            innerRadius={52}
+            outerRadius={76}
+            paddingAngle={safeData.length > 1 ? 3 : 0}
+            dataKey="value"
+            nameKey="name"
+            stroke="none"
+          >
+            {safeData.map((slice, index) => (
+              <Cell key={`cell-${slice.name}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+            ))}
+          </Pie>
+          <Tooltip
+            contentStyle={{ ...tooltipStyle, borderRadius: '12px' }}
+            formatter={(val: number, name: string) => [
+              total > 0
+                ? `${formatRupiah(chartAmount(val))} (${Math.round((chartAmount(val) / total) * 100)}%)`
+                : formatRupiah(chartAmount(val)),
+              name,
+            ]}
+          />
+        </PieChart>
+      </ResponsiveContainer>
+    </div>
   );
 };

@@ -66,23 +66,80 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'id', description: 'Ganti bahasa bot ke Indonesia' },
 ];
 
+const cleanBotText = (value: any, max = 300): string => {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value).normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim().slice(0, max);
+};
 const escapeHtml = (value: any): string =>
-  String(value ?? '')
+  cleanBotText(value, 1000)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
-const formatRp = (amount: number, lang: 'id' | 'en' = 'id'): string =>
-  `Rp ${Math.round(Number(amount) || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')}`;
+// Money from stored JSON may be a grouped string ("49.000", "Rp 349.000,00",
+// "49,000"); Number() turned those into 49/NaN in bot totals and balances.
+// Hex/scientific/boolean/object junk is 0, never a real amount.
+const numAmount = (value: any): number => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value !== 'string') return 0;
+  let v = value.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\s]/g, '')
+    .replace(/^(?:rp\.?|idr)/i, '').replace(/(?:rupiah|,-)$/i, '');
+  if (!/^[+-]?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?)$/.test(v)) return 0;
+  const neg = v.startsWith('-'); v = v.replace(/^[+-]/, '');
+  const lastDot = v.lastIndexOf('.'), lastComma = v.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) {
+    const dec = Math.max(lastDot, lastComma);
+    v = v.slice(0, dec).replace(/[.,]/g, '') + '.' + v.slice(dec + 1);
+  } else if (/^\d{1,3}(?:[.,]\d{3})+$/.test(v)) v = v.replace(/[.,]/g, '');
+  else v = v.replace(',', '.');
+  const n = Number(v);
+  return Number.isFinite(n) ? (neg ? -n : n) : 0;
+};
 
-// ISO date -> readable date in bot language (22 Des 2026 / 22 Dec 2026)
+const formatRp = (amount: any, lang: 'id' | 'en' = 'id'): string =>
+  `Rp ${Math.round(numAmount(amount)).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')}`;
+
+// ISO date -> readable date in bot language (22 Des 2026 / 22 Dec 2026).
+// Impossible calendar dates (2026-02-31, month 13) and junk render '-',
+// never a rolled-over or raw value; datetimes/epochs use Asia/Jakarta.
+const parseBotInstant = (value: any): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const ms = value < 1e11 ? value * 1000 : value;
+    return ms < 4102444800000 ? ms : null;
+  }
+  if (typeof value !== 'string') return null;
+  const v = cleanBotText(value, 64);
+  if (/^\d+(?:\.\d+)?$/.test(v)) return parseBotInstant(Number(v));
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?)?$/.exec(v);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 2020 || y > 2100 || check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  if (!m[4]) return Date.UTC(y, mo - 1, d);
+  const [hh, mm, ss] = [Number(m[4]), Number(m[5]), Number(m[6] || 0)];
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+  let ms = Date.UTC(y, mo - 1, d, hh, mm, ss);
+  const zone = m[7];
+  if (!zone) ms -= 7 * 60 * 60 * 1000; // no zone = WIB wall time
+  else if (zone !== 'Z') {
+    const zm = /^([+-])(\d{2}):?(\d{2})$/.exec(zone);
+    if (!zm || Number(zm[2]) > 14 || Number(zm[3]) > 59 || (Number(zm[2]) === 14 && Number(zm[3]) > 0)) return null;
+    ms -= (zm[1] === '+' ? 1 : -1) * (Number(zm[2]) * 60 + Number(zm[3])) * 60000;
+  }
+  return ms;
+};
 const formatDateLang = (iso: any, lang: 'id' | 'en'): string => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-  if (!m) return String(iso || '-');
+  const ms = parseBotInstant(iso);
+  if (ms === null) return '-';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(ms);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
   const months = lang === 'en'
     ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
     : ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
-  return `${Number(m[3])} ${months[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+  return `${Number(get('day'))} ${months[Number(get('month')) - 1]} ${get('year')}`;
 };
 
 const getWibNow = (): Date =>
@@ -110,11 +167,11 @@ const ensureUserDataShape = (raw: any) => {
   u.transactions = objectRows(u.transactions);
   u.netWorthSnapshots = objectRows(u.netWorthSnapshots);
   u.investments = objectRows(u.investments);
-  u.paydayConfig = u.paydayConfig && typeof u.paydayConfig === 'object'
+  u.paydayConfig = u.paydayConfig && typeof u.paydayConfig === 'object' && !Array.isArray(u.paydayConfig)
     ? {
-        frequency: u.paydayConfig.frequency || 'monthly',
-        nextDate: u.paydayConfig.nextDate || getTodayWibStr(),
-        expectedIncome: Number(u.paydayConfig.expectedIncome || 0),
+        frequency: cleanBotText(u.paydayConfig.frequency, 40) || 'monthly',
+        nextDate: parseBotInstant(u.paydayConfig.nextDate) !== null ? cleanBotText(u.paydayConfig.nextDate, 64) : getTodayWibStr(),
+        expectedIncome: Math.max(0, numAmount(u.paydayConfig.expectedIncome)),
         rules: objectRows(u.paydayConfig.rules),
       }
     : { frequency: 'monthly', nextDate: getTodayWibStr(), expectedIncome: 0, rules: [] };
@@ -166,13 +223,19 @@ const getSubscriptionGate = async (pool: Pool, userId: string) => {
       daysLeft: null as number | null,
     };
   }
-  const expiresMs = new Date(sub.expiresAt).getTime();
+  const expiresMs = parseBotInstant(sub.expiresAt);
   const now = Date.now();
-  const isExpired = sub.status === 'expired' || now > expiresMs;
+  const statusKey = cleanBotText(sub.status, 40).toLowerCase();
+  if (expiresMs === null) {
+    // Corrupt expiry must not silently read as active forever.
+    const expiredByStatus = ['expired', 'kedaluwarsa', 'inactive', 'nonaktif'].includes(statusKey);
+    return { profile, sub, isExpired: expiredByStatus, inGracePeriod: false, isBlocked: expiredByStatus, daysLeft: expiredByStatus ? 0 : null as number | null };
+  }
+  const isExpired = ['expired', 'kedaluwarsa'].includes(statusKey) || now > expiresMs;
   const daysSinceExpiry = isExpired ? Math.floor((now - expiresMs) / (1000 * 60 * 60 * 24)) : -1;
   const inGracePeriod = isExpired && daysSinceExpiry >= 0 && daysSinceExpiry <= 7;
   const isBlocked = isExpired && daysSinceExpiry > 7;
-  const daysLeft = !isExpired ? Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24))) : 0;
+  const daysLeft = !isExpired ? Math.min(36500, Math.max(0, Math.ceil((expiresMs - now) / (1000 * 60 * 60 * 24)))) : 0;
   return { profile, sub, isExpired, inGracePeriod, isBlocked, daysLeft };
 };
 
@@ -643,32 +706,32 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const ym = getCurrentYmWib();
     const totalAssets = u.accounts
       .filter((a: any) => a.category === 'asset')
-      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      .reduce((s: number, a: any) => s + numAmount(a.balance), 0);
     const totalLiabilities = u.accounts
       .filter((a: any) => a.category === 'liability')
-      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      .reduce((s: number, a: any) => s + numAmount(a.balance), 0);
     const netWorth = totalAssets - totalLiabilities;
 
     const plannedIncome = u.budgetCategories
       .filter((c: any) => c.group === 'Pemasukan')
-      .reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+      .reduce((s: number, c: any) => s + numAmount(c.planned), 0);
     const plannedAlloc = u.budgetCategories
       .filter((c: any) => c.group !== 'Pemasukan')
-      .reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+      .reduce((s: number, c: any) => s + numAmount(c.planned), 0);
     const unassignedCash = plannedIncome - plannedAlloc;
 
     const monthIncome = u.transactions
       .filter((t: any) => t.type === 'income' && String(t.date || '').startsWith(ym))
-      .reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+      .reduce((s: number, t: any) => s + numAmount(t.amount), 0);
     const monthExpense = u.transactions
       .filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym))
-      .reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+      .reduce((s: number, t: any) => s + numAmount(t.amount), 0);
 
     const unpaidBills = u.bills.filter((b: any) => !b.isPaid);
-    const unpaidTotal = unpaidBills.reduce((s: number, b: any) => s + Number(b.amount || 0), 0);
-    const totalSf = u.sinkingFunds.reduce((s: number, f: any) => s + Number(f.currentAmount || 0), 0);
+    const unpaidTotal = unpaidBills.reduce((s: number, b: any) => s + numAmount(b.amount), 0);
+    const totalSf = u.sinkingFunds.reduce((s: number, f: any) => s + numAmount(f.currentAmount), 0);
     const totalInv = u.investments.reduce(
-      (s: number, i: any) => s + Number(i.quantity || 0) * Number(i.currentPrice || i.averageBuyPrice || 0),
+      (s: number, i: any) => s + numAmount(i.quantity) * numAmount(i.currentPrice || i.averageBuyPrice),
       0
     );
 
@@ -711,8 +774,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const lang = botLang(rawUser);
     const assets = u.accounts.filter((a: any) => a.category === 'asset');
     const debts = u.accounts.filter((a: any) => a.category === 'liability');
-    const totalAssets = assets.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
-    const totalDebt = debts.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+    const totalAssets = assets.reduce((s: number, a: any) => s + numAmount(a.balance), 0);
+    const totalDebt = debts.reduce((s: number, a: any) => s + numAmount(a.balance), 0);
 
     let text = t(lang, `💳 <b>REKENING, DOMPET &amp; HUTANG</b>\n\n`, `💳 <b>ACCOUNTS, WALLETS &amp; DEBT</b>\n\n`);
     text += `<b>${t(lang, 'Aset &amp; Dompet', 'Assets &amp; Wallets')} (${assets.length}):</b> ${t(lang, 'Total', 'Total')} ${formatRp(totalAssets, lang)}\n`;
@@ -760,13 +823,13 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const spentByCategory = new Map<string, number>();
     for (const tx of monthExpenses) {
       const k = String(tx.category || '').toLowerCase();
-      spentByCategory.set(k, (spentByCategory.get(k) || 0) + Number(tx.amount || 0));
+      spentByCategory.set(k, (spentByCategory.get(k) || 0) + numAmount(tx.amount));
     }
 
     const incomeCats = u.budgetCategories.filter((c: any) => c.group === 'Pemasukan');
     const expenseCats = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan');
-    const plannedIncome = incomeCats.reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
-    const plannedExpense = expenseCats.reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const plannedIncome = incomeCats.reduce((s: number, c: any) => s + numAmount(c.planned), 0);
+    const plannedExpense = expenseCats.reduce((s: number, c: any) => s + numAmount(c.planned), 0);
     const unassigned = plannedIncome - plannedExpense;
 
     let text = t(lang, `🎯 <b>ANGGARAN BULANAN TERENCANA (${ym})</b>\nSemua pemasukan dibagi ke pos sampai habis.\n\n`, `🎯 <b>PLANNED MONTHLY BUDGET (${ym})</b>\nEvery rupiah of income is assigned to a budget post.\n\n`);
@@ -780,7 +843,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     } else {
       expenseCats.slice(0, 14).forEach((c: any) => {
         const spent = spentByCategory.get(String(c.name || '').toLowerCase()) || 0;
-        const pct = c.planned > 0 ? Math.round((spent / c.planned) * 100) : 0;
+        const plannedAmt = numAmount(c.planned);
+        const pct = plannedAmt > 0 ? Math.min(999, Math.round((spent / plannedAmt) * 100)) : 0;
         const statusIcon = pct >= 100 ? '🔴' : pct >= 80 ? '🟡' : '🟢';
         text += `${statusIcon} <b>${escapeHtml(c.name)}</b>: ${formatRp(spent, lang)} / ${formatRp(c.planned, lang)} (${pct}%)\n`;
       });
@@ -889,9 +953,9 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       text += t(lang, `Belum ada pos tabungan target yang dibuat.\n`, `No savings goals created yet.\n`);
     } else {
       u.sinkingFunds.forEach((f: any, i: number) => {
-        const cur = Number(f.currentAmount || 0);
-        const target = Math.max(1, Number(f.targetAmount || 1));
-        const pct = Math.min(100, Math.round((cur / target) * 100));
+        const cur = numAmount(f.currentAmount);
+        const target = Math.max(1, numAmount(f.targetAmount) || 1);
+        const pct = Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
         text += `${i + 1}. <b>${escapeHtml(f.name)}</b> (${pct}%)\n`;
         text += `    ${formatRp(cur, lang)} / ${formatRp(f.targetAmount, lang)} • ${t(lang, 'Target', 'Target date')}: ${escapeHtml(f.targetDate || '-')}\n`;
       });
@@ -917,9 +981,9 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       let totalCost = 0;
       let totalEstValue = 0;
       u.investments.forEach((inv: any, i: number) => {
-        const qty = Number(inv.quantity || 0);
-        const avg = Number(inv.averageBuyPrice || 0);
-        const curPrice = Number(inv.currentPrice || avg);
+        const qty = numAmount(inv.quantity);
+        const avg = numAmount(inv.averageBuyPrice);
+        const curPrice = inv.currentPrice == null ? avg : numAmount(inv.currentPrice);
         const cost = qty * avg;
         const val = qty * curPrice;
         totalCost += cost;
@@ -952,7 +1016,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       text += t(lang, `• Belum ada aturan pembagian gaji.\n`, `• No payday allocation rules yet.\n`);
     } else {
       pc.rules.forEach((r: any, i: number) => {
-        const amt = r.type === 'fixed' ? Number(r.value || 0) : Math.round(pc.expectedIncome * (Number(r.value || 0) / 100));
+        const amt = r.type === 'fixed' ? numAmount(r.value) : Math.round(pc.expectedIncome * (numAmount(r.value) / 100));
         const label = r.type === 'fixed' ? formatRp(r.value, lang) : `${r.value}% (${formatRp(amt, lang)})`;
         text += `${i + 1}. <b>${escapeHtml(r.categoryName)}</b>: ${label}\n`;
       });
@@ -975,10 +1039,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const lang = botLang(rawUser);
     const totalAssets = u.accounts
       .filter((a: any) => a.category === 'asset')
-      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      .reduce((s: number, a: any) => s + numAmount(a.balance), 0);
     const totalDebt = u.accounts
       .filter((a: any) => a.category === 'liability')
-      .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      .reduce((s: number, a: any) => s + numAmount(a.balance), 0);
     const netWorth = totalAssets - totalDebt;
 
     let text = t(lang, `💎 <b>PELACAK KEKAYAAN BERSIH (NET WORTH)</b>\n\n`, `💎 <b>NET WORTH TRACKER</b>\n\n`);
@@ -1012,8 +1076,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const lang = botLang(rawUser);
     const ym = getCurrentYmWib();
     const monthTxs = u.transactions.filter((t: any) => String(t.date || '').startsWith(ym));
-    const income = monthTxs.filter((t: any) => t.type === 'income').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
-    const expense = monthTxs.filter((t: any) => t.type === 'expense').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const income = monthTxs.filter((t: any) => t.type === 'income').reduce((s: number, t: any) => s + numAmount(t.amount), 0);
+    const expense = monthTxs.filter((t: any) => t.type === 'expense').reduce((s: number, t: any) => s + numAmount(t.amount), 0);
     const net = income - expense;
     const savingsRate = income > 0 ? Math.round((net / income) * 100) : 0;
 
@@ -1022,7 +1086,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       .filter((t: any) => t.type === 'expense')
       .forEach((t: any) => {
         const k = t.category || (lang === 'en' ? 'Other' : 'Lainnya');
-        catTotals.set(k, (catTotals.get(k) || 0) + Number(t.amount || 0));
+        catTotals.set(k, (catTotals.get(k) || 0) + numAmount(t.amount));
       });
     const topCats = Array.from(catTotals.entries())
       .sort((a, b) => b[1] - a[1])
@@ -1090,9 +1154,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const lang = botLang(rawUser);
     const gate = await getSubscriptionGate(pool, userId);
     const sub = gate.sub;
-    const expStr = sub?.expiresAt
-      ? new Date(sub.expiresAt).toLocaleDateString(lang === 'en' ? 'en-GB' : 'id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-      : '-';
+    const expStr = formatDateLang(sub?.expiresAt, lang);
 
     const text =
       t(lang, `👤 <b>INFO PROFIL &amp; PAKET</b>\n\n`, `👤 <b>PROFILE &amp; PLAN INFO</b>\n\n`) +
@@ -1121,11 +1183,11 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const monthExpenses = u.transactions.filter((t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym));
     const spentByCat = new Map<string, number>();
     monthExpenses.forEach((t: any) => {
-      spentByCat.set(t.category, (spentByCat.get(t.category) || 0) + Number(t.amount || 0));
+      spentByCat.set(t.category, (spentByCat.get(t.category) || 0) + numAmount(t.amount));
     });
 
-    const plannedIncome = u.budgetCategories.filter((c: any) => c.group === 'Pemasukan').reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
-    const plannedAlloc = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan').reduce((s: number, c: any) => s + Number(c.planned || 0), 0);
+    const plannedIncome = u.budgetCategories.filter((c: any) => c.group === 'Pemasukan').reduce((s: number, c: any) => s + numAmount(c.planned), 0);
+    const plannedAlloc = u.budgetCategories.filter((c: any) => c.group !== 'Pemasukan').reduce((s: number, c: any) => s + numAmount(c.planned), 0);
     const unassignedCash = plannedIncome - plannedAlloc;
 
     const payload = {
@@ -1150,14 +1212,14 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         } catch (err) {
           console.warn('[Telegram AI] smart fallback failed:', err);
         }
-        const allocatedId = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.allocated || 0), 0);
-        const spentId = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.spent || 0), 0);
+        const allocatedId = payload.budgetCategories.reduce((sum: number, c: any) => sum + numAmount(c.allocated), 0);
+        const spentId = payload.budgetCategories.reduce((sum: number, c: any) => sum + numAmount(c.spent), 0);
         return `📌 AI sedang tidak tersedia, ini ringkasan dari datamu.\n✅ Anggaran dialokasikan: ${formatRp(allocatedId, lang)}.\n✅ Terpakai bulan ini: ${formatRp(spentId, lang)}.\n${payload.unassignedCash >= 0 ? `✅ Dana belum dialokasikan: ${formatRp(payload.unassignedCash, lang)}.` : `⚠️ Anggaran defisit: ${formatRp(Math.abs(payload.unassignedCash), lang)}.`}\n💡 Langkah berikutnya: periksa kategori pengeluaran terbesar sebelum menambah pengeluaran baru.`;
       }
-      const allocated = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.allocated || 0), 0);
-      const spent = payload.budgetCategories.reduce((sum: number, c: any) => sum + Number(c.spent || 0), 0);
+      const allocated = payload.budgetCategories.reduce((sum: number, c: any) => sum + numAmount(c.allocated), 0);
+      const spent = payload.budgetCategories.reduce((sum: number, c: any) => sum + numAmount(c.spent), 0);
       const debts = payload.accounts.filter((a: any) => a.type === 'debt' || a.type === 'credit');
-      const totalDebt = debts.reduce((sum: number, a: any) => sum + Math.abs(Number(a.balance || 0)), 0);
+      const totalDebt = debts.reduce((sum: number, a: any) => sum + Math.abs(numAmount(a.balance)), 0);
       if (mode === 'debt_strategy') {
         return debts.length === 0
           ? '✅ Good news: no debt is recorded in your data.\n💡 Next step: keep building your emergency fund and savings goals.'
@@ -1166,7 +1228,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       if (mode === 'custom') {
         return `📌 AI is temporarily unavailable, so here is a data-based summary.\n✅ Budget allocated: ${formatRp(allocated, lang)}.\n✅ Spent this month: ${formatRp(spent, lang)}.\n${payload.unassignedCash >= 0 ? `✅ Unassigned cash: ${formatRp(payload.unassignedCash, lang)}.` : `⚠️ Budget deficit: ${formatRp(Math.abs(payload.unassignedCash), lang)}.`}\n💡 Next step: review your largest spending category before adding a new expense.`;
       }
-      const largest = [...payload.budgetCategories].sort((a: any, b: any) => Number(b.spent || 0) - Number(a.spent || 0))[0];
+      const largest = [...payload.budgetCategories].sort((a: any, b: any) => numAmount(b.spent) - numAmount(a.spent))[0];
       return `✅ Budget allocated: ${formatRp(allocated, lang)}.\n✅ Spent this month: ${formatRp(spent, lang)}.\n${payload.unassignedCash > 0 ? `📌 Unassigned cash: ${formatRp(payload.unassignedCash, lang)} — give it a job in savings or a goal.` : payload.unassignedCash < 0 ? `⚠️ Budget deficit: ${formatRp(Math.abs(payload.unassignedCash), lang)} — reduce wants first.` : '✅ Every rupiah already has a job.'}\n${largest?.spent ? `⚠️ Largest spending: ${largest.name} (${formatRp(largest.spent, lang)}).` : '📌 No category spending is recorded this month yet.'}\n💡 Next step: check one category today and set a clear limit for the rest of the month.`;
     };
 
@@ -1349,7 +1411,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
       });
 
       const parsed = JSON.parse(aiRes.text || '{}');
-      if (!parsed.isReceipt || !Number.isFinite(Number(parsed.amount)) || Number(parsed.amount) <= 0) {
+      if (parsed.isReceipt !== true || numAmount(parsed.amount) <= 0) {
         await sendReply(
           token,
           chatId,
@@ -1362,7 +1424,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         return;
       }
 
-      const amount = Math.round(Number(parsed.amount));
+      const amount = Math.round(numAmount(parsed.amount));
       if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000000) {
         await sendReply(token, chatId, t(lang,
           '🚫 Nominal struk tidak masuk akal, jadi draft tidak dibuat. Pastikan total pembayaran terbaca jelas, lalu kirim ulang foto struk.',
@@ -1370,17 +1432,17 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           { inline_keyboard: [backRow(lang)] });
         return;
       }
-      const txType: 'expense' | 'income' = parsed.type === 'income' ? 'income' : 'expense';
+      const txType: 'expense' | 'income' = cleanBotText(parsed.type, 20).toLowerCase() === 'income' ? 'income' : 'expense';
       // Real calendar date only; impossible/future/ancient dates fall back to today (WIB).
       const rawDate = String(parsed.date || '');
       const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
       const parsedDate = dateParts ? new Date(Date.UTC(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]))) : null;
       const isRealDate = !!parsedDate && parsedDate.getUTCFullYear() === Number(dateParts![1]) && parsedDate.getUTCMonth() === Number(dateParts![2]) - 1 && parsedDate.getUTCDate() === Number(dateParts![3]);
       const validDate = isRealDate && rawDate >= '2000-01-01' && rawDate <= todayStr ? rawDate : todayStr;
-      const payee = String(parsed.payee || t(lang, 'Toko dari Struk', 'Receipt Merchant')).replace(/[<>]/g, '').trim().slice(0, 80) || t(lang, 'Toko dari Struk', 'Receipt Merchant');
+      const payee = cleanBotText(parsed.payee, 80).replace(/[<>]/g, '') || t(lang, 'Toko dari Struk', 'Receipt Merchant');
 
       // Match category case-insensitively with user's actual budgetCategories
-      const rawCat = String(parsed.suggestedCategory || '').trim();
+      const rawCat = cleanBotText(parsed.suggestedCategory, 80);
       const matchedCatObj = u.budgetCategories.find(
         (c: any) => String(c.name || '').toLowerCase() === rawCat.toLowerCase()
       );
@@ -1761,7 +1823,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           u.accounts = u.accounts.map((acc: any) => {
             if (acc.id !== tx.accountId) return acc;
             const delta = tx.type === 'income' ? tx.amount : -tx.amount;
-            const nextBal = acc.category === 'asset' ? Number(acc.balance || 0) + delta : Number(acc.balance || 0) - delta;
+            const nextBal = acc.category === 'asset' ? numAmount(acc.balance) + delta : numAmount(acc.balance) - delta;
             return { ...acc, balance: nextBal, updatedAt: getTodayWibStr() };
           });
           try {
@@ -1931,7 +1993,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           }
           const txId = deterministicTxId('tx-bill', `${chatId}:${cqId}:${bill.id}`);
           const todayStr = getTodayWibStr();
-          const amt = Number(bill.amount || 0);
+          const amt = numAmount(bill.amount);
           const billAccountId = bill.accountId || pickPrimaryAssetAccount(u.accounts)?.id;
           if (!billAccountId || !u.accounts.some((a: any) => a.id === billAccountId)) {
             const v = buildTagihanView(u);
@@ -1956,7 +2018,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             if (acc.id !== billAccountId) return acc;
             return {
               ...acc,
-              balance: acc.category === 'asset' ? Number(acc.balance || 0) - amt : Number(acc.balance || 0) + amt,
+              balance: acc.category === 'asset' ? numAmount(acc.balance) - amt : numAmount(acc.balance) + amt,
               updatedAt: todayStr,
             };
           });
@@ -1980,14 +2042,14 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const u = ensureUserDataShape(linked.userData);
           const bill = u.bills.find((b: any) => b.id === arg1);
           if (bill && bill.isPaid) {
-            const amt = Number(bill.amount || 0);
+            const amt = numAmount(bill.amount);
             const paidTx = u.transactions.find((row: any) => row.id === bill.paidTransactionId);
             const billAccountId = paidTx?.accountId || bill.accountId || pickPrimaryAssetAccount(u.accounts)?.id;
             u.accounts = u.accounts.map((acc: any) => {
               if (acc.id !== billAccountId) return acc;
               return {
                 ...acc,
-                balance: acc.category === 'asset' ? Number(acc.balance || 0) + amt : Number(acc.balance || 0) - amt,
+                balance: acc.category === 'asset' ? numAmount(acc.balance) + amt : numAmount(acc.balance) - amt,
                 updatedAt: getTodayWibStr(),
               };
             });
@@ -2046,7 +2108,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const u = ensureUserDataShape(linked.userData);
           const fund = u.sinkingFunds.find((f: any) => f.id === arg1);
           const primaryAcc = pickPrimaryAssetAccount(u.accounts);
-          if (fund && depositAmt > 0 && primaryAcc && Number(primaryAcc.balance || 0) < depositAmt) {
+          if (fund && depositAmt > 0 && primaryAcc && numAmount(primaryAcc.balance) < depositAmt) {
             const v = buildTabunganView(u);
             await editOrSendReply(botInfo.token, chatId, messageId,
               t(lang, `⚠️ Saldo <b>${escapeHtml(primaryAcc.name)}</b> (${formatRp(primaryAcc.balance, lang)}) tidak cukup untuk setoran ${formatRp(depositAmt, lang)}. Tidak ada yang diubah.\n\n`,
@@ -2066,11 +2128,11 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             recentMoneyActions.set(sfTapKey, Date.now());
             const todayStr = getTodayWibStr();
             u.sinkingFunds = u.sinkingFunds.map((f: any) =>
-              f.id === fund.id ? { ...f, currentAmount: Number(f.currentAmount || 0) + depositAmt } : f
+              f.id === fund.id ? { ...f, currentAmount: numAmount(f.currentAmount) + depositAmt } : f
             );
             if (primaryAcc) {
               u.accounts = u.accounts.map((a: any) =>
-                a.id === primaryAcc.id ? { ...a, balance: Number(a.balance || 0) - depositAmt, updatedAt: todayStr } : a
+                a.id === primaryAcc.id ? { ...a, balance: numAmount(a.balance) - depositAmt, updatedAt: todayStr } : a
               );
             }
             u.transactions = [
@@ -2129,7 +2191,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
             return res.status(200).json({ ok: true });
           }
           if (arg1 === 'exec') {
-            const totalIncome = Number(u.paydayConfig.expectedIncome || 0);
+            const totalIncome = numAmount(u.paydayConfig.expectedIncome);
             const primaryAcc = pickPrimaryAssetAccount(u.accounts);
             const todayStr = getTodayWibStr();
             const paydayTxId = `tx-payday-${todayStr}`;
@@ -2160,7 +2222,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
                 },
               ];
               u.paydayConfig.rules.forEach((rule: any, idx: number) => {
-                const ruleAmt = rule.type === 'fixed' ? Number(rule.value || 0) : Math.round(totalIncome * (Number(rule.value || 0) / 100));
+                const ruleAmt = rule.type === 'fixed' ? numAmount(rule.value) : Math.round(totalIncome * (numAmount(rule.value) / 100));
                 newTxs.push({
                   id: `tx-payday-${todayStr}-r${idx}`,
                   date: todayStr,
@@ -2177,7 +2239,7 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
               if (primaryAcc) {
                 u.accounts = u.accounts.map((a: any) =>
                   a.id === primaryAcc.id
-                    ? { ...a, balance: Number(a.balance || 0) + totalIncome, updatedAt: todayStr }
+                    ? { ...a, balance: numAmount(a.balance) + totalIncome, updatedAt: todayStr }
                     : a
                 );
               }
@@ -2200,8 +2262,8 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const lang = botLang(linked.userData);
           const u = ensureUserDataShape(linked.userData);
           const ym = getCurrentYmWib();
-          const totalAssets = u.accounts.filter((a: any) => a.category === 'asset').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
-          const totalLiabilities = u.accounts.filter((a: any) => a.category === 'liability').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+          const totalAssets = u.accounts.filter((a: any) => a.category === 'asset').reduce((s: number, a: any) => s + numAmount(a.balance), 0);
+          const totalLiabilities = u.accounts.filter((a: any) => a.category === 'liability').reduce((s: number, a: any) => s + numAmount(a.balance), 0);
           const netWorth = totalAssets - totalLiabilities;
           const existingIdx = u.netWorthSnapshots.findIndex((s: any) => s.date === ym);
           const snapObj = {
@@ -2256,14 +2318,14 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const u = ensureUserDataShape(linked.userData);
           const targetTx = u.transactions.find((t: any) => t.id === arg1);
           if (targetTx) {
-            const amt = Number(targetTx.amount || 0);
+            const amt = numAmount(targetTx.amount);
             u.accounts = u.accounts.map((acc: any) => {
               if (acc.id !== targetTx.accountId) return acc;
               if (targetTx.type === 'expense' || targetTx.type === 'sinking_fund') {
-                return { ...acc, balance: acc.category === 'asset' ? Number(acc.balance || 0) + amt : Number(acc.balance || 0) - amt };
+                return { ...acc, balance: acc.category === 'asset' ? numAmount(acc.balance) + amt : numAmount(acc.balance) - amt };
               }
               if (targetTx.type === 'income') {
-                return { ...acc, balance: acc.category === 'asset' ? Number(acc.balance || 0) - amt : Number(acc.balance || 0) + amt };
+                return { ...acc, balance: acc.category === 'asset' ? numAmount(acc.balance) - amt : numAmount(acc.balance) + amt };
               }
               return acc;
             });
@@ -2302,29 +2364,29 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
           const tx = u.transactions.find((t: any) => t.id === arg1);
           const newAcc = u.accounts.find((a: any) => a.id === arg2);
           if (tx && newAcc && tx.accountId !== newAcc.id) {
-            const amt = Number(tx.amount || 0);
+            const amt = numAmount(tx.amount);
             const oldAccId = tx.accountId;
             u.accounts = u.accounts.map((acc: any) => {
               if (acc.id === oldAccId) {
                 const bal =
                   tx.type === 'expense'
                     ? acc.category === 'asset'
-                      ? Number(acc.balance || 0) + amt
-                      : Number(acc.balance || 0) - amt
+                      ? numAmount(acc.balance) + amt
+                      : numAmount(acc.balance) - amt
                     : acc.category === 'asset'
-                    ? Number(acc.balance || 0) - amt
-                    : Number(acc.balance || 0) + amt;
+                    ? numAmount(acc.balance) - amt
+                    : numAmount(acc.balance) + amt;
                 return { ...acc, balance: bal };
               }
               if (acc.id === newAcc.id) {
                 const bal =
                   tx.type === 'expense'
                     ? acc.category === 'asset'
-                      ? Number(acc.balance || 0) - amt
-                      : Number(acc.balance || 0) + amt
+                      ? numAmount(acc.balance) - amt
+                      : numAmount(acc.balance) + amt
                     : acc.category === 'asset'
-                    ? Number(acc.balance || 0) + amt
-                    : Number(acc.balance || 0) - amt;
+                    ? numAmount(acc.balance) + amt
+                    : numAmount(acc.balance) - amt;
                 return { ...acc, balance: bal };
               }
               return acc;
