@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Account, AccountCategory, AccountType, formatRupiah } from '../types';
+import { Account, AccountCategory, AccountType, Transaction, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { AccountIcon, BankBadge, DebtIcon } from './FinanceIcon';
 import {
@@ -17,9 +17,11 @@ import {
 
 interface AccountsAndDebtViewProps {
   accounts: Account[];
+  transactions?: Transaction[];
   onAddAccount: (acc: Omit<Account, 'id' | 'updatedAt'>) => void;
   onUpdateAccountBalance: (id: string, newBalance: number) => void;
   onDeleteAccount: (id: string) => void;
+  onAddTransaction?: (tx: Omit<Transaction, 'id'>) => void;
 }
 
 const CARD_GRADIENTS = [
@@ -30,10 +32,54 @@ const CARD_GRADIENTS = [
 
 export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   accounts,
+  transactions = [],
   onAddAccount,
   onUpdateAccountBalance,
   onDeleteAccount,
+  onAddTransaction,
 }) => {
+  const [reconcileConfirmId, setReconcileConfirmId] = useState<string | null>(null);
+
+  // Rekonsiliasi aman: pembelian investasi versi lama (tanpa tag investasi-v2)
+  // memotong saldo dua kali. Deteksi per dompet, tawarkan koreksi sekali saja
+  // dengan konfirmasi manual user dan transaksi audit. Data tidak diubah diam-diam.
+  const reconciledSourceIds = new Set(
+    transactions
+      .filter((tx) => tx.tags?.includes('rekonsiliasi-investasi'))
+      .flatMap((tx) => (tx.tags || []).filter((tag) => tag.startsWith('sumber:')).map((tag) => tag.slice(7)))
+  );
+  const legacyByAccount = accounts
+    .filter((acc) => acc.category === 'asset')
+    .map((acc) => {
+      const legacy = transactions.filter(
+        (tx) =>
+          tx.accountId === acc.id &&
+          tx.type === 'expense' &&
+          tx.category === 'Investasi' &&
+          /pembelian/i.test(`${tx.payee} ${tx.notes || ''}`) &&
+          !tx.tags?.includes('investasi-v2') &&
+          !reconciledSourceIds.has(tx.id)
+      );
+      return { acc, legacy, total: legacy.reduce((sum, tx) => sum + tx.amount, 0) };
+    })
+    .filter((row) => row.legacy.length > 0 && row.total > 0);
+
+  const handleReconcile = (acc: Account, legacy: Transaction[], total: number) => {
+    if (!onAddTransaction) return;
+    onAddTransaction({
+      date: new Date().toISOString().substring(0, 10),
+      amount: total,
+      type: 'income',
+      category: 'Koreksi Saldo',
+      subcategory: 'Rekonsiliasi Investasi',
+      accountId: acc.id,
+      payee: 'Koreksi saldo pembelian investasi',
+      notes: `Koreksi sekali: ${legacy.length} pembelian investasi lama terpotong dua kali, saldo dikembalikan ${formatRupiah(total)}.`,
+      status: 'cleared',
+      tags: ['rekonsiliasi-investasi', ...legacy.map((tx) => `sumber:${tx.id}`)],
+    });
+    setReconcileConfirmId(null);
+  };
   const [isAdding, setIsAdding] = useState(false);
   const [payoffStrategy, setPayoffStrategy] = useState<'avalanche' | 'snowball'>('avalanche');
   const [extraPayment, setExtraPayment] = useState<number>(1000000);
@@ -175,7 +221,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
             <h2 className="text-xl font-bold text-slate-900">Dompet, Rekening & Simulator Hutang</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Kelola seluruh rekening simpanan dan simulasikan percepatan pelunasan cicilan dengan metode Snowball atau Avalanche.
+            Kelola seluruh rekening simpanan dan simulasikan percepatan pelunasan cicilan dengan metode Lunasi Terkecil Dulu atau Lunasi Bunga Terbesar Dulu.
           </p>
         </div>
 
@@ -206,6 +252,39 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
           </button>
         </div>
       </div>
+
+      {legacyByAccount.length > 0 && onAddTransaction && (
+        <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 space-y-3" role="status">
+          <h3 className="text-sm font-bold text-amber-950">Cek saldo dompet: pembelian investasi lama mungkin terpotong dua kali</h3>
+          <p className="text-sm leading-relaxed text-amber-900">
+            Versi lama aplikasi memotong saldo dua kali untuk pembelian investasi. Di bawah ini daftar yang terdeteksi.
+            Saldo tidak kami ubah diam-diam: periksa dulu, lalu perbaiki sekali bila memang saldomu kurang sebesar angka itu.
+            Koreksi tercatat sebagai transaksi audit &quot;Koreksi saldo pembelian investasi&quot; dan tidak bisa diulang untuk pembelian yang sama.
+          </p>
+          {legacyByAccount.map(({ acc, legacy, total }) => (
+            <div key={acc.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/80 px-4 py-3">
+              <div className="text-sm text-amber-950">
+                <span className="font-bold">{acc.name}</span>: {legacy.length} pembelian lama total {formatRupiah(total)},
+                saldo sekarang {formatRupiah(acc.balance)}, setelah koreksi {formatRupiah(acc.balance + total)}.
+              </div>
+              {reconcileConfirmId === acc.id ? (
+                <span className="flex gap-2">
+                  <button type="button" onClick={() => handleReconcile(acc, legacy, total)} className="min-h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white">
+                    Ya, perbaiki sekali
+                  </button>
+                  <button type="button" onClick={() => setReconcileConfirmId(null)} className="min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">
+                    Batal
+                  </button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => setReconcileConfirmId(acc.id)} className="min-h-11 rounded-xl bg-amber-600 px-4 text-sm font-bold text-white">
+                  Perbaiki saldo
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Visual Virtual Bank Cards Strip */}
       {assets.length > 0 && (

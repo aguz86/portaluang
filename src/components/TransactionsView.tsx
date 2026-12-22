@@ -1,5 +1,5 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
-import { AccountIcon, CategoryIcon } from './FinanceIcon';
+import { AccountIcon, CategoryIcon, TickerBadge } from './FinanceIcon';
 import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
 import React, { useState } from 'react';
 import { Account, Transaction, formatRupiah } from '../types';
@@ -127,7 +127,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Portal Uang_Ekspor_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
+    link.setAttribute('download', `Portal Uang_Unduh File_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -167,11 +167,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={handleExportGoogleSheets}
-                title="Ekspor data transaksi dalam format CSV"
+                title="Unduh File data transaksi dalam format CSV"
                 className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 transition-colors whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                <span>Ekspor CSV</span>
+                <span>Unduh File CSV</span>
               </button>
 
               <button
@@ -296,7 +296,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <CategoryIcon category={tx.category} />
+                          {tx.category === 'Investasi'
+                            ? <TickerBadge ticker={tx.subcategory} name={tx.payee} size="sm" />
+                            : <CategoryIcon category={tx.category} />}
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 text-sm">
                               <HighlightText text={tx.payee} highlight={searchTerm} />

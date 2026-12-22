@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, generateId } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { safeParseJson } from '../utils/safeFetch';
+import { TickerBadge } from './FinanceIcon';
 import {
   CATEGORY_RULES,
   SHARES_PER_LOT,
@@ -235,6 +236,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
         amount: totalValue,
         type: 'expense',
         category: 'Investasi',
+        subcategory: finalTicker || undefined,
+        tags: ['investasi-v2'],
         accountId: addAccountId,
         payee: `Beli ${newInv.name}`,
         notes:
@@ -303,6 +306,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       amount: totalTransactionValue,
       type: txType === 'buy' ? 'expense' : 'income',
       category: 'Investasi',
+      subcategory: inv.ticker || undefined,
+      tags: ['investasi-v2'],
       accountId: txAccountId,
       payee: txType === 'buy' ? `Beli ${inv.name}` : `Jual ${inv.name}`,
       notes: `${txType === 'buy' ? 'Pembelian' : 'Penjualan'} ${qty} ${getUnitLabel(inv.category)}${
@@ -521,6 +526,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   <label className="text-xs font-semibold text-slate-600 block mb-1.5">Ticker Simbol Terpilih</label>
                   <div className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-sm">
                     <div className="flex items-center gap-2">
+                      <TickerBadge ticker={ticker} name={name} size="sm" />
                       <span className="font-bold text-[#2563EB] font-mono text-base">{ticker}</span>
                       <span className="text-[10px] bg-white text-[#2563EB] font-semibold px-2 py-0.5 rounded border border-blue-200">
                         {category === 'saham' ? 'Saham BEI' : 'Terhubung'}
@@ -589,8 +595,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                           onClick={() => handleSelectTicker(res)}
                           className="w-full text-left px-4 py-3 hover:bg-slate-50 border-b border-slate-100 last:border-0 transition-colors"
                         >
-                          <div className="flex justify-between items-center">
-                            <span className="font-bold text-[#2563EB] font-mono text-sm">{res.symbol}</span>
+                          <div className="flex justify-between items-center gap-3">
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <TickerBadge ticker={res.symbol} name={res.shortname} size="sm" />
+                              <span className="font-bold text-[#2563EB] font-mono text-sm">{res.symbol}</span>
+                            </span>
                             <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-500">
                               {res.exchange}
                             </span>
@@ -786,7 +795,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               </button>
 
               <div className="flex justify-between items-start mb-4 pr-14">
-                <div>
+                <div className="flex items-start gap-3">
+                  <TickerBadge ticker={inv.ticker} name={inv.name} />
+                  <div>
                   <h3 className="font-bold text-slate-900 text-base">{inv.name}</h3>
                   <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 capitalize font-medium">
@@ -802,6 +813,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         Terjual Habis
                       </span>
                     )}
+                  </div>
                   </div>
                 </div>
               </div>

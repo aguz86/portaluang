@@ -57,17 +57,34 @@ interface DuitkuInvoiceData {
 }
 
 // Local PNG payment badges (no external hotlink that can 404)
+// Kode metode Duitku (docs.duitku.com): B1=CIMB Niaga, I1=BNI, NC=BNC,
+// VA=Maybank, BT=Permata, BC=BCA, M1/M2=Mandiri, BR=BRI, BV=BSI,
+// DM=Danamon, AG=Artha Graha, S1=Sahabat Sampoerna, A1=ATM Bersama.
 const PAYMENT_ICON_BY_CODE: Record<string, string> = {
   NQ: 'qris', SP: 'shopeepay', LQ: 'linkaja', AQ: 'qris', SQ: 'qris', DQ: 'dana', GQ: 'qris', QR: 'qris',
-  BC: 'bca', M2: 'mandiri', M1: 'mandiri', BR: 'bri', B1: 'bni', I1: 'bni', NC: 'cimb', B4: 'cimb',
-  VA: 'permata', BT: 'permata', BV: 'bsi', DM: 'danamon', MB: 'maybank',
+  BC: 'bca', M2: 'mandiri', M1: 'mandiri', BR: 'bri', I1: 'bni', B1: 'cimb', NC: 'bnc',
+  VA: 'maybank', BT: 'permata', BV: 'bsi', DM: 'danamon', AG: 'artha', S1: 'sampoerna', A1: 'atmb',
   GP: 'gopay', SA: 'shopeepay', OV: 'ovo', DA: 'dana', LA: 'linkaja', LF: 'linkaja', SL: 'shopeepay', OL: 'ovo', JP: 'jenius',
   AL: 'alfamart', IR: 'indomaret', FT: 'retail', R1: 'retail',
   VC: 'card', DN: 'indodana', AT: 'atome', KD: 'kredivo',
 };
+// Nama metode dari Duitku didahulukan supaya icon tidak tertukar walau kode berubah.
+const PAYMENT_ICON_BY_NAME: Array<[RegExp, string]> = [
+  [/cimb/i, 'cimb'], [/\bbnc\b|neo commerce/i, 'bnc'], [/\bbni\b/i, 'bni'],
+  [/\bbca\b/i, 'bca'], [/mandiri/i, 'mandiri'], [/\bbri\b|briva/i, 'bri'],
+  [/maybank/i, 'maybank'], [/permata/i, 'permata'], [/\bbsi\b/i, 'bsi'],
+  [/danamon/i, 'danamon'], [/artha graha/i, 'artha'], [/sampoerna/i, 'sampoerna'],
+  [/atm bersama/i, 'atmb'], [/alfamart/i, 'alfamart'], [/indomaret/i, 'indomaret'],
+  [/shopeepay/i, 'shopeepay'], [/linkaja/i, 'linkaja'], [/\bdana\b/i, 'dana'],
+  [/\bovo\b/i, 'ovo'], [/gopay/i, 'gopay'], [/jenius/i, 'jenius'],
+  [/indodana/i, 'indodana'], [/atome/i, 'atome'], [/kredivo/i, 'kredivo'],
+  [/qris/i, 'qris'],
+];
 const paymentIconSrc = (m: any): string => {
   const code = String(m?.paymentMethod || '').toUpperCase();
-  const name = PAYMENT_ICON_BY_CODE[code] || (VA_METHOD_CODES.has(code) ? 'va' : RETAIL_METHOD_CODES.has(code) ? 'retail' : 'ewallet');
+  const label = String(m?.paymentName || m?.name || '');
+  const byName = PAYMENT_ICON_BY_NAME.find(([re]) => re.test(label))?.[1];
+  const name = byName || PAYMENT_ICON_BY_CODE[code] || (VA_METHOD_CODES.has(code) ? 'va' : RETAIL_METHOD_CODES.has(code) ? 'retail' : 'ewallet');
   return `/assets/payment/${name}.png`;
 };
 
@@ -99,11 +116,9 @@ const VA_METHOD_CODES = new Set([
   "B1",
   "I1",
   "NC",
-  "B4",
   "VA",
   "BT",
   "S1",
-  "MB",
   "A1",
   "BV",
   "AG",
@@ -402,7 +417,7 @@ export default function Checkout() {
           if (data.methods.length === 0) {
             setMethodsError(
               data.warning ||
-                "Tidak ada metode pembayaran yang diaktifkan atau seluruh kanal sedang pemeliharaan di Dashboard Duitku Anda."
+                "Tidak ada metode pembayaran yang diaktifkan atau seluruh kanal sedang pemeliharaan di pengaturan Duitku Anda."
             );
           }
         } else {
@@ -772,13 +787,13 @@ export default function Checkout() {
               to="/app/dashboard"
               className="inline-flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-[#2563EB] transition-colors min-h-[36px]"
             >
-              <ArrowLeft className="w-4 h-4" /> Kembali ke Dashboard
+              <ArrowLeft className="w-4 h-4" /> Kembali ke Halaman Utama
             </Link>
 
             {userHasUsedTrial && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-medium">
                 <Shield className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Free Trial 1x sudah terpakai untuk akun ini</span>
+                <span>Uji Coba Gratis 1x sudah terpakai untuk akun ini</span>
               </div>
             )}
           </div>
@@ -813,7 +828,7 @@ export default function Checkout() {
                 </div>
                 <div className="pr-2">
                   <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Checkout untuk Akun
+                    Pembayaran untuk Akun
                   </div>
                   <div className="text-sm font-bold text-slate-900 leading-tight">{userProfile.name}</div>
                   <div className="text-xs text-slate-500">{userProfile.email}</div>
@@ -905,7 +920,7 @@ export default function Checkout() {
                 </div>
                 <div>
                   <div className={`font-bold ${step3Active ? "text-[#1D4ED8]" : "text-slate-700"}`}>
-                    Halaman Invoice
+                    Halaman Tagihan
                   </div>
                   <div className="text-[11px] text-slate-500">Bayar sesuai tagihan</div>
                 </div>
@@ -997,7 +1012,7 @@ export default function Checkout() {
                   <span>Pilihan Perpanjangan</span>
                   {checkoutStep === "invoice" && (
                     <span className="text-[10px] text-[#2563EB] normal-case font-semibold">
-                      Terkunci sesuai invoice
+                      Terkunci sesuai tagihan
                     </span>
                   )}
                 </div>
@@ -1031,7 +1046,7 @@ export default function Checkout() {
                   <div className="mt-2.5 flex items-start gap-2 bg-blue-50/70 p-2.5 rounded-xl border border-blue-200/80">
                     <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                     <div className="text-[11px] text-slate-700 leading-tight">
-                      <strong className="text-[#1D4ED8]">Pilihan Terbaik!</strong> Upgrade ke Paket Tahunan untuk fitur
+                      <strong className="text-[#1D4ED8]">Pilihan Terbaik!</strong> Naik Paket ke Paket Tahunan untuk fitur
                       terlengkap dan penghematan tertinggi.
                     </div>
                   </div>
@@ -1092,7 +1107,7 @@ export default function Checkout() {
                   <span className="text-slate-900 font-semibold">{userProfile.email}</span>
                 </div>
                 <div className="flex justify-between text-slate-500">
-                  <span>No. Invoice:</span>
+                  <span>No. Tagihan:</span>
                   <span className="text-[#2563EB] font-mono font-semibold">{displayedInvoiceId}</span>
                 </div>
               </div>
@@ -1199,7 +1214,7 @@ export default function Checkout() {
                     Uji Coba 24 Jam Siap Diaktifkan
                   </h2>
                   <p className="text-sm text-slate-600 mt-2 max-w-md mx-auto">
-                    Anda memilih paket <strong>Free Trial</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan Anda dapat
+                    Anda memilih paket <strong>Uji Coba Gratis</strong>. Tidak ada biaya yang dikenakan (Rp 0) dan Anda dapat
                     langsung menikmati semua 10 fitur Portal Uang.
                   </p>
                 </div>
@@ -1215,7 +1230,7 @@ export default function Checkout() {
                   </div>
                   <div className="flex items-center gap-3 text-emerald-700 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Dapat diupgrade ke paket Bulanan / Tahunan kapan saja</span>
+                    <span>Dapat naik paket ke paket Bulanan / Tahunan kapan saja</span>
                   </div>
                 </div>
 
@@ -1288,7 +1303,7 @@ export default function Checkout() {
                       Pilih Metode Pembayaran
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Dashboard Duitku Anda.
+                      Menampilkan kanal yang aktif dan normal sesuai pengaturan Duitku Anda.
                     </p>
                   </div>
                   <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1332,7 +1347,7 @@ export default function Checkout() {
                           onClick={() => createInvoiceForMethod("OV")}
                           className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                         >
-                          <span>Buat Invoice OVO</span>
+                          <span>Buat Tagihan OVO</span>
                           <ArrowRight className="w-4 h-4" />
                         </button>
                       </div>
@@ -1520,7 +1535,7 @@ export default function Checkout() {
                       className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-4 py-2 rounded-xl transition-colors shadow-sm"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Buat Invoice / Order Baru</span>
+                      <span>Buat Tagihan / Order Baru</span>
                     </button>
                   ) : (
                     <div className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-xl">
@@ -1554,7 +1569,7 @@ export default function Checkout() {
                     <div className="bg-slate-50 border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center gap-3 text-xs text-slate-600">
                       <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
                       <span className="font-bold text-sm text-slate-900">
-                        Menyiapkan Halaman Pembayaran Invoice...
+                        Menyiapkan Halaman Pembayaran Tagihan...
                       </span>
                       <span className="text-slate-500">Menghubungkan ke Duitku Payment Gateway</span>
                     </div>
@@ -1580,7 +1595,7 @@ export default function Checkout() {
                           <span className="flex flex-wrap gap-2 no-print">
                           <button type="button" onClick={() => window.print()}
                             className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-bold text-white transition-colors">
-                            <Receipt className="w-3.5 h-3.5" /><span>Cetak Invoice</span>
+                            <Receipt className="w-3.5 h-3.5" /><span>Cetak Tagihan</span>
                           </button>
                           <button
                             type="button"
@@ -1595,7 +1610,7 @@ export default function Checkout() {
                             ) : (
                               <>
                                 <Copy className="w-3.5 h-3.5 text-[#2563EB]" />
-                                <span>Salin No. Invoice</span>
+                                <span>Salin No. Tagihan</span>
                               </>
                             )}
                           </button>
@@ -1689,7 +1704,7 @@ export default function Checkout() {
                             onClick={handleBackToMethods}
                             className="inline-flex items-center gap-2 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs transition-colors shadow-sm"
                           >
-                            <span>Buat Invoice Pembayaran Baru</span>
+                            <span>Buat Tagihan Pembayaran Baru</span>
                             <ArrowRight className="w-4 h-4" />
                           </button>
                         </div>
@@ -2025,7 +2040,7 @@ export default function Checkout() {
                 </span>
               </div>
               <div className="flex justify-between text-slate-500">
-                <span>No. Invoice:</span>
+                <span>No. Tagihan:</span>
                 <span className="text-[#2563EB] font-mono font-bold">
                   {duitkuInvoice?.merchantOrderId || displayedInvoiceId}
                 </span>
@@ -2060,7 +2075,7 @@ export default function Checkout() {
                 onClick={() => navigate("/app/dashboard")}
                 className="w-full min-h-[46px] py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm shadow-blue-600/20 transition-colors"
               >
-                <span>Buka Dashboard Portal Uang</span>
+                <span>Buka Halaman Utama Portal Uang</span>
                 <ArrowRight className="w-5 h-5" />
               </button>
 

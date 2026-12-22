@@ -18,6 +18,8 @@ const BANK_BADGES: Array<[RegExp, string]> = [
   [/linkaja|link aja/i, 'linkaja'], [/kredivo/i, 'kredivo'],
   [/indodana/i, 'indodana'], [/atome/i, 'atome'],
   [/alfamart/i, 'alfamart'], [/indomaret/i, 'indomaret'],
+  [/\bbnc\b|neo commerce/i, 'bnc'], [/artha graha/i, 'artha'],
+  [/sampoerna/i, 'sampoerna'], [/atm bersama/i, 'atmb'],
 ];
 
 export function bankBadgeSrc(name?: string): string | null {
@@ -102,3 +104,31 @@ export const DebtIcon: React.FC<{ name?: string; type?: string }> = ({ name, typ
 );
 
 export { CircleDollarSign };
+
+/* Badge ticker saham buatan sendiri (bukan logo resmi emiten): inisial ticker
+   modern gaya fintech, warna konsisten per ticker, terbaca di ukuran kecil. */
+const TICKER_TONES = [
+  'from-blue-600 to-indigo-700', 'from-emerald-600 to-teal-700',
+  'from-rose-600 to-red-700', 'from-amber-500 to-orange-600',
+  'from-violet-600 to-purple-700', 'from-sky-600 to-cyan-700',
+  'from-fuchsia-600 to-pink-700', 'from-slate-700 to-slate-900',
+];
+export const TickerBadge: React.FC<{ ticker?: string; name?: string; size?: 'sm' | 'md' }> = ({ ticker, name, size = 'md' }) => {
+  const code = String(ticker || '').replace(/\.JK$/i, '').trim().toUpperCase();
+  const initials = code
+    ? code.slice(0, 4)
+    : String(name || '?').replace(/^(PT|Beli|Jual)\s+/i, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+  let hash = 0;
+  for (const ch of initials) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const tone = TICKER_TONES[hash % TICKER_TONES.length];
+  const box = size === 'sm' ? 'h-8 min-w-8 px-1.5 rounded-xl text-[10px]' : 'h-11 min-w-11 px-2 rounded-2xl text-xs';
+  return (
+    <span
+      className={`${box} bg-gradient-to-br ${tone} text-white font-extrabold tracking-wide flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/40`}
+      aria-label={code ? `Ticker ${code}` : name}
+      title={code || name}
+    >
+      {initials}
+    </span>
+  );
+};

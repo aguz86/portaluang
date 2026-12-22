@@ -41,13 +41,22 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
     const [year, monthNumber, day] = today.split('-').map(Number);
     const daysInMonth = new Date(year, monthNumber, 0).getDate();
     const daysLeft = Math.max(1, daysInMonth - day + 1);
-    const monthExpenses = transactions.filter((t) => t.type === 'expense' && t.date?.startsWith(month));
+    // Belanja konsumtif saja: pembelian investasi adalah pindah aset, bukan
+    // belanja, jadi tidak mengurangi sisa aman harian.
+    const monthExpenses = transactions.filter(
+      (t) => t.type === 'expense' && t.date?.startsWith(month) && t.category !== 'Investasi'
+    );
+    const plannedIncome = budgetCategories
+      .filter((c) => c.group === 'Pemasukan')
+      .reduce((sum, c) => sum + (c.planned || 0), 0);
     const planned = budgetCategories
       .filter((c) => c.group !== 'Pemasukan')
       .reduce((sum, c) => sum + (c.planned || 0), 0);
+    const plannedSurplus = plannedIncome - planned;
     const spent = monthExpenses.reduce((sum, t) => sum + t.amount, 0);
     const remaining = planned - spent;
-    const dailySafe = planned > 0 ? Math.floor(remaining / daysLeft) : 0;
+    const overspent = Math.max(0, spent - planned);
+    const dailySafe = planned > 0 ? Math.max(0, Math.floor(remaining / daysLeft)) : 0;
 
     const warnings = budgetCategories
       .filter((c) => c.group !== 'Pemasukan' && c.planned > 0)
@@ -71,7 +80,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
       else other += t.amount;
     });
 
-    return { planned, spent, remaining, dailySafe, daysLeft, warnings, needs, wants, other };
+    return { planned, plannedIncome, plannedSurplus, spent, remaining, overspent, dailySafe, daysLeft, warnings, needs, wants, other };
   }, [transactions, budgetCategories]);
 
   const steps = [
@@ -134,12 +143,16 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
           </div>
           {data.planned > 0 ? (
             <>
-              <p className={`mt-3 text-2xl font-extrabold tabular-nums ${data.dailySafe >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+              <p className={`mt-3 text-2xl font-extrabold tabular-nums ${data.remaining >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                 {formatRupiah(data.dailySafe)}<span className="text-sm font-semibold text-slate-500"> / hari</span>
               </p>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Sisa anggaran {formatRupiah(data.remaining)} untuk {data.daysLeft} hari lagi.
-                {data.remaining < 0 ? ' Sudah melewati rencana, tidak apa-apa. Kita rem pelan-pelan dari sini.' : ' Di bawah angka ini, belanjamu masih sesuai rencana.'}
+                Rencana bulan ini: pemasukan {formatRupiah(data.plannedIncome)}, rencana belanja {formatRupiah(data.planned)},
+                selisih rencana {data.plannedSurplus >= 0 ? '+' : '−'}{formatRupiah(Math.abs(data.plannedSurplus))}.
+                Belanja tercatat {formatRupiah(data.spent)}.
+                {data.remaining < 0
+                  ? ` Belanjamu sudah ${formatRupiah(data.overspent)} di atas rencana belanja, jadi sisa aman hari ini Rp0. Tidak apa-apa, kita rem pelan-pelan dari sini.`
+                  : ` Sisa rencana belanja ${formatRupiah(data.remaining)} untuk ${data.daysLeft} hari lagi. Di bawah angka harian ini, belanjamu masih sesuai rencana.`}
               </p>
             </>
           ) : (
@@ -162,7 +175,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
             <div className="flex justify-between gap-3"><dt className="text-slate-500">Lainnya</dt><dd className="font-bold tabular-nums text-slate-900">{formatRupiah(data.other)}</dd></div>
           </dl>
           <p className="mt-3 text-sm leading-relaxed text-slate-600">
-            Bukan untuk melarang senang-senang. Ini cermin kecil supaya lapar mata terlihat sebelum jadi overbudget.
+            Bukan untuk melarang senang-senang. Ini cermin kecil supaya lapar mata terlihat sebelum jadi melewati anggaran.
           </p>
         </article>
 

@@ -60,6 +60,7 @@ import { usePWAInstall } from './hooks/usePWAInstall';
 import { safeParseJson } from './utils/safeFetch';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { accentCssVars, getStoredAccent, getStoredThemeMode, getThemeMeta, normalizeAccent, normalizeThemeMode, persistAccent, persistThemeMode } from './utils/theme';
+import { normalizeLanguage, useLanguage } from './i18n';
 
 const LOCAL_STORAGE_KEY = 'auraledger_state_v1';
 
@@ -104,7 +105,7 @@ const BillingView = () => (
 
 const BillingCheckoutView = () => (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-lg shadow-slate-900/5">
-    <h2 className="text-2xl font-bold text-slate-900 mb-2">Checkout Portal Uang Pro</h2>
+    <h2 className="text-2xl font-bold text-slate-900 mb-2">Pembayaran Portal Uang Pro</h2>
     <p className="text-slate-500 text-sm mb-8">Anda akan diarahkan ke sistem pembayaran.</p>
     <div className="bg-slate-50 p-4 rounded-2xl mb-6 w-full text-left border border-slate-200/80">
       <div className="flex justify-between text-slate-600 text-sm mb-2">
@@ -235,6 +236,7 @@ export default function DashboardApp() {
     setThemeModeState(normalized);
   }, []);
   const activeThemeMeta = getThemeMeta(themeMode);
+  const { lang: language, setLanguage } = useLanguage();
   const [accentColor, setAccentColorState] = useState<string>(() =>
     getStoredAccent(getUserId()).id
   );
@@ -283,6 +285,7 @@ export default function DashboardApp() {
     persistThemeMode(syncedTheme, getUserId());
     setThemeModeState(syncedTheme);
     if (s.accentColor) setAccentColorState(normalizeAccent(s.accentColor).id);
+    if (s.language) setLanguage(normalizeLanguage(s.language));
     setAccounts(ensureUniqueIds(s.accounts || INITIAL_ACCOUNTS, "acc"));
     setBudgetCategories(ensureUniqueIds(s.budgetCategories || INITIAL_BUDGET_CATEGORIES, "cat"));
     setBills(ensureUniqueIds(s.bills || INITIAL_BILLS, "bill"));
@@ -400,6 +403,7 @@ export default function DashboardApp() {
     const fullState = {
       themeMode,
       accentColor,
+      language,
       accounts,
       budgetCategories,
       bills,
@@ -433,7 +437,7 @@ export default function DashboardApp() {
     } catch (e) {
       console.error('Failed to save state to localStorage:', e);
     }
-  }, [themeMode, accentColor, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings]);
+  }, [themeMode, accentColor, language, accounts, budgetCategories, bills, sinkingFunds, transactions, paydayConfig, netWorthSnapshots, investments, notificationSettings]);
 
   // Zero-Based Unassigned Pool calculation
   const totalPlannedIncome = budgetCategories
@@ -544,7 +548,7 @@ export default function DashboardApp() {
     if (cat.group !== 'Pemasukan') {
       const diff = planned - cat.planned;
       if (diff > 0 && unassignedCash < diff) {
-        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal pos anggaran.`);
+        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
         return;
       }
     } else {
@@ -568,7 +572,7 @@ export default function DashboardApp() {
       const isOriginallyPemasukan = cat.group === 'Pemasukan';
       const diff = isOriginallyPemasukan ? planned : (planned - cat.planned);
       if (diff > 0 && unassignedCash < diff) {
-        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal pos anggaran.`);
+        showToast(`Gagal merubah: Saldo belum dialokasikan kurang Rp ${formatRupiah(diff - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
         return;
       }
     }
@@ -586,7 +590,7 @@ export default function DashboardApp() {
 
   const handleAddCategory = (group: BudgetGroup, name: string, planned: number) => {
     if (group !== 'Pemasukan' && unassignedCash < planned) {
-      showToast(`Gagal menambah: Saldo belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal pos anggaran.`);
+      showToast(`Gagal menambah: Saldo belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikan pemasukan kamu/ kurangi nominal jenis anggaran.`);
       return;
     }
 
@@ -608,8 +612,8 @@ export default function DashboardApp() {
     }
 
     requestConfirm(
-      "Hapus Pos Anggaran",
-      "Apakah Anda yakin ingin menghapus pos anggaran ini? Tindakan ini tidak dapat dibatalkan.",
+      "Hapus Jenis Anggaran",
+      "Apakah Anda yakin ingin menghapus jenis anggaran ini? Tindakan ini tidak dapat dibatalkan.",
       () => {
         setBudgetCategories((prev) => prev.filter((c) => c.id !== id));
         showToast("Pos anggaran berhasil dihapus");
@@ -881,11 +885,11 @@ export default function DashboardApp() {
 
   const handleDeleteSnapshot = (id: string) => {
     requestConfirm(
-      "Hapus Snapshot Kekayaan",
+      "Hapus Catatan Kekayaan",
       "Apakah Anda yakin ingin menghapus riwayat kekayaan bersih ini?",
       () => {
         setNetWorthSnapshots((prev) => prev.filter((s) => s.id !== id));
-        showToast("Snapshot berhasil dihapus");
+        showToast("Catatan kekayaan berhasil dihapus");
       }
     );
   };
@@ -900,7 +904,7 @@ export default function DashboardApp() {
       type: 'income',
       category: 'Primary Salary',
       accountId: accounts[0]?.id || 'acc-1',
-      payee: 'Payday Direct Deposit',
+      payee: 'Gajian Masuk',
       notes: 'Automated payday distribution execution',
       status: 'cleared',
     });
@@ -914,8 +918,8 @@ export default function DashboardApp() {
         type: 'transfer',
         category: rule.categoryName,
         accountId: accounts[0]?.id || 'acc-1',
-        payee: `Payday Rule: ${rule.categoryName}`,
-        notes: `Payday split rule allocation`,
+        payee: `Pembagian Gajian: ${rule.categoryName}`,
+        notes: `Pembagian gaji otomatis`,
         status: 'cleared',
       });
     });
@@ -1041,7 +1045,7 @@ export default function DashboardApp() {
                 </div>
                 {canBackupWhenBlocked && (
                   <p className="text-[11px] text-slate-400 leading-tight">
-                    Anda tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses backup jika Anda ingin mengamankan data Anda.
+                    Anda tidak memperpanjang langganan lebih dari 30 hari, sehingga kami membuka akses cadangan jika Anda ingin mengamankan data Anda.
                   </p>
                 )}
               </div>
@@ -1130,9 +1134,11 @@ export default function DashboardApp() {
         <Route path="accounts" element={
           <AccountsAndDebtView
             accounts={accounts}
+            transactions={transactions}
             onAddAccount={handleAddAccount}
             onUpdateAccountBalance={handleUpdateAccountBalance}
             onDeleteAccount={handleDeleteAccount}
+            onAddTransaction={handleAddTransaction}
           />
         } />
 
@@ -1236,7 +1242,7 @@ export default function DashboardApp() {
             <div className="w-full h-px bg-slate-200/70"></div>
             <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
               <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. All rights reserved.</div>
-              <div>Privacy Guaranteed • Secure Cloud Storage</div>
+              <div>Privasi Terjaga • Penyimpanan Online Aman</div>
             </div>
           </div>
         </footer>

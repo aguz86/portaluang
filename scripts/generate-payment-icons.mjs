@@ -37,6 +37,10 @@ const BADGES = [
   ['retail', 'RETAIL', [234, 88, 12]],
   ['shopeepay', 'SHOPEEPAY', [238, 77, 45]],
   ['va', 'VA', [71, 85, 105]],
+  ['bnc', 'BNC', [0, 150, 136]],
+  ['artha', 'ARTHA', [120, 53, 15]],
+  ['sampoerna', 'SAMPOERNA', [153, 27, 27]],
+  ['atmb', 'ATM BERSAMA', [30, 64, 175]],
 ];
 
 // Stroke (vector) font: each glyph is polylines on a 4x6 grid, drawn with
@@ -75,7 +79,7 @@ const FONT = {
 const W = 240;
 const H = 96;
 const SS = 4; // supersampling for smooth edges
-const RADIUS = 18;
+const RADIUS = 26;
 
 function renderBadge(label, [r, g, b]) {
   const sw = W * SS;
@@ -91,9 +95,14 @@ function renderBadge(label, [r, g, b]) {
       const dy = y - cy;
       if (dx * dx + dy * dy > rad * rad) continue;
       const i = (y * sw + x) * 4;
-      hi[i] = r;
-      hi[i + 1] = g;
-      hi[i + 2] = b;
+      // Modern fintech gradient: lighter top-left, deeper bottom-right,
+      // with a soft top highlight so badges read clean at small sizes.
+      const mix = (x / sw) * 0.45 + (y / sh) * 0.55;
+      const lift = 1.22 - mix * 0.42;
+      const shine = y < sh * 0.42 ? (1 - y / (sh * 0.42)) * 26 : 0;
+      hi[i] = Math.min(255, r * lift + shine);
+      hi[i + 1] = Math.min(255, g * lift + shine);
+      hi[i + 2] = Math.min(255, b * lift + shine);
       hi[i + 3] = 255;
     }
   }
@@ -107,7 +116,7 @@ function renderBadge(label, [r, g, b]) {
   const textH = 6 * scale;
   const x0 = (sw - textW) / 2;
   const y0 = (sh - textH) / 2;
-  const half = 0.46 * scale; // stroke half-width (bold)
+  const half = 0.52 * scale; // stroke half-width (bold)
   const segments = [];
   for (let ci = 0; ci < label.length; ci++) {
     for (const line of FONT[label[ci]] || []) {
