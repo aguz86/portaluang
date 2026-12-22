@@ -2,10 +2,14 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { Check, Clock, Shield, ArrowRight } from "lucide-react";
-import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan, syncSubscriptionPlans, pricingSummary, pricingUpdatedAt } from "../utils/subscription";
+import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan, syncSubscriptionPlans, pricingSummary, pricingUpdatedAt, useSubscriptionPlansVersion } from "../utils/subscription";
 import { checkIsAuthenticated } from "../utils/auth";
 
 export default function Pricing() {
+  // Live admin/Supabase prices: re-render when the plan sync resolves so
+  // pricing can never sit on hardcoded fallback prices while checkout
+  // already shows the live ones.
+  useSubscriptionPlansVersion();
   const isAuth = checkIsAuthenticated();
   const [, setTick] = useState(0);
   useEffect(() => {

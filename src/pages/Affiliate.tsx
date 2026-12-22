@@ -4,6 +4,7 @@ import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
 import { useLanguage } from '../i18n';
 import { LandingLayout } from '../components/LandingLayout';
 import { useUserTheme } from '../utils/theme';
+import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
 const planLabel = (id: string, lang: string) => lang === 'en'
@@ -19,16 +20,34 @@ const deviceId = () => {
   return id;
 };
 
+// Sesi afiliasi terpisah dari login Portal, tetapi token global lama
+// membuat saldo/pencairan akun A tampil sesudah ganti akun ke B di tab
+// yang sama. Token disimpan per inbox pemilik; token legacy tanpa
+// pemilik tidak dimuat otomatis (masuk lagi dengan PIN).
+const affiliateTokenKey = (emailKey: string) => emailKey ? `affiliate_token:${emailKey}` : '';
+const storedAffiliateSession = (): { email: string; token: string } => {
+  try {
+    const identity = getCurrentAuthIdentity();
+    const ownerKey = sessionStorage.getItem('affiliate_token_owner') || '';
+    const emailKey = identity.key || ownerKey;
+    if (!emailKey || (identity.key && ownerKey && ownerKey !== identity.key)) return { email: identity.email, token: '' };
+    return { email: identity.email || sessionStorage.getItem('affiliate_token_email') || '',
+      token: sessionStorage.getItem(affiliateTokenKey(emailKey)) || '' };
+  } catch { return { email: '', token: '' }; }
+};
+
 export default function Affiliate() {
   const { t, lang } = useLanguage();
   const { themeMode, isDark } = useUserTheme();
   const [busy, setBusy] = useState('');
+  const [initialAffiliateSession] = useState(storedAffiliateSession);
   const [email, setEmail] = useState(() => {
+    if (initialAffiliateSession.email) return initialAffiliateSession.email;
     try { return JSON.parse(localStorage.getItem('auraledger_user_profile') || '{}').email || ''; } catch { return ''; }
   });
   const [pin, setPin] = useState('');
   const [honeypot, setHoneypot] = useState('');
-  const [token, setToken] = useState(() => sessionStorage.getItem('affiliate_token') || '');
+  const [token, setToken] = useState(initialAffiliateSession.token);
   const [data, setData] = useState<any>(null);
   const [simDownline, setSimDownline] = useState('10');
   const [simPlan, setSimPlan] = useState('annual');
@@ -59,7 +78,11 @@ export default function Affiliate() {
     try {
       const d = await apiJson('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
       if (d.success) setData(d);
-      else if (!silent) { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
+      else if (!silent) { setMsg(d.error || 'Sesi berakhir.'); setToken('');
+        try { const ownerKey = sessionStorage.getItem('affiliate_token_owner') || '';
+          if (ownerKey) sessionStorage.removeItem(affiliateTokenKey(ownerKey));
+          sessionStorage.removeItem('affiliate_token_owner'); sessionStorage.removeItem('affiliate_token_email');
+          sessionStorage.removeItem('affiliate_token'); } catch {} }
     } catch { if (!silent) setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
   };
   useEffect(() => { load(); }, []);
@@ -107,7 +130,12 @@ export default function Affiliate() {
       const d = await apiJson('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(memberToken ? { Authorization: `Bearer ${memberToken}` } : {}) },
         body: JSON.stringify({ email: email.trim(), pin, jargonPaymentId, deviceId: deviceId(), website: honeypot }) });
       if (!d.success) { setMsg(d.error || 'Gagal masuk.'); return; }
-      sessionStorage.setItem('affiliate_token', d.token); setToken(d.token); await load(d.token);
+      const emailKey = canonicalEmailKey(email);
+      try { if (emailKey) sessionStorage.setItem(affiliateTokenKey(emailKey), d.token);
+        sessionStorage.setItem('affiliate_token_owner', emailKey);
+        sessionStorage.setItem('affiliate_token_email', email.trim().toLowerCase());
+        sessionStorage.removeItem('affiliate_token'); } catch {}
+      setToken(d.token); await load(d.token);
     } catch { setMsg('Koneksi gagal saat masuk. Coba lagi sebentar lagi.'); }
     finally { setBusy(''); }
   };

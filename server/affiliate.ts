@@ -131,9 +131,1258 @@ const normalizeCancelReason = (reason: any): string => {
 const commissionStatus = (c: any) => String(c?.status || '').trim().toLowerCase();
 const cancelReasonStrength = (reason: string) =>
   reason === 'payment_failed' ? 0 : reason === 'unknown_cancelled' ? 1 : 2;
-const sameOrderId = (a: any, b: any) => String(a || '').trim() === String(b || '').trim() && Boolean(String(a || '').trim());
+// Normalisasi teks snapshot/callback: fullwidth (Ｊ００００２, ＳＵＣＣＥＳＳ,
+// ｕｓｅｒ@) dan sisipan zero-width dulu membuat order/kode/status/email
+// yang sama terbaca beda — tombstone ASCII tidak mengenai antrean
+// fullwidth, kode sah mengantre selamanya, dan komisi ke diri sendiri
+// lewat ejaan fullwidth lolos cek self. Satu definisi untuk semua jalur.
+const normalizeText = (v: any) => String(v || '').normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').trim();
+const normalizeOrderId = (v: any) => normalizeText(v);
+const normalizeAffiliateCode = (v: any) => normalizeText(v).toUpperCase();
+const normalizePlanId = (v: any) => normalizeText(v).toLowerCase();
+const normalizeTxStatus = (v: any) => normalizeText(v).toUpperCase();
+const normalizeEmailBasic = (v: any) => normalizeText(v).toLowerCase().replace(/\.$/, '');
+const isEmailShape = (v: any) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmailBasic(v));
+// Nominal uang: Number("49.000") = 49 (format Indonesia dibaca desimal),
+// Number("1e6")/Number("0x10")/Number(true) juga lolos sebagai nominal
+// sah. Snapshot outbox/baris legacy/pencairan berformat "49.000" dulu
+// menghasilkan komisi Rp14 dari pembayaran Rp49.000, dan pencairan
+// "20.000" hanya mengurangi saldo Rp20 (sisa bisa dicairkan lagi).
+// Baca grup ribuan id-ID dengan benar; boolean/objek/array/notasi
+// ilmiah/hex/sufiks sampah = NaN fail-closed.
+// Digit Arab-Indic (٤٩٠٠٠) dan Arab-Indic Timur (۴۹۰۰۰) tidak diubah
+// NFKC: nominal/rate yang diketik begitu dulu NaN (pencairan ditolak,
+// komisi sah hilang invalid). Pemisah desimal/ribuan Arab (٫/٬) dan
+// tanda persen Arab (٪) ikut dinormalkan ke bentuk ASCII.
+// Pecahan vulgar (½jt, 1½jt) wajib diekspansi SEBELUM NFKC: NFKC
+// mengubah "1½" menjadi "11⁄2" sehingga batas bilangan campuran
+// hilang dan terbaca 11/2. Bentuk "(1/2)" menjaga batas itu:
+// "1½jt" = 1,5jt, "½jt" = 500rb, dulu keduanya NaN.
+const VULGAR_FRACTIONS: Record<string, string> = {
+  '½': '1/2', '⅓': '1/3', '⅔': '2/3', '¼': '1/4', '¾': '3/4',
+  '⅕': '1/5', '⅖': '2/5', '⅗': '3/5', '⅘': '4/5', '⅙': '1/6',
+  '⅚': '5/6', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8',
+  '⅐': '1/7', '⅑': '1/9', '⅒': '1/10',
+};
+const expandVulgarFractions = (s: string) =>
+  s.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞⅐⅑⅒]/g, (c) => `(${VULGAR_FRACTIONS[c]})`).replace(/⁄/g, '/');
+// Digit desimal Unicode selain Arab (Devanagari ४९०००, Thai ๔๙๐๐๐,
+// Bengali, Tamil, Khmer, Myanmar, Jawa, Sunda, Bali, dll) juga tidak
+// diubah NFKC: nominal/rate begitu dulu NaN sama seperti Arab-Indic
+// sebelum lapis 21. Semua blok digit desimal BMP dinormalkan ke ASCII;
+// pemisah desimal/ribuan Arab (٫/٬) dan persen Arab (٪) ikut.
+const DIGIT_BLOCKS = [
+  0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66,
+  0x0be6, 0x0c66, 0x0ce6, 0x0d66, 0x0de6, 0x0e50, 0x0ed0, 0x0f20,
+  0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+  0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0,
+  0xa9f0, 0xaa50, 0xabf0,
+];
+const normalizeDigits = (s: string) => [...s].map((c) => {
+  const cp = c.codePointAt(0) || 0;
+  const block = DIGIT_BLOCKS.find((b) => cp >= b && cp <= b + 9);
+  return block ? String(cp - block) : c;
+}).join('').replace(/\u066b/g, '.').replace(/\u066c/g, ',').replace(/\u066a/g, '%');
+// Kata bilangan Indonesia yang lazim diketik user di simulasi/
+// pencairan: "dua puluh ribu" (minimum pencairan), "sejuta",
+// "setengah juta", "satu koma lima juta", "seratus lima puluh ribu"
+// dulu NaN semua (ditolak/nol). Parser kata terbatas dan fail-closed:
+// semua token wajib terkonsumsi, skala wajib menurun
+// (triliun > miliar > juta > ribu), grup sebelum skala < 1000.
+const WORD_ONES: Record<string, number> = {
+  nol: 0, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5,
+  enam: 6, tujuh: 7, delapan: 8, sembilan: 9,
+};
+const WORD_SCALES: Record<string, number> = {
+  triliun: 1e12, trilyun: 1e12, miliar: 1e9, milyar: 1e9,
+  juta: 1e6, jt: 1e6, ribu: 1e3, rb: 1e3, k: 1e3,
+  // Lapis 27: satuan hitung Indonesia yang lazim diketik user
+  // ("dua lusin" = 24, "satu gros" = 144, "dua kodi" = 40,
+  // "setengah lusin" = 6) dulu NaN semua. Lapis 28: ejaan
+  // Inggris yang lazim diketik user Indonesia ("dua dozen",
+  // "satu gross", "setengah dozen") dan satuan hitung lain
+  // ("dua pasang" = 4, "satu rim" = 500) dulu NaN semua.
+  // Lapis 29: token internal hasil terjemahan satuan Inggris
+  // sesudah kata bilangan Indonesia ("satu baker's dozen" = 13,
+  // "satu great gross" = 1.728, "dua small gross" = 240).
+  gros: 144, kodi: 20, lusin: 12, rim: 500, pasang: 2,
+  bakersdozen: 13, greatgross: 1728, smallgross: 120,
+};
+// Satuan hitung (bukan skala uang): sesudahnya skala besar adalah
+// pengali utuh ("dua lusin ribu" = 24.000) dan sisa di bawah
+// satuan ikut terkalikan ("dua lusin lima ribu" = 29.000).
+// "dozen"/"gross" sengaja tidak di sini: diterjemahkan di
+// expandWordTokens hanya sesudah kata bilangan Indonesia agar
+// sampah Inggris "2 dozen 500" tetap NaN.
+const WORD_COUNT_UNITS: Record<string, number> = {
+  gros: 144, kodi: 20, lusin: 12, rim: 500, pasang: 2,
+  bakersdozen: 13, greatgross: 1728, smallgross: 120,
+};
+const WORD_SE_SCALES: Record<string, number> = {
+  setriliun: 1e12, semiliar: 1e9, sejuta: 1e6, seribu: 1e3,
+  segros: 144, sekodi: 20, selusin: 12, sepasang: 2, serim: 500,
+};
+const WORD_SE_COUNT_UNITS: Record<string, number> = {
+  segros: 144, sekodi: 20, selusin: 12, sepasang: 2, serim: 500,
+};
+const WORD_FRACTIONS: Record<string, number> = {
+  setengah: 1 / 2, seperdua: 1 / 2, sepertiga: 1 / 3, seperempat: 1 / 4,
+  seperlima: 1 / 5, seperenam: 1 / 6, sepertujuh: 1 / 7,
+  seperdelapan: 1 / 8, sepersembilan: 1 / 9, sepersepuluh: 1 / 10,
+};
+const WORD_DENOMINATORS: Record<string, number> = {
+  perdua: 2, pertiga: 3, perempat: 4, perlima: 5, perenam: 6,
+  pertujuh: 7, perdelapan: 8, persembilan: 9, persepuluh: 10,
+};
+// Grup kata < 1000: [seratus|X ratus] [sepuluh|sebelas|X belas|
+// X puluh [Y]|Y]. Token sisa = NaN, tidak ditebak.
+const parseWordGroup = (tokens: string[]): number => {
+  // Campuran digit + satuan kata: "2 lusin", "2 lusin 5".
+  if (tokens.length === 1 && /^\d+$/.test(tokens[0])) return Number(tokens[0]);
+  // Lapis 28: pengali desimal/campuran digit di depan satuan
+  // hitung + skala besar ("2,5 lusin ribu" = 30.000,
+  // "2 1/2 lusin ribu" = 30.000, "dua 1/2 lusin" = 30) dulu
+  // NaN padahal bentuk katanya terbaca. Desimal tepat 3 digit
+  // tetap ambigu ribuan, tidak ditebak.
+  if (tokens.length === 1 && /^\d+[.,]\d{1,2}$/.test(tokens[0]))
+    return Number(tokens[0].replace(',', '.'));
+  const digitFrac = tokens.length === 1 && tokens[0].match(/^\(?(\d+)\/(\d+)\)?$/);
+  if (digitFrac && Number(digitFrac[2]) > 0) return Number(digitFrac[1]) / Number(digitFrac[2]);
+  if (tokens.length === 2) {
+    const mixed = tokens[1].match(/^\(?(\d+)\/(\d+)\)?$/);
+    const whole = /^\d+$/.test(tokens[0]) ? Number(tokens[0])
+      : tokens[0] in WORD_ONES ? WORD_ONES[tokens[0]] : NaN;
+    if (mixed && Number(mixed[2]) > 0 && Number(mixed[1]) < Number(mixed[2])
+      && Number.isFinite(whole)) return whole + Number(mixed[1]) / Number(mixed[2]);
+  }
+  let i = 0;
+  let value = 0;
+  let seen = false;
+  if (tokens[i] === 'seratus') { value += 100; i++; seen = true; }
+  else if (WORD_ONES[tokens[i]] >= 1 && tokens[i + 1] === 'ratus') {
+    value += WORD_ONES[tokens[i]] * 100; i += 2; seen = true;
+  }
+  if (i < tokens.length) {
+    if (tokens[i] === 'sepuluh') { value += 10; i++; }
+    else if (tokens[i] === 'sebelas') { value += 11; i++; }
+    else if (WORD_ONES[tokens[i]] >= 1 && tokens[i + 1] === 'belas') {
+      value += 10 + WORD_ONES[tokens[i]]; i += 2;
+    } else if (WORD_ONES[tokens[i]] >= 1 && tokens[i + 1] === 'puluh') {
+      value += WORD_ONES[tokens[i]] * 10; i += 2;
+      if (WORD_ONES[tokens[i]] >= 1) { value += WORD_ONES[tokens[i]]; i++; }
+    } else if (tokens[i] in WORD_ONES) { value += WORD_ONES[tokens[i]]; i++; }
+    else return NaN;
+    seen = true;
+  }
+  return seen && i === tokens.length ? value : NaN;
+};
+// Ejaan gabung/spasi yang lazim diketik: "duapuluh ribu",
+// "limaratus ribu", "sembilanbelas ribu", "sebelasribu",
+// "duapuluhribu", dan pecahan spasi "dua per tiga juta" dulu NaN.
+// Token dipecah/digabung dulu; token sampah tetap NaN di parser.
+const expandWordTokens = (tokens: string[]): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i];
+    // Lapis 28: "dua dozen"/"satu gross"/"setengah dozen"
+    // diterjemahkan ke satuan Indonesia hanya sesudah kata
+    // bilangan/pecahan Indonesia; "2 dozen 500" tetap sampah.
+    // Lapis 29: satuan Inggris lain yang sama lazimnya diketik
+    // sesudah kata bilangan Indonesia dulu NaN semua: "satu
+    // score"/"dua scores"/"setengah score" (= kodi), "dua
+    // pair"/"setengah pair" (= pasang), "satu baker's dozen",
+    // "satu great gross", "dua small gross", "setengah great
+    // gross". Satuan sendirian tetap NaN di parser.
+    const prevIdWord = i > 0 && (tokens[i - 1] in WORD_ONES
+      || tokens[i - 1] in WORD_FRACTIONS || tokens[i - 1] in WORD_DENOMINATORS);
+    if (prevIdWord && (w === "baker's" || w === 'bakers' || w === 'baker')
+      && tokens[i + 1] === 'dozen') {
+      out.push('bakersdozen');
+      i++;
+      continue;
+    }
+    if (prevIdWord && (w === 'great' || w === 'small')
+      && tokens[i + 1] === 'gross') {
+      out.push(w === 'great' ? 'greatgross' : 'smallgross');
+      i++;
+      continue;
+    }
+    if (prevIdWord && (w === 'dozen' || w === 'gross' || w === 'score'
+      || w === 'scores' || w === 'pair' || w === 'pairs')) {
+      out.push(w === 'dozen' ? 'lusin' : w === 'gross' ? 'gros'
+        : w === 'score' || w === 'scores' ? 'kodi' : 'pasang');
+      continue;
+    }
+    if (w === 'se' && tokens[i + 1] && `se${tokens[i + 1]}` in WORD_SE_SCALES) {
+      out.push(`se${tokens[i + 1]}`);
+      i++;
+      continue;
+    }
+    if (w === 'per' && tokens[i + 1] && `per${tokens[i + 1]}` in WORD_DENOMINATORS) {
+      out.push(`per${tokens[i + 1]}`);
+      i++;
+      continue;
+    }
+    const joined = w.match(/^(dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)(puluh|belas|ratus)$/);
+    if (joined) { out.push(joined[1], joined[2]); continue; }
+    // Lapis 28: ejaan gabung satuan hitung ("dualusin",
+    // "satugros", "duakodi", "setengahlusin", "duapasang")
+    // dulu NaN padahal bentuk spasinya terbaca.
+    const joinedUnit = w.match(/^(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|setengah|seperdua|sepertiga|seperempat|seperlima|seperenam|sepertujuh|seperdelapan|sepersembilan|sepersepuluh)(lusin|gros|gross|kodi|dozen|pasang|rim|score|scores|pair|pairs)$/);
+    if (joinedUnit) {
+      out.push(joinedUnit[1],
+        joinedUnit[2] === 'dozen' ? 'lusin' : joinedUnit[2] === 'gross' ? 'gros'
+        : joinedUnit[2] === 'score' || joinedUnit[2] === 'scores' ? 'kodi'
+        : joinedUnit[2] === 'pair' || joinedUnit[2] === 'pairs' ? 'pasang'
+        : joinedUnit[2]);
+      continue;
+    }
+    const scaleSuffix = w.match(/^(.+?)(triliun|trilyun|miliar|milyar|juta|ribu)$/);
+    if (scaleSuffix && !(w in WORD_SCALES) && !(w in WORD_SE_SCALES)) {
+      out.push(...expandWordTokens([scaleSuffix[1]]), scaleSuffix[2]);
+      continue;
+    }
+    out.push(w);
+  }
+  return out;
+};
+const parseWordAmount = (t: string): number => {
+  const sign = t.startsWith('-') ? -1 : 1;
+  const body = t.replace(/^[+-]\s*/, '');
+  const tokens = expandWordTokens(body.toLowerCase().split(/[\s-]+/).filter(Boolean));
+  if (!tokens.length) return NaN;
+  // Desimal lisan: "satu koma lima juta" = 1,5jt,
+  // "empat puluh sembilan koma lima ribu" = 49,5rb.
+  const komaAt = tokens.indexOf('koma');
+  if (komaAt >= 0) {
+    if (tokens.indexOf('koma', komaAt + 1) >= 0) return NaN;
+    // "koma lima juta" = 0,5jt (kiri kosong = nol); campuran angka
+    // "1 koma lima juta"/"satu koma 5 juta" ikut terbaca.
+    const leftTokens = tokens.slice(0, komaAt);
+    const left = !leftTokens.length ? 0
+      : leftTokens.length === 1 && /^\d+$/.test(leftTokens[0])
+        ? Number(leftTokens[0]) : parseWordGroup(leftTokens);
+    let right = tokens.slice(komaAt + 1);
+    let scale = 1;
+    // Lapis 28: satuan hitung + skala besar sesudah desimal
+    // lisan ("satu koma lima lusin ribu" = 18.000, "dua koma
+    // lima kodi ribu" = 50.000) dulu NaN karena hanya skala
+    // terakhir yang diambil dan token satuan tersisa.
+    if (right.length >= 2 && right[right.length - 2] in WORD_COUNT_UNITS
+      && right[right.length - 1] in WORD_SCALES
+      && WORD_SCALES[right[right.length - 1]] >= 1000) {
+      scale = WORD_COUNT_UNITS[right[right.length - 2]]
+        * WORD_SCALES[right[right.length - 1]];
+      right = right.slice(0, -2);
+    } else if (right.length && right[right.length - 1] in WORD_SCALES) {
+      scale = WORD_SCALES[right[right.length - 1]];
+      right = right.slice(0, -1);
+    }
+    if (!Number.isFinite(left) || !right.length
+      || !right.every((w) => w in WORD_ONES || /^\d+$/.test(w))) return NaN;
+    const digits = right.map((w) => (w in WORD_ONES ? WORD_ONES[w] : w)).join('');
+    return sign * (left + Number(digits) / 10 ** digits.length) * scale;
+  }
+  // Lapis 29: pecahan digit sesudah & + sisa dulu NaN padahal
+  // bentuk katanya terbaca: "dua lusin & 1/2 lima" = 35,
+  // "dua lusin & 1/2 lima ribu" = 35.000, "dua lusin & 1/2
+  // ribu lima" = 30.005, "dua gros & 1/2 lusin lima" = 299.
+  // Pecahan adalah pecahan dari satuan/skala kepala (atau
+  // satuan ekor bila disebut), sisa wajib di bawahnya.
+  const ampAt = tokens.indexOf('&');
+  if (ampAt >= 0 && /^\d+\/\d+$/.test(tokens[ampAt + 1] || '')) {
+    const [num, den] = tokens[ampAt + 1].split('/').map(Number);
+    if (!(den > 0) || num >= den) return NaN;
+    const left = tokens.slice(0, ampAt);
+    let right = tokens.slice(ampAt + 2);
+    const leftUnit = WORD_COUNT_UNITS[left[left.length - 1]]
+      ?? WORD_SE_COUNT_UNITS[left[left.length - 1]]
+      ?? WORD_SCALES[left[left.length - 1]]
+      ?? WORD_SE_SCALES[left[left.length - 1]];
+    if (!leftUnit) {
+      const whole = parseWordGroup(left);
+      return Number.isFinite(whole) && !right.length
+        ? sign * (whole + num / den) : NaN;
+    }
+    const base = parseWordAmount(left.join(' '));
+    if (!Number.isFinite(base)) return NaN;
+    let bound = leftUnit;
+    let fracValue = (num / den) * leftUnit;
+    if (right.length && right[0] in WORD_COUNT_UNITS) {
+      if (WORD_COUNT_UNITS[right[0]] === leftUnit) return NaN;
+      bound = WORD_COUNT_UNITS[right[0]];
+      fracValue = (num / den) * bound;
+      right = right.slice(1);
+    }
+    if (!right.length) return sign * (base + fracValue);
+    if (right[0] in WORD_SCALES && WORD_SCALES[right[0]] >= 1000) {
+      const scale = WORD_SCALES[right[0]];
+      const rest = right.slice(1);
+      const remainder = !rest.length ? 0 : parseWordAmount(rest.join(' '));
+      if (!Number.isFinite(remainder) || remainder < 0 || remainder >= scale) return NaN;
+      return sign * ((base + fracValue) * scale + remainder);
+    }
+    if (right[right.length - 1] in WORD_SCALES
+      && WORD_SCALES[right[right.length - 1]] >= 1000) {
+      const remainder = parseWordGroup(right.slice(0, -1));
+      if (!Number.isFinite(remainder) || remainder < 0 || remainder >= bound) return NaN;
+      return sign * (base + fracValue + remainder)
+        * WORD_SCALES[right[right.length - 1]];
+    }
+    const remainder = parseWordGroup(right);
+    if (!Number.isFinite(remainder) || remainder < 0 || remainder >= bound) return NaN;
+    return sign * (base + fracValue + remainder);
+  }
+  // Pecahan kata: "setengah juta", "tiga perempat juta",
+  // "satu setengah juta", "dua setengah" (= 2,5).
+  const fracAt = tokens.findIndex((w) => w in WORD_FRACTIONS || w in WORD_DENOMINATORS);
+  if (fracAt >= 0) {
+    let frac: number;
+    let head: string[];
+    let tail: string[];
+    if (tokens[fracAt] in WORD_DENOMINATORS) {
+      // Bentuk dua token "tiga perempat": pembilang tepat sebelum.
+      if (fracAt === 0 || !(tokens[fracAt - 1] in WORD_ONES)
+        || WORD_ONES[tokens[fracAt - 1]] < 1) return NaN;
+      frac = WORD_ONES[tokens[fracAt - 1]] / WORD_DENOMINATORS[tokens[fracAt]];
+      head = tokens.slice(0, fracAt - 1);
+      tail = tokens.slice(fracAt + 1);
+    } else {
+      frac = WORD_FRACTIONS[tokens[fracAt]];
+      head = tokens.slice(0, fracAt);
+      tail = tokens.slice(fracAt + 1);
+    }
+    if (tail.length === 1 && tail[0] in WORD_SCALES) {
+      // Lapis 28: pecahan dari satuan hitung di kepala lalu
+      // skala besar ("dua lusin setengah ribu" = 30.000,
+      // "selusin setengah ribu" = 18.000, "sekodi setengah
+      // ribu" = 30.000) dulu NaN karena kepala bukan grup kata.
+      const headUnit = WORD_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SE_COUNT_UNITS[head[head.length - 1]];
+      if (headUnit && WORD_SCALES[tail[0]] >= 1000) {
+        const base = parseWordAmount(head.join(' '));
+        return Number.isFinite(base)
+          ? sign * (base + frac * headUnit) * WORD_SCALES[tail[0]] : NaN;
+      }
+      const whole = head.length ? parseWordGroup(head) : 0;
+      return Number.isFinite(whole) ? sign * (whole + frac) * WORD_SCALES[tail[0]] : NaN;
+    }
+    // Lapis 28: pecahan satuan hitung + skala besar, dengan
+    // sisa di bawah satuan ikut terkalikan ("setengah lusin
+    // ribu" = 6.000, "satu setengah lusin ribu" = 18.000,
+    // "setengah lusin lima ribu" = 11.000, "tiga perempat
+    // lusin ribu" = 9.000) dulu NaN semua padahal bentuk
+    // Inggrisnya ("half a dozen thousand") terbaca.
+    if (tail.length >= 2 && tail[0] in WORD_COUNT_UNITS
+      && tail[tail.length - 1] in WORD_SCALES
+      && WORD_SCALES[tail[tail.length - 1]] >= 1000) {
+      const unit = WORD_COUNT_UNITS[tail[0]];
+      const rest = tail.slice(1, -1);
+      const remainder = !rest.length ? 0 : parseWordGroup(rest);
+      if (!Number.isFinite(remainder) || remainder < 0 || remainder >= unit) return NaN;
+      // Lapis 29: kepala berakhir satuan lain ("dua gros
+      // setengah lusin ribu" = 150.000) dulu NaN karena kepala
+      // bukan grup kata; satuan sama tetap NaN fail-closed.
+      const headUnit = WORD_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SE_COUNT_UNITS[head[head.length - 1]];
+      if (headUnit) {
+        if (headUnit === unit) return NaN;
+        const base = parseWordAmount(head.join(' '));
+        return Number.isFinite(base)
+          ? sign * (base + frac * unit + remainder)
+            * WORD_SCALES[tail[tail.length - 1]] : NaN;
+      }
+      const whole = head.length ? parseWordGroup(head) : 0;
+      if (!Number.isFinite(whole)) return NaN;
+      return sign * ((whole + frac) * unit + remainder)
+        * WORD_SCALES[tail[tail.length - 1]];
+    }
+    // Sisa + skala besar sesudah pecahan satuan di kepala:
+    // "dua lusin setengah lima ribu" = 35.000.
+    if (tail.length >= 2 && tail[tail.length - 1] in WORD_SCALES
+      && WORD_SCALES[tail[tail.length - 1]] >= 1000) {
+      const headUnit = WORD_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SE_COUNT_UNITS[head[head.length - 1]];
+      if (headUnit) {
+        const remainder = parseWordGroup(tail.slice(0, -1));
+        const base = parseWordAmount(head.join(' '));
+        if (!Number.isFinite(base) || !Number.isFinite(remainder)
+          || remainder < 0 || remainder >= headUnit) return NaN;
+        return sign * (base + frac * headUnit + remainder)
+          * WORD_SCALES[tail[tail.length - 1]];
+      }
+    }
+    // Lapis 29: pecahan satuan + sisa kata tanpa skala besar
+    // dulu NaN semua padahal bentuk digitnya ("1/2 lusin lima"
+    // = 11) terbaca: "setengah lusin lima" = 11, "satu setengah
+    // lusin lima" = 23, "tiga perempat lusin lima" = 14,
+    // "setengah kodi lima" = 15, "setengah lusin 5" = 11.
+    // Sisa wajib di bawah satuan ("setengah lusin lima belas"
+    // tetap NaN fail-closed). Ekor skala lalu sisa adalah sisa
+    // sesudah skala: "setengah lusin ribu lima" = 6.005,
+    // "setengah lusin ribu lima ratus" = 6.500.
+    if (tail.length >= 2 && tail[0] in WORD_COUNT_UNITS) {
+      const unit = WORD_COUNT_UNITS[tail[0]];
+      const headUnit = WORD_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SE_COUNT_UNITS[head[head.length - 1]];
+      if (headUnit && headUnit === unit) return NaN;
+      const base = headUnit ? parseWordAmount(head.join(' '))
+        : (head.length ? parseWordGroup(head) : 0);
+      if (!Number.isFinite(base)) return NaN;
+      const unitValue = headUnit ? base + frac * unit : (base + frac) * unit;
+      if (tail[1] in WORD_SCALES && WORD_SCALES[tail[1]] >= 1000) {
+        const scale = WORD_SCALES[tail[1]];
+        const rest = tail.slice(2);
+        const remainder = !rest.length ? 0 : parseWordAmount(rest.join(' '));
+        if (!Number.isFinite(remainder) || remainder < 0 || remainder >= scale) return NaN;
+        return sign * (unitValue * scale + remainder);
+      }
+      const remainder = parseWordGroup(tail.slice(1));
+      if (!Number.isFinite(remainder) || remainder < 0 || remainder >= unit) return NaN;
+      return sign * (unitValue + remainder);
+    }
+    // Lapis 29: sisa sesudah pecahan satuan/skala di kepala
+    // dulu NaN: "dua lusin setengah lima" = 35, "selusin
+    // setengah lima" = 23, "sekodi setengah lima" = 35,
+    // "satu juta setengah lima" = 1.500.005. Ekor skala lalu
+    // sisa: "dua lusin setengah ribu lima" = 30.005. Sisa
+    // wajib di bawah satuan/skala kepala.
+    if (tail.length) {
+      const headUnit = WORD_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SE_COUNT_UNITS[head[head.length - 1]]
+        ?? WORD_SCALES[head[head.length - 1]]
+        ?? WORD_SE_SCALES[head[head.length - 1]];
+      if (!headUnit) return NaN;
+      const base = parseWordAmount(head.join(' '));
+      if (!Number.isFinite(base)) return NaN;
+      if (tail[0] in WORD_SCALES && WORD_SCALES[tail[0]] >= 1000) {
+        const scale = WORD_SCALES[tail[0]];
+        const rest = tail.slice(1);
+        const remainder = !rest.length ? 0 : parseWordAmount(rest.join(' '));
+        if (!Number.isFinite(remainder) || remainder < 0 || remainder >= scale) return NaN;
+        return sign * ((base + frac * headUnit) * scale + remainder);
+      }
+      const remainder = parseWordGroup(tail);
+      if (!Number.isFinite(remainder) || remainder < 0 || remainder >= headUnit) return NaN;
+      return sign * (base + frac * headUnit + remainder);
+    }
+    if (!head.length) return sign * frac;
+    // "satu juta setengah" = 1,5jt: pecahan dari skala terakhir kepala.
+    const headScale = WORD_SCALES[head[head.length - 1]]
+      ?? WORD_SE_SCALES[head[head.length - 1]];
+    if (headScale) {
+      const base = parseWordAmount(head.join(' '));
+      return Number.isFinite(base) ? sign * (base + frac * headScale) : NaN;
+    }
+    const whole = parseWordGroup(head);
+    return Number.isFinite(whole) ? sign * (whole + frac) : NaN;
+  }
+  let total = 0;
+  let lastScale = Infinity;
+  let i = 0;
+  let seen = false;
+  while (i < tokens.length) {
+    if (tokens[i] in WORD_SCALES && WORD_SCALES[tokens[i]] > lastScale
+      && Object.values(WORD_COUNT_UNITS).includes(lastScale) && total > 0) {
+      // Satuan hitung lalu skala besar adalah pengali utuh:
+      // "dua lusin ribu" = 24.000, "selusin ribu" = 12.000,
+      // "satu gros ribu" = 144.000 dulu NaN (skala naik).
+      total *= WORD_SCALES[tokens[i]];
+      lastScale = WORD_SCALES[tokens[i]];
+      i++;
+      seen = true;
+      continue;
+    }
+    if (tokens[i] in WORD_SE_SCALES) {
+      const scale = WORD_SE_SCALES[tokens[i]];
+      if (scale >= lastScale) return NaN;
+      total += scale;
+      lastScale = scale;
+      i++;
+      seen = true;
+      continue;
+    }
+    let j = i;
+    while (j < tokens.length && !(tokens[j] in WORD_SCALES)) j++;
+    const group = parseWordGroup(tokens.slice(i, j));
+    if (!Number.isFinite(group)) return NaN;
+    if (j < tokens.length) {
+      const scale = WORD_SCALES[tokens[j]];
+      // Lapis 28: sisa di bawah satuan hitung lalu skala besar
+      // ikut terkalikan utuh ("dua lusin lima ribu" = 29.000,
+      // "satu gros seratus ribu" = 244.000, "satu gros dua
+      // lusin lima ribu" = 173.000, "2 lusin 5 ribu" = 29.000)
+      // dulu NaN padahal bentuk Inggrisnya ("two dozen five
+      // thousand") terbaca. Sisa >= satuan ambigu ("dua lusin
+      // lima puluh ribu") tetap NaN fail-closed.
+      if (scale >= 1000 && scale > lastScale
+        && Object.values(WORD_COUNT_UNITS).includes(lastScale)
+        && group > 0 && group < lastScale) {
+        total = (total + group) * scale;
+        lastScale = scale;
+        i = j + 1;
+        seen = true;
+        continue;
+      }
+      if (scale >= lastScale || group <= 0) return NaN;
+      total += group * scale;
+      lastScale = scale;
+      i = j + 1;
+    } else {
+      total += group;
+      i = j;
+    }
+    seen = true;
+  }
+  return seen ? sign * total : NaN;
+};
+// Mode EN wajib menerjemahkan selengkap mungkin, tetapi nominal yang
+// diketik Inggris di simulasi/pencairan ("twenty thousand" = minimum
+// pencairan, "forty-nine thousand", "half a million", rate "thirty
+// percent") dulu NaN semua. Parser kata Inggris terbatas fail-closed
+// sama seperti Indonesia: semua token terkonsumsi, skala menurun
+// (trillion > billion > million > thousand), grup sebelum skala
+// < 1000, "a/an" = satu hanya di depan hundred/skala/pecahan.
+const EN_ONES: Record<string, number> = {
+  zero: 0, oh: 0, nought: 0, naught: 0, one: 1, two: 2, three: 3,
+  four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
+  sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+};
+// Penyebut pecahan kata Inggris: "one third million" / "two thirds
+// of a million" / rate "one third" dulu NaN semua (hanya half/
+// quarter yang dikenal). Bentuk tunggal hanya berpasangan pembilang
+// a/one, bentuk jamak pembilang 2+ ("two halves", "three quarters").
+const EN_DENOMINATORS: Record<string, number> = {
+  half: 2, halves: 2, third: 3, thirds: 3, quarter: 4, quarters: 4,
+  fourth: 4, fourths: 4, fifth: 5, fifths: 5, sixth: 6, sixths: 6,
+  seventh: 7, sevenths: 7, eighth: 8, eighths: 8, ninth: 9,
+  ninths: 9, tenth: 10, tenths: 10, hundredth: 100, hundredths: 100,
+  // Lapis 25: penyebut di atas tenth dulu NaN ("one twentieth
+  // million", "five sixteenths million", rate "one thousandth").
+  eleventh: 11, elevenths: 11, twelfth: 12, twelfths: 12,
+  thirteenth: 13, thirteenths: 13, fourteenth: 14, fourteenths: 14,
+  fifteenth: 15, fifteenths: 15, sixteenth: 16, sixteenths: 16,
+  seventeenth: 17, seventeenths: 17, eighteenth: 18, eighteenths: 18,
+  nineteenth: 19, nineteenths: 19, twentieth: 20, twentieths: 20,
+  thirtieth: 30, thirtieths: 30, fortieth: 40, fortieths: 40,
+  fiftieth: 50, fiftieths: 50, sixtieth: 60, sixtieths: 60,
+  seventieth: 70, seventieths: 70, eightieth: 80, eightieths: 80,
+  ninetieth: 90, ninetieths: 90, thousandth: 1000, thousandths: 1000,
+};
+const EN_TENS: Record<string, number> = {
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
+  seventy: 70, eighty: 80, ninety: 90,
+};
+const EN_SCALES: Record<string, number> = {
+  trillion: 1e12, billion: 1e9, million: 1e6, thousand: 1e3,
+};
+// Satuan hitung Inggris + Indonesia campuran. Pecahan sesudah
+// utuh berakhir satuan adalah pecahan dari satuan itu:
+// "a score and a half" = 30, bukan 20,5.
+const EN_COUNT_UNITS: Record<string, number> = {
+  dozen: 12, gross: 144, score: 20, bakersdozen: 13,
+  greatgross: 1728, smallgross: 120, hundred: 100,
+  lusin: 12, gros: 144, kodi: 20, pasang: 2, rim: 500,
+  // Lapis 29: "a pair"/"two pairs"/"half a pair" (= pasang)
+  // dulu NaN semua padahal satuan Indonesianya terbaca.
+  pair: 2,
+};
+const parseEnglishUnder100 = (tokens: string[]): number => {
+  const t = tokens.filter((w) => w !== '&');
+  if (!t.length) return NaN;
+  if (t.length === 1 && (t[0] === 'a' || t[0] === 'an')) return 1;
+  // Lapis 26: pengali digit polos ("2 dozen" = 24, "12 dozen" =
+  // 144, "2 dozen five" = 29) dulu NaN karena hanya kata bilangan
+  // yang dikenal sebagai pengali dozen/hundred.
+  if (t.length === 1 && /^\d+$/.test(t[0])) return Number(t[0]);
+  // "a couple dozen" = 24, "couple thousand" = 2.000 dulu NaN.
+  if (t[t.length - 1] === 'couple' && (t.length === 1 || (t.length === 2 && (t[0] === 'a' || t[0] === 'an')))) return 2;
+  // Lapis 29: bentuk baku "a couple of dozen"/"a couple of
+  // scores"/"a couple of thousand"/"a couple of hundred"
+  // dulu NaN padahal tanpa "of" terbaca.
+  if ((t.length === 3 && (t[0] === 'a' || t[0] === 'an') && t[1] === 'couple' && t[2] === 'of')
+    || (t.length === 2 && t[0] === 'couple' && t[1] === 'of')) return 2;
+  // Pengali pecahan digit: "1/2 dozen thousand" = 6.000,
+  // "2 1/2 dozen thousand" = 30.000 dulu NaN.
+  const digitFrac = t.length === 1 && t[0].match(/^(\d+)\/(\d+)$/);
+  if (digitFrac && Number(digitFrac[2]) > 0) return Number(digitFrac[1]) / Number(digitFrac[2]);
+  const digitMixed = t.length === 2 && /^\d+$/.test(t[0]) && t[1].match(/^(\d+)\/(\d+)$/);
+  if (digitMixed && Number(digitMixed[2]) > 0)
+    return Number(t[0]) + Number(digitMixed[1]) / Number(digitMixed[2]);
+
+  if (t[0] in EN_TENS) {
+    if (t.length === 1) return EN_TENS[t[0]];
+    if (t.length === 2 && EN_ONES[t[1]] >= 1 && EN_ONES[t[1]] <= 9)
+      return EN_TENS[t[0]] + EN_ONES[t[1]];
+    return NaN;
+  }
+  if (t.length === 1 && t[0] in EN_ONES) return EN_ONES[t[0]];
+  return NaN;
+};
+const parseEnglishGroup = (tokens: string[]): number => {
+  // Lapis 27 kritis nilai salah: "and" antar-unit adalah tambah,
+  // bukan pengali. "a gross and a dozen" dulu 1.740 (harusnya
+  // 156), "a dozen and a gross" 1.872 (156), "a hundred and a
+  // dozen" 1.212 (112), "a dozen and a hundred five" 1.305
+  // (117); "five and a dozen"/"a dozen and twenty"/"a dozen and
+  // a dozen" dulu NaN. Pengecualian pengali gabungan berakhir
+  // hundred: "a hundred and five dozen" tetap 105 dozen.
+  if (tokens.includes('&')) {
+    const segments: string[][] = [[]];
+    for (const w of tokens) {
+      if (w === '&') segments.push([]);
+      else segments[segments.length - 1].push(w);
+    }
+    const unitWords = ['hundred', 'dozen', 'gross', 'score', 'bakersdozen', 'greatgross', 'smallgross', 'lusin', 'gros', 'kodi', 'pasang', 'rim', 'pair'];
+    const values = segments.map((seg) => parseEnglishGroup(seg));
+    const laterStartsUnit = segments.slice(1).some((seg) =>
+      (seg[0] === 'a' || seg[0] === 'an') && unitWords.includes(seg[1] || ''));
+    const firstEndsUnit = unitWords.includes(segments[0][segments[0].length - 1] || '');
+    const laterEndsUnitPlain = segments.slice(1).some((seg) =>
+      unitWords.includes(seg[seg.length - 1] || '') && seg[0] !== 'a' && seg[0] !== 'an');
+    const firstEndsHundred = segments[0][segments[0].length - 1] === 'hundred';
+    if (segments.every((seg) => seg.length) && values.every(Number.isFinite)
+      && (laterStartsUnit || firstEndsUnit)
+      && !(firstEndsHundred && laterEndsUnitPlain && !laterStartsUnit))
+      return values.reduce((a, b) => a + b, 0);
+  }
+  // Pengali grup boleh desimal digit ("1.5 dozen" = 18, "1.5
+  // hundred" = 150) atau grup kata lain ("one hundred dozen" =
+  // 1.200, "fifteen hundred dozen" = 18.000, "a dozen gross" =
+  // 1.728) — dulu semuanya NaN karena pengali hanya <100 kata.
+  const groupMult = (head: string[]): number => {
+    if (head.length === 1 && /^\d{1,3}(,\d{3})+$/.test(head[0]))
+      return Number(head[0].replace(/,/g, ''));
+    if (head.length === 1 && /^\d+(?:[.,]\d{1,2})?$/.test(head[0]))
+      return Number(head[0].replace(',', '.'));
+    return parseEnglishGroup(head);
+  };
+  // "fifteen hundred" = 1.500, "twenty-five hundred" = 2.500,
+  // "eleven hundred thousand" = 1,1jt dulu NaN: pengali hundred
+  // Inggris boleh belasan/puluhan, bukan hanya 1-9/a. "a dozen"
+  // = 12, "two dozen five" = 29. Lapis 26: gross = 12 dozen =
+  // 144 ("a gross", "two gross" = 288); "dozen"/"gross"
+  // sendirian tetap NaN (gross ambigu arti kotor). Unit utama =
+  // token unit terakhir: "one hundred dozen" pengalinya hundred,
+  // "a dozen hundred"/"a dozen gross" unitnya yang terakhir.
+  // Sisa sesudah unit wajib di bawah unitnya.
+  // Lapis 27: "baker's dozen" = 13, "great gross" = 1.728,
+  // "small gross" = 120, "a score"/"two score" = 20/40 dulu NaN.
+  const UNITS: Record<string, number> = {
+    hundred: 100, dozen: 12, gross: 144, score: 20,
+    bakersdozen: 13, greatgross: 1728, smallgross: 120,
+    // Lapis 28: satuan Indonesia di frasa Inggris/campuran
+    // ("two lusin" = 24, "half a lusin" = 6, "two gros" =
+    // 288, "a kodi" = 20, "two pasang" = 4, "a rim" = 500)
+    // dulu NaN semua.
+    lusin: 12, gros: 144, kodi: 20, pasang: 2, rim: 500, pair: 2,
+  };
+  let at = -1;
+  for (let i = 0; i < tokens.length; i++) if (tokens[i] in UNITS) at = i;
+  if (at >= 0) {
+    const unitWord = tokens[at];
+    const unit = UNITS[unitWord];
+    if (tokens.indexOf(unitWord) !== at) return NaN; // unit sama dobel
+    const head = tokens.slice(0, at);
+    if (!head.length && unitWord !== 'hundred' && unitWord !== 'bakersdozen') return NaN;
+    const mult = !head.length ? 1 : groupMult(head);
+    if (!Number.isFinite(mult) || mult <= 0) return NaN;
+    if (unitWord === 'hundred' && mult >= 100) return NaN;
+    const rest = tokens.slice(at + 1);
+    if (!rest.length) return mult * unit;
+    const tail = parseEnglishGroup(rest);
+    return Number.isFinite(tail) && tail < unit ? mult * unit + tail : NaN;
+  }
+  return parseEnglishUnder100(tokens);
+};
+const parseEnglishWordAmount = (t: string): number => {
+  const sign = t.startsWith('-') ? -1 : 1;
+  const body = t.replace(/^[+-]\s*/, '');
+  // "and" dipertahankan sebagai penanda '&': "one and a half
+  // million" = 1,5jt, tetapi "one-half million" = 500rb. Dulu
+  // "and" dibuang sehingga keduanya sama dan "one-half million"
+  // terbaca 1,5jt (3x lipat), rate "one-half" jadi 1,5% bukan
+  // 50%, "thirty and one-half percent" jadi 31,5% bukan 30,5%.
+  // Koma antar kata ("one million, two hundred thousand") dan
+  // em/en dash ("twenty\u2014thousand") dulu NaN.
+  const rawTokens = body.toLowerCase()
+    .replace(/([a-z]),\s*/g, '$1 ')
+    .split(/[\s\-\u2013\u2014]+/)
+    .map((w) => (w === 'and' ? '&' : w))
+    .filter(Boolean);
+  // Lapis 26: penyebut majemuk "twenty-first"/"thirty-seconds"
+  // dulu NaN (catatan pending v25). Gabung puluhan + ordinal
+  // satuan jadi token penyebut sintetis denom:<n>[s].
+  const EN_ORDINAL_UNITS: Record<string, number> = {
+    first: 1, second: 2, third: 3, fourth: 4, fifth: 5,
+    sixth: 6, seventh: 7, eighth: 8, ninth: 9,
+    firsts: 1, seconds: 2, thirds: 3, fourths: 4, fifths: 5,
+    sixths: 6, sevenths: 7, eighths: 8, ninths: 9,
+  };
+  const tokens: string[] = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const w = rawTokens[i];
+    const next = rawTokens[i + 1];
+    if ((w === "baker's" || w === 'bakers' || w === 'baker') && next === 'dozen') {
+      tokens.push('bakersdozen'); i++; continue;
+    }
+    if (w === 'great' && next === 'gross') { tokens.push('greatgross'); i++; continue; }
+    if (w === 'small' && next === 'gross') { tokens.push('smallgross'); i++; continue; }
+    if (w === 'dozens') { tokens.push('dozen'); continue; }
+    if (w === 'grosses') { tokens.push('gross'); continue; }
+    if (w === 'scores') { tokens.push('score'); continue; }
+    if (w === 'pairs') { tokens.push('pair'); continue; }
+    if (w in EN_TENS && next && next in EN_ORDINAL_UNITS) {
+      tokens.push(`denom:${EN_TENS[w] + EN_ORDINAL_UNITS[next]}${next.endsWith('s') ? 's' : ''}`);
+      i++;
+    } else tokens.push(w);
+  }
+  if (!tokens.length || (tokens.length === 1 && (tokens[0] === 'a' || tokens[0] === 'an'))) return NaN;
+  const pointAt = tokens.indexOf('point');
+  if (pointAt >= 0) {
+    if (tokens.indexOf('point', pointAt + 1) >= 0) return NaN;
+    const leftTokens = tokens.slice(0, pointAt);
+    const left = !leftTokens.length ? 0
+      : leftTokens.length === 1 && /^\d+$/.test(leftTokens[0])
+        ? Number(leftTokens[0]) : parseEnglishGroup(leftTokens);
+    let right = tokens.slice(pointAt + 1);
+    let scale = 1;
+    // Lapis 26: ekor dozen/gross sesudah desimal kata ("one point
+    // five dozen" = 18, "point five dozen" = 6, "two point five
+    // dozen thousand" = 30.000) dulu NaN.
+    if (right.length >= 2 && right[right.length - 2] in EN_COUNT_UNITS
+      && right[right.length - 1] in EN_SCALES) {
+      scale = EN_COUNT_UNITS[right[right.length - 2]]
+        * EN_SCALES[right[right.length - 1]];
+      right = right.slice(0, -2);
+    } else if (right.length && right[right.length - 1] in EN_COUNT_UNITS) {
+      scale = EN_COUNT_UNITS[right[right.length - 1]];
+      right = right.slice(0, -1);
+    } else if (right.length && right[right.length - 1] in EN_SCALES) {
+      scale = EN_SCALES[right[right.length - 1]];
+      right = right.slice(0, -1);
+    }
+    if (!Number.isFinite(left) || !right.length
+      || !right.every((w) => (w in EN_ONES && EN_ONES[w] <= 9) || /^\d+$/.test(w))) return NaN;
+    const digits = right.map((w) => (w in EN_ONES ? EN_ONES[w] : w)).join('');
+    return sign * (left + Number(digits) / 10 ** digits.length) * scale;
+  }
+  // Lapis 25: campuran digit + pecahan angka sesudah and/&:
+  // "1 & 1/2 million", "one & 1/2 million", rate "30 & 1/2
+  // percent" dulu NaN (hanya kata penyebut yang dikenal).
+  const numFracAt = tokens.findIndex((w, idx) => /^\d+\/\d+$/.test(w) && tokens[idx - 1] === '&');
+  if (numFracAt >= 0) {
+    const [num, den] = tokens[numFracAt].split('/').map(Number);
+    const wholeTokens = tokens.slice(0, numFracAt - 1);
+    const tail = tokens.slice(numFracAt + 1).filter((w) => w !== 'of' && w !== 'a' && w !== 'an' && w !== '&');
+    if (!(den > 0) || num >= den || !wholeTokens.length) return NaN;
+    let whole = wholeTokens.length === 1 && /^\d+$/.test(wholeTokens[0])
+      ? Number(wholeTokens[0]) : parseEnglishGroup(wholeTokens);
+    if (!Number.isFinite(whole)) whole = parseEnglishWordAmount(wholeTokens.join(' '));
+    if (!Number.isFinite(whole)) return NaN;
+    const mult = !tail.length ? 1
+      : tail.length === 1 && tail[0] in EN_SCALES ? EN_SCALES[tail[0]]
+      : tail.length === 1 && tail[0] in EN_COUNT_UNITS ? EN_COUNT_UNITS[tail[0]]
+      : tail.length === 2 && tail[0] in EN_COUNT_UNITS && tail[1] in EN_SCALES
+        ? EN_COUNT_UNITS[tail[0]] * EN_SCALES[tail[1]]
+      : NaN;
+    if (!Number.isFinite(mult)) return NaN;
+    // Lapis 26 kritis: bentuk angka wajib sama dengan bentuk
+    // kata. "a dozen & 1/2" dulu 12,5 (kata: 18), "two dozen &
+    // 1/2 thousand" 24.500 (kata: 30.000), "one million & 1/2"
+    // 1.000.000,5 (kata: 1,5jt), "two thousand & 1/4" 2.000,25
+    // (kata: 2.250): pecahan sesudah utuh berakhir dozen/gross/
+    // skala adalah pecahan dari unit itu, bukan satuan.
+    // Lapis 28 kritis sama untuk satuan lain: "a score & 1/2"
+    // dulu 20,5 (harusnya 30), "a hundred & 1/2" 100,5 (150),
+    // "a baker's dozen & 1/2" 13,5 (19,5).
+    const wholeUnit = EN_COUNT_UNITS[wholeTokens[wholeTokens.length - 1]]
+      || EN_SCALES[wholeTokens[wholeTokens.length - 1]] || 0;
+    if (wholeUnit) {
+      // "a gross & 1/2 dozen" = 150, bukan (144+72)*12: ekor
+      // unit sesudah pecahan adalah tambahan unit itu.
+      const tailUnit = tail.length === 1 ? EN_COUNT_UNITS[tail[0]] : undefined;
+      if (tailUnit) return tailUnit === wholeUnit ? NaN
+        : sign * (whole + (num / den) * tailUnit);
+      if (tail.length && wholeUnit >= 1000) return NaN;
+      // Ekor skala besar sah ("a score & 1/2 thousand" =
+      // 30.000); ekor satuan dobel tetap NaN.
+      if (tail.length && tail[0] in EN_COUNT_UNITS
+        && mult % wholeUnit === 0 && mult !== 1) return NaN;
+      return sign * (whole + (num / den) * wholeUnit) * mult;
+    }
+    return sign * (whole + num / den) * mult;
+  }
+  const fracAt = tokens.findIndex((w) => w in EN_DENOMINATORS || w.startsWith('denom:'));
+  if (fracAt >= 0) {
+    const denWord = tokens[fracAt];
+    const compoundDen = denWord.startsWith('denom:');
+    const den = compoundDen
+      ? Number(denWord.slice(6).replace(/s$/, '')) : EN_DENOMINATORS[denWord];
+    const plural = denWord.endsWith('s');
+    let head = tokens.slice(0, fracAt);
+    let wholeTokens: string[] = [];
+    let num = 1;
+    const andAt = head.lastIndexOf('&');
+    if (compoundDen && andAt < 0 && head.length === 2 && head[0] in EN_TENS
+      && EN_ONES[head[1]] >= 1 && EN_ONES[head[1]] <= 9) {
+      // Pembilang majemuk: "twenty-one twenty-firsts" = 21/21,
+      // bukan utuh 20 + 1/21. Bentuk tunggalnya tidak sah.
+      if (!plural) return NaN;
+      num = EN_TENS[head[0]] + EN_ONES[head[1]];
+      wholeTokens = [];
+    } else if (andAt >= 0) {
+      // "<utuh> and <pembilang> <penyebut>": "one and one-half",
+      // "thirty and one-half", "three and a quarter".
+      wholeTokens = head.slice(0, andAt);
+      const numTokens = head.slice(andAt + 1);
+      if (numTokens.length === 1 && (numTokens[0] === 'a' || numTokens[0] === 'an')) num = 1;
+      else if (numTokens.length === 1 && EN_ONES[numTokens[0]] >= 1 && EN_ONES[numTokens[0]] <= 19)
+        num = EN_ONES[numTokens[0]];
+      else if (numTokens.length) return NaN;
+    } else if (head.length && (head[head.length - 1] === 'a' || head[head.length - 1] === 'an')) {
+      head = head.slice(0, -1);
+      wholeTokens = head;
+    } else if (head.length && EN_ONES[head[head.length - 1]] >= 1
+      && EN_ONES[head[head.length - 1]] <= 19
+      && (plural || EN_ONES[head[head.length - 1]] === 1 || head.length === 1)) {
+      // "three-quarter million" = 750rb: penyebut tunggal tetap
+      // pembilang majemuk bila tidak ada utuh di depannya.
+      // Pembilang tanpa "and": "three quarters", "one half",
+      // "two thirds". Sisa di depannya adalah utuh ("twenty
+      // three quarters" tidak sah Inggris, tetapi "one million
+      // three quarters" utuhnya berskala di bawah).
+      num = EN_ONES[head[head.length - 1]];
+      wholeTokens = head.slice(0, -1);
+    } else if (!plural && head.length > 1 && EN_ONES[head[head.length - 1]] > 1
+      && !(head[head.length - 2] in EN_SCALES)) {
+      return NaN; // "twenty three quarter million" ambigu, fail-closed
+    } else {
+      wholeTokens = head;
+    }
+    if (wholeTokens.length === 1 && (wholeTokens[0] === 'a' || wholeTokens[0] === 'an')) return NaN;
+    const frac = num / den;
+    const tail = tokens.slice(fracAt + 1).filter((w) => w !== 'of' && w !== 'a' && w !== 'an' && w !== '&');
+    // Lapis 25: utuh digit ("1 and a half million", rate "30 and
+    // a half percent"), ekor "of one <skala>" ("half of one
+    // million", "half of one percent"), dan ekor dozen+skala
+    // ("half a dozen thousand" = 6.000) dulu NaN semua. Utuh
+    // berakhir dozen: pecahannya dari selusin, bukan satuan —
+    // "a dozen and a half" dulu terbaca 12,5 (harusnya 18),
+    // "a dozen and a half thousand" 12.500 (harusnya 18.000).
+    const parseWhole = () => !wholeTokens.length ? 0
+      : wholeTokens.length === 1 && /^\d+$/.test(wholeTokens[0])
+        ? Number(wholeTokens[0]) : parseEnglishGroup(wholeTokens);
+    // Lapis 28 kritis nilai salah: pecahan sesudah utuh berakhir
+    // satuan hitung mana pun adalah pecahan dari satuan itu.
+    // Dulu hanya dozen/gross: "a score and a half" terbaca
+    // 20,5 (harusnya 30), "two score and a half" 40,5 (50),
+    // "a hundred and a half" 100,5 (150), "a baker's dozen
+    // and a half" 13,5 (19,5), "a great gross and a half"
+    // 1.728,5 (2.592), "a score and a half thousand" 20.500
+    // (30.000).
+    const wholeUnit = EN_COUNT_UNITS[wholeTokens[wholeTokens.length - 1]] || 0;
+    // Lapis 27: pecahan unit sesudah utuh unit lain adalah tambah:
+    // "a gross and a half dozen" dulu 2.592 (harusnya 150),
+    // "a dozen and half a gross" NaN (84). Ekor unit sama tetap
+    // NaN ("a dozen and a half dozen"). "half a baker's dozen"
+    // = 6,5 dan "half a great gross" = 864 dulu NaN.
+    const UNIT_TAIL = EN_COUNT_UNITS;
+    const tailRaw = tokens.slice(fracAt + 1);
+    if (!wholeTokens.length && tailRaw.includes('&')) {
+      const amp = tailRaw.indexOf('&');
+      const leftTail = tailRaw.slice(0, amp).filter((w) => w !== 'of' && w !== 'a' && w !== 'an');
+      const rightTokens = tailRaw.slice(amp + 1);
+      const leftUnit = leftTail.length === 1
+        ? UNIT_TAIL[leftTail[0]] ?? EN_SCALES[leftTail[0]] : undefined;
+      let right = parseEnglishGroup(rightTokens);
+      if (!Number.isFinite(right)) right = parseEnglishWordAmount(rightTokens.join(' '));
+      if (leftUnit && Number.isFinite(right))
+        return sign * (frac * leftUnit + right);
+      return NaN;
+    }
+    if (wholeTokens.length && tail.length === 1 && tail[0] in UNIT_TAIL) {
+      const wholeUnitWord = wholeTokens[wholeTokens.length - 1];
+      if (wholeUnitWord in UNIT_TAIL || wholeUnitWord in EN_SCALES) {
+        if (tail[0] === wholeUnitWord) return NaN;
+        const whole = parseWhole();
+        return Number.isFinite(whole) ? sign * (whole + frac * UNIT_TAIL[tail[0]]) : NaN;
+      }
+    }
+    const mult = !tail.length ? 1
+      : tail.length === 1 && tail[0] in UNIT_TAIL ? UNIT_TAIL[tail[0]]
+      : tail.length === 2 && tail[0] in UNIT_TAIL && tail[1] in EN_SCALES
+        ? UNIT_TAIL[tail[0]] * EN_SCALES[tail[1]]
+      : tail.length === 1 && tail[0] === 'one' ? 1
+      : tail.length === 1 && tail[0] in EN_SCALES ? EN_SCALES[tail[0]]
+      : tail.length === 2 && tail[0] === 'one' && tail[1] in EN_SCALES ? EN_SCALES[tail[1]]
+      : tail.length === 2 && tail[0] === 'one' && tail[1] in UNIT_TAIL ? UNIT_TAIL[tail[1]]
+      : NaN;
+    if (!Number.isFinite(mult)) return NaN;
+    if (tail.length || wholeUnit) {
+      // Ekor skala besar sah ("a score and a half thousand" =
+      // 30.000, "a hundred and a half thousand" = 150.000);
+      // ekor satuan dobel tetap NaN ("a dozen and a half
+      // dozen thousand").
+      if (wholeUnit && tail.length && tail[0] in UNIT_TAIL
+        && mult % wholeUnit === 0 && mult !== 1) return NaN;
+      const whole = parseWhole();
+      if (!Number.isFinite(whole)) return NaN;
+      return sign * (wholeUnit ? whole + frac * wholeUnit : whole + frac) * mult;
+    }
+    if (!wholeTokens.length) return sign * frac;
+    const headScale = EN_SCALES[wholeTokens[wholeTokens.length - 1]];
+    if (headScale) {
+      let base = parseEnglishWordAmount(wholeTokens.join(' '));
+      if (!Number.isFinite(base) && wholeTokens.length === 2 && /^\d+$/.test(wholeTokens[0]))
+        base = Number(wholeTokens[0]) * headScale;
+      return Number.isFinite(base) ? sign * (base + frac * headScale) : NaN;
+    }
+    const whole = parseWhole();
+    return Number.isFinite(whole) ? sign * (whole + frac) : NaN;
+  }
+  let total = 0;
+  let lastScale = Infinity;
+  let i = 0;
+  let seen = false;
+  while (i < tokens.length) {
+    let j = i;
+    while (j < tokens.length && !(tokens[j] in EN_SCALES)) j++;
+    const group = parseEnglishGroup(tokens.slice(i, j));
+    if (!Number.isFinite(group)) return NaN;
+    if (j < tokens.length) {
+      const scale = EN_SCALES[tokens[j]];
+      if (scale >= lastScale || group <= 0) return NaN;
+      total += group * scale;
+      lastScale = scale;
+      i = j + 1;
+    } else {
+      total += group;
+      i = j;
+    }
+    seen = true;
+  }
+  return seen ? sign * total : NaN;
+};
+// Denominasi slang uang yang lazim: gocap 50, cepek 100, gopek 500,
+// seceng 1.000, goceng 5.000, ceban 10.000, goban 50.000,
+// cetiau 1.000.000. Dulu NaN; pengali angka di depan ikut terbaca
+// ("2 goceng" = 10.000). Sufiks skala sesudah slang tidak ditebak.
+const SLANG_DENOMINATIONS: Record<string, number> = {
+  gocap: 50, cepek: 100, gopek: 500, seceng: 1000, goceng: 5000,
+  ceban: 10000, goban: 50000, cetiau: 1000000, cetiao: 1000000,
+  grand: 1000,
+};
+// Singkatan majemuk generik menurun: triliun > miliar > jt/juta >
+// rb/ribu/k. Menutup celah lapis 21: majemuk tanpa unit kedua
+// ("1jt500" = 1,5jt, "5juta500" = 5,5jt, "1miliar500" = 1,5 miliar —
+// sisa tepat 3 digit adalah grup skala di bawahnya), unit
+// miliar/triliun ("1miliar500jt"), dan pecahan ("1/2jt", "3/4 juta",
+// "1 1/2jt", "1(1/2)jt" dari ½). Sisa polos sesudah rb tetap satuan
+// ("49rb500" = 49.500, "49rb5" = 49.005); sisa 1-2 digit sesudah jt
+// ambigu lisan ("1jt5") tetap NaN. Pecahan desimal tepat 3 digit +
+// pengali ambigu ("49.000rb") tetap NaN fail-closed.
+const SHORTHAND_UNITS: Record<string, number> = {
+  triliun: 1e12, trilyun: 1e12, trillion: 1e12, miliar: 1e9,
+  milyar: 1e9, billion: 1e9, jt: 1e6, juta: 1e6, million: 1e6,
+  rb: 1e3, ribu: 1e3, thousand: 1e3, k: 1e3,
+  // Lapis 26: dozen/gross angka ("2 1/2 dozen" = 30, "1/2 gross"
+  // = 72) dulu NaN padahal bentuk katanya terbaca.
+  gross: 144, dozen: 12,
+  // Lapis 27: "2 lusin"/"1/2 gros"/"2 kodi"/"2 score" angka.
+  // Lapis 28: "2 pasang"/"2 rim" angka.
+  gros: 144, kodi: 20, lusin: 12, score: 20, rim: 500, pasang: 2,
+};
+const parseShorthandNumber = (s: string): number => {
+  const mixed = s.match(/^(\d+)\s*\(\s*(\d+)\/(\d+)\)$/)
+    || s.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+  if (mixed) {
+    const den = Number(mixed[3]);
+    return den > 0 ? Number(mixed[1]) + Number(mixed[2]) / den : NaN;
+  }
+  const frac = s.match(/^\(?\s*(\d+)\/(\d+)\)?$/);
+  if (frac) {
+    const den = Number(frac[2]);
+    return den > 0 ? Number(frac[1]) / den : NaN;
+  }
+  const dec = s.match(/^[.,](\d+)$/) || s.match(/^\d+[.,](\d+)$/);
+  if (dec && dec[1].length === 3) return NaN;
+  return Number(s.replace(',', '.'));
+};
+const parseShorthandAmount = (t: string): number => {
+  const sign = t.startsWith('-') ? -1 : 1;
+  let rest = t.replace(/^[+-]\s*/, '').trim();
+  if (!rest) return NaN;
+  let total = 0;
+  let lastUnit = Infinity;
+  let groups = 0;
+  const groupRe = /^(\d+\s*\(\d+\/\d+\)|\(\d+\/\d+\)|\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?|[.,]\d+)\s*(triliun|trilyun|trillion|miliar|milyar|billion|jt|juta|million|rb|ribu|thousand|gross|dozen|gros|kodi|lusin|score|pasang|rim|k)(?![a-z])/i;
+  while (rest) {
+    // Singkatan kapital Inggris "1.5M"/"2B"/"5T"/"49K" dulu NaN
+    // (hanya k kecil yang dikenal). Huruf kecil m/b/t tetap NaN
+    // fail-closed karena ambigu satuan lain. Lapis 25: pecahan/
+    // campuran angka + kapital ("1/2 M", "1½M", "½M", "2 1/2 M",
+    // "1/2 B") dulu NaN padahal "1/2K" terbaca lewat jalur k kecil.
+    const upper = rest.match(/^(\d+\s*\(\d+\/\d+\)|\(\d+\/\d+\)|\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?|[.,]\d+)\s*([KMBT])(?![a-zA-Z])/);
+    if (upper) {
+      const unit = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[upper[2]] as number;
+      if (unit >= lastUnit) return NaN;
+      const num = parseShorthandNumber(upper[1]);
+      if (!Number.isFinite(num)) return NaN;
+      total += num * unit;
+      lastUnit = unit;
+      groups++;
+      rest = rest.slice(upper[0].length).trim();
+      continue;
+    }
+    const m = rest.match(groupRe);
+    if (!m) {
+      const bare = rest.match(/^\d{1,3}$/);
+      // Sisa polos hanya grup skala ribuan: sesudah dozen/gross
+      // ("2 dozen 500") bukan grup di bawahnya, jangan dihitung
+      // 500 * 12/1000. Jalur kata Inggris yang menilai sisanya.
+      if (bare && groups > 0 && lastUnit >= 1000
+        && (lastUnit === 1000 || bare[0].length === 3)) {
+        total += Number(bare[0]) * (lastUnit / 1000);
+        rest = '';
+        break;
+      }
+      return NaN;
+    }
+    const unit = SHORTHAND_UNITS[m[2].toLowerCase()];
+    if (unit >= lastUnit) return NaN;
+    const num = parseShorthandNumber(m[1]);
+    if (!Number.isFinite(num)) return NaN;
+    total += num * unit;
+    lastUnit = unit;
+    groups++;
+    rest = rest.slice(m[0].length).trim();
+  }
+  return groups ? sign * total : NaN;
+};
+export const parseMoneyAmount = (v: any): number => {
+  // Nominal di luar bilangan bulat aman JS (9.007.199.254.740.993
+  // terbaca membulat, 1e21 lolos finite) adalah data korup: NaN
+  // fail-closed. Dulu baris pencairan legacy sebesar itu mengunci
+  // saldo jadi defisit raksasa selamanya.
+  const finish = (n: number) =>
+    Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : NaN;
+  if (typeof v === 'number') return finish(v);
+  if (typeof v !== 'string') return NaN;
+  // Format tulis Indonesia lengkap: "Rp. 49.000,-", "IDR 49.000",
+  // "49.000 IDR", spasi/NBSP ribuan "49 000" dulu NaN — snapshot
+  // amount begitu membuat komisi hilang invalid, baris komisi
+  // "14.700,-" saldo nol, pencairan "20.000,-" ditolak mentah.
+  // Lapis 20: spasi tipis/sempit (U+2009/U+202F) pemisah ribuan,
+  // kata "rupiah", tanda + eksplisit, dan "49.000 ,-"/"49.000, -"
+  // juga dulu NaN. Lapis 21: tab/baris-baru hasil tempel spreadsheet
+  // dan spasi ganda pemisah ribuan diringkas jadi satu spasi.
+  // Lapis 22: urutan sufiks mata uang dan ",-" dua arah
+  // ("49.000 IDR,-" dulu NaN), kutip CSV di sekeliling nominal,
+  // titik akhir kalimat sesudah unit ("49rb."), dan apostrof
+  // tipografi pemisah ribuan.
+  let t = normalizeDigits(expandVulgarFractions(v).normalize('NFKC'))
+    .replace(/[\u200b-\u200d\ufeff]/g, '')
+    .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/[’′]/g, "'");
+  if (t.length >= 2 && ((t.startsWith("'") && t.endsWith("'"))
+    || (t.startsWith('"') && t.endsWith('"')))) t = t.slice(1, -1).trim();
+  // Tulisan cek/terbilang Inggris-Indonesia: "only twenty
+  // thousand", "twenty thousand only", "twenty thousand rupiah
+  // only", "dua puluh ribu saja" dulu NaN semua. Lapis 25: urutan
+  // prefix terbalik "only IDR twenty thousand"/"only Rp twenty
+  // thousand" juga NaN karena mata uang hanya dibuang sebelum
+  // "only"; sekarang keduanya dibuang bergantian terbatas.
+  for (let i = 0; i < 3; i++) {
+    const stripped = t.replace(/^(?:rp\.?|idr|rupiah)\s*/i, '')
+      .replace(/^(?:only|saja)\s+/i, '');
+    if (stripped === t) break;
+    t = stripped;
+  }
+  for (let i = 0; i < 3; i++) {
+    t = t.replace(/\s*(?:rp\.?|idr|rupiah|perak|only|saja)$/i, '').replace(/\s*,\s*-$/, '');
+  }
+  t = t.replace(/([a-z])\.$/i, '$1');
+  // Format ekspor akuntansi: "(49.000)"/"(49rb)" dan minus di
+  // belakang "49.000-"/"49rb-" adalah negatif, dulu NaN. Pecahan
+  // vulgar "(1/2)" bukan kurung akuntansi dan tetap positif.
+  if (/^\(.*\)$/.test(t) && !/^\(\d+\/\d+\)$/.test(t)) {
+    const inner = t.slice(1, -1).trim();
+    if (/^[+-]/.test(inner)) return NaN;
+    const parsed = parseMoneyAmount(inner);
+    return Number.isFinite(parsed) ? finish(-parsed) : NaN;
+  }
+  if (/\d\s*-$/.test(t) || /[a-z]\s*-$/i.test(t)) {
+    const core = t.replace(/\s*-$/, '');
+    if (/^[+-]/.test(core)) return NaN;
+    const parsed = parseMoneyAmount(core);
+    return Number.isFinite(parsed) ? finish(-parsed) : NaN;
+  }
+  // Negatif kata: "minus dua puluh ribu", "negatif 20rb",
+  // "negative twenty thousand" dulu NaN. Dobel negatif tetap NaN.
+  const minusWord = t.match(/^(?:minus|negatif|negative)\s+(.+)$/i);
+  if (minusWord) {
+    if (/^(?:minus|negatif|negative)\b/i.test(minusWord[1]) || /^[+-]/.test(minusWord[1])) return NaN;
+    const parsed = parseMoneyAmount(minusWord[1]);
+    return Number.isFinite(parsed) ? finish(-parsed) : NaN;
+  }
+  const slang = t.match(/^([+-]?(?:\d+(?:[.,]\d+)?)?)\s*(gocap|cepek|gopek|seceng|goceng|ceban|goban|cetiau|cetiao|grand)$/i);
+  if (slang) {
+    const mult = slang[1] && slang[1] !== '+' && slang[1] !== '-'
+      ? Number(slang[1].replace(',', '.')) : (slang[1] === '-' ? -1 : 1);
+    return finish(mult * SLANG_DENOMINATIONS[slang[2].toLowerCase()]);
+  }
+  // Pengali kata slang + sisa kata di bawah denominasi:
+  // "lima goceng" = 25.000, "setengah goceng" = 2.500,
+  // "fifty grand" = 50.000, "goceng lima ratus" = 5.500 dulu NaN.
+  const slangWord = t.match(/^(.+?)\s+(gocap|cepek|gopek|seceng|goceng|ceban|goban|cetiau|cetiao|grand)$/i);
+  if (slangWord) {
+    const mult = parseWordAmount(slangWord[1]);
+    const multEn = Number.isFinite(mult) ? mult : parseEnglishWordAmount(slangWord[1]);
+    if (Number.isFinite(multEn) && multEn > 0) {
+      return finish(multEn * SLANG_DENOMINATIONS[slangWord[2].toLowerCase()]);
+    }
+  }
+  const slangTail = t.match(/^(gocap|cepek|gopek|seceng|goceng|ceban|goban|cetiau|cetiao|grand)\s+(.+)$/i);
+  if (slangTail) {
+    const base = SLANG_DENOMINATIONS[slangTail[1].toLowerCase()];
+    const tail = parseWordAmount(slangTail[2]);
+    const tailEn = Number.isFinite(tail) ? tail : parseEnglishWordAmount(slangTail[2]);
+    if (Number.isFinite(tailEn) && tailEn > 0 && tailEn < base) return finish(base + tailEn);
+    return NaN;
+  }
+  // "a grand" = 1.000 dan majemuk "twenty grand five hundred" =
+  // 20.500 / "a grand five hundred" = 1.500 dulu NaN (pengali
+  // a/an ditolak parser kata, sisa sesudah grand tidak dikenal).
+  const slangCompound = t.match(/^(.+?)\s+(gocap|cepek|gopek|seceng|goceng|ceban|goban|cetiau|cetiao|grand)\s+(.+)$/i);
+  if (slangCompound) {
+    const base = SLANG_DENOMINATIONS[slangCompound[2].toLowerCase()];
+    const multRaw = slangCompound[1].trim().toLowerCase();
+    let mult = multRaw === 'a' || multRaw === 'an' ? 1 : parseWordAmount(slangCompound[1]);
+    if (!Number.isFinite(mult)) mult = parseEnglishWordAmount(slangCompound[1]);
+    let tail = parseWordAmount(slangCompound[3]);
+    if (!Number.isFinite(tail)) tail = parseEnglishWordAmount(slangCompound[3]);
+    if (Number.isFinite(mult) && mult > 0 && Number.isFinite(tail) && tail > 0 && tail < base)
+      return finish(mult * base + tail);
+    return NaN;
+  }
+  if (/^(?:a|an)\s+(?:gocap|cepek|gopek|seceng|goceng|ceban|goban|cetiau|cetiao|grand)$/i.test(t))
+    return finish(SLANG_DENOMINATIONS[t.split(/\s+/)[1].toLowerCase()]);
+  // Kata + singkatan kapital: "twenty K" = 20.000, "forty-nine K",
+  // "one point five M", "half M" dulu NaN. Pengali wajib < 1000
+  // agar "twenty thousand K" tidak terlipat diam-diam.
+  const wordUnit = t.match(/^(.+?)\s*([KMBT])$/);
+  if (wordUnit && /[a-z]/i.test(wordUnit[1])) {
+    let mult = parseWordAmount(wordUnit[1]);
+    if (!Number.isFinite(mult)) mult = parseEnglishWordAmount(wordUnit[1]);
+    if (Number.isFinite(mult) && mult > 0 && mult < 1000)
+      return finish(mult * ({ K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[wordUnit[2]] as number));
+    return NaN;
+  }
+  const shorthand = parseShorthandAmount(t);
+  if (Number.isFinite(shorthand)) return finish(shorthand);
+  const word = parseWordAmount(t);
+  if (Number.isFinite(word)) return finish(word);
+  const englishWord = parseEnglishWordAmount(t);
+  if (Number.isFinite(englishWord)) return finish(englishWord);
+  // Pecahan polos "1/2", campuran "1 1/2", vulgar "(1/2)"/"1(1/2)".
+  const plainFrac = t.match(/^([+-]?)(\d+)\s*\(\s*(\d+)\/(\d+)\)$/)
+    || t.match(/^([+-]?)(\d+)\s+(\d+)\/(\d+)$/);
+  if (plainFrac) {
+    const den = Number(plainFrac[4]);
+    if (!(den > 0)) return NaN;
+    return finish((plainFrac[1] === '-' ? -1 : 1)
+      * (Number(plainFrac[2]) + Number(plainFrac[3]) / den));
+  }
+  const frac = t.match(/^([+-]?)\(?\s*(\d+)\/(\d+)\)?$/);
+  if (frac) {
+    const den = Number(frac[3]);
+    if (!(den > 0)) return NaN;
+    return finish((frac[1] === '-' ? -1 : 1) * Number(frac[2]) / den);
+  }
+  // Grup ribuan koma gaya Inggris/ekspor gateway "49,000" dulu
+  // terbaca desimal koma = 49 (menyusut 1000x, sama persis celah
+  // v18), "1,000,000"/"49,000.00" NaN. Koma berkelompok tepat
+  // 3 digit adalah ribuan; desimal koma Indonesia ("1,5") tetap
+  // desimal di bawah.
+  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t))
+    return finish(Number(t.replace(/,/g, '')));
+  // Grup ribuan spasi/underscore/apostrof ekspor spreadsheet
+  // ("49_000", "49'000", "49 000.00") dulu NaN; pemisah wajib
+  // seragam, campuran tetap sampah.
+  if (/^[+-]?\d{1,3}([ _']\d{3})+([.,](\d{1,2}|\d{4,}))?$/.test(t)) {
+    const seps = new Set(t.replace(/^[+-]?\d{1,3}/, '').match(/[ _']/g) || []);
+    if (seps.size > 1) return NaN;
+    return finish(Number(t.replace(/[ _']/g, '').replace(',', '.')));
+  }
+  if (/^[+-]?\d{1,3}([.]\d{3})+(,\d+)?$/.test(t)) {
+    t = t.replace(/[.]/g, '');
+    return finish(Number(t.replace(',', '.')));
+  }
+  if (/^[+-]?\d+(\.\d+)?$/.test(t)) return finish(Number(t));
+  if (/^[+-]?\d+,\d+$/.test(t)) return finish(Number(t.replace(',', '.')));
+  return NaN;
+};
+// Rate komisi legacy bisa persen utuh/string: 30, "30%", "0,3".
+// Dulu Number("30%")/Number("0,1") = NaN lalu guard jatuh ke rate
+// bawaan 30% — baris ber-rate sah 10% boleh mengklaim komisi 30%
+// (menggelembung lolos), sedangkan rate angka 30 ditolak invalid
+// sehingga komisi sah 30% hilang dari saldo/release. Rate hadir
+// tapi sampah = NaN (invalid), hanya rate absen yang boleh bawaan.
+export const parseCommissionRate = (v: any): number => {
+  let n: number;
+  if (typeof v === 'number') n = v;
+  else if (typeof v === 'string') {
+    // Kata persen Indonesia/Inggris ("30 persen"/"30 percent"/
+    // "30 pct"), persen Arab (٣٠٪), dan desimal tanpa nol di depan
+    // (".3"/",3") dulu NaN: komisi sah ber-rate begitu hilang dari
+    // saldo/release sebagai invalid. Lapis 22: titik akhir singkatan
+    // ("30 pct."), pecahan ("3/10", "30/100", "½"), dan kata
+    // bilangan ("tiga puluh persen") ikut terbaca.
+    let t = normalizeDigits(expandVulgarFractions(v).normalize('NFKC')).trim();
+    // Ejaan Inggris "per cent"/"per-cent" ("thirty per cent",
+    // "30 per cent") dulu NaN: komisi sah ber-rate begitu hilang.
+    const percent = /%\s*\.?$/.test(t) || /\s*(?:persen|percent|per[\s-]*cent|pct|pc)\.?$/i.test(t);
+    if (percent) t = t.replace(/%\s*\.?$|\s*(?:persen|percent|per[\s-]*cent|pct|pc)\.?$/i, '').trim();
+    if (/^[+-]?[.,]\d/.test(t)) t = t.replace(/^([+-]?)[.,]/, '$10.');
+    n = parseMoneyAmount(t);
+    if (Number.isFinite(n) && (percent || n > 1)) n = n / 100;
+    return Number.isFinite(n) && n > 0 ? n : NaN;
+  } else return NaN;
+  if (!Number.isFinite(n) || n <= 0) return NaN;
+  return n > 1 ? n / 100 : n;
+};
+const effectiveCommissionRate = (c: any): number =>
+  c?.rate == null || (typeof c.rate === 'string' && !c.rate.trim())
+    ? AFFILIATE_COMMISSION_RATE
+    : parseCommissionRate(c.rate);
+// Buyer dari snapshot bisa email junk sementara userId-nya email sah
+// (atau sebaliknya): ambil kandidat pertama yang berbentuk email.
+const resolveBuyerEmail = (tx: any) => {
+  for (const candidate of [tx?.email, tx?.userId]) {
+    const email = normalizeEmailBasic(candidate);
+    if (isEmailShape(email)) return email;
+  }
+  return normalizeEmailBasic(tx?.email || tx?.userId || '');
+};
+// Kanonis inbox untuk deteksi komisi ke diri sendiri + atribusi:
+// alias Gmail/googlemail (titik +tag), +tag domain lain, fullwidth/
+// zero-width, dan domain IDNA (unicode vs punycode) adalah inbox sama.
+const canonicalMoneyEmail = (v: any) => {
+  const email = normalizeEmailBasic(v);
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return email;
+  let local = email.slice(0, at).split('+')[0];
+  let domain = email.slice(at + 1);
+  try { domain = new URL(`http://${domain}`).hostname || domain; } catch { /* domain junk: biarkan apa adanya */ }
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (domain === 'gmail.com') local = local.replace(/\./g, '');
+  return `${local}@${domain}`;
+};
+const sameOrderId = (a: any, b: any) => normalizeOrderId(a) === normalizeOrderId(b) && Boolean(normalizeOrderId(a));
 const tombstoneOrderId = (entry: any) =>
-  (typeof entry === 'string' ? entry : String(entry?.merchantOrderId || '')).trim();
+  normalizeOrderId(typeof entry === 'string' ? entry : entry?.merchantOrderId);
 const tombstoneReason = (entry: any) =>
   typeof entry === 'string' ? 'payment_failed' : normalizeCancelReason(entry?.reason);
 const findTombstone = (store: Store, merchantOrderId: string) =>
@@ -171,7 +1420,7 @@ const pruneTombstones = (store: Store) => {
   }
 };
 const upsertTombstone = (store: Store, merchantOrderId: string, reason: string): boolean => {
-  const id = String(merchantOrderId || '').trim();
+  const id = normalizeOrderId(merchantOrderId);
   if (!id) return false;
   const normalizedReason = normalizeCancelReason(reason);
   store.cancelledCommissionOrders = store.cancelledCommissionOrders || [];
@@ -238,8 +1487,8 @@ export const reviveLateSuccessCommission = (store: Store, tx: any, holdFloorMs?:
   // revival dulu hanya mengakui SUCCESS: snapshot legacy berstatus PAID
   // sesudah callback FAILED tidak pernah revival dan tombstone
   // payment_failed membunuh komisinya permanen. Samakan definisinya.
-  if (!['SUCCESS', 'PAID'].includes(String(tx?.status || '').trim().toUpperCase())) return false;
-  const id = String(tx?.merchantOrderId || '').trim();
+  if (!['SUCCESS', 'PAID'].includes(normalizeTxStatus(tx?.status))) return false;
+  const id = normalizeOrderId(tx?.merchantOrderId);
   if (!id) return false;
   const tombstones = (store.cancelledCommissionOrders || [])
     .filter((e: any) => sameOrderId(tombstoneOrderId(e), id));
@@ -288,27 +1537,15 @@ export const reviveLateSuccessCommission = (store: Store, tx: any, holdFloorMs?:
 // hilang/ditangguhkan, komisi ke diri sendiri, atau nominal rusak/
 // melebihi 30% pembayaran (baris legacy/korup bisa menggelembungkan
 // saldo atau membuat available NaN).
-// Kanonis untuk deteksi komisi ke diri sendiri: alias Gmail/googlemail
-// (titik +tag) dan +tag domain lain adalah inbox yang sama, jadi
-// buyer u.ser+promo@gmail.com untuk afiliator user@gmail.com tetap self.
-const canonicalMoneyEmail = (v: any) => {
-  const email = String(v || '').trim().toLowerCase().replace(/\.$/, '');
-  const at = email.lastIndexOf('@');
-  if (at <= 0) return email;
-  let local = email.slice(0, at).split('+')[0];
-  let domain = email.slice(at + 1);
-  if (domain === 'googlemail.com') domain = 'gmail.com';
-  if (domain === 'gmail.com') local = local.replace(/\./g, '');
-  return `${local}@${domain}`;
-};
+// canonicalMoneyEmail terdefinisi di atas (alias Gmail/+tag/fullwidth/IDNA).
 
 export function adminCommissionReleaseBlock(store: Store, c: any): string | null {
-  const orderId = String(c?.merchantOrderId || '').trim();
+  const orderId = normalizeOrderId(c?.merchantOrderId);
   if (!orderId) return 'missing_order';
   if (hasTombstone(store, orderId)) return 'tombstoned';
-  const affiliateEmail = String(c?.affiliateEmail || '').trim().toLowerCase();
+  const affiliateEmail = normalizeEmailBasic(c?.affiliateEmail);
   const affiliateMatches = Object.values(store.affiliates || {})
-    .filter((a: any) => String(a?.email || '').trim().toLowerCase() === affiliateEmail);
+    .filter((a: any) => normalizeEmailBasic(a?.email) === affiliateEmail);
   if (!affiliateEmail || !affiliateMatches.length) return 'affiliate_missing';
   // Duplikat record afiliator email sama (status/kode beda) ambigu:
   // find() pertama bisa memilih record aktif padahal record sahnya
@@ -316,12 +1553,12 @@ export function adminCommissionReleaseBlock(store: Store, c: any): string | null
   if (affiliateMatches.length > 1) return 'affiliate_ambiguous';
   const affiliate: any = affiliateMatches[0];
   if (String(affiliate.status || '').trim().toLowerCase() !== 'active') return 'affiliate_not_active';
-  const buyerEmail = String(c?.buyerEmail || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)
+  const buyerEmail = normalizeEmailBasic(c?.buyerEmail);
+  if (!isEmailShape(buyerEmail)
       || canonicalMoneyEmail(buyerEmail) === canonicalMoneyEmail(affiliateEmail)) return 'self_or_missing_buyer';
   // Komisi HANYA level 1 dan hanya paket berbayar: baris legacy level 2
   // atau trial yang ter-flagged tidak boleh dihidupkan admin.
-  const level = c?.level == null ? 1 : Number(c.level);
+  const level = c?.level == null ? 1 : parseMoneyAmount(c.level);
   const planId = String(c?.planId || '').trim().toLowerCase();
   if (level !== 1 || !planId || ['free_trial', 'trial', 'free'].includes(planId)) return 'invalid_plan_or_level';
   // Atribusi first-touch adalah sumber kebenaran penerima komisi. Bila
@@ -331,13 +1568,12 @@ export function adminCommissionReleaseBlock(store: Store, c: any): string | null
     .find(([buyer]) => canonicalMoneyEmail(buyer) === canonicalMoneyEmail(buyerEmail))?.[1] as any;
   if (attribution && canonicalMoneyEmail(attribution.affiliateEmail) !== canonicalMoneyEmail(affiliateEmail))
     return 'attribution_mismatch';
-  const amount = Number(c?.amount);
-  const commission = Number(c?.commission);
-  const rate = Number(c?.rate);
-  const effectiveRate = Number.isFinite(rate) && rate > 0 ? rate : AFFILIATE_COMMISSION_RATE;
+  const amount = parseMoneyAmount(c?.amount);
+  const commission = parseMoneyAmount(c?.commission);
+  const effectiveRate = effectiveCommissionRate(c);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000
       || !Number.isFinite(commission) || commission <= 0
-      || effectiveRate > AFFILIATE_COMMISSION_RATE
+      || !Number.isFinite(effectiveRate) || effectiveRate > AFFILIATE_COMMISSION_RATE
       || commission > Math.floor(amount * effectiveRate)) return 'invalid_amount';
   const blockedSibling = (store.commissions || []).some((row: any) =>
     row !== c && sameOrderId(row?.merchantOrderId, orderId)
@@ -398,7 +1634,7 @@ function verifySession(token: string): string | null {
   } catch { return null; }
 }
 // Kode referral = user ID JargonPayment (J + 5 digit, J00001-J10000), autolock.
-export const normalizeJargonPaymentId = (v: any) => String(v || '').trim().toUpperCase();
+export const normalizeJargonPaymentId = (v: any) => normalizeText(v).toUpperCase();
 export const isValidJargonPaymentId = (v: string) =>
   /^J\d{5}$/.test(v) && Number(v.slice(1)) >= 1 && Number(v.slice(1)) <= 10000;
 const codeTaken = (store: Store, code: string, exceptEmail = '') =>
@@ -474,26 +1710,25 @@ const publicCommission = (c: any) => {
 // NaN dulu juga meracuni available jadi NaN sehingga cek
 // `amount > available` selalu false (pencairan lolos tanpa saldo).
 const balanceCommissionValue = (store: Store, c: any, email: string): number | null => {
-  const orderId = String(c?.merchantOrderId || '').trim();
+  const orderId = normalizeOrderId(c?.merchantOrderId);
   if (!orderId || hasTombstone(store, orderId)) return null;
-  const affiliateEmail = String(c?.affiliateEmail || '').trim().toLowerCase();
-  if (!affiliateEmail || affiliateEmail !== String(email || '').trim().toLowerCase()) return null;
-  const buyerEmail = String(c?.buyerEmail || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)
+  const affiliateEmail = normalizeEmailBasic(c?.affiliateEmail);
+  if (!affiliateEmail || affiliateEmail !== normalizeEmailBasic(email)) return null;
+  const buyerEmail = normalizeEmailBasic(c?.buyerEmail);
+  if (!isEmailShape(buyerEmail)
       || canonicalMoneyEmail(buyerEmail) === canonicalMoneyEmail(affiliateEmail)) return null;
-  const level = c?.level == null ? 1 : Number(c.level);
-  const planId = String(c?.planId || '').trim().toLowerCase();
+  const level = c?.level == null ? 1 : parseMoneyAmount(c.level);
+  const planId = normalizePlanId(c?.planId);
   if (level !== 1 || !planId || ['free_trial', 'trial', 'free'].includes(planId)) return null;
   const attribution = Object.entries(store.attributions || {})
     .find(([buyer]) => canonicalMoneyEmail(buyer) === canonicalMoneyEmail(buyerEmail))?.[1] as any;
   if (attribution && canonicalMoneyEmail(attribution.affiliateEmail) !== canonicalMoneyEmail(affiliateEmail)) return null;
-  const amount = Number(c?.amount);
-  const commission = Number(c?.commission);
-  const rate = Number(c?.rate);
-  const effectiveRate = Number.isFinite(rate) && rate > 0 ? rate : AFFILIATE_COMMISSION_RATE;
+  const amount = parseMoneyAmount(c?.amount);
+  const commission = parseMoneyAmount(c?.commission);
+  const effectiveRate = effectiveCommissionRate(c);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000
       || !Number.isFinite(commission) || commission <= 0
-      || effectiveRate > AFFILIATE_COMMISSION_RATE
+      || !Number.isFinite(effectiveRate) || effectiveRate > AFFILIATE_COMMISSION_RATE
       || commission > Math.floor(amount * effectiveRate)) return null;
   const blockedSibling = (store.commissions || []).some((row: any) =>
     row !== c && sameOrderId(row?.merchantOrderId, orderId)
@@ -521,8 +1756,8 @@ export function affiliateBalances(store: Store, email: string) {
   for (const c of store.commissions || []) {
     const s = commissionState(c);
     if (s !== 'pending' && s !== 'available') continue;
-    if (String(c?.affiliateEmail || '').trim().toLowerCase() !== String(email || '').trim().toLowerCase()) continue;
-    const orderId = String(c.merchantOrderId || '').trim();
+    if (normalizeEmailBasic(c?.affiliateEmail) !== normalizeEmailBasic(email)) continue;
+    const orderId = normalizeOrderId(c.merchantOrderId);
     if (!orderId) continue;
     // Masa tahan order ditentukan SEMUA baris pending/available order
     // itu, termasuk duplikat yang nominalnya tidak sah: dulu duplikat
@@ -539,15 +1774,15 @@ export function affiliateBalances(store: Store, email: string) {
     if (entry.available) available += entry.value;
     else pending += entry.value;
   }
-  const ownerEmail = String(email || '').trim().toLowerCase();
+  const ownerEmail = normalizeEmailBasic(email);
   // Pencairan duplikat legacy (id sama atau idempotencyKey sama) hanya
   // mengurangi saldo sekali, nominal terbesar yang konservatif: dulu
   // retry yang tersimpan dobel mengunci saldo dua kali / defisit palsu.
   const payoutByKey = new Map<string, { value: number; status: string; transfer: string }>();
   let payoutSeq = 0;
   for (const p of store.payouts || []) {
-    if (String(p?.affiliateEmail || '').trim().toLowerCase() !== ownerEmail) continue;
-    const amount = Number(p?.amount);
+    if (normalizeEmailBasic(p?.affiliateEmail) !== ownerEmail) continue;
+    const amount = parseMoneyAmount(p?.amount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
     const value = Math.floor(amount);
     const status = payoutStatus(p);
@@ -587,22 +1822,23 @@ export function simulateAffiliateLevel1(input: {
   payoutAmount?: any; availableBalance?: any; deficit?: any; affiliateStatus?: any; planPrice?: any;
 }) {
   const clampInt = (v: any, min: number, max: number, dflt: number) => {
-    const n = Math.floor(Number(v));
+    // Input simulasi format Indonesia: Number("1.000") = 1 downline.
+    const n = Math.floor(parseMoneyAmount(v));
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
   };
   const downlineLevel1 = clampInt(input.downlineLevel1, 0, 100000, 0);
   const periods = clampInt(input.periods, 1, 120, 1);
   const planId = PAID_PLANS.has(String(input.planId)) ? String(input.planId) : '';
   const planValid = Boolean(planId);
-  const suppliedPrice = Math.floor(Number(input.planPrice));
+  const suppliedPrice = Math.floor(parseMoneyAmount(input.planPrice));
   const planPrice = !planValid ? 0 : (Number.isFinite(suppliedPrice) && suppliedPrice > 0 ? Math.min(suppliedPrice, 1000000000) : AFFILIATE_PLAN_PRICES[planId]);
   const commissionPerPayment = Math.floor(planPrice * AFFILIATE_COMMISSION_RATE);
   const commissionPerPeriod = commissionPerPayment * downlineLevel1;
   const totalCommission = commissionPerPeriod * periods;
-  const availableBalance = Math.max(0, Math.floor(Number(input.availableBalance) || 0));
-  const deficit = Math.max(0, Math.floor(Number(input.deficit) || 0));
+  const availableBalance = Math.max(0, Math.floor(parseMoneyAmount(input.availableBalance) || 0));
+  const deficit = Math.max(0, Math.floor(parseMoneyAmount(input.deficit) || 0));
   const simulatedAvailable = Math.max(0, availableBalance + totalCommission - deficit);
-  const rawPayout = Number(input.payoutAmount);
+  const rawPayout = parseMoneyAmount(input.payoutAmount);
   const payoutAmount = Number.isFinite(rawPayout) ? Math.min(1000000000000, Math.max(0, Math.floor(rawPayout))) : 0;
   const payoutChecks = {
     meetsMinimum: payoutAmount >= AFFILIATE_MIN_PAYOUT,
@@ -651,48 +1887,72 @@ export const outboxEntryMatches = (entry: any, orderId: string): boolean =>
   sameOrderId(entry?.merchantOrderId, orderId) || sameOrderId(entry?.tx?.merchantOrderId, orderId);
 const outboxAttempts = (e: any): number => {
   const n = Math.floor(Number(e?.attempts));
-  return Number.isFinite(n) && n > 0 ? n : 0;
+  // Cap: attempts korup raksasa (1e9) dulu mengunci entri di urutan
+  // scan paling belakang selamanya; 1000 cukup untuk rotasi anti-starvasi.
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 1000) : 0;
 };
-// Gabung duplikat outbox per order secara field-wise: memilih satu entri
-// "terbaik" (attempts/queuedAt) dulu bisa membuang snapshot sah —
-// duplikat lama tanpa affiliateCode/nominal NaN menang atas duplikat
-// baru yang lengkap, lalu komisi ditolak invalid/tanpa kode dan hilang
-// permanen. Field sah menang atas field rusak; tanggal pembayaran
-// memakai yang TERBARU sah (anti-backdating lewat duplikat lama),
-// queuedAt memakai yang TERTUA sah (kapan komisi pertama diketahui),
-// attempts terkecil ternormalisasi (negatif/NaN tidak mengunci urutan).
+// queuedAt sah = kapan komisi pertama diketahui sistem: >=2020 dan
+// tidak masa depan jauh. Epoch/korup/masa depan tidak boleh meracuni
+// lantai masa tahan duplikat yang queuedAt-nya sah.
+const validQueuedMs = (q: any): number | null => {
+  const ms = parseDateMs(q);
+  return Number.isFinite(ms) && ms >= Date.UTC(2020, 0, 1) && ms <= Date.now() + 5 * 60000 ? ms : null;
+};
+const oldestValidQueuedAt = (entries: any[]): any => {
+  const valid = entries
+    .map((e) => ({ q: e?.queuedAt, ms: validQueuedMs(e?.queuedAt) }))
+    .filter((x) => x.ms != null)
+    .sort((x, y) => Number(x.ms) - Number(y.ms));
+  return valid[0]?.q;
+};
+// Gabung duplikat outbox per order secara field-wise. Lapis 16 memilih
+// field sah pertama dari urutan array: snapshot Basi yang sah-bentuk
+// (nominal/buyer/kode lama) mengalahkan snapshot koreksi yang lebih
+// baru, status SUCCESS lama menghidupkan lagi pembayaran yang snapshot
+// terbarunya FAILED, nominal 0/plan trial terbaru kalah dari snapshot
+// berbayar lama, dan flag kompensasi hilang karena tx hasil merge
+// dibangun ulang tanpa env/isCompensation. Sekarang entri dengan
+// queuedAt sah TERBARU jadi sumber utama field yang terbaca (termasuk
+// FAILED/trial/nominal 0 yang fail-closed di process), field rusak/
+// kosong jatuh ke duplikat lain, tanggal pembayaran memakai yang
+// terbaru SAH (masa depan korup tidak membuang tanggal sah), queuedAt
+// tertua sah (lantai masa tahan), attempts terbesar ternormalisasi
+// (duplikat segar tidak mereset rotasi anti-starvasi), dan flag
+// kompensasi dari duplikat mana pun dipertahankan.
 const mergeOutboxEntries = (a: any, b: any, orderId: string): any => {
-  const txs = [a?.tx || {}, b?.tx || {}];
+  const entries = [a, b].sort((x, y) =>
+    (validQueuedMs(y?.queuedAt) ?? -Infinity) - (validQueuedMs(x?.queuedAt) ?? -Infinity));
+  const txs = entries.map((e) => e?.tx || {});
   const pick = (ok: (v: any) => boolean, get: (tx: any) => any) => {
     for (const tx of txs) { const v = get(tx); if (ok(v)) return v; }
     return get(txs[0]);
   };
-  const validAmount = (v: any) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= 1000000000;
-  const validPlan = (v: any) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(String(v || '').trim().toLowerCase())
-    && String(v || '').trim().toLowerCase() !== 'free_trial';
-  const latestDate = (get: (tx: any) => any) => {
+  const latestValidDate = (get: (tx: any) => any) => {
     let best: any; let bestMs = -Infinity;
-    for (const tx of txs) { const ms = parseDateMs(get(tx)); if (Number.isFinite(ms) && ms > bestMs) { bestMs = ms; best = get(tx); } }
+    for (const tx of txs) {
+      const ms = parseDateMs(get(tx));
+      if (Number.isFinite(ms) && ms >= Date.UTC(2020, 0, 1) && ms <= Date.now() + 5 * 60000 && ms > bestMs) {
+        bestMs = ms; best = get(tx);
+      }
+    }
     return best;
   };
-  const queued = [a?.queuedAt, b?.queuedAt]
-    .map((q) => ({ q, ms: parseDateMs(q) }))
-    .filter((x) => Number.isFinite(x.ms))
-    .sort((x, y) => x.ms - y.ms)[0]?.q;
+  const compensation = txs.some((tx) => tx?.env === 'compensation' || tx?.isCompensation);
   return {
     merchantOrderId: orderId,
     tx: {
       merchantOrderId: orderId,
-      email: pick((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()), (tx) => tx.email || tx.userId),
-      planId: pick(validPlan, (tx) => tx.planId),
-      paidAt: latestDate((tx) => tx.paidAt),
-      createdAt: latestDate((tx) => tx.createdAt),
-      amount: pick(validAmount, (tx) => tx.amount),
-      affiliateCode: pick((v) => Boolean(String(v || '').trim()), (tx) => tx.affiliateCode),
-      status: pick((v) => ['SUCCESS', 'PAID'].includes(String(v || '').trim().toUpperCase()), (tx) => tx.status),
+      email: pick(isEmailShape, (tx) => resolveBuyerEmail(tx)),
+      planId: pick((v) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(normalizePlanId(v)), (tx) => normalizePlanId(tx.planId)),
+      paidAt: latestValidDate((tx) => tx.paidAt),
+      createdAt: latestValidDate((tx) => tx.createdAt),
+      amount: pick((v) => Number.isFinite(parseMoneyAmount(v)), (tx) => parseMoneyAmount(tx.amount)),
+      affiliateCode: pick((v) => Boolean(normalizeAffiliateCode(v)), (tx) => normalizeAffiliateCode(tx.affiliateCode)),
+      status: pick((v) => Boolean(normalizeTxStatus(v)), (tx) => normalizeTxStatus(tx.status)),
+      ...(compensation ? { env: 'compensation', isCompensation: true } : {}),
     },
-    attempts: Math.min(outboxAttempts(a), outboxAttempts(b)),
-    queuedAt: queued || a?.queuedAt || b?.queuedAt,
+    attempts: Math.max(outboxAttempts(a), outboxAttempts(b)),
+    queuedAt: oldestValidQueuedAt([a, b]),
   };
 };
 export const dedupeCommissionOutbox = (store: Store): boolean => {
@@ -700,7 +1960,7 @@ export const dedupeCommissionOutbox = (store: Store): boolean => {
   const byOrder = new Map<string, any>();
   let changed = false;
   for (const entry of before) {
-    const orderId = String(entry?.merchantOrderId || entry?.tx?.merchantOrderId || '').trim();
+    const orderId = normalizeOrderId(entry?.merchantOrderId || entry?.tx?.merchantOrderId);
     if (!orderId || !entry?.tx || typeof entry.tx !== 'object' || Array.isArray(entry.tx)) { changed = true; continue; }
     // ID antrean otoritatif: tx.merchantOrderId yang beda dulu membuat
     // komisi tercipta untuk order lain (melewati tombstone order antrean)
@@ -722,23 +1982,49 @@ export const dedupeCommissionOutbox = (store: Store): boolean => {
   return changed;
 };
 const commissionTxSnapshot = (tx: any, buyer: string, code?: string) => ({
-  merchantOrderId: String(tx.merchantOrderId || '').trim(), email: buyer, planId: tx.planId,
+  merchantOrderId: normalizeOrderId(tx.merchantOrderId), email: normalizeEmailBasic(buyer),
+  planId: normalizePlanId(tx.planId),
   paidAt: tx.paidAt || undefined, createdAt: tx.createdAt || undefined,
-  amount: Math.round(Number(tx.amount)),
-  affiliateCode: code || tx.affiliateCode || undefined, status: tx.status || undefined,
+  amount: Math.round(parseMoneyAmount(tx.amount)),
+  affiliateCode: normalizeAffiliateCode(code || tx.affiliateCode) || undefined,
+  status: normalizeTxStatus(tx.status) || undefined,
+  // Flag kompensasi wajib ikut snapshot: tanpa ini retry outbox
+  // memperlakukan transaksi kompensasi sebagai pembayaran sah.
+  ...(tx.env === 'compensation' || tx.isCompensation ? { env: 'compensation', isCompensation: true } : {}),
 });
 async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<boolean> {
-  const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
+  const buyer = resolveBuyerEmail(tx);
   await mutateStore(pool, (store) => {
-    const orderId = String(tx.merchantOrderId || '').trim();
-    const prevEntry = (store.commissionOutbox || []).find((o: any) => outboxEntryMatches(o, orderId));
-    const prevAttempts = outboxAttempts(prevEntry);
+    const orderId = normalizeOrderId(tx.merchantOrderId);
+    // Semua duplikat antrean order ini dihitung, bukan hanya yang
+    // pertama: attempts terbesar + queuedAt sah tertua. Jalur record
+    // langsung tidak melewati dedupe berkala, jadi agregat di sini
+    // yang menjaga lantai masa tahan + rotasi anti-starvasi.
+    const prevEntries = (store.commissionOutbox || []).filter((o: any) => outboxEntryMatches(o, orderId));
+    const prevAttempts = prevEntries.reduce((m: number, o: any) => Math.max(m, outboxAttempts(o)), 0);
+    const prevQueuedAt = oldestValidQueuedAt(prevEntries);
+    // Lantai masa tahan berlaku juga di jalur record langsung: record
+    // memasukkan entri outbox (queuedAt=sekarang) lalu memproses tx
+    // tanpa argumen queuedAt, dulu lantai v15 terlewati dan callback/
+    // polling yang baru menemukan pembayaran lama (paidAt+createdAt
+    // backdated konsisten) langsung available. Entri antrean yang
+    // sudah ada memberi queuedAt pertamanya; tanpa entri, lantai dari
+    // argumen pemanggil (retry outbox).
+    const effectiveQueuedAt = queuedAt !== undefined ? queuedAt : prevQueuedAt;
+    // Entri antrean lama tanpa queuedAt / queuedAt korup (epoch/masa
+    // depan/hilang): prevQueuedAt undefined dan pemanggil retry
+    // meneruskan queuedAt undefined, dulu lantai masa tahan hilang
+    // total dan snapshot backdated langsung available. Keberadaan
+    // entri antrean tanpa queuedAt sah = baru diketahui sekarang.
+    const holdFloorMs = effectiveQueuedAt === undefined
+      ? (prevEntries.length ? Date.now() : undefined)
+      : outboxHoldFloorMs(effectiveQueuedAt);
     store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !outboxEntryMatches(o, orderId));
     // SUCCESS telat yang masuk lewat retry outbox (bukan record baru):
     // hidupkan komisi cancelled payment_failed + cabut tombstone di
     // mutasi yang sama. Tombstone refund/chargeback/admin tetap mengunci
     // (helper memeriksa alasan, bukan sekadar keberadaan tombstone).
-    reviveLateSuccessCommission(store, tx, queuedAt === undefined ? undefined : outboxHoldFloorMs(queuedAt));
+    reviveLateSuccessCommission(store, tx, holdFloorMs);
     if (hasTombstone(store, orderId))
       return { save: true, value: null }; // pembayaran dibatalkan/gagal: komisi tidak boleh hidup lagi dari retry
     if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, orderId)))
@@ -749,12 +2035,14 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
     // baris komisi (saldo memang menolaknya, tetapi baris junk itu bisa
     // di-release admin / mengotori audit). Status kosong legacy tetap
     // diterima: antrean historis hanya dibuat dari callback sukses.
-    const txStatus = String(tx.status || '').trim().toUpperCase();
-    const txPlanId = String(tx.planId || '').trim().toLowerCase();
-    const txAmount = Number(tx.amount);
-    if ((txStatus && !['SUCCESS', 'PAID'].includes(txStatus))
-        || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(txPlanId) || txPlanId === 'free_trial'
-        || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer)
+    const txStatus = normalizeTxStatus(tx.status);
+    const txPlanId = normalizePlanId(tx.planId);
+    const txAmount = parseMoneyAmount(tx.amount);
+    if (tx.env === 'compensation' || tx.isCompensation
+        || (txStatus && !['SUCCESS', 'PAID'].includes(txStatus))
+        || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(txPlanId)
+        || ['free_trial', 'trial', 'free'].includes(txPlanId)
+        || !isEmailShape(buyer)
         || !Number.isFinite(txAmount) || txAmount <= 0 || txAmount > 1000000000
         || Math.floor(txAmount * AFFILIATE_COMMISSION_RATE) <= 0) {
       audit(store, 'commission_rejected_invalid_outbox_tx', buyer, orderId);
@@ -766,12 +2054,12 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
     const attr = store.attributions[buyer]
       || Object.entries(store.attributions || {})
         .find(([email]) => canonicalMoneyEmail(email) === canonicalMoneyEmail(buyer))?.[1];
-    const code = String(attr?.code || tx.affiliateCode || '').trim().toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
+    const code = normalizeAffiliateCode(attr?.code || tx.affiliateCode); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
     // Kode/status legacy kapital-spasi ('j00002' / 'Active') dulu tidak
     // pernah cocok dan komisi mengantre selamanya. Duplikat record kode
     // sama ambigu: jangan tebak penerima uang, antrekan (fail-closed).
     const affiliateMatches = Object.values(store.affiliates)
-      .filter((a: any) => String(a?.code || '').trim().toUpperCase() === code && code);
+      .filter((a: any) => normalizeAffiliateCode(a?.code) === code && code);
     const affiliate: any = affiliateMatches.length === 1 ? affiliateMatches[0] : undefined;
     if (!code) return { save: true, value: null }; // tanpa kode ajakan: permanen, antrean dibersihkan
     // Atribusi first-touch yang baru dicatat SESUDAH pembayaran lunas
@@ -780,14 +2068,21 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
     // memang tersimpan di transaksi saat checkout tetap sah.
     const paidAtCheck = validPaidMs(tx);
     const attrFirstAt = parseDateMs(attr?.firstAt);
-    if (attr && String(attr.code || '').trim().toUpperCase() === code && String(tx.affiliateCode || '').trim().toUpperCase() !== code
-        && Number.isFinite(paidAtCheck) && paidAtCheck > 0
-        && Number.isFinite(attrFirstAt) && attrFirstAt > paidAtCheck + 5 * 60000) {
+    // firstAt hilang/epoch/rusak pada atribusi yang kodenya TIDAK ada di
+    // transaksi dulu lolos cek atribusi telat (fail-open): atribusi
+    // racun tanpa tanggal bisa mengklaim pembayaran lama. Atribusi sah
+    // selalu ditulis server dengan firstAt; tanpa tanggal sah dan
+    // tanpa kode di transaksi checkout, tolak. Kode yang memang
+    // tersimpan di transaksi tetap sah walau firstAt rusak.
+    if (attr && normalizeAffiliateCode(attr.code) === code && normalizeAffiliateCode(tx.affiliateCode) !== code
+        && (!Number.isFinite(attrFirstAt) || attrFirstAt < Date.UTC(2020, 0, 1)
+          || attrFirstAt > Date.now() + 5 * 60000
+          || attrFirstAt > paidAtCheck + 5 * 60000)) {
       audit(store, 'commission_rejected_late_attribution', buyer, tx.merchantOrderId);
       return { save: true, value: null };
     }
     if (!affiliate || String(affiliate.status || '').trim().toLowerCase() !== 'active'
-        || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(affiliate.email || '').trim())) {
+        || !isEmailShape(affiliate.email)) {
       // Record afiliator tanpa email sah juga antre (bukan komisi ke
       // affiliateEmail kosong yang saldonya tidak pernah bisa dicairkan);
       // admin memperbaiki record-nya, retry berikutnya berhasil.
@@ -795,7 +2090,7 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
       // komisi permanen, kembalikan ke outbox untuk retry berkala.
       store.commissionOutbox = store.commissionOutbox || [];
       if (!store.commissionOutbox.some((o: any) => outboxEntryMatches(o, orderId)))
-        store.commissionOutbox.push({ merchantOrderId: orderId, tx: commissionTxSnapshot(tx, buyer, code), attempts: prevAttempts + 1, queuedAt: prevEntry?.queuedAt || new Date().toISOString() });
+        store.commissionOutbox.push({ merchantOrderId: orderId, tx: commissionTxSnapshot(tx, buyer, code), attempts: prevAttempts + 1, queuedAt: prevQueuedAt || new Date().toISOString() });
       return { save: true, value: null };
     }
     if (canonicalMoneyEmail(affiliate.email) === canonicalMoneyEmail(buyer)) {
@@ -812,7 +2107,7 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
     // paidAt epoch/sebelum 2020, masa depan jauh, atau jauh mendahului
     // invoice dibuat tidak dipercaya: dulu paidAt 2021 membuat komisi
     // baru langsung available melewati masa tahan 14 hari.
-    const paidAt = new Date(Math.max(validPaidMs(tx), queuedAt === undefined ? 0 : outboxHoldFloorMs(queuedAt)));
+    const paidAt = new Date(Math.max(validPaidMs(tx), holdFloorMs ?? 0));
     const priorCount = store.commissions.filter((c) =>
       canonicalMoneyEmail(c.buyerEmail) === canonicalMoneyEmail(buyer)
       && canonicalMoneyEmail(c.affiliateEmail) === canonicalMoneyEmail(affiliate.email)
@@ -826,12 +2121,12 @@ async function processCommissionTx(pool: any, tx: any, queuedAt?: any): Promise<
       // keputusan admin atas ID duplikat terpaksa ditahan 409.
       id: 'COM-' + crypto.randomBytes(8).toString('hex').toUpperCase(),
       merchantOrderId: orderId,
-      affiliateEmail: affiliate.email,
+      affiliateEmail: normalizeEmailBasic(affiliate.email),
       buyerEmail: buyer,
-      planId: tx.planId,
-      amount: Math.round(Number(tx.amount)),
+      planId: txPlanId,
+      amount: Math.round(txAmount),
       rate: AFFILIATE_COMMISSION_RATE,
-      commission: Math.floor(Number(tx.amount) * AFFILIATE_COMMISSION_RATE),
+      commission: Math.floor(txAmount * AFFILIATE_COMMISSION_RATE),
       status: flagged ? 'flagged' : 'pending',
       createdAt: paidAt.toISOString(),
       availableAt: new Date(paidAt.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
@@ -866,7 +2161,7 @@ export async function processAffiliateCommissionOutbox(pool: any): Promise<numbe
       catch (e) {
         console.error('[affiliate] outbox retry failed', entry.merchantOrderId, e);
         await mutateStore(pool, (st) => {
-          const o = (st.commissionOutbox || []).find((x: any) => outboxEntryMatches(x, String(entry.merchantOrderId || '').trim()));
+          const o = (st.commissionOutbox || []).find((x: any) => outboxEntryMatches(x, normalizeOrderId(entry.merchantOrderId)));
           if (o) { o.attempts = outboxAttempts(o) + 1; o.lastErrorAt = new Date().toISOString(); }
           return { save: Boolean(o), value: null };
         }).catch(() => {});
@@ -882,10 +2177,11 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
     // Paket custom buatan admin yang dibayar terverifikasi juga berhak
     // komisi 30% level 1, sama seperti aktivasi langganannya; yang
     // ditolak hanya trial/slug tidak sah/nominal nol.
-    const commissionPlanId = String(tx.planId || '').trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(commissionPlanId) || commissionPlanId === 'free_trial' || !(Number(tx.amount) > 0)) return;
-    const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
-    if (!buyer || !tx.merchantOrderId) return;
+    const commissionPlanId = normalizePlanId(tx.planId);
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(commissionPlanId)
+        || ['free_trial', 'trial', 'free'].includes(commissionPlanId) || !(parseMoneyAmount(tx.amount) > 0)) return;
+    const buyer = resolveBuyerEmail(tx);
+    if (!isEmailShape(buyer) || !normalizeOrderId(tx.merchantOrderId)) return;
     // 1) Masuk outbox dulu (idempoten): jejak persisten sebelum diproses.
     await mutateStore(pool, (store) => {
       // SUCCESS telat sesudah callback FAILED/EXPIRED: tombstone lama
@@ -896,12 +2192,19 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       // komisi tetap cancelled selamanya (kasus utama revival).
       // Helper hanya mencabut tombstone payment_failed; tombstone
       // refund/chargeback/admin tetap ada dan cabang di bawah menolak.
-      const revived = reviveLateSuccessCommission(store, tx);
+      // Lantai revival = queuedAt antrean yang sudah ada, atau sekarang
+      // bila SUCCESS ini baru pertama diketahui sistem: revival di
+      // mutasi record ini dulu tanpa lantai, jadi baris cancelled lama
+      // langsung available walau pembayaran baru terbukti hari ini.
+      const existingQueuedAt = oldestValidQueuedAt(
+        (store.commissionOutbox || []).filter((o: any) => outboxEntryMatches(o, normalizeOrderId(tx.merchantOrderId))));
+      const revived = reviveLateSuccessCommission(store, tx,
+        existingQueuedAt !== undefined ? outboxHoldFloorMs(existingQueuedAt) : Date.now());
       if (hasTombstone(store, tx.merchantOrderId)) return { save: revived, value: null };
       store.commissionOutbox = store.commissionOutbox || [];
       if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, tx.merchantOrderId))) return { save: revived, value: null };
-      if (store.commissionOutbox.some((o: any) => outboxEntryMatches(o, String(tx.merchantOrderId || '').trim()))) return { save: revived, value: null };
-      store.commissionOutbox.push({ merchantOrderId: String(tx.merchantOrderId).trim(),
+      if (store.commissionOutbox.some((o: any) => outboxEntryMatches(o, normalizeOrderId(tx.merchantOrderId)))) return { save: revived, value: null };
+      store.commissionOutbox.push({ merchantOrderId: normalizeOrderId(tx.merchantOrderId),
         tx: commissionTxSnapshot(tx, buyer), attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
     });
@@ -914,7 +2217,7 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
 // Atomik agar tidak menimpa mutasi bersamaan (pencairan/keputusan admin).
 export async function cancelAffiliateCommission(pool: any, merchantOrderId: string, reason: string) {
   try {
-    const id = String(merchantOrderId || '').trim();
+    const id = normalizeOrderId(merchantOrderId);
     if (!id) return;
     // Alasan kosong/asing fail-closed non-revivable, bukan ditebak
     // payment_failed; alias refund/chargeback dinormalkan.
@@ -1257,11 +2560,13 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           const plan = rawPlans.find((x: any) => x?.id === req.body?.planId);
           // Plan ada di database tetapi nonaktif / harga tidak valid: tolak,
           // jangan pakai harga hardcoded lama.
-          if (!plan || plan.isActive === false || !(Number(plan.price) > 0))
+          // Harga admin/Supabase bisa string "49.000": Number() = 49,
+          // simulasi komisi jadi Rp14 padahal paket Rp49.000.
+          if (!plan || plan.isActive === false || !(parseMoneyAmount(plan.price) > 0))
             return res.status(400).json({ success: false, error: en
               ? 'That plan is not currently available. Choose another active plan.'
               : 'Paket itu sedang tidak tersedia. Pilih paket aktif lain.' });
-          realtimePlanPrice = Number(plan.price);
+          realtimePlanPrice = parseMoneyAmount(plan.price);
         }
       } catch { /* database plan tidak terbaca: fallback harga bawaan plan valid */ }
       const result = simulateAffiliateLevel1({
@@ -1284,7 +2589,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   app.post('/api/affiliate/payout', payoutLimiter, auth, async (req: any, res) => {
     try {
       const requestedId = normalizeJargonPaymentId(req.body?.payoutId || req.body?.jargonPaymentId);
-      const amount = Math.round(Number(req.body?.amount));
+      const amount = Math.round(parseMoneyAmount(req.body?.amount));
       const pin = String(req.body?.pin || '');
       const idempotencyKey = String(req.headers['idempotency-key'] || req.body?.idempotencyKey || '').slice(0, 80);
       if (req.body?.confirm !== true)
@@ -1361,16 +2666,16 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         totalReferrals: Object.keys(store.attributions).length,
         totalCommission: store.commissions
           .filter((c) => !['cancelled', 'flagged'].includes(commissionStatus(c)))
-          .reduce((s, c) => s + (Number.isFinite(Number(c.commission)) && Number(c.commission) > 0 ? Math.floor(Number(c.commission)) : 0), 0),
+          .reduce((s, c) => s + (Number.isFinite(parseMoneyAmount(c.commission)) && parseMoneyAmount(c.commission) > 0 ? Math.floor(parseMoneyAmount(c.commission)) : 0), 0),
         flaggedCommission: store.commissions
           .filter((c) => commissionStatus(c) === 'flagged')
-          .reduce((s, c) => s + (Number.isFinite(Number(c.commission)) && Number(c.commission) > 0 ? Math.floor(Number(c.commission)) : 0), 0),
+          .reduce((s, c) => s + (Number.isFinite(parseMoneyAmount(c.commission)) && parseMoneyAmount(c.commission) > 0 ? Math.floor(parseMoneyAmount(c.commission)) : 0), 0),
         pendingPayouts: store.payouts.filter((p) => payoutStatus(p) === 'pending').length,
         pendingPayoutAmount: store.payouts.filter((p) => payoutStatus(p) === 'pending')
-          .reduce((s, p) => s + (Number.isFinite(Number(p.amount)) && Number(p.amount) > 0 ? Math.floor(Number(p.amount)) : 0), 0),
+          .reduce((s, p) => s + (Number.isFinite(parseMoneyAmount(p.amount)) && parseMoneyAmount(p.amount) > 0 ? Math.floor(parseMoneyAmount(p.amount)) : 0), 0),
         awaitingTransferPayouts: awaiting.length,
         awaitingTransferAmount: awaiting
-          .reduce((s, p) => s + (Number.isFinite(Number(p.amount)) && Number(p.amount) > 0 ? Math.floor(Number(p.amount)) : 0), 0),
+          .reduce((s, p) => s + (Number.isFinite(parseMoneyAmount(p.amount)) && parseMoneyAmount(p.amount) > 0 ? Math.floor(parseMoneyAmount(p.amount)) : 0), 0),
         commissionOutboxPending: (store.commissionOutbox || []).length,
       },
       affiliates,
@@ -1399,7 +2704,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         if (!p || payoutStatus(p) !== 'pending')
           throw httpError(404, { success: false, error: 'Pencairan pending tidak ditemukan.' });
         if (decision === 'approved') {
-          const amount = Math.floor(Number(p.amount));
+          const amount = Math.floor(parseMoneyAmount(p.amount));
           if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
             throw httpError(409, { success: false, error: 'Nominal pencairan tidak sah/di bawah minimum. Tolak pencairan ini.' });
           p.amount = amount;
@@ -1453,9 +2758,9 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         const p = matches[0];
         if (!p || payoutStatus(p) !== 'approved')
           throw httpError(404, { success: false, error: 'Pencairan yang disetujui tidak ditemukan.' });
-        if (!Number.isFinite(Number(p.amount)) || Math.floor(Number(p.amount)) < AFFILIATE_MIN_PAYOUT)
+        if (!Number.isFinite(parseMoneyAmount(p.amount)) || Math.floor(parseMoneyAmount(p.amount)) < AFFILIATE_MIN_PAYOUT)
           throw httpError(409, { success: false, error: 'Nominal pencairan tidak sah/di bawah minimum. Transfer ditahan.' });
-        p.amount = Math.floor(Number(p.amount));
+        p.amount = Math.floor(parseMoneyAmount(p.amount));
         p.status = 'approved';
         if (payoutTransferStatus(p) === 'transferred')
           return { save: false, value: { ...publicPayout(p), duplicate: true } };
@@ -1502,12 +2807,12 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           if (block)
             throw httpError(409, { success: false, code: block, error: 'Komisi ini tidak bisa dilepas: order/afiliator/nominal tidak sah atau pembayaran order ini sudah dibatalkan.' });
           const affiliate: any = Object.values(store.affiliates)
-            .find((a: any) => String(a?.email || '').trim().toLowerCase() === String(c.affiliateEmail || '').trim().toLowerCase());
-          c.merchantOrderId = String(c.merchantOrderId).trim();
-          c.affiliateEmail = affiliate.email; // kanonis: saldo filter email persis
-          c.buyerEmail = String(c.buyerEmail).trim().toLowerCase();
-          c.amount = Math.round(Number(c.amount));
-          c.commission = Math.floor(Number(c.commission));
+            .find((a: any) => normalizeEmailBasic(a?.email) === normalizeEmailBasic(c.affiliateEmail));
+          c.merchantOrderId = normalizeOrderId(c.merchantOrderId);
+          c.affiliateEmail = normalizeEmailBasic(affiliate.email); // kanonis: saldo filter email persis
+          c.buyerEmail = normalizeEmailBasic(c.buyerEmail);
+          c.amount = Math.round(parseMoneyAmount(c.amount));
+          c.commission = Math.floor(parseMoneyAmount(c.commission));
           // Masa tahan 14 hari tidak boleh dilewati availableAt rusak/
           // dimundurkan (epoch, sebelum createdAt+14 hari) pada baris
           // flagged legacy: release dulu langsung available dan bisa
@@ -1530,24 +2835,25 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             if (createdMs == null)
               c.createdAt = new Date(nowMs).toISOString();
           }
-          // Rate legacy kosong/rusak dinormalkan agar tampilan dan
-          // saldo memakai rate yang sama dengan guard release.
-          if (!(Number(c.rate) > 0)) c.rate = AFFILIATE_COMMISSION_RATE;
+          // Rate legacy persen utuh/string ("30%"/30/"0,3") dinormalkan
+          // ke pecahan agar tampilan dan saldo memakai rate yang sama
+          // dengan guard release; rate absen = bawaan 30%.
+          c.rate = effectiveCommissionRate(c);
           c.level = 1;
-          c.planId = String(c.planId).trim().toLowerCase();
+          c.planId = normalizePlanId(c.planId);
           c.status = 'pending';
           // Outbox order yang sama wajib dibuang saat release: retry
           // berkala outbox sesudahnya bisa menciptakan baris komisi
           // kedua untuk order yang barusan dilepas (dobel bayar).
           store.commissionOutbox = (store.commissionOutbox || [])
-            .filter((o: any) => !outboxEntryMatches(o, String(c.merchantOrderId || '').trim()));
+            .filter((o: any) => !outboxEntryMatches(o, normalizeOrderId(c.merchantOrderId)));
           delete c.cancelReason; delete c.cancelledFrom;
           // Duplikat aktif order yang sama tidak boleh ikut dicairkan:
           // hanya baris yang dipilih admin yang hidup.
           for (const row of store.commissions) {
             if (row === c || !sameOrderId(row.merchantOrderId, c.merchantOrderId)) continue;
             if (['pending', 'flagged'].includes(commissionStatus(row))) {
-              row.merchantOrderId = String(row.merchantOrderId).trim();
+              row.merchantOrderId = normalizeOrderId(row.merchantOrderId);
               row.cancelledFrom = commissionStatus(row);
               row.status = 'cancelled'; row.cancelReason = 'duplicate_commission';
             }
@@ -1566,13 +2872,13 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           // sukses palsu dan baris flagged tetap hidup. Batalkan baris
           // pilihan admin langsung; tombstone/outbox memang tidak ada
           // order untuk dikunci.
-          if (!String(c.merchantOrderId || '').trim()) {
+          if (!normalizeOrderId(c.merchantOrderId)) {
             c.cancelledFrom = commissionStatus(c);
             c.status = 'cancelled'; c.cancelReason = 'admin_cancelled';
           }
           for (const row of store.commissions) {
             if (!sameOrderId(row.merchantOrderId, c.merchantOrderId)) continue;
-            row.merchantOrderId = String(row.merchantOrderId).trim();
+            row.merchantOrderId = normalizeOrderId(row.merchantOrderId);
             if (['pending', 'flagged'].includes(commissionStatus(row))) {
               row.cancelledFrom = commissionStatus(row);
               row.status = 'cancelled'; row.cancelReason = 'admin_cancelled';
@@ -1581,7 +2887,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             }
           }
           store.commissionOutbox = (store.commissionOutbox || [])
-            .filter((o: any) => !outboxEntryMatches(o, String(c.merchantOrderId || '').trim()));
+            .filter((o: any) => !outboxEntryMatches(o, normalizeOrderId(c.merchantOrderId)));
           upsertTombstone(store, c.merchantOrderId, 'admin_cancelled');
         }
         audit(store, 'commission_' + decision, 'admin', c.id);

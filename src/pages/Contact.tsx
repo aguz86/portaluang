@@ -5,6 +5,7 @@ import { SocialIcons } from "../components/SocialIcons";
 import { useSiteSettings } from "../hooks/useSiteSettings";
 import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket, Lock, RefreshCw, Search } from "lucide-react";
 import { useLanguage } from "../i18n";
+import { canonicalEmailKey, getCurrentAuthIdentity } from "../utils/auth";
 
 type SubjectOption = { label: string; labelEn: string };
 type TicketStatusInfo = {
@@ -22,6 +23,14 @@ const STATUS_TEXT: Record<string, { id: string; en: string; badge: string }> = {
   approved: { id: "Approve (Disetujui)", en: "Approved", badge: "bg-emerald-100 border-emerald-300 text-emerald-800" },
   done: { id: "Selesai", en: "Done", badge: "bg-sky-100 border-sky-300 text-sky-800" },
   rejected: { id: "Ditolak", en: "Rejected", badge: "bg-rose-100 border-rose-300 text-rose-800" },
+};
+
+// Reservasi nomor tiket per akun di tab yang sama: token reservasi akun A
+// tidak boleh dipakai mengirim tiket akun B sesudah ganti akun. Tamu
+// memakai scope anon sendiri; reservasi global lama tidak diklaim.
+const contactReservationKey = () => {
+  const { key } = getCurrentAuthIdentity();
+  return `pu_contact_reservation:${key || 'anon'}`;
 };
 
 export default function Contact() {
@@ -56,9 +65,15 @@ export default function Contact() {
   // Pengguna yang sudah masuk tidak perlu mengetik ulang nama dan email.
   useEffect(() => {
     try {
+      // Prefill hanya akun yang sedang masuk; profil basi akun A sesudah
+      // logout/ganti akun tidak boleh mengisi nama/email tiket B.
+      const identity = getCurrentAuthIdentity();
+      if (!identity.key) return;
       const profile = JSON.parse(localStorage.getItem("auraledger_user_profile") || "{}");
-      if (profile.name) setName((prev) => prev || String(profile.name));
-      if (profile.email) setEmail((prev) => prev || String(profile.email));
+      if (profile.name && canonicalEmailKey(profile.email) === identity.key) {
+        setName((prev) => prev || String(profile.name));
+      }
+      setEmail((prev) => prev || identity.email);
     } catch { /* profil lokal tidak terbaca, form tetap kosong */ }
   }, []);
 
@@ -66,7 +81,7 @@ export default function Contact() {
   const reserveTicketNumber = async (forceNew = false) => {
     if (!forceNew) {
       try {
-        const saved = JSON.parse(sessionStorage.getItem("pu_contact_reservation") || "null");
+        const saved = JSON.parse(sessionStorage.getItem(contactReservationKey()) || "null");
         if (saved?.ticketNumber && saved?.token && saved.expiresAt > new Date().toISOString()) {
           setReservation(saved);
           return saved;
@@ -82,7 +97,7 @@ export default function Contact() {
         throw new Error(data.error || "Nomor tiket gagal diterbitkan.");
       }
       setReservation(data.reservation);
-      try { sessionStorage.setItem("pu_contact_reservation", JSON.stringify(data.reservation)); } catch { /* abaikan */ }
+      try { sessionStorage.setItem(contactReservationKey(), JSON.stringify(data.reservation)); } catch { /* abaikan */ }
       return data.reservation;
     } catch (err: any) {
       setReserveError(err.message || "Nomor tiket gagal diterbitkan. Coba lagi.");
@@ -168,7 +183,7 @@ export default function Contact() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.ticket?.ticketNumber) {
         if (data.code === "TICKET_RESERVATION_EXPIRED" || data.code === "TICKET_RESERVATION_INVALID") {
-          try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
+          try { sessionStorage.removeItem(contactReservationKey()); } catch { /* abaikan */ }
           const fresh = await reserveTicketNumber(true);
           throw new Error(
             fresh
@@ -182,7 +197,7 @@ export default function Contact() {
       setUserEmailNotice(["sent", "skipped", "failed"].includes(data.notifications?.userEmail) ? data.notifications.userEmail : "");
       setCheckTicket(data.ticket.ticketNumber);
       setCheckEmail(cleanEmail);
-      try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
+      try { sessionStorage.removeItem(contactReservationKey()); } catch { /* abaikan */ }
       setReservation(null);
       setCustomSubject("");
       setMessage("");

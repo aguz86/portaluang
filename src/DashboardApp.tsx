@@ -34,8 +34,8 @@ import {
 
 
 import { Navbar } from './components/Navbar';
-import { getUserProfile, syncUserSubscriptionFromServer, UserSubscription } from './utils/subscription';
-import { userAuthHeaders } from './utils/auth';
+import { getUserProfile, syncUserSubscriptionFromServer, UserSubscription, SUBSCRIPTION_PLANS, useSubscriptionPlansVersion } from './utils/subscription';
+import { canonicalEmailKey, getCurrentAuthIdentity, userAuthHeaders } from './utils/auth';
 import { CompensationNoticeBanner, MaintenanceConfig, UserCompensationNotice } from './components/MaintenanceGate';
 import { DashboardView } from './components/DashboardView';
 
@@ -76,16 +76,29 @@ import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { accentCssVars, getStoredAccent, getStoredThemeMode, getThemeMeta, normalizeAccent, normalizeThemeMode, persistAccent, persistThemeMode } from './utils/theme';
 import { normalizeLanguage, useLanguage } from './i18n';
 
-const LOCAL_STORAGE_KEY = 'auraledger_state_v1';
+const LEGACY_LOCAL_STORAGE_KEY = 'auraledger_state_v1';
 
-const USER_ID_KEY = "auraledger_user_id";
-const getUserId = () => {
-  let uid = localStorage.getItem(USER_ID_KEY);
-  if (!uid) {
-    uid = "user_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9);
-    localStorage.setItem(USER_ID_KEY, uid);
-  }
-  return uid;
+// State keuangan lokal wajib per akun. Kunci global lama membuat data
+// akun A tampil di dashboard B sesudah ganti akun, lalu tersimpan dan
+// ter-sync cloud sebagai data B. Identitas dari sesi auth (bukan profil
+// basi, bukan id acak baru); tanpa identitas tidak ada state/cloud sync.
+const getUserId = () => getCurrentAuthIdentity().email;
+const stateStorageKey = (emailKey: string) =>
+  emailKey ? `${LEGACY_LOCAL_STORAGE_KEY}:${emailKey}` : '';
+const legacyStateBelongsTo = (emailKey: string): boolean => {
+  if (!emailKey) return false;
+  // Tiap sumber bukti terpisah: profil JSON korup tidak membatalkan
+  // bukti subscription ber-owner akun ini (dan sebaliknya).
+  try {
+    const profile = JSON.parse(localStorage.getItem('auraledger_user_profile') || 'null');
+    if (profile && typeof profile === 'object' && !Array.isArray(profile) &&
+        canonicalEmailKey(profile.email) === emailKey) return true;
+  } catch { /* profil korup: lanjut cek subscription */ }
+  try {
+    const sub = JSON.parse(localStorage.getItem('auraledger_subscription') || 'null');
+    return !!sub && typeof sub === 'object' && !Array.isArray(sub) &&
+      canonicalEmailKey(sub.ownerEmail) === emailKey;
+  } catch { return false; }
 };
 
 
@@ -104,18 +117,23 @@ const ensureUniqueIds = <T extends { id: string }>(items: T[] | undefined, prefi
 };
 
 
-const BillingView = () => (
+const BillingView = () => {
+  useSubscriptionPlansVersion();
+  const monthly = SUBSCRIPTION_PLANS.find((p) => p.id === 'monthly');
+  const priceLabel = monthly ? 'Rp' + Math.round(monthly.price).toLocaleString('id-ID') : '';
+  return (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl shadow-sm flex flex-col items-center justify-center text-center">
     <h2 className="text-2xl font-bold text-slate-900 mb-2">Kelola Langganan</h2>
-    <p className="text-slate-500 mb-6 text-sm">Kamu saat ini menggunakan paket Free.</p>
+    <p className="text-slate-500 mb-6 text-sm">Lihat paket dan harga terbaru, lalu lanjut ke pembayaran resmi.</p>
     <button
-      onClick={() => (window.location.href = '/app/billing/checkout')}
+      onClick={() => (window.location.href = '/pricing')}
       className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl transition-all shadow-md shadow-blue-600/20"
     >
-      Upgrade ke Pro (Rp 49k/bln)
+      Lihat Paket{priceLabel ? ` (mulai ${priceLabel}/bln)` : ''}
     </button>
   </div>
-);
+  );
+};
 
 const BillingCheckoutView = () => (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-lg shadow-slate-900/5">
@@ -223,11 +241,39 @@ export default function DashboardApp() {
     });
   }, []);
   // Persistent state loader
+  const identityKey = getCurrentAuthIdentity().key;
   const loadInitialState = () => {
+    if (!identityKey) return null;
     try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (saved) {
-        return JSON.parse(saved);
+      const scoped = localStorage.getItem(stateStorageKey(identityKey));
+      if (scoped) {
+        const parsed = JSON.parse(scoped);
+        // State ber-owner akun lain (salinan/korup) tidak ditampilkan.
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+            (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identityKey)) return parsed;
+        return null;
+      }
+      // Migrasi state global lama hanya bila terbukti milik akun ini
+      // (profil se-inbox atau subscription ber-owner akun ini). State A
+      // tanpa bukti untuk B tidak diklaim; cloud sync email B memulihkan
+      // data B dari server.
+      if (legacyStateBelongsTo(identityKey)) {
+        const legacy = localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
+        if (legacy) {
+          const parsed = JSON.parse(legacy);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+              (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identityKey)) {
+            try {
+              localStorage.setItem(stateStorageKey(identityKey), JSON.stringify({ ...parsed, ownerEmail: getUserId() }));
+              // Kunci global dihapus sesudah migrasi terbukti: bukti
+              // hanya profil/subscription saat ini, jadi state legacy
+              // tanpa owner yang tertinggal akan diklaim ulang akun
+              // berikutnya sesudah profil/subscription berganti miliknya.
+              localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+            } catch { /* migrasi gagal: state lama tetap terbaca sesi ini */ }
+            return parsed;
+          }
+        }
       }
     } catch (e) {
       console.warn('Failed to load state from localStorage:', e);
@@ -261,21 +307,21 @@ export default function DashboardApp() {
     navigate(target);
   };
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() =>
-    getStoredThemeMode(getUserId())
+    getStoredThemeMode(identityKey)
   );
   const setThemeMode = React.useCallback((next: ThemeMode) => {
-    const normalized = persistThemeMode(next, getUserId());
+    const normalized = persistThemeMode(next, identityKey);
     setThemeModeState(normalized);
-  }, []);
+  }, [identityKey]);
   const activeThemeMeta = getThemeMeta(themeMode);
   const { lang: language, setLanguage } = useLanguage();
   const [accentColor, setAccentColorState] = useState<string>(() =>
-    getStoredAccent(getUserId()).id
+    getStoredAccent(identityKey).id
   );
   const setAccentColor = React.useCallback((next: string) => {
-    const accent = persistAccent(next, getUserId());
+    const accent = persistAccent(next, identityKey);
     setAccentColorState(accent.id);
-  }, []);
+  }, [identityKey]);
   const activeAccent = normalizeAccent(accentColor);
 
   useEffect(() => {
@@ -307,14 +353,29 @@ export default function DashboardApp() {
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
   const userId = getUserId();
+  // Ganti akun/logout di tab lain: dashboard tab ini masih memegang state
+  // keuangan akun lama di memori. Muat ulang agar state itu tidak tetap
+  // tampil atau teredit di bawah sesi akun baru.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key && !['auraledger_auth_session', 'auraledger_user_id', 'auraledger_auth_token'].includes(e.key)) return;
+      if (getCurrentAuthIdentity().key !== identityKey) window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [identityKey]);
   const lastServerUpdatedAtRef = React.useRef<string | null>(null);
   const lastLocalMutationAtRef = React.useRef<number>(0);
   const skipNextCloudPushRef = React.useRef<boolean>(false);
 
-  const applyServerStateSnapshot = React.useCallback((s: any, updatedAt?: string) => {
+  const applyServerStateSnapshot = React.useCallback((s: any, updatedAt?: string): boolean => {
+    // Snapshot cloud ber-owner akun lain (respons tertukar/racun) tidak
+    // boleh menimpa state akun yang sedang masuk.
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
+    if (s.ownerEmail && canonicalEmailKey(s.ownerEmail) !== identityKey) return false;
     skipNextCloudPushRef.current = true;
     const syncedTheme = normalizeThemeMode(s.themeMode);
-    persistThemeMode(syncedTheme, getUserId());
+    persistThemeMode(syncedTheme, identityKey);
     setThemeModeState(syncedTheme);
     if (s.accentColor) setAccentColorState(normalizeAccent(s.accentColor).id);
     if (s.language) setLanguage(normalizeLanguage(s.language));
@@ -330,7 +391,8 @@ export default function DashboardApp() {
     if (updatedAt) {
       lastServerUpdatedAtRef.current = updatedAt;
     }
-  }, []);
+    return true;
+  }, [identityKey, setLanguage]);
 
   // Fetch from Cloud SQL on mount & refresh silently on tab focus / 20s interval
   useEffect(() => {
@@ -338,10 +400,11 @@ export default function DashboardApp() {
     const fetchCloud = async (quiet: boolean = false) => {
       if (!quiet) setIsCloudSyncing(true);
       try {
+        if (!userId || getCurrentAuthIdentity().key !== identityKey) return;
         const since = quiet && lastServerUpdatedAtRef.current ? `?since=${encodeURIComponent(lastServerUpdatedAtRef.current)}` : '';
-        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}${since}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest', ...userAuthHeaders() } });
+        const res = await fetch(`/api/sync/${encodeURIComponent(userId)}${since}`, { cache: 'no-store', headers: { 'x-user-id': userId, ...userAuthHeaders() } });
         const result = await safeParseJson(res);
-        if (cancelled) return;
+        if (cancelled || getCurrentAuthIdentity().key !== identityKey) return;
         if (result?.success && result.unchanged) {
           if (result.updatedAt) lastServerUpdatedAtRef.current = String(result.updatedAt);
         } else if (result?.success && result.data) {
@@ -471,6 +534,7 @@ export default function DashboardApp() {
 
   useEffect(() => {
     const fullState = {
+      ownerEmail: userId,
       themeMode,
       accentColor,
       language,
@@ -485,8 +549,9 @@ export default function DashboardApp() {
       notificationSettings,
     };
     try {
+      if (!identityKey || getCurrentAuthIdentity().key !== identityKey) return;
       const body = JSON.stringify(fullState);
-      localStorage.setItem(LOCAL_STORAGE_KEY, body);
+      localStorage.setItem(stateStorageKey(identityKey), body);
       if (skipNextCloudPushRef.current) {
         skipNextCloudPushRef.current = false;
         lastPushedPayloadRef.current = body;
@@ -496,7 +561,7 @@ export default function DashboardApp() {
         lastLocalMutationAtRef.current = Date.now();
         cloudPushQueuedRef.current = body;
         if (cloudPushTimerRef.current) window.clearTimeout(cloudPushTimerRef.current);
-        cloudPushTimerRef.current = window.setTimeout(() => { void flushCloudPush(); }, 700);
+        cloudPushTimerRef.current = window.setTimeout(() => { if (getCurrentAuthIdentity().key === identityKey) void flushCloudPush(); }, 700);
       }
     } catch (e) {
       console.error('Failed to save state to localStorage:', e);
@@ -541,7 +606,8 @@ export default function DashboardApp() {
     if (!hasDueBills) return;
 
     const todayDateStr = jakartaTodayStr();
-    const lastSent = localStorage.getItem('auraledger_last_notif_date');
+    const notifKey = identityKey ? `auraledger_last_notif_date:${identityKey}` : '';
+    const lastSent = notifKey ? localStorage.getItem(notifKey) : todayDateStr;
     if (lastSent === todayDateStr) return; // Already sent today
 
     const sendNotifications = async () => {
@@ -554,11 +620,12 @@ export default function DashboardApp() {
         sentAny = true;
       }
 
-      if (notificationSettings.telegramEnabled && notificationSettings.telegramChatId) {
+      if (notificationSettings.telegramEnabled && notificationSettings.telegramChatId &&
+          identityKey && getCurrentAuthIdentity().key === identityKey) {
         try {
           await fetch('/api/telegram/send', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
             body: JSON.stringify({
               chatId: notificationSettings.telegramChatId,
               message: `⚠️ Portal Uang Reminder:\n\nAda tagihan jatuh tempo dalam ${notificationSettings.dueReminderDays || 3} hari ke depan. Segera periksa aplikasimu.`
@@ -570,7 +637,7 @@ export default function DashboardApp() {
       }
 
       if (sentAny) {
-        localStorage.setItem('auraledger_last_notif_date', todayDateStr);
+        if (notifKey) localStorage.setItem(notifKey, todayDateStr);
       }
     };
 
@@ -1003,7 +1070,23 @@ export default function DashboardApp() {
   };
 
   // Import / Reset
-  const handleImportData = (importedData: any) => {
+  const handleImportData = (importedData: any): boolean => {
+    // Cadangan ber-owner akun lain tidak diimpor diam-diam ke akun ini
+    // (cadangan lama tanpa owner tetap bisa diimpor manual oleh user).
+    // Owner hadir tetapi rusak/kosong bukan cadangan lama: ditolak.
+    // Identitas dicek ulang saat impor benar-benar diterapkan (file
+    // dibaca async; akun bisa berganti di tengah), dan hasil ditolak
+    // dikembalikan agar modal tidak menampilkan sukses palsu.
+    const freshKey = getCurrentAuthIdentity().key;
+    if (!freshKey || freshKey !== identityKey) {
+      showToast('Akun berubah, impor dibatalkan. Ulangi dari akun yang sedang masuk.');
+      return false;
+    }
+    if (importedData && 'ownerEmail' in importedData &&
+        canonicalEmailKey(importedData.ownerEmail) !== identityKey) {
+      showToast('Cadangan ini milik akun lain, tidak diimpor ke akun ini.');
+      return false;
+    }
     if (importedData.accounts) setAccounts(ensureUniqueIds(importedData.accounts, 'acc'));
     if (importedData.budgetCategories) setBudgetCategories(ensureUniqueIds(importedData.budgetCategories, 'cat'));
     if (importedData.bills) setBills(ensureUniqueIds(importedData.bills, 'bill'));
@@ -1012,6 +1095,7 @@ export default function DashboardApp() {
     if (importedData.paydayConfig) setPaydayConfig(importedData.paydayConfig);
     if (importedData.netWorthSnapshots) setNetWorthSnapshots(ensureUniqueIds(importedData.netWorthSnapshots, 'nw'));
     if (Array.isArray(importedData.investments)) setInvestments(ensureUniqueIds(importedData.investments, 'inv'));
+    return true;
   };
 
   const handleResetData = () => {
@@ -1019,7 +1103,20 @@ export default function DashboardApp() {
       "Reset Semua Data",
       "Apakah kamu yakin ingin menghapus semua data dan mengembalikan aplikasi ke kondisi awal yang kosong? Tindakan ini tidak dapat dibatalkan.",
       () => {
-        localStorage.removeItem(LOCAL_STORAGE_KEY);
+        if (identityKey) {
+          localStorage.removeItem(stateStorageKey(identityKey));
+          localStorage.removeItem(`auraledger_last_notif_date:${identityKey}`);
+          // State global lama milik akun ini ikut dihapus agar tidak
+          // termigrasi balik sesudah reset; milik akun lain tidak disentuh.
+          try {
+            const legacy = JSON.parse(localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY) || 'null');
+            if (legacy && typeof legacy === 'object' &&
+                ((legacy.ownerEmail && canonicalEmailKey(legacy.ownerEmail) === identityKey) ||
+                 (!legacy.ownerEmail && legacyStateBelongsTo(identityKey)))) {
+              localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+            }
+          } catch { /* state lama korup: biarkan, tidak termigrasi */ }
+        }
         setAccounts(INITIAL_ACCOUNTS);
         setBudgetCategories(INITIAL_BUDGET_CATEGORIES);
         setBills(INITIAL_BILLS);
@@ -1171,6 +1268,10 @@ export default function DashboardApp() {
             onAddCategory={handleAddCategory}
             onDeleteCategory={handleDeleteCategory}
             unassignedCash={unassignedCash}
+            onRestoreBudget={(cats, txs) => {
+              setBudgetCategories(ensureUniqueIds(cats, 'cat'));
+              setTransactions(ensureUniqueIds(txs, 'tx'));
+            }}
           />
         } />
 
@@ -1293,8 +1394,8 @@ export default function DashboardApp() {
         } />
       
         <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} accentColor={accentColor} setAccentColor={setAccentColor} />} />
-        <Route path="billing/checkout" element={<BillingCheckoutView />} />
-        <Route path="billing/success" element={<BillingSuccessView />} />
+        <Route path="billing/checkout" element={<Navigate to="/checkout?plan=monthly" replace />} />
+        <Route path="billing/success" element={<Navigate to="/app/dashboard" replace />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
 
           </Routes>
@@ -1399,6 +1500,7 @@ export default function DashboardApp() {
         isOpen={isBackupOpen}
         onClose={() => setIsBackupOpen(false)}
         fullData={{
+          ownerEmail: userId,
           accounts,
           budgetCategories,
           bills,

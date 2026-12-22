@@ -58,7 +58,9 @@ export default function ProLanding() {
         const res = await fetch("/api/subscriptions");
         const data = await safeParseJson(res);
         if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
-          const proPlan = data.data.find((p: any) => String(p.name || "").toLowerCase().includes("pro"));
+          // Match by stable plan id: no plan name contains "pro", so the
+          // old name match never fired and basePrice stayed hardcoded.
+          const proPlan = data.data.find((p: any) => p.id === "monthly");
           if (proPlan) {
             setBasePrice(proPlan.price);
           }

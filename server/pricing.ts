@@ -11,17 +11,78 @@ export type PricingPlan = any;
 export type PricingCoupon = any;
 
 const nowIso = () => new Date().toISOString();
-const int = (v: any, d = 0) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? n : d; };
+// Strict integer parse: Number() read Indonesian thousand strings as
+// decimals ("49.000" -> 49, a plan/coupon silently sold at Rp49) and
+// junk-suffixed stock ("10 slot") as NaN, which quota/maxUses then read
+// as UNLIMITED. Accept plain numbers, plain numeric strings, and
+// id-ID grouped strings ("49.000", "1.234.567,00"); anything else
+// (boolean, object, junk suffix, "Rp49.000") is NaN so callers can
+// fail closed instead of minting price/stock from corrupt data.
+export const strictNum = (v: any): number => {
+  if (typeof v === 'number')
+    return Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER ? v : NaN;
+  if (typeof v !== 'string') return NaN;
+  // NFKC folds fullwidth digits/punctuation (４９．０００) and NBSP
+  // grouping pasted from Indonesian spreadsheets into ASCII first.
+  let t = v.normalize('NFKC').trim();
+  // Exact-rupiah notation "49.000,-" / "49000,-" and its English-grouped
+  // twin "49,000.-" are unambiguous.
+  if (/^[+-]?[\d., ]+[.,]-$/.test(t)) t = t.slice(0, -2);
+  // Truncated grouping "49.00"/"49,00" is ambiguous with an English
+  // decimal and read as Rp49 sellable (admin integer check passed).
+  // Fail closed: type 49000, "49.000", or "49000,00" instead. A
+  // 4+-digit integer part ("49000,00") is unambiguous and still reads.
+  if (/^[+-]?[1-9]\d{0,2}[.,]0{1,2}$/.test(t)) return NaN;
+  let n = NaN;
+  if (/^[+-]?\d+$/.test(t)) n = Number(t);
+  // English grouping pasted from spreadsheets: "49,000" read as the
+  // id-ID decimal 49.000 = Rp49, "1,000" stock as 1, fixed coupon
+  // "50,000" as Rp50. Multi-group / dot-decimal forms are unambiguous;
+  // a single ",000" group with a non-zero head is grouping too, while
+  // "12,500" (non-zero fraction) stays the id-ID decimal 12.5.
+  else if (/^[+-]?\d{1,3}(,\d{3}){2,}(\.\d+)?$/.test(t)
+    || /^[+-]?\d{1,3},\d{3}\.\d+$/.test(t)
+    || /^[+-]?[1-9]\d{0,2},000$/.test(t))
+    n = Number(t.replace(/,/g, ''));
+  // Underscore/apostrophe grouping pasted from code/spreadsheets
+  // ("49_000", "49'000.00") read NaN and killed the row fail-closed.
+  else if (/^[+-]?\d{1,3}([_'])\d{3}(\1\d{3})*([.,]\d+)?$/.test(t))
+    n = Number(t.replace(/[_']/g, '').replace(',', '.'));
+  // id-ID grouping with '.' or space, optional decimal comma:
+  // "49.000", "49 000", "1.234.567,00".
+  else if (/^[+-]?\d{1,3}([. ])\d{3}(\1\d{3})*(,\d+)?$/.test(t))
+    n = Number(t.replace(/[. ]/g, '').replace(',', '.'));
+  // Plain decimal comma is the Indonesian decimal separator:
+  // "49000,00" is Rp49.000 and stock "0,5" is a half slot. Reading
+  // these as NaN made price fall back/free and stock fail closed.
+  else if (/^[+-]?(\d+,\d*|,\d+)$/.test(t)) n = Number(t.replace(',', '.'));
+  else if (/^[+-]?(\d+\.\d*|\.\d+)$/.test(t)) n = Number(t);
+  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : NaN;
+};
+export const strictInt = (v: any): number => { const n = strictNum(v); return Number.isFinite(n) ? Math.floor(n) : NaN; };
+const int = (v: any, d = 0) => { const n = strictInt(v); return Number.isFinite(n) ? n : d; };
+// Legacy/admin boolean spellings: only an explicit true spelling is
+// active/popular. "False"/"FALSE"/" false "/"no"/"off"/"nonaktif"
+// used to read ACTIVE, resurrecting price-0 plan/coupon tombstones.
+// Fold fullwidth/zero-width/accented spellings before identity checks:
+// plan id "Ｍonthly", coupon code "ＨＥＭＡＴ２０" and type "ｆｉｘｅｄ"
+// used to slug/strip to a different (or empty) identity than typed.
+const foldId = (v: any) => String(v || '').normalize('NFKC')
+  .replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const boolTrue = (v: any) => v === true || v === 1
+  || (typeof v === 'string' && ['true', '1', 'yes', 'ya', 'aktif', 'active', 'on'].includes(foldId(v).trim().toLowerCase()));
+const boolFalse = (v: any) => v === false || v === 0
+  || (typeof v === 'string' && ['false', '0', 'no', 'tidak', 'nonaktif', 'inactive', 'off', ''].includes(foldId(v).trim().toLowerCase()));
 // Plain slice(0, 64) made two long plan ids / coupon codes that share a
 // 64-char prefix collide into one row/code: the second plan's quota and
 // the second coupon's stock silently became the first one's. Hash the
 // tail past the cap instead, same rule as long coupon row ids.
 const capWithHash = (clean: string) => clean.length <= 64 ? clean
   : `${clean.slice(0, 47)}-${crypto.createHash('sha256').update(clean).digest('hex').slice(0, 16)}`;
-const slug = (v: any) => capWithHash(String(v || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''));
+const slug = (v: any) => capWithHash(foldId(v).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''));
 export const normalizePlanId = slug;
 export const normalizeCouponCode = (v: any) => {
-  const clean = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '');
+  const clean = foldId(v).trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '');
   return clean.length <= 64 ? clean
     : `${clean.slice(0, 47)}-${crypto.createHash('sha256').update(clean).digest('hex').slice(0, 16).toUpperCase()}`;
 };
@@ -32,17 +93,62 @@ export const normalizeCouponCode = (v: any) => {
 // stayed live until 06:59 WIB next day. Impossible calendar dates
 // (2026-02-31) must fail closed, not roll over into March.
 export const couponDateMs = (v: any, endOfDay = false) => {
+  // Legacy epoch seconds/ms (number or numeric string) and compact
+  // YYYYMMDD rows read as Invalid Date and silently killed the coupon.
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+    // A numeric YYYYMMDD (20261231) is a calendar date, not epoch
+    // seconds in 1970 that silently expired the coupon.
+    if (Number.isInteger(v) && v >= 20000101 && v <= 20991231) return couponDateMs(String(v), endOfDay);
+    return v > 1e12 ? v : v * 1000;
+  }
   const t = String(v || '').trim();
+  // Indonesian DD/MM/YYYY (or DD-MM-YYYY): Date.parse read "01/02/2026"
+  // as US Jan 2 and "12-31-2026" as Dec 31. Parse day-first as a
+  // Jakarta date; a month over 12 is a US spelling we refuse to guess.
+  const dmy = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?$/);
+  if (dmy) {
+    const [, d, mo, y, hh, mi, ss = '00', ms = '0'] = dmy;
+    const probe = new Date(Date.UTC(+y, +mo - 1, +d));
+    if (+mo > 12 || probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1
+      || probe.getUTCDate() !== +d || (hh && (+hh > 23 || +mi > 59 || +ss > 59))) return NaN;
+    const pad = (x: string) => x.padStart(2, '0');
+    return new Date(`${y}-${pad(mo)}-${pad(d)}T${hh ? `${pad(hh)}:${pad(mi)}:${pad(ss)}.${String(ms).slice(0, 3).padEnd(3, '0')}`
+      : endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
+  }
+  // YYYY/MM/DD and YYYY.MM.DD fell through to Date.parse (UTC midnight):
+  // a validUntil of "2026/12/31" expired 07:00 WIB on its last day, and
+  // "31.12.2026" was NaN. Both are Jakarta calendar dates like the rest.
+  const ymd = t.match(/^(\d{4})[/.](\d{1,2})[/.](\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?$/);
+  if (ymd) {
+    const [, y, mo, d, hh, mi, ss = '00', ms = '0'] = ymd;
+    const probe = new Date(Date.UTC(+y, +mo - 1, +d));
+    if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1
+      || probe.getUTCDate() !== +d || (hh && (+hh > 23 || +mi > 59 || +ss > 59))) return NaN;
+    const pad = (x: string) => x.padStart(2, '0');
+    return new Date(`${y}-${pad(mo)}-${pad(d)}T${hh ? `${pad(hh)}:${pad(mi)}:${pad(ss)}.${String(ms).slice(0, 3).padEnd(3, '0')}`
+      : endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
+  }
   if (!t) return NaN;
-  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i);
+  if (/^\d{10}$/.test(t)) return Number(t) * 1000;
+  if (/^\d{13}$/.test(t)) return Number(t);
+  if (/^\d{8}$/.test(t)) {
+    const y = t.slice(0, 4), mo = t.slice(4, 6), d = t.slice(6, 8);
+    const probe = new Date(Date.UTC(+y, +mo - 1, +d));
+    if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1 || probe.getUTCDate() !== +d) return NaN;
+    return new Date(`${y}-${mo}-${d}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
+  }
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i);
   if (!m) return new Date(t).getTime();
   const [, y, mo, d, hh = '00', mi = '00', ss = '00', ms = '0', tz] = m;
   const probe = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi, +ss));
   if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1 || probe.getUTCDate() !== +d
     || +hh > 23 || +mi > 59 || +ss > 59) return NaN;
   if (!m[4]) return new Date(`${y}-${mo}-${d}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
-  const zone = tz ? (tz.toUpperCase() === 'Z' ? 'Z' : tz.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : '+07:00';
-  return new Date(`${y}-${mo}-${d}T${hh}:${mi}:${ss}.${String(ms).padEnd(3, '0')}${zone}`).getTime();
+  // Microsecond fractions and hour-only offsets ("+07") used to miss
+  // this regex entirely and fall through to Date.parse as UTC.
+  const zone = tz ? (tz.toUpperCase() === 'Z' ? 'Z'
+    : /^[+-]\d{2}$/.test(tz) ? `${tz}:00` : tz.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : '+07:00';
+  return new Date(`${y}-${mo}-${d}T${hh}:${mi}:${ss}.${String(ms).slice(0, 3).padEnd(3, '0')}${zone}`).getTime();
 };
 // Canonical mailbox for per-email coupon limits: case, +tag and Gmail dots
 // must not mint a fresh allowance (same rule as trial/free-coupon claims).
@@ -202,35 +308,528 @@ const dedupeRedemptions = (rows: any) => {
   return order.map((k) => byKey.get(k));
 };
 const activeReservations = (item: any) => dedupeReservations(item?.reservations).filter(isActiveReservation);
+// A stored discount claim in any common spelling goes stale the moment
+// admin changes price/originalPrice: percent ("Diskon 50%", "-50%",
+// "41% OFF"), percent in words ("Hemat 41 persen", "50% lebih hemat"),
+// amount ("Hemat Rp199.000", "Diskon Rp199rb"), half-price ("Hemat
+// setengah harga") and fullwidth ("Hemat ４１％", folded by text()).
+// Claims also hide in name/tagline/long features, not only badge/
+// discountText/short features, so every public text field is rewritten
+// in place from the live numbers (or the claim phrase is dropped when
+// there is no real strikethrough). Non-claims ("Cashback 10%",
+// "Promo 17 Agustus", "Lebih hemat dibanding bulanan") stay untouched.
+// Range claims ("Hemat 30-50%") must match whole: matching only the
+// "-50%" tail garbled the text into "Hemat 30Hemat 41%".
+// Ranges also spelled "30% s/d 50%", capped "hingga/sampai/up to 50%"
+// and tailed "50%+": matching only the first percent left the stale
+// tail standing ("Hemat 51% s/d 50%", "Up to Hemat 51%").
+const pctNum = String.raw`\d+(?:[.,]\d+)?`;
+const pctUnit = String.raw`(?:%|persen|percent|pct\b)`;
+// Em dash / tilde ranges ("30—50%", "30~50%") slipped whole.
+const rangeSep = String.raw`(?:\s*[-\u2013\u2014~]\s*|\s+(?:s\.?\/?d\.?|sampai|hingga|to|and|dan)\s+)`;
+// Cashback/bonus percents are not price discounts: "Cashback hingga
+// 50%" used to match the hingga branch and ship "Cashback Hemat 51%",
+// "promo cashback 50%" the keyword gap. Temper the gap and guard the
+// bare hingga/off branches with a cashback/bonus lookbehind.
+const claimGap = String.raw`(?:(?!\b(?:cashback|bonus)\b)[^%\d]){0,24}`;
+const notCashback = String.raw`(?<!\b(?:cashback|bonus)(?:\s+\w+){0,2}\s+)`;
+const percentClaimRe = new RegExp(
+  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|off|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun)\b${claimGap}(?:${pctNum}\s*${pctUnit}${rangeSep}${pctNum}\s*${pctUnit}|${pctNum}(?:${rangeSep}${pctNum})?\s*${pctUnit})\+?(?:\s+off(?![-\w]))?`
+  // "Cheaper by 41%" / "Price slashed by 41%" / "Marked down 41%"
+  // shipped stale: only reduced/cut-by was anchored.
+  + String.raw`|(?:reduced|cut|slashed|dropped|cheaper|lower|marked\s+down|turun)\s+(?:by\s+)?${pctNum}\s*${pctUnit}\+?`
+  + String.raw`|${notCashback}(?:hingga|sampai|up\s+to)\s+${pctNum}(?:${rangeSep}${pctNum})?\s*${pctUnit}(?:\s*(?:off|diskon|discount))?\+?`
+  + String.raw`|${notCashback}(?<!\d)${pctNum}\s*${pctUnit}${rangeSep}${pctNum}\s*${pctUnit}(?:\s*(?:off|diskon|discount|cheaper|lebih\s+(?:hemat|murah)))?\+?`
+  + String.raw`|-\s*${pctNum}\s*${pctUnit}\+?`
+  // "41% savings" / "41% reduction" / "41% price cut" shipped stale;
+  // cashback savings stay cashback via the lookbehind. A badge that is
+  // only "41%" is a claim too, anchored whole-field so prose percents
+  // ("tingkat keberhasilan 41%") are not rewritten.
+  // "Pay 41% less" / "41% lower price" / "41% markdown" too.
+  + String.raw`|${notCashback}(?<!\d)${pctNum}\s*${pctUnit}\s*(?:off|diskon|discounted|discount|cheaper|additional\s+savings?|savings?|reduction|price\s+(?:cut|drop)|markdown|slashed|(?:less|lower)(?:\s+price)?|lebih\s+(?:hemat|murah))\b\+?`
+  + String.raw`|^\s*${pctNum}\s*${pctUnit}\s*$`, 'gi');
+// "potongan harga Rp199.000" (harga between keyword and amount) and a
+// trailing ",-" used to slip past / leave residue. Amount ranges
+// ("Hemat Rp50.000-100.000", "Hemat Rp50rb s.d. Rp100rb") matched only
+// the first amount and left "-100.000" / "S.d. Rp100rb" standing.
+// "k" slang unit: "Hemat Rp200k" matched only "Rp200" and shipped
+// "Hemat Rp298.000k"; bare "Hemat 200k" slipped whole.
+// EN units: "Save Rp300 thousand" matched only "Rp300" and shipped
+// "Hemat Rp300.000 thousand"; "Save 300 thousand rupiah" slipped.
+const amountUnit = String.raw`(?:rb|ribu|jt|juta|k|thousand|million)`;
+const amountCore = String.raw`(?:(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?${amountUnit}\b)?|\d[\d.,]*\s*${amountUnit}\b|\d{1,3}(?:[., ]\d{3})+)`;
+const amountClaimRe = new RegExp(
+  // "Savings of Rp300.000" / "Total savings: Rp300.000" / "Price
+  // reduction Rp300.000" / "Discount: Rp300.000" (colon) shipped
+  // stale: savings/reduction were percent-only, colon unallowed.
+  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun)\b\s*:?\s*(?:harga\s+|sebesar\s*|of\s+|hingga\s+|sampai\s+|up\s+to\s+|tambahan\s+|additional\s+|extra\s+|between\s+|antara\s+){0,2}${amountCore}`
+  + String.raw`(?:${rangeSep}(?:(?:rp\.?|idr)\s*)?\d(?:[\d.,]*\d)?(?:[ ]?${amountUnit}\b)?)?(?:\s+(?:rupiah|idr))?(?:\s*,-|-an\b)?`
+  // "Reduced by Rp300.000" and bare "Rp300.000 off" / "300k off".
+  + String.raw`|(?:reduced|cut|slashed|cheaper|lower|turun)\s+(?:by\s+)?${amountCore}(?:\s+(?:rupiah|idr))?`
+  + String.raw`|${notCashback}(?:(?:hingga|sampai|up\s+to)\s+)?${amountCore}\s*(?:off|discount|markdown)\b`
+  // Bare first endpoint ("Hemat 50-100rb") has no unit of its own.
+  + String.raw`|(?:hemat|diskon|discount|potongan|save|promo|sale)\b\s*:?\s*(?:harga\s+|sebesar\s*)?\d[\d.,]*${rangeSep}\d[\d.,]*\s*${amountUnit}\b(?:\s*,-|-an\b)?`, 'gi');
+// Number-word claims ("Hemat empat puluh satu persen", "hemat dua
+// ratus ribu") carry no digit for the patterns above and shipped
+// stale. Bounded Indonesian number words only, keyword-anchored.
+const numWord = String.raw`(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|belas|puluh|ratus|seratus|ribu|seribu)`;
+const numWordSeq = String.raw`(?:${numWord}\s+){0,4}${numWord}`;
+// English number words (EN mode): "save forty percent", hyphenated
+// "forty-one percent", ranges "forty to fifty percent" shipped stale;
+// Indonesian word ranges ("tiga puluh sampai lima puluh persen") too.
+const enNumWord = String.raw`(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)`;
+const enNumWordSeq = String.raw`${enNumWord}(?:[-\s]+${enNumWord}){0,3}`;
+// "save a hundred percent", "hemat seribu persen", "discount:
+// forty-one percent" and bare "up to forty-one percent off" slipped
+// (or garbled via the amount branch); a/an + thousand/seribu tokens,
+// optional colon and a bare capped branch close them.
+const wordPercentClaimRe = new RegExp(
+  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|markdown|price\s+drop|lebih\s+murah|harga\s+turun)\b\s*:?\s+(?:hingga\s+|sampai\s+|up\s+to\s+)?(?:${numWordSeq}(?:\s+(?:sampai|hingga|s\.?\/?d\.?)\s+${numWordSeq}|\s*[-\u2013\u2014~]\s*${numWordSeq})?\s+(?:persen|percent)\b|(?:a\s+|an\s+)?${enNumWordSeq}(?:\s+to\s+${enNumWordSeq}|\s*[-\u2013\u2014~]\s*${enNumWordSeq})?\s+(?:percent|persen|pct)\b)`
+  + String.raw`|${notCashback}(?:hingga|sampai|up\s+to)\s+(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\b(?:\s+off)?`
+  // "Cheaper by forty-one percent" word twin of the digit branch.
+  + String.raw`|${notCashback}(?:reduced|cut|slashed|dropped|cheaper|lower|marked\s+down)\s+(?:by\s+)?(?:a\s+|an\s+)?${enNumWordSeq}\s+(?:percent|persen|pct)\b`
+  // Bare word claims ("Forty-one percent off today") and a badge that
+  // is only the word percent ("Empat puluh satu persen") shipped
+  // stale; the pure form is anchored whole-field like digit "41%".
+  + String.raw`|${notCashback}(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s+(?:off|diskon|discount|savings?|markdown|(?:less|lower)(?:\s+price)?)\b`
+  + String.raw`|^\s*(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s*$`, 'gi');
+// "hemat satu juta dua ratus ribu" matched only "satu juta" and left
+// "dua ratus ribu" standing; English "save two hundred thousand".
+const wordAmountClaimRe = new RegExp(
+  // "Save IDR three hundred thousand" / "Hemat Rp dua ratus ribu":
+  // currency before the number words slipped whole.
+  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|price\s+drop|lebih\s+murah|harga\s+turun)\b\s*:?\s+(?:sebesar\s+|of\s+|tambahan\s+|additional\s+)?(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million)(?:\s+(?:rupiah|idr))?)\b`, 'gi');
+// "half-price" (hyphen) and "bayar setengahnya" slipped whole.
+const halfClaimRe = /(?:hemat|diskon|bayar)?\s*(?:setengah|separuh)(?:nya\b|\s+harga)|half[-\s](?:price|off)\b|half\s+the\s+price\b|pay\s+half\b|bayar\s+(?:setengah|separuh)\b|(?:save\s+)?1\/2\s+(?:price|off)\b/gi;
+const discountClaimRe = new RegExp(`${percentClaimRe.source}|${amountClaimRe.source}|${wordPercentClaimRe.source}|${wordAmountClaimRe.source}|${halfClaimRe.source}`, 'i');
+// Rounded claims must stay honest: a Rp1 saving is not "Hemat 0%" and a
+// paid plan is never "Hemat 100%" however large the strikethrough is.
+const hematTextFor = (price: number, originalPrice: any) => {
+  if (!(originalPrice > price) || !(price >= 0)) return undefined;
+  const exact = (1 - price / originalPrice) * 100;
+  // A 0.5% saving rounding up to "Hemat 1%" overstates it; drop <1%.
+  return exact >= 1 ? `Hemat ${Math.min(99, Math.round(exact))}%` : undefined;
+};
+const rpText = (n: number) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
+const amountTextFor = (price: number, originalPrice: any) =>
+  originalPrice > price && price >= 0 ? `Hemat ${rpText(originalPrice - price)}` : undefined;
+const cleanClaimResidue = (t: string, capitalize = false) => {
+  let out = t.replace(/\s{2,}/g, ' ').replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/^[\s,.;:!?-]+|[\s,;:-]+$/g, '').trim();
+  // A dropped leading claim can leave a lowercase sentence start.
+  if (capitalize && out && /^[a-z]/.test(out)) out = out[0].toUpperCase() + out.slice(1);
+  return out;
+};
+// Word-number values for duration phrases ("selama tiga puluh hari",
+// label "Aktif Tiga Puluh Hari", EN "for thirty days"): digit-only
+// patterns shipped those stale over a changed durationDays.
+const ID_NUM: Record<string, number> = { satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9, sepuluh: 10, sebelas: 11, seratus: 100, seribu: 1000 };
+const idWordValue = (phrase: string): number => {
+  const toks = phrase.toLowerCase().trim().split(/\s+/);
+  let total = 0, cur = 0;
+  for (const tok of toks) {
+    if (tok === 'belas') cur += 10;
+    else if (tok === 'puluh') cur = (cur || 1) * 10;
+    else if (tok === 'ratus') { total += (cur || 1) * 100; cur = 0; }
+    else if (tok === 'ribu') { total += (cur || 1) * 1000; cur = 0; }
+    else if (ID_NUM[tok] !== undefined) cur += ID_NUM[tok];
+    else return NaN;
+  }
+  return total + cur;
+};
+const EN_NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const enWordValue = (phrase: string): number => {
+  const toks = phrase.toLowerCase().trim().split(/[-\s]+/);
+  let total = 0, cur = 0;
+  for (const tok of toks) {
+    if (tok === 'hundred') cur = (cur || 1) * 100;
+    else if (tok === 'thousand') { total += (cur || 1) * 1000; cur = 0; }
+    else if (EN_NUM[tok] !== undefined) cur += EN_NUM[tok];
+    else return NaN;
+  }
+  return total + cur;
+};
+const durationWordDays = (value: number, unit: string) => {
+  const u = unit.toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return NaN;
+  return /^(?:hari|hr|day|days)$/.test(u) ? value
+    : /^(?:minggu|week|weeks)$/.test(u) ? value * 7
+    : /^(?:bulan|bln|month|months)$/.test(u) ? (value === 12 ? 365 : value * 30)
+    : /^(?:tahun|thn|th|year|years)$/.test(u) ? value * 365
+    : Math.ceil(value / 24);
+};
+// Rewrite every price/discount/duration claim inside one public text
+// field from the live plan numbers. Duration numbers only where the
+// context is plan access ("selama/aktif/akses ... N hari/bulan/tahun"),
+// never a guarantee/other period ("Garansi 7 hari" stays).
+const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, durationDays: number) => {
+  if (!rawText) return rawText;
+  const hemat = hematTextFor(price, originalPrice);
+  const amount = amountTextFor(price, originalPrice);
+  const droppedLeading = !hemat && !amount
+    && /^\s*(?:hemat|diskon|discount|potongan|save|off|bayar|dari|harga\s+(?:normal|awal|coret)|coretan|was|regular\s+price|list\s+price|originally|savings?|reduction|price\s+cut|reduced|half|pay|cheaper|lower|markdown|marked\s+down|slashed|from|down\s+from|msrp|regularly|sale\s+price|special\s+price|discounted|price\s+drop|lebih\s+murah|(?:harga\s+)?turun|up\s+to|hingga|sampai)\b/i.test(rawText);
+  let t = rawText
+    .replace(percentClaimRe, hemat || '')
+    .replace(amountClaimRe, amount || '')
+    .replace(wordPercentClaimRe, hemat || '')
+    .replace(wordAmountClaimRe, amount || '')
+    .replace(halfClaimRe, hemat || '')
+    // Strikethrough amount in prose ("dari Rp588.000 saja") follows the
+    // live coretan; "jadi Rp290.000" follows the live selling price.
+    // EN prose twins ("Was Rp588.000, now Rp349.000", "Regular/List
+    // price Rp588.000", "Originally Rp588.000", "Now only Rp349.000")
+    // shipped both stale amounts whole.
+    // "From Rp588.000 to Rp349.000" pair, "Down from Rp588.000",
+    // "Originally priced at Rp588.000", "MSRP/List: Rp588.000",
+    // "Regularly Rp588.000" shipped the stale coretan; "Sale/
+    // Discounted/Special/Promo price Rp349.000" the stale price.
+    .replace(/\b(from)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s+(to)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+      (_m, from, to) => originalPrice > price ? `${from} ${rpText(originalPrice)} ${to} ${rpText(price)}` : rpText(price))
+    .replace(/\b(dari(?:\s+harga)?|harga\s+(?:normal|awal|coret)(?:nya)?|coretan(?:nya)?|was|regular\s+price|list\s+price|retail\s+price|normal\s+price|originally(?:\s+priced\s+at)?|down\s+from|regularly|msrp|list(?=\s*:))\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+      (_m, kw) => originalPrice > price ? `${kw} ${rpText(originalPrice)}` : '')
+    .replace(/\b(jadi|sekarang(?:\s+(?:hanya|cuma))?|kini(?:\s+(?:hanya|cuma))?|now\s+only|now|only|sale\s+price|discounted\s+price|special\s+price|promo\s+price|promotional\s+price|final\s+price|your\s+price|(?<!originally\s)priced\s+at|price\s+is)\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+      (_m, kw) => `${kw} ${rpText(price)}`)
+    // "Billed annually Rp349.000" carries the unit before the amount;
+    // "Billed every year Rp349.000" shipped stale whole.
+    .replace(/\b(billed|charged|ditagih|renews?)\s+(?:(every)\s+)?(annually|yearly|monthly|weekly|daily|tahunan|bulanan|mingguan|harian|day|week|month|year)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+      (_m, kw, every, adj) => {
+        const factor = /^(?:daily|harian|day)$/i.test(adj) ? 1 : /^(?:weekly|mingguan|week)$/i.test(adj) ? 7
+          : /^(?:monthly|bulanan|month)$/i.test(adj) ? 30 : 365;
+        return durationDays > 0 ? `${kw} ${every ? `${every} ` : ''}${adj} ${rpText(price * factor / durationDays)}` : '';
+      })
+    // Amount-less cycle claims ("Billed every month", "Renews every
+    // year", "Renew every 365 days") follow durationDays; a matching
+    // cycle stays ("Billed every month" on a 30-day plan).
+    // Guarded against a following amount: the billed-amount rewrite
+    // above already priced that cycle ("Billed every year Rp…"
+    // must not then become "every 30 days" over the annual amount).
+    .replace(/\b(billed|charged|ditagih|renews?|renewal)\s+every\s+(\d+)\s*(days?|weeks?|months?|years?)\b(?!\s+(?:rp|idr))/gi,
+      (m, kw, n, unit) => durationWordDays(+n, unit) === durationDays ? m : `${kw} every ${durationDays} days`)
+    .replace(/\b(billed|charged|ditagih|renews?|renewal)\s+every\s+(day|week|month|year)\b(?!\s+(?:rp|idr))/gi,
+      (m, kw, unit) => durationWordDays(1, unit) === durationDays ? m : `${kw} every ${durationDays} days`)
+    // Per-unit price ("Rp958/hari", "Rp29rb/bulan", "sehari",
+    // "Rp10rb/minggu", "Rp588rb/tahun", "Rp795 setiap hari", EN
+    // "Rp958 a day", "Rp29k/month") recomputed from price/duration;
+    // week = 7, month = 30, year = 365.
+    // "kurang dari Rp500 per hari" / "less than Rp500 a day" must not
+    // become a false "less than <exact>"; the cap prefix drops and
+    // the exact per-unit price stands. Suffix adjectives ("Rp795
+    // daily", "Rp49rb bulanan") are per-unit claims too.
+    .replace(/(?:kurang\s+dari\s+|less\s+than\s+|under\s+)?(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*(?:(?:\/\s*|per[-\s]*|setiap\s+|se|a\s+|an\s+|each\s+|every\s+)(hari|hr|minggu|bulan|bln|tahun|thn|day|week|month|year|annum)\b|\s+(harian|mingguan|bulanan|tahunan|daily|weekly|monthly|yearly|annually)\b)/gi,
+      (_m, unit, adj) => {
+        const u = (unit || adj).toLowerCase();
+        const factor = /^(?:hari|hr|day|harian|daily)$/.test(u) ? 1 : /^(?:minggu|week|mingguan|weekly)$/.test(u) ? 7
+          : /^(?:bulan|bln|month|bulanan|monthly)$/.test(u) ? 30 : 365;
+        const label = adj ? ({ harian: 'hari', mingguan: 'minggu', bulanan: 'bulan', tahunan: 'tahun', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annually: 'year' } as Record<string, string>)[u] : u === 'annum' ? 'year' : u;
+        return durationDays > 0 ? `${rpText(price * factor / durationDays)}/${label}` : '';
+      })
+    // Bare slang per-unit without Rp ("200k per year", "200rb/bulan")
+    // shipped stale; week/month/year only so "10k steps per day"
+    // prose is never read as a price.
+    .replace(/\b\d[\d.,]*\s*(?:rb|ribu|jt|juta|k|thousand|million)\s*(?:\/\s*|per[-\s]+|every\s+|setiap\s+)(minggu|bulan|bln|tahun|thn|week|month|year|annum)\b/gi,
+      (_m, unit) => {
+        const u = unit.toLowerCase();
+        const factor = /^(?:minggu|week)$/.test(u) ? 7 : /^(?:bulan|bln|month)$/.test(u) ? 30 : 365;
+        return durationDays > 0 ? `${rpText(price * factor / durationDays)}/${u === 'annum' ? 'year' : u}` : '';
+      })
+    // Price-for-duration ("Rp349.000 for 12 months", "Only Rp349.000
+    // for one year" after the price rewrite): duration anchored to a
+    // live amount so "Support/Warranty for 12 months" stays untouched.
+    .replace(/(?<!\b(?:hemat|diskon|discount|save|savings?|potongan|cashback|bonus)\s)\b(rp[\d.]+)\s+for\s+(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
+      (m, amt, n, unit) => durationWordDays(+n, unit) === durationDays && amt === rpText(price)
+        ? m : `${rpText(price)} for ${durationDays} days`)
+    .replace(new RegExp(String.raw`(?<!\b(?:hemat|diskon|discount|save|savings?|potongan|cashback|bonus)\s)\b(rp[\d.]+)\s+for\s+(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b`, 'gi'),
+      (m, amt, words, unit, _a, aUnit) => {
+        const days = words ? durationWordDays(enWordValue(words), unit) : durationWordDays(1, aUnit);
+        return days === durationDays && amt === rpText(price) ? m : `${rpText(price)} for ${durationDays} days`;
+      })
+    // Duration ranges ("selama 30-365 hari", "Aktif 30 s/d 365 Hari")
+    // matched neither endpoint and shipped the stale range whole.
+    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)\s+\d+\s*(?:[-\u2013]|s\.?\/?d\.?|sampai|hingga)\s*\d+\s*(?:hari|hr|bulan|bln|tahun|thn|th)\b/gi,
+      (_m, kw) => `${kw} ${durationDays} hari`)
+    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|berlaku|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)(?:\s*:\s*|\s+)(\d+)\s*(hari|hr|bulan|bln|tahun|thn|th)\b/gi,
+      (m, kw, n, unit) => {
+        const u = unit.toLowerCase();
+        const days = /^(?:hari|hr)$/.test(u) ? +n
+          : /^(?:bulan|bln)$/.test(u) ? (+n === 12 ? 365 : +n * 30) : +n * 365;
+        return days === durationDays ? m : `${kw} ${durationDays} hari`;
+      })
+    // Word durations ("selama setahun/sebulan/satu tahun") follow too.
+    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?)\s+(setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari))\b/gi,
+      (m, kw, word) => {
+        const w = word.toLowerCase().replace(/\s+/g, ' ');
+        const days = w === 'setahun' || w === 'satu tahun' ? 365
+          : w === 'sebulan' || w === 'satu bulan' ? 30
+          : w === 'seminggu' || w === 'satu minggu' ? 7 : 1;
+        return days === durationDays ? m : `${kw} ${durationDays} hari`;
+      })
+    // Number-word durations ("selama tiga puluh hari", "akses penuh
+    // selama enam bulan", EN "access for thirty days") follow too.
+    .replace(new RegExp(String.raw`\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)\s+(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
+      (m, kw, words, unit) =>
+        durationWordDays(idWordValue(words), unit) === durationDays ? m : `${kw} ${durationDays} hari`)
+    .replace(new RegExp(String.raw`\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for|subscription\s+for)\s+(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'gi'),
+      (m, kw, words, unit) =>
+        durationWordDays(enWordValue(words), unit) === durationDays ? m : `${kw} ${durationDays} days`)
+    // EN numeric duration without "for" ("access valid 365 days")
+    // and fronted of-phrases ("365 days of full access", "one year
+    // of full access") shipped stale over a changed durationDays.
+    // "Duration: 365 days" / "Subscription term 12 months" / "Access:
+    // 365 days" / "Expires after 365 days" shipped stale whole.
+    // "Access included for 365 days" / "Premium/Membership for 365
+    // days" / "Subscription period: 12 months" / "Term length" /
+    // "Billing cycle" / "Plan length" shipped stale whole.
+    // EN duration ranges ("Access for 30 to 365 days", "Valid
+    // 30-365 days") matched neither endpoint and shipped stale;
+    // ID ranges were already rewritten above.
+    .replace(/\b(active|access(?:\s+included)?|valid|duration|subscription(?:\s+(?:term|period|length))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period)|membership(?:\s+(?:period|term|length))?|premium|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)\d+\s*(?:[-\u2013\u2014~]|to)\s*\d+\s*(?:days?|weeks?|months?|years?)\b/gi,
+      (_m, kw, forKw) => `${kw}${forKw ? ' for' : ''} ${durationDays} days`)
+    .replace(/\b(active|access(?:\s+included)?|valid|duration|subscription(?:\s+(?:term|period|length))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan(?:\s+(?:length|duration|period)|(?=\s*:))|membership\s+(?:period|term|length)|premium|membership|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
+      (m, kw, forKw, n, unit) => durationWordDays(+n, unit) === durationDays ? m
+        : `${kw}${forKw ? ' for' : ''} ${durationDays} days`)
+    .replace(new RegExp(String.raw`\b(duration|subscription\s+(?:term|period|length)|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period)|membership\s+(?:period|term|length)|expires?\s+(?:after|in))(?:\s*:\s*|\s+)(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b`, 'gi'),
+      (m, kw, words, unit, _a, aUnit) => {
+        const days = words ? durationWordDays(enWordValue(words), unit)
+          : durationWordDays(1, aUnit);
+        return days === durationDays ? m : `${kw} ${durationDays} days`;
+      })
+    // "Valid/access/active for a year" (a/an, not a number word).
+    .replace(/\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for)\s+(?:a|an)\s+(day|week|month|year)\b/gi,
+      (m, kw, unit) => durationWordDays(1, unit) === durationDays ? m : `${kw} ${durationDays} days`)
+    // "Half a year of access" matched only "a year of" and garbled
+    // into "Half 30 days of access"; half-year = 180, half-month 15.
+    .replace(/\bhalf\s+(?:a\s+)?(year|month)\s+of\b/gi,
+      (m, unit) => (unit.toLowerCase() === 'year' ? 180 : 15) === durationDays ? m : `${durationDays} days of`)
+    .replace(/\bhalf\s+a\s+(year|month)\s+((?:full\s+|premium\s+)?(?:access|akses))\b/gi,
+      (m, unit, acc) => (unit.toLowerCase() === 'year' ? 180 : 15) === durationDays ? m : `${durationDays} days ${acc}`)
+    // "A year of full access" (a/an fronted of-phrase).
+    .replace(/(?<!half\s)\b(?:a|an)\s+(day|week|month|year)\s+of\b/gi,
+      (m, unit) => durationWordDays(1, unit) === durationDays ? m : `${durationDays} days of`)
+    // Hyphen/adjective access ("Year-long access", "One-year access",
+    // "12-month access", "Annual/Yearly access", ID "Akses tahunan"
+    // word order aside): access-anchored so a "365-day money-back
+    // guarantee" is never rewritten.
+    .replace(/\b(day|week|month|year)-long\s+(access|akses|plan|subscription|membership|term)\b/gi,
+      (m, unit, acc) => durationWordDays(1, unit) === durationDays ? m : `${durationDays}-day ${acc}`)
+    // Hyphen before plan nouns too ("365-day plan", "One-year
+    // subscription", "12-month term" in features shipped stale;
+    // guarantee noun stays excluded).
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})-(days?|weeks?|months?|years?)\s+(access|akses|plan|subscription|membership|term|billing)\b`, 'gi'),
+      (m, words, unit, acc) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays}-day ${acc}`)
+    .replace(/\b(\d+)-(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+(access|akses|plan|subscription|membership|term|billing)\b/gi,
+      (m, n, unit, acc) => durationWordDays(+n, unit) === durationDays ? m : `${durationDays}-day ${acc}`)
+    // "Annual plan" / "Monthly billing" / "Quarterly access" /
+    // "Semiannual access" / "Half-year access" shipped stale.
+    .replace(/\b(annual|yearly|monthly|weekly|daily|quarterly|semi[-\s]?annual|half[-\s]year|tahunan|bulanan|mingguan|harian|semesteran)\s+(access|akses|plan|subscription|membership|term|billing)\b/gi,
+      (m, word, acc) => {
+        const key = word.toLowerCase().replace(/[-\s]+/g, '');
+        const days = ({ annual: 365, yearly: 365, monthly: 30, weekly: 7, daily: 1,
+          quarterly: 90, semiannual: 180, halfyear: 180,
+          tahunan: 365, bulanan: 30, mingguan: 7, harian: 1, semesteran: 180 } as Record<string, number>)[key]!;
+        return days === durationDays ? m : `${durationDays}-day ${acc}`;
+      })
+    // Numeric/word unit directly before access ("12 months access",
+    // "365 hari akses penuh", "one year access"); "365 days full
+    // access" / "12 months membership" slipped on the intervening
+    // adjective / other noun. "Includes 365 days" / "365 days
+    // included" shipped stale too.
+    .replace(/\b(\d+)\s*(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+((?:full\s+|premium\s+)?(?:access|akses)|membership|subscription|included|plan|term|langganan|masa\s+aktif)\b/gi,
+      (m, n, unit, acc) => durationWordDays(+n, unit) === durationDays ? m
+        : `${durationDays} ${/^(?:hari|minggu|bulan|tahun)$/i.test(unit) ? 'hari' : 'days'} ${acc}`)
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\s+((?:full\s+|premium\s+)?access|membership|subscription|included|plan|term)\b`, 'gi'),
+      (m, words, unit, acc) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays} days ${acc}`)
+    .replace(/\b(includes?|including)\s+(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
+      (m, kw, n, unit) => durationWordDays(+n, unit) === durationDays ? m : `${kw} ${durationDays} days`)
+    .replace(new RegExp(String.raw`\b(includes?|including)\s+(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'gi'),
+      (m, kw, words, unit) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${kw} ${durationDays} days`)
+    .replace(/\b(\d+)\s*(days?|weeks?|months?|years?)\s+of\b/gi,
+      (m, n, unit) => durationWordDays(+n, unit) === durationDays ? m : `${durationDays} days of`)
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\s+of\b`, 'gi'),
+      (m, words, unit) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays} days of`)
+    // Fronted word duration ("Setahun akses penuh") shipped stale;
+    // the keyword-first branch above needs selama/akses before it.
+    .replace(/\b(setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari))\s+((?:full\s+|premium\s+)?(?:akses|access)|langganan)\b/gi,
+      (m, word, acc) => {
+        const w = word.toLowerCase().replace(/\s+/g, ' ');
+        const days = w === 'setahun' || w === 'satu tahun' ? 365
+          : w === 'sebulan' || w === 'satu bulan' ? 30
+          : w === 'seminggu' || w === 'satu minggu' ? 7 : 1;
+        return days === durationDays ? m : `${durationDays} hari ${acc}`;
+      })
+    .replace(new RegExp(String.raw`\b(${numWordSeq})\s+(hari|minggu|bulan|tahun)\s+(?:akses|full|langganan)\b`, 'gi'),
+      (m, words, unit) => durationWordDays(idWordValue(words), unit) === durationDays ? m : `${durationDays} hari akses`);
+  return cleanClaimResidue(t, droppedLeading);
+};
+// Explicit duration in a label/short/name ("Aktif 365 Hari", "Paket
+// 1 Tahun") must match durationDays or the label is regenerated / the
+// numeric phrase rewritten: admin changing durationDays alone used to
+// ship the old label over the new duration.
+const labelDurationDays = (t: string) => {
+  // A duration range ("30-365 Hari") is never the plan duration:
+  // sentinel mismatch so the label regenerates instead of matching
+  // only its tail endpoint.
+  if (/\d+\s*(?:[-\u2013\u2014~]|s\.?\/?d\.?|sampai|hingga|to)\s*\d+\s*(?:hari|hr|bulan|bln|tahun|thn|th|jam|days?|weeks?|months?|years?|mos?|mon|mths?|yrs?|wks?|dys|semester|d|w|m|y)\b/i.test(t)) return -1;
+  // Abbreviations ("30 hr", "12 bln", "1 thn", EN "12 mo", "1 yr",
+  // short "12M"/"1Y"/"365D") and word forms ("setahun", "a year",
+  // "year-long", bare "Annual") are explicit durations too; missing
+  // them shipped the stale label over a changed durationDays.
+  // "per year" / "Quarterly" / "Semiannual" / "Half-year" /
+  // "12 mon" / "12 mths" / "365 dys" / "1 semester" slipped too.
+  const w = t.match(/\b(setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari)|(?:a|an)\s+(?:year|month|week|day)|(?:year|month|week|day)-long|annual|yearly|monthly|weekly|daily|quarterly|semi[-\s]?annual|half[-\s]year|semesteran|per\s+(?:year|month|week|day)|tahunan|bulanan|mingguan|harian)\b/i);
+  const m = t.match(/(\d+)[-\s]*(hari|hr|bulan|bln|tahun|thn|th|jam|days?|weeks?|months?|years?|mos?|mon|mths?|yrs?|wks?|dys|semester|d|w|m|y)\b/i);
+  if (!m && w) {
+    const word = w[1].toLowerCase().replace(/\s+/g, ' ');
+    return /^(?:setahun|satu tahun|a year|an year|year-long|annual|yearly|tahunan|per year)$/.test(word) ? 365
+      : /^(?:semi[-\s]?annual|half[-\s]year|semesteran)$/.test(word) ? 180
+      : /^quarterly$/.test(word) ? 90
+      : /^(?:sebulan|satu bulan|a month|month-long|monthly|bulanan|per month)$/.test(word) ? 30
+      : /^(?:seminggu|satu minggu|a week|week-long|weekly|mingguan|per week)$/.test(word) ? 7 : 1;
+  }
+  if (!m) {
+    // Number-word label ("Aktif Tiga Puluh Hari", EN "Active Thirty
+    // Days") and word ranges are explicit durations too.
+    if (new RegExp(String.raw`\b${numWordSeq}\s+(?:sampai|hingga|s\.?\/?d\.?)\s+${numWordSeq}\s+(?:hari|minggu|bulan|tahun)\b`, 'i').test(t)) return -1;
+    const idw = t.match(new RegExp(String.raw`\b(${numWordSeq})\s+(hari|minggu|bulan|tahun|jam)\b`, 'i'));
+    if (idw) return durationWordDays(idWordValue(idw[1]), idw[2]);
+    const enw = t.match(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'i'));
+    if (enw) return durationWordDays(enWordValue(enw[1]), enw[2]);
+    return null;
+  }
+  const n = +m[1], unit = m[2].toLowerCase();
+  // EN label units ("Valid 12 months", "365 Days") were invisible:
+  // the stale label shipped over a changed durationDays.
+  return /^(?:hari|hr|days?|dys|d)$/.test(unit) ? n
+    : /^(?:minggu|weeks?|wks?|w)$/.test(unit) ? n * 7
+    : /^(?:bulan|bln|months?|mos?|mon|mths?|m)$/.test(unit) ? (n === 12 ? 365 : n * 30)
+    : /^semester$/.test(unit) ? n * 180
+    : /^(?:tahun|thn|th|years?|yrs?|y)$/.test(unit) ? n * 365 : Math.ceil(n / 24);
+};
+// Word-duration plan names ("Paket Tahunan" over 30 days, "Paket
+// Bulanan" over 365) carry no digit for the numeric name rewrite and
+// shipped stale. Name fields only: features legitimately compare
+// against "paket bulanan".
+const rewriteNameDurationWords = (t: string, durationDays: number) =>
+  // "Pro Quarterly" shipped stale, "Pro Half-Year" garbled into
+  // "Pro Half-30 Hari" (only the year half matched).
+  t.replace(/\b(semi[-\s]?annual|half[-\s]year|quarterly|semester|tahunan|semesteran|bulanan|mingguan|harian|setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari)|annual|yearly|monthly|weekly|daily|year|month)\b/gi, (m) => {
+    const key = m.toLowerCase().replace(/[-\s]+/g, ' ');
+    const days = ({ 'semi annual': 180, 'half year': 180, quarterly: 90, semester: 180,
+      tahunan: 365, semesteran: 180, bulanan: 30, mingguan: 7, harian: 1,
+      setahun: 365, sebulan: 30, seminggu: 7, sehari: 1, 'satu tahun': 365, 'satu bulan': 30,
+      'satu minggu': 7, 'satu hari': 1, annual: 365, yearly: 365, monthly: 30, weekly: 7, daily: 1,
+      year: 365, month: 30 } as Record<string, number>)[key]!;
+    return days === durationDays ? m : `${durationDays} Hari`;
+  })
+    // Hyphenated EN name ("One-Year Plan", "Twelve-Month Plan").
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})-(days?|weeks?|months?|years?)\b`, 'gi'),
+      (m, words, unit) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays} Hari`)
+    // Number-word name phrase ("Paket Tiga Puluh Hari" over 365).
+    .replace(new RegExp(String.raw`\b(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
+      (m, words, unit) => durationWordDays(idWordValue(words), unit) === durationDays ? m : `${durationDays} Hari`)
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'gi'),
+      (m, words, unit) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays} Hari`);
 
 export function normalizePlan(raw: any, fallback?: any): PricingPlan {
   const base = fallback || {};
   const p = { ...base, ...(raw || {}) };
   const quotaRaw = p.quota === '' || p.quota === undefined ? base.quota : p.quota;
+  const id = slug(p.id);
+  const present = (k: string) => raw && raw[k] !== undefined && raw[k] !== null && raw[k] !== '';
+  // Present-but-junk price/duration used to fall back silently: a custom
+  // plan became Rp0 for 30 days and stayed ACTIVE (free checkout), a core
+  // plan resurrected its default price. Fail closed instead: keep the
+  // fallback numbers for display/accounting, but never sell the row.
+  // Fractional price/duration floors silently (49000,50 -> 49000,
+  // 0.5 hari -> 1 hari sellable); admin save rejects fractions, so a
+  // present-but-fractional or out-of-range row fails closed on read.
+  const priceJunk = present('price')
+    && (!Number.isFinite(strictNum(raw.price)) || !Number.isInteger(strictNum(raw.price)));
+  const durationJunk = present('durationDays')
+    && (!Number.isFinite(strictNum(raw.durationDays)) || !Number.isInteger(strictNum(raw.durationDays))
+      || strictNum(raw.durationDays) < 1 || strictNum(raw.durationDays) > 3650);
+  const price = id === 'free_trial' ? 0 : Math.max(0, int(p.price, base.price || 0));
+  const durationDays = id === 'free_trial' ? 1
+    : Math.min(3650, Math.max(1, int(p.durationDays, base.durationDays || 30)));
+  const hoursRaw = strictNum(p.durationHours);
+  // Display text only from strings/numbers: an object name/tagline
+  // shipped "[object Object]" to the public pricing page.
+  // NFKC + zero-width strip so fullwidth claims ("Hemat ４１％") match
+  // the claim patterns instead of shipping stale.
+  const text = (v: any) => (typeof v === 'string'
+    ? v.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+    : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+  // A strikethrough at or below the selling price (or on the free
+  // trial) is a false discount, and a stored "Hemat 41%" goes stale
+  // the moment admin changes the price: recompute it from the live
+  // numbers, drop it when there is no real strikethrough.
+  const origRaw = strictNum(p.originalPrice);
+  const originalPrice = id !== 'free_trial' && Number.isInteger(origRaw) && origRaw > price
+    ? origRaw : undefined;
+  const discountField = (v: any) => {
+    const t = rewritePlanClaims(text(v), price, originalPrice, durationDays);
+    return t ? t.slice(0, 80) : undefined;
+  };
+  // Name/tagline claims rewrite in place; a name that was only a claim
+  // falls back to the base/id name, a numeric duration in the name
+  // ("Paket 1 Tahun" over 30 days) follows durationDays.
+  const nameText = rewriteNameDurationWords(rewritePlanClaims(text(p.name), price, originalPrice, durationDays)
+    .replace(/(\d+)[-\s]*(hari|hr|bulan|bln|tahun|thn|th|days?|weeks?|months?|years?|mos?|mon|mths?|yrs?|wks?|dys|semester|d|w|m|y)\b/gi, (m) =>
+      labelDurationDays(m) === durationDays ? m : `${durationDays} Hari`), durationDays);
+  const labelText = (v: any, fallback: string) => {
+    // Labels can carry claims too ("Aktif 365 Hari Hemat 41%"): the
+    // duration check alone shipped the stale claim when duration
+    // still matched.
+    const t = rewritePlanClaims(text(v), price, originalPrice, durationDays);
+    return t && labelDurationDays(t) !== null && labelDurationDays(t) !== durationDays ? fallback : t || fallback;
+  };
   return {
     ...p,
-    id: slug(p.id),
-    name: String(p.name || base.name || p.id || 'Paket').slice(0, 120),
-    badge: p.badge ? String(p.badge).slice(0, 80) : undefined,
-    discountText: p.discountText ? String(p.discountText).slice(0, 80) : undefined,
-    durationLabel: String(p.durationLabel || base.durationLabel || `Aktif ${int(p.durationDays, 30)} Hari`).slice(0, 120),
-    durationShort: String(p.durationShort || base.durationShort || `${int(p.durationDays, 30)} Hari`).slice(0, 40),
-    durationDays: Math.min(3650, Math.max(1, int(p.durationDays, base.durationDays || 30))),
-    durationHours: p.durationHours ? Math.min(8760, Math.max(1, int(p.durationHours))) : undefined,
-    price: Math.max(0, int(p.price, base.price || 0)),
-    originalPrice: p.originalPrice ? Math.max(0, int(p.originalPrice)) : undefined,
-    tagline: String(p.tagline || base.tagline || '').slice(0, 300),
-    features: (Array.isArray(p.features) ? p.features : base.features || []).map((f: any) => String(f).slice(0, 200)).filter(Boolean).slice(0, 30),
-    popular: p.popular === true || p.popular === 'true',
+    id,
+    name: (nameText || rewritePlanClaims(text(base.name), price, originalPrice, durationDays) || id || 'Paket').slice(0, 120),
+    badge: discountField(p.badge),
+    discountText: discountField(p.discountText),
+    durationLabel: (id === 'free_trial' ? (text(base.durationLabel) || 'Aktif 24 jam sejak email terdaftar')
+      : durationJunk ? `Aktif ${durationDays} Hari`
+      : labelText(p.durationLabel, text(base.durationLabel) && labelDurationDays(text(base.durationLabel)) === durationDays
+        ? text(base.durationLabel) : `Aktif ${durationDays} Hari`)).slice(0, 120),
+    durationShort: (id === 'free_trial' ? (text(base.durationShort) || '24 Jam')
+      : durationJunk ? `${durationDays} Hari`
+      : labelText(p.durationShort, `${durationDays} Hari`)).slice(0, 40),
+    durationDays,
+    // Junk/negative hours became a 1-hour plan; absent/junk = no hours.
+    // free_trial is always 24 jam (admin save already forces this; a
+    // legacy DB row must not turn the trial into a free year).
+    durationHours: id === 'free_trial' ? 24
+      : Number.isFinite(hoursRaw) && hoursRaw > 0 ? Math.min(8760, Math.max(1, Math.floor(hoursRaw))) : undefined,
+    price,
+    originalPrice,
+    tagline: (rewritePlanClaims(text(p.tagline), price, originalPrice, durationDays)
+      || rewritePlanClaims(text(base.tagline), price, originalPrice, durationDays)).slice(0, 300),
+    // A single string feature is one feature, not the default list.
+    // Claim phrases inside features of any length ("Hemat 41%
+    // dibanding paket bulanan") follow the live numbers in place.
+    features: (Array.isArray(p.features) ? p.features
+      : text(p.features) ? [p.features] : base.features || [])
+      .map((f: any) => rewritePlanClaims(text(f).slice(0, 200), price, originalPrice, durationDays))
+      .filter(Boolean).slice(0, 30),
+    popular: boolTrue(p.popular),
     // Legacy rows can carry string booleans: "false" must not read active,
     // or a price-0 plan tombstone becomes sellable again.
-    isActive: !(p.isActive === false || p.isActive === 'false' || p.isActive === 0 || p.isActive === '0'),
+    // A paid plan at Rp0 (negative/junk/legacy) is never sellable:
+    // admin save already forbids it, the read path must too.
+    isActive: (p.isActive === undefined || p.isActive === null ? true : boolTrue(p.isActive) && !boolFalse(p.isActive))
+      && !priceJunk && !durationJunk && (id === 'free_trial' || price > 0),
     // A fractional quota (0.5) floored to 0 read as sold-out forever;
     // any positive quota means at least one sellable slot.
     // 0/empty = unlimited, but a negative legacy/admin typo must fail
     // closed as sold out, never silently become unlimited quota.
-    quota: quotaRaw === null || quotaRaw === undefined || quotaRaw === '' || Number(quotaRaw) === 0 ? null
-      : Number(quotaRaw) > 0 ? Math.max(1, int(quotaRaw)) : 0,
+    // Present-but-junk quota ("10 slot", {}) is corrupt, not unlimited:
+    // NaN used to fall through to null. Only absent/0 means unlimited;
+    // a positive fraction still means at least one slot.
+    quota: quotaRaw === null || quotaRaw === undefined || quotaRaw === '' ? null
+      : !Number.isFinite(strictNum(quotaRaw)) ? 0
+      : strictNum(quotaRaw) === 0 ? null
+      : strictNum(quotaRaw) > 0 ? Math.max(1, int(quotaRaw)) : 0,
     // Stock accounting never goes below proven counted orders: a stale
     // admin save that lost soldCount self-heals from the markers, the
     // same way coupon usedCount heals from redemptions.
@@ -245,8 +844,35 @@ export function normalizeCoupon(raw: any): PricingCoupon {
   const c = raw || {};
   const redemptions = dedupeRedemptions(c.redemptions);
   const rawId = String(c.id || `coupon-${crypto.randomBytes(4).toString('hex')}`).trim();
-  const discountType = ['percentage', 'fixed', 'duration'].includes(String(c.discountType || '').trim().toLowerCase())
-    ? String(c.discountType).trim().toLowerCase() : 'percentage';
+  // Legacy aliases map to their real type; an UNKNOWN type must never
+  // default to percentage: a fixed "nominal" Rp50.000 row became 100%
+  // (capped) and a "hari" bonus became a percent discount. Unknown =
+  // value 0 + inactive below, accounting history untouched.
+  const typeRaw = foldId(c.discountType).trim().toLowerCase();
+  const discountType = ['percentage', 'percent', 'persen', '%'].includes(typeRaw) ? 'percentage'
+    : ['fixed', 'nominal', 'rupiah', 'amount', 'fixed_amount'].includes(typeRaw) ? 'fixed'
+    : ['duration', 'hari', 'days', 'bonus', 'bonus_days'].includes(typeRaw) ? 'duration'
+    : 'percentage';
+  const typeKnown = !typeRaw || ['percentage', 'percent', 'persen', '%', 'fixed', 'nominal',
+    'rupiah', 'amount', 'fixed_amount', 'duration', 'hari', 'days', 'bonus', 'bonus_days'].includes(typeRaw);
+  // Admin save rejects out-of-range/fractional values, but the read path
+  // capped them: a legacy percentage "20.000" (=20000) became a live
+  // 100% free coupon and "20,5" floored to 20. Fail closed like an
+  // unknown type instead of minting discount from corrupt rows.
+  const rawValue = strictNum(c.discountValue);
+  const valueJunk = typeKnown && (c.discountValue === undefined || c.discountValue === null
+    || c.discountValue === '' || !Number.isFinite(rawValue) || !Number.isInteger(rawValue)
+    || rawValue < 0 || (discountType === 'percentage' && rawValue > 100)
+    || (discountType === 'duration' && rawValue > 3650));
+  // Coupons never apply to the free trial (quote rejects them), so a
+  // trial-only restriction is unusable stock that still read live/
+  // available in admin and summary. Mixed lists drop the trial entry;
+  // trial-only keeps its list for admin visibility but reads inactive
+  // (empty would read as unrestricted if ever reactivated raw).
+  const rawPlanIds = [...new Set((Array.isArray(c.planIds) ? c.planIds
+    : String(c.planIds || '').split(/[,;\s]+/)).map(slug).filter(Boolean))];
+  const trialOnly = rawPlanIds.length > 0 && rawPlanIds.every((x) => x === 'free_trial');
+  const planIds = trialOnly ? rawPlanIds : rawPlanIds.filter((x) => x !== 'free_trial');
   return {
     ...c,
     // Plain slice(0, 80) made two long ids sharing a prefix collide, so
@@ -255,24 +881,35 @@ export function normalizeCoupon(raw: any): PricingCoupon {
       : `${rawId.slice(0, 63)}-${crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16)}`,
     code: normalizeCouponCode(c.code),
     discountType,
-    discountValue: Math.min(
+    discountValue: !typeKnown || valueJunk ? 0 : Math.min(
       discountType === 'percentage' ? 100 : discountType === 'duration' ? 3650 : Number.MAX_SAFE_INTEGER,
       Math.max(0, int(c.discountValue))),
-    validFrom: c.validFrom ? String(c.validFrom).slice(0, 40) : undefined,
-    validUntil: String(c.validUntil || '2099-12-31').slice(0, 40),
+    // Present-but-junk dates (0/false/object) stay junk and fail closed
+    // in couponDateMs; only absent/empty means no start / far future.
+    validFrom: c.validFrom === undefined || c.validFrom === null || c.validFrom === ''
+      ? undefined : String(c.validFrom).slice(0, 40),
+    validUntil: String(c.validUntil === undefined || c.validUntil === null || c.validUntil === ''
+      ? '2099-12-31' : c.validUntil).slice(0, 40),
     // Fractional stock (0.5) floored to 0 read as UNLIMITED: any positive
     // limit means at least one use, never an open stock reset.
     // 0 = tanpa batas; negative is a typo/corrupt row and must fail
     // closed (stock 0 / already-used), never reset to unlimited.
-    maxUses: Number(c.maxUses) > 0 ? Math.max(1, int(c.maxUses)) : Number(c.maxUses) < 0 ? -1 : 0,
-    maxUsesPerEmail: Number(c.maxUsesPerEmail) > 0 ? Math.max(1, int(c.maxUsesPerEmail))
-      : Number(c.maxUsesPerEmail) < 0 ? -1 : 0,
+    // Present-but-junk stock ("10x", {}) must fail closed (-1), never
+    // NaN -> 0 = unlimited. Absent/empty/0 stays unlimited; a positive
+    // fraction still means at least one use.
+    maxUses: c.maxUses === undefined || c.maxUses === null || c.maxUses === '' ? 0
+      : strictNum(c.maxUses) > 0 ? Math.max(1, int(c.maxUses))
+      : strictNum(c.maxUses) === 0 ? 0 : -1,
+    maxUsesPerEmail: c.maxUsesPerEmail === undefined || c.maxUsesPerEmail === null || c.maxUsesPerEmail === '' ? 0
+      : strictNum(c.maxUsesPerEmail) > 0 ? Math.max(1, int(c.maxUsesPerEmail))
+      : strictNum(c.maxUsesPerEmail) === 0 ? 0 : -1,
     // Stock accounting never goes below proven unique redemptions.
     usedCount: Math.max(0, int(c.usedCount), redemptions.length),
     // String "false" is still inactive: a value-0 coupon tombstone must
     // never read live (and its shape check in admin save relies on this).
-    isActive: !(c.isActive === false || c.isActive === 'false' || c.isActive === 0 || c.isActive === '0'),
-    planIds: (Array.isArray(c.planIds) ? c.planIds : String(c.planIds || '').split(',')).map(slug).filter(Boolean),
+    isActive: (c.isActive === undefined || c.isActive === null ? true : boolTrue(c.isActive) && !boolFalse(c.isActive))
+      && typeKnown && !valueJunk && !trialOnly,
+    planIds,
     reservations: capReservations(c.reservations),
     // Redemption history is per-email limit accounting: never cap it, or
     // the oldest redeemers could reuse the coupon after 5000 rows.
@@ -305,7 +942,60 @@ export function normalizePlans(raw: any): PricingPlan[] {
       else if (int(prev.quota) > 0) next.quota = int(next.quota) > 0 ? Math.min(int(prev.quota), int(next.quota)) : int(prev.quota);
       next.isActive = prev.isActive && next.isActive;
       next.price = Math.max(int(prev.price), int(next.price));
-      next.durationDays = Math.min(int(prev.durationDays), int(next.durationDays));
+      const nextDuration = int(next.durationDays);
+      next.durationDays = Math.min(int(prev.durationDays), nextDuration);
+      // The merged (shorter) duration must not keep the longer row's
+      // label: "Aktif 365 Hari" over a 30-day merged plan overpromises.
+      if (id !== 'free_trial' && next.durationDays !== nextDuration) {
+        next.durationLabel = `Aktif ${next.durationDays} Hari`;
+        next.durationShort = `${next.durationDays} Hari`;
+        next.durationHours = undefined;
+      }
+      // Merged price can overtake the strikethrough: never ship a
+      // coretan at/below the selling price or its stale Hemat text.
+      // A valid coretan from the other duplicate still counts when the
+      // surviving row's own coretan was dropped as at/below price.
+      if (!(next.originalPrice > next.price) && prev.originalPrice > next.price)
+        next.originalPrice = prev.originalPrice;
+      if (!(next.originalPrice > next.price)) {
+        next.originalPrice = undefined;
+        if (discountClaimRe.test(next.discountText || '')) next.discountText = undefined;
+        if (discountClaimRe.test(next.badge || '')) next.badge = undefined;
+      } else {
+        const hemat = hematTextFor(next.price, next.originalPrice);
+        if (discountClaimRe.test(next.discountText || '')) next.discountText = hemat;
+        if (discountClaimRe.test(next.badge || '')) next.badge = hemat;
+        // The surviving row's claim was dropped with its invalid
+        // coretan before the merge restored the other row's coretan.
+        if (hemat && !next.badge && !next.discountText) {
+          if (discountClaimRe.test(prev.badge || '')) next.badge = hemat;
+          else if (discountClaimRe.test(prev.discountText || '')) next.discountText = hemat;
+        }
+      }
+      // Merged price/duration/original can differ from the surviving
+      // row's own numbers: its feature/tagline/name claims ("Hemat
+      // 50%", "Akses penuh selama 365 hari") were rewritten against
+      // that row alone and go stale under the merge. Rewrite again
+      // against the merged numbers (idempotent when unchanged).
+      next.features = (next.features || [])
+        .map((f: any) => rewritePlanClaims(String(f || ''), next.price, next.originalPrice, next.durationDays))
+        .filter(Boolean);
+      next.tagline = rewritePlanClaims(next.tagline || '', next.price, next.originalPrice, next.durationDays);
+      next.name = rewriteNameDurationWords(rewritePlanClaims(next.name || '', next.price, next.originalPrice, next.durationDays)
+        .replace(/(\d+)[-\s]*(hari|hr|bulan|bln|tahun|thn|th|days?|weeks?|months?|years?|mos?|mon|mths?|yrs?|wks?|dys|semester|d|w|m|y)\b/gi, (m: string) =>
+          labelDurationDays(m) === next.durationDays ? m : `${next.durationDays} Hari`), next.durationDays) || id || 'Paket';
+      // Label/short claims follow merged numbers too (duration-equal
+      // merge can still raise price over the label's Hemat claim).
+      // A bare range short ("30-365 Hari") has no context keyword for
+      // the range rewrite: regenerate it outright.
+      next.durationLabel = (labelDurationDays(next.durationLabel || '') === -1
+        ? '' : rewritePlanClaims(next.durationLabel || '', next.price, next.originalPrice, next.durationDays))
+        || `Aktif ${next.durationDays} Hari`;
+      next.durationShort = (labelDurationDays(next.durationShort || '') === -1
+        ? '' : rewritePlanClaims(next.durationShort || '', next.price, next.originalPrice, next.durationDays))
+        || `${next.durationDays} Hari`;
+      if (next.badge) next.badge = rewritePlanClaims(next.badge, next.price, next.originalPrice, next.durationDays) || undefined;
+      if (next.discountText) next.discountText = rewritePlanClaims(next.discountText, next.price, next.originalPrice, next.durationDays) || undefined;
     }
     seenInDb.add(id);
     byId.set(id, next);
@@ -367,7 +1057,12 @@ export const planRemainingQuota = (p: any) => p.quota === null ? null : Math.max
 export const couponReservedCount = (c: any) => activeReservations(c).length;
 export const couponRemaining = (c: any) => !int(c.maxUses) ? null : Math.max(0, int(c.maxUses) - int(c.usedCount) - couponReservedCount(c));
 export const couponIsLive = (c: any) => {
-  if (!c.isActive) return false;
+  // Value-0 rows (tombstone/junk) are not live stock, whatever isActive
+  // says: summary/admin "available" must match quote's rejection.
+  if (!c.isActive || !(int(c.discountValue) >= 1)) return false;
+  // Defense for rows built without normalizeCoupon: trial-only is
+  // never live stock (quote rejects coupons on the free trial).
+  if ((c.planIds || []).length && (c.planIds || []).every((x: any) => slug(x) === 'free_trial')) return false;
   const t = Date.now();
   // Broken validFrom fails closed; date-only values are Asia/Jakarta days.
   if (c.validFrom && !(couponDateMs(c.validFrom) <= t)) return false;
@@ -514,7 +1209,9 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
   // A code made of symbols ("!!!") normalized to '' and was silently
   // ignored: checkout proceeded at full price instead of rejecting the
   // coupon, and "HEMAT.20" silently became a different code HEMAT20.
-  if (rawCode && !/^[A-Za-z0-9_-]+$/.test(rawCode))
+  // Fullwidth/zero-width paste spellings fold to the stored code;
+  // symbols/dots still reject instead of silently changing the code.
+  if (rawCode && !/^[A-Za-z0-9_-]+$/.test(foldId(rawCode).trim()))
     return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
   let coupon: any = null, discount = 0, bonusDays = 0, couponStockLeft: number | null = null;
   if (code && (plan.id === 'free_trial' || !(plan.price > 0)))
@@ -547,7 +1244,8 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
     }
     if (coupon.discountType === 'percentage') discount = Math.round(plan.price * Math.min(100, coupon.discountValue) / 100);
     else if (coupon.discountType === 'fixed') discount = Math.min(coupon.discountValue, plan.price);
-    else bonusDays = Math.min(3650, Math.max(0, int(coupon.discountValue)));
+    else if (coupon.discountType === 'duration') bonusDays = Math.min(3650, Math.max(0, int(coupon.discountValue)));
+    else return { ok: false, status: 409, code: 'coupon_inactive', error: 'Kupon ini sedang tidak aktif.' };
   }
   return {
     ok: true, plan: publicPlan(plan), coupon: coupon ? {

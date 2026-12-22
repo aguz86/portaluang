@@ -1,7 +1,8 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
 import { CategoryIcon } from './FinanceIcon';
 import { DataManagementModal } from "./DataManagementModal";
-import { PinModal } from "./PinModal";
+import { PinModal, hasStoredPin } from "./PinModal";
+import { canonicalEmailKey, getCurrentAuthIdentity } from "../utils/auth";
 import { UserFeedbackHost, userConfirm, userToast } from './UserFeedback';
 import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
@@ -29,6 +30,7 @@ interface ZeroBasedBudgetViewProps {
   onAddCategory: (group: BudgetGroup, name: string, planned: number) => void;
   onDeleteCategory: (id: string) => void;
   unassignedCash: number;
+  onRestoreBudget?: (budgetCategories: BudgetCategory[], transactions: Transaction[]) => void;
 }
 
 export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
@@ -40,6 +42,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   onAddCategory,
   onDeleteCategory,
   unassignedCash,
+  onRestoreBudget,
 }) => {
   const [newCatName, setNewCatName] = useState('');
   const [newCatGroup, setNewCatGroup] = useState<BudgetGroup>('Pengeluaran Variabel');
@@ -56,6 +59,14 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local' | null
   >(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tempPinRef = useRef<string>('');
+  const tempPinIdentityRef = useRef<string>('');
+  const tempPinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTempPin = () => {
+    tempPinRef.current = '';
+    tempPinIdentityRef.current = '';
+    if (tempPinTimerRef.current) { clearTimeout(tempPinTimerRef.current); tempPinTimerRef.current = null; }
+  };
 
   const [exportModalConfig, setExportModalConfig] = useState<{ isOpen: boolean; type: 'pdf' | 'csv' }>({
     isOpen: false,
@@ -73,10 +84,17 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     }
 
     setPendingAction(action);
-    const hasPin = !!localStorage.getItem('portal_uang_pin_hash');
+    const hasPin = hasStoredPin();
 
     if ((action === 'import_local' || action === 'restore_drive') && !hasPin) {
-      userToast('Kamu belum memiliki PIN. Buat PIN terlebih dahulu sebelum membuat cadangan lokal atau cadangan ke Google Drive.', 'warning');
+      // Belum ber-PIN: buka setup PIN langsung (bukan toast buntu dengan
+      // pendingAction basi). Aksi impor/pulihkan tidak diteruskan otomatis
+      // sesudah setup karena PIN cadangan lama bisa berbeda; user ulangi
+      // aksinya sesudah PIN tersimpan.
+      setPendingAction(null);
+      setPinMode('setup');
+      setIsPinModalOpen(true);
+      userToast('Buat PIN cadangan dulu, lalu ulangi impor/pemulihan.', 'warning');
       return;
     }
 
@@ -85,9 +103,67 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     setIsPinModalOpen(true);
   };
 
+
+  // Pulihkan cadangan ke state akun yang sedang masuk. Jalur lama menulis
+  // kunci global portal_uang_* yang tidak dibaca dashboard mana pun:
+  // restore terlihat sukses lalu reload, data tidak berubah, dan salinan
+  // keuangan global tertinggal terbaca akun berikutnya. Sekarang hasil
+  // dekripsi masuk state dashboard akun ini (tersimpan per akun + sync
+  // cloud oleh DashboardApp), cadangan ber-owner akun lain ditolak, dan
+  // kunci global yatim lama dibersihkan.
+  const applyRestoredBudget = (decrypted: any): string => {
+    const identity = getCurrentAuthIdentity();
+    if (!identity.key) return 'Masuk dulu sebelum memulihkan cadangan.';
+    if (!decrypted || !Array.isArray(decrypted.budgetCategories) || !Array.isArray(decrypted.transactions)) {
+      return 'PIN salah atau format file rusak.';
+    }
+    // Owner hadir tetapi rusak/kosong bukan cadangan lama tanpa owner.
+    if ('ownerEmail' in decrypted && canonicalEmailKey(decrypted.ownerEmail) !== identity.key) {
+      return 'Cadangan ini milik akun lain, tidak dipulihkan ke akun ini.';
+    }
+    try {
+      localStorage.removeItem('portal_uang_budget_categories');
+      localStorage.removeItem('portal_uang_transactions');
+    } catch { /* kunci yatim tidak terhapus, restore tetap jalan */ }
+    if (onRestoreBudget) {
+      onRestoreBudget(decrypted.budgetCategories, decrypted.transactions);
+      return '';
+    }
+    try {
+      const scopedKey = `auraledger_state_v1:${identity.key}`;
+      let existing: any = {};
+      try {
+        const parsed = JSON.parse(localStorage.getItem(scopedKey) || 'null');
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+            (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identity.key)) existing = parsed;
+      } catch { /* state lama korup: tulis hasil restore saja */ }
+      localStorage.setItem(scopedKey, JSON.stringify({
+        ...existing,
+        ownerEmail: identity.email,
+        budgetCategories: decrypted.budgetCategories,
+        transactions: decrypted.transactions,
+      }));
+    } catch {
+      return 'Gagal menyimpan hasil pemulihan ke akun ini.';
+    }
+    window.location.reload();
+    return '';
+  };
+
   const handlePinSuccess = async (pin: string) => {
     setIsPinModalOpen(false);
+    // PIN diverifikasi untuk akun ini; backup/restore async (Drive,
+    // konfirmasi, pemilih file) tidak boleh diterapkan ke akun lain
+    // bila identitas berganti di tengah jalan.
+    const pinIdentityKey = getCurrentAuthIdentity().key;
+    const identityStillSame = () => !!pinIdentityKey && getCurrentAuthIdentity().key === pinIdentityKey;
+    if (!identityStillSame()) {
+      userToast('Masuk dulu sebelum memakai PIN cadangan.', 'warning');
+      setPendingAction(null);
+      return;
+    }
     const dataToBackup = {
+      ownerEmail: getCurrentAuthIdentity().email,
       budgetCategories,
       transactions,
       timestamp: new Date().toISOString(),
@@ -106,6 +182,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       try {
         const encrypted = encryptData(dataToBackup, pin);
         const token = await getDriveToken();
+        if (!identityStillSame()) throw new Error('akun berubah');
         await uploadToDrive(token, encrypted, `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`);
         userToast('Cadangan berhasil disimpan ke Google Drive!', 'success');
       } catch (err) {
@@ -127,23 +204,33 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           { title: 'Pulihkan dari Google Drive', confirmLabel: 'Ya, pulihkan', danger: true },
         );
         if (!restoreConfirmed) return;
+        if (!identityStillSame()) {
+          userToast('Akun berubah, pemulihan dibatalkan.', 'warning');
+          return;
+        }
 
         const fileContent = await downloadFromDrive(token, latestFile.id);
+        if (!identityStillSame()) {
+          userToast('Akun berubah, pemulihan dibatalkan.', 'warning');
+          return;
+        }
         const decrypted = decryptData(fileContent, pin);
 
-        if (decrypted && decrypted.budgetCategories && decrypted.transactions) {
-          localStorage.setItem('portal_uang_budget_categories', JSON.stringify(decrypted.budgetCategories));
-          localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
-          window.location.reload();
-        } else {
-          userToast('PIN salah atau format file rusak.', 'error');
-        }
+        const restoreError = applyRestoredBudget(decrypted);
+        if (restoreError) userToast(restoreError, 'error');
+        else userToast('Data berhasil dipulihkan ke akun ini!', 'success');
       } catch (err) {
         console.error(err);
         userToast('Gagal memulihkan data dari Google Drive.', 'error');
       }
     } else if (pendingAction === 'import_local') {
-      (window as any).__temp_pin = pin;
+      // PIN sementara terikat akun yang memverifikasi dan kedaluwarsa
+      // 2 menit: pemilih file yang dibatalkan tidak meninggalkan PIN
+      // hidup di memori untuk dipakai impor berikutnya.
+      clearTempPin();
+      tempPinRef.current = pin;
+      tempPinIdentityRef.current = pinIdentityKey;
+      tempPinTimerRef.current = setTimeout(clearTempPin, 2 * 60 * 1000);
       if (fileInputRef.current) fileInputRef.current.click();
     }
     setPendingAction(null);
@@ -151,30 +238,34 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file) { clearTempPin(); return; }
 
-    const pin = (window as any).__temp_pin;
-    delete (window as any).__temp_pin;
+    const pin = tempPinRef.current;
+    const pinIdentityKey = tempPinIdentityRef.current;
+    clearTempPin();
 
-    if (!pin) {
+    if (!pin || !pinIdentityKey || getCurrentAuthIdentity().key !== pinIdentityKey) {
       userToast('Sesi PIN tidak valid, silakan ulangi.', 'error');
       return;
     }
 
     const reader = new FileReader();
+    reader.onerror = () => userToast('Gagal membaca file cadangan. Silakan ulangi.', 'error');
     reader.onload = (event) => {
       try {
+        // File dibaca async: akun bisa berganti selama membaca. Cadangan
+        // lama tanpa ownerEmail yang didekripsi PIN akun A tidak boleh
+        // diterapkan ke akun B yang kini masuk.
+        if (getCurrentAuthIdentity().key !== pinIdentityKey) {
+          userToast('Akun berubah, impor dibatalkan.', 'error');
+          return;
+        }
         const content = event.target?.result as string;
         const decrypted = decryptData(content, pin);
 
-        if (!decrypted || !decrypted.budgetCategories) {
-          throw new Error('Invalid format');
-        }
-
-        localStorage.setItem('portal_uang_budget_categories', JSON.stringify(decrypted.budgetCategories));
-        localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
-        userToast('Data berhasil dipulihkan! Memuat ulang aplikasi...', 'success');
-        window.setTimeout(() => window.location.reload(), 900);
+        const restoreError = applyRestoredBudget(decrypted);
+        if (restoreError) throw new Error(restoreError);
+        userToast('Data berhasil dipulihkan ke akun ini!', 'success');
       } catch {
         userToast('Gagal memulihkan data. PIN mungkin salah atau file rusak.', 'error');
       }
@@ -239,7 +330,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
   const getActualForCategory = (catName: string) => {
     return monthTransactions
-      .filter((t) => t.category === catName && t.type !== 'income')
+      .filter((t) => t.category === catName && t.type === 'expense')
       .reduce((sum, t) => sum + t.amount, 0);
   };
 
@@ -701,7 +792,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         </div>
       </div>
 
-      <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileImport} className="hidden" tabIndex={-1} aria-label="Pilih file cadangan anggaran (.JSON)" />
+      <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileImport} onCancel={clearTempPin} className="hidden" tabIndex={-1} aria-label="Pilih file cadangan anggaran (.JSON)" />
 
       <DataManagementModal
         isOpen={isDataModalOpen}
@@ -711,7 +802,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
       <PinModal
         isOpen={isPinModalOpen}
-        onClose={() => setIsPinModalOpen(false)}
+        onClose={() => { setIsPinModalOpen(false); setPendingAction(null); clearTempPin(); }}
         onSuccess={handlePinSuccess}
         mode={pinMode}
       />

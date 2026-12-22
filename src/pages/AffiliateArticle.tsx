@@ -2,10 +2,12 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
-import { saveSelectedPlan } from '../utils/subscription';
+import { saveSelectedPlan, SUBSCRIPTION_PLANS, useSubscriptionPlansVersion } from '../utils/subscription';
 
 // Artikel program afiliasi: CTA daftar afiliator + skema komisi berulang 30%.
-// Contoh hitungan jujur, bukan janji penghasilan.
+// Contoh hitungan jujur, bukan janji penghasilan. Harga dari satu sumber
+// yang sama dengan pricing/checkout (admin/Supabase via syncSubscriptionPlans),
+// bukan angka hardcoded yang basi saat admin mengubah harga.
 const rp = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
 // Harga cadangan hanya bila /api/pricing belum terbaca; harga tampil utama
@@ -18,7 +20,23 @@ const FALLBACK_PLANS = [
 ];
 
 export default function AffiliateArticle() {
-  const [plans, setPlans] = React.useState(FALLBACK_PLANS);
+  // Link17: re-render saat syncSubscriptionPlans selesai; harga awal dari
+  // SUBSCRIPTION_PLANS tersinkron (bukan fallback hardcoded) bila sudah ada.
+  useSubscriptionPlansVersion();
+  const [plans, setPlans] = React.useState(() => FALLBACK_PLANS.map((fb) => {
+    const synced = SUBSCRIPTION_PLANS.find((p) => p.id === fb.id);
+    if (!synced || !(synced.price > 0)) return fb;
+    const remainingQuota = synced.remainingQuota === null || synced.remainingQuota === undefined
+      ? null : Math.max(0, Math.floor(Number(synced.remainingQuota) || 0));
+    return {
+      ...fb,
+      name: synced.name.replace(/^Paket\s+/i, '').trim() || fb.name,
+      period: synced.durationShort ? `per ${synced.durationShort.toLowerCase()}` : fb.period,
+      price: synced.price,
+      available: synced.available !== false && synced.isActive !== false && remainingQuota !== 0,
+      remainingQuota,
+    };
+  }));
   const [updatedAt, setUpdatedAt] = React.useState('');
   React.useEffect(() => {
     let alive = true;

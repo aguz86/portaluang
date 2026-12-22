@@ -37,14 +37,90 @@ import {
   activateUserPlan,
   calculateSubscriptionExpiration,
   hasUserUsedTrial,
-  claimTrialFromServer,
   applyServerSubscription,
   syncUserSubscriptionFromServer,
   getSavedSelectedPlan,
   saveSelectedPlan,
   syncSubscriptionPlans,
+  useSubscriptionPlansVersion,
+  canonicalEmailKey,
+  invoiceIdKey,
 } from "../utils/subscription";
 import { safeParseJson } from "../utils/safeFetch";
+
+// Fetch tanpa batas waktu membuat checkout menggantung selamanya (tombol
+// terkunci in-flight, user tidak tahu status). Timeout membatalkan sisi
+// klien; untuk aksi yang mungkin sudah diproses server, pemanggil wajib
+// menampilkan status "belum pasti", bukan mengklaim gagal.
+// Status terminal negatif semua ejaan gateway/admin: invoice refund,
+// chargeback, void, atau canceled (satu L) tidak pernah mengaktifkan
+// paket walau isPaid ikut terkirim kontradiksi.
+const TERMINAL_NEGATIVE_STATUSES = new Set([
+  "FAILED", "FAIL", "EXPIRED", "EXPIRE", "CANCELLED", "CANCELED", "CANCEL",
+  "VOID", "VOIDED", "REFUND", "REFUNDED", "CHARGEBACK", "REVERSED",
+  "DENIED", "DECLINED", "02",
+]);
+const normalizeTxStatus = (v: unknown): string =>
+  String(v || "").normalize("NFKC").trim().toUpperCase().replace(/[\s_-]+/g, "");
+const isTerminalNegativeStatus = (v: unknown): boolean =>
+  TERMINAL_NEGATIVE_STATUSES.has(normalizeTxStatus(v));
+
+async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Quote server wajib sama persis dengan yang tampil: bukan hanya total +
+// harga. Komposisi diskon/prorata bisa bertukar dengan total sama, bonus
+// hari kupon atau durasi paket bisa berubah admin di antara tampil dan
+// klik metode — invoice/aktivasi yang lahir akan beda dari yang dilihat
+// user walau totalnya sama.
+// Angka quote wajib bilangan bulat persis. Number()+floor+cap lama
+// menyamarkan respons korup: bonus 30,9 hari tampil 30, bonus 9999
+// dicap 3650 padahal snapshot invoice menyimpan 9999, durasi hilang/
+// 0/negatif dilewati begitu saja sehingga drift durasi tidak tertangkap.
+function strictQuoteInt(v: any): number | null {
+  if (typeof v === "number") return Number.isSafeInteger(v) ? v : null;
+  if (typeof v === "string" && /^-?\d+$/.test(v.trim())) {
+    const n = Number(v.trim());
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
+function quoteMatchesDisplay(
+  q: any,
+  expected: { planId: string; price: number; total: number; discount: number; prorateDiscount: number; bonusDays: number; durationDays: number }
+): boolean {
+  if (!q || typeof q !== "object") return false;
+  // Echo identitas wajib ada: server quote selalu mengirim planId,
+  // planDurationDays, totalDurationDays. Hilang = respons parsial/
+  // versi lain, jangan tebak syarat paket dari tampilan lokal.
+  if (String(q.planId || "") !== expected.planId) return false;
+  const price = strictQuoteInt(q.price);
+  const total = strictQuoteInt(q.total);
+  const discount = strictQuoteInt(q.discount);
+  const prorate = strictQuoteInt(q.prorateDiscount);
+  const bonus = strictQuoteInt(q.bonusDays);
+  const dur = strictQuoteInt(q.planDurationDays);
+  const totalDur = strictQuoteInt(q.totalDurationDays);
+  if (price === null || total === null || discount === null || prorate === null ||
+      bonus === null || dur === null || totalDur === null) return false;
+  if (price <= 0 || total < 0 || discount < 0 || prorate < 0 || bonus < 0 || bonus > 3650) return false;
+  if (discount > price || prorate > price) return false;
+  if (price !== expected.price || total !== expected.total) return false;
+  if (discount !== expected.discount || prorate !== expected.prorateDiscount) return false;
+  if (bonus !== expected.bonusDays) return false;
+  if (total !== Math.max(0, price - discount - prorate)) return false;
+  if (dur !== expected.durationDays || dur < 1 || dur > 3650) return false;
+  if (totalDur !== dur + bonus) return false;
+  return true;
+}
 
 type DuitkuPaymentType = "qris" | "va" | "ewallet" | "retail" | "cc";
 
@@ -62,6 +138,12 @@ interface DuitkuInvoiceData {
   status?: "PENDING" | "SUCCESS" | "FAILED" | "EXPIRED";
   expiresAt?: string;
   createdAt?: string;
+  planId?: string;
+  bonusDays?: number;
+  planDurationDays?: number;
+  email?: string;
+  userEmail?: string;
+  customerEmail?: string;
 }
 
 // Local brand logo SVGs menyerupai identitas perusahaan (no external hotlink)
@@ -313,6 +395,8 @@ export default function Checkout() {
     : "annual";
 
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(initialPlanId);
+  const plansVersion = useSubscriptionPlansVersion();
+  useEffect(() => { syncSubscriptionPlans(); }, []);
 
   useEffect(() => {
     if (!checkIsAuthenticated()) {
@@ -342,13 +426,55 @@ export default function Checkout() {
     code: string;
     // Nominal potongan dari quote server, bukan hitungan klien.
     discountAmount: number;
+    discount: number;
+    type: "percent" | "fixed";
+    planId: string;
     // Bonus hari kupon dari quote server, untuk pratinjau masa aktif.
     bonusDays: number;
+    priceAtQuote?: number;
+    durationAtQuote?: number;
+    prorateDiscount?: number;
+    serverTotal?: number;
   } | null>(null);
   // Prorata dari quote server (langganan otoritatif), bukan klien.
   const [serverProrateDiscount, setServerProrateDiscount] = useState(0);
+  const voucherQuoteSeqRef = useRef(0);
+  const invoiceCreateInFlightRef = useRef(false);
+  const [voucherChecking, setVoucherChecking] = useState(false);
+  const [trialError, setTrialError] = useState("");
   const [voucherError, setVoucherError] = useState("");
   const [voucherSuccess, setVoucherSuccess] = useState("");
+  // Kupon terikat paket + harga saat quote. Ganti paket atau harga admin
+  // berubah realtime = quote basi: buang diskon + batalkan quote berjalan,
+  // jangan tampilkan total lama yang akan ditolak server.
+  const prevPlanIdRef = useRef(selectedPlanId);
+  useEffect(() => {
+    if (prevPlanIdRef.current !== selectedPlanId) {
+      prevPlanIdRef.current = selectedPlanId;
+      voucherQuoteSeqRef.current += 1;
+      setVoucherChecking(false);
+      if (appliedVoucher && appliedVoucher.planId !== selectedPlanId) {
+        setAppliedVoucher(null);
+        setVoucherSuccess("");
+        setVoucherError("Paket diganti, periksa kembali kode kupon untuk paket ini.");
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlanId]);
+  useEffect(() => {
+    if (plansVersion === 0 || !appliedVoucher) return;
+    const nowPlan = SUBSCRIPTION_PLANS.find((pl) => pl.id === appliedVoucher.planId);
+    // Durasi berubah tanpa harga berubah sama berbahayanya: tampilan
+    // durasi baru + bonus/total quote lama adalah syarat campuran yang
+    // tidak pernah disetujui user maupun server.
+    if ((typeof appliedVoucher.priceAtQuote === "number" && nowPlan?.price !== appliedVoucher.priceAtQuote) ||
+        (typeof appliedVoucher.durationAtQuote === "number" && nowPlan?.durationDays !== appliedVoucher.durationAtQuote)) {
+      setAppliedVoucher(null);
+      setVoucherSuccess("");
+      setVoucherError("Harga atau durasi paket baru saja berubah, periksa kembali kode kupon.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plansVersion]);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStep, setProcessingStep] = useState("");
@@ -385,11 +511,19 @@ export default function Checkout() {
   const originalPrice = selectedPlan.originalPrice || selectedPlan.price;
   const baseDiscount = selectedPlan.originalPrice ? selectedPlan.originalPrice - selectedPlan.price : 0;
 
-  const extraVoucherDiscount = appliedVoucher?.discountAmount || 0;
+  let extraVoucherDiscount = 0;
+  if (appliedVoucher && appliedVoucher.planId === selectedPlan.id && selectedPlan.price > 0) {
+    if (appliedVoucher.type === "percent") {
+      extraVoucherDiscount = Math.round((selectedPlan.price * appliedVoucher.discount) / 100);
+    } else {
+      // discountAmount = nominal potongan quote server, dibatasi harga paket.
+      extraVoucherDiscount = Math.min(appliedVoucher.discountAmount ?? appliedVoucher.discount, selectedPlan.price);
+    }
+  }
   const proratedDiscount = serverProrateDiscount;
 
-  const finalTotal = Math.max(0, selectedPlan.price - extraVoucherDiscount - proratedDiscount);
-  const invoicePayableTotal = Number.isFinite(Number(duitkuInvoice?.amount)) && duitkuInvoice?.amount != null ? Math.max(0, Number(duitkuInvoice.amount)) : finalTotal;
+  // finalTotal/invoicePayableTotal didefinisikan sekali sesudah efek quote
+  // di bawah, agar total server (serverTotal) ikut menentukan.
   // Minta quote server saat paket/mode berubah: prorata perpanjangan
   // ditentukan server dari langganan aktif, klien hanya menampilkan.
   useEffect(() => {
@@ -412,9 +546,12 @@ export default function Checkout() {
         setServerProrateDiscount(safeMoney(data.prorateDiscount));
         if (appliedVoucher && (safeMoney(data.discount) !== appliedVoucher.discountAmount
           || safeMoney(data.bonusDays) !== appliedVoucher.bonusDays)) {
-          setAppliedVoucher({ code: appliedVoucher.code,
+          setAppliedVoucher({ ...appliedVoucher,
             discountAmount: safeMoney(data.discount),
-            bonusDays: safeMoney(data.bonusDays) });
+            discount: safeMoney(data.discount),
+            bonusDays: safeMoney(data.bonusDays),
+            prorateDiscount: safeMoney(data.prorateDiscount),
+            serverTotal: data.total != null && Number.isFinite(Number(data.total)) ? safeMoney(data.total) : appliedVoucher.serverTotal });
         }
       })
       .catch(() => {});
@@ -422,6 +559,23 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPlanId, isRenewMode, isTrial, userProfile.email]);
 
+  // Quote server adalah sumber kebenaran prorata/total (snapshot pembelian,
+  // cap stacking, harga admin realtime). Hitung lokal di atas hanya
+  // pratinjau sebelum kupon diperiksa; sesudah quote sah, total UI wajib
+  // sama persis dengan total server agar tidak kena amount_mismatch.
+  const serverQuoteApplied =
+    appliedVoucher && appliedVoucher.planId === selectedPlan.id &&
+    appliedVoucher.priceAtQuote === selectedPlan.price &&
+    typeof appliedVoucher.serverTotal === "number";
+  const effectiveProratedDiscount = serverQuoteApplied
+    ? Math.max(0, Math.floor(appliedVoucher!.prorateDiscount || 0))
+    : proratedDiscount;
+  const finalTotal = serverQuoteApplied
+    ? Math.max(0, Math.floor(appliedVoucher!.serverTotal!))
+    : Math.max(0, selectedPlan.price - extraVoucherDiscount - proratedDiscount);
+  const invoicePayableTotal = Number.isFinite(Number(duitkuInvoice?.amount)) && duitkuInvoice?.amount != null ? Math.max(0, Number(duitkuInvoice.amount)) : finalTotal;
+  const appliedBonusDays = appliedVoucher && appliedVoucher.planId === selectedPlan.id ? appliedVoucher.bonusDays || 0 : 0;
+  const totalDurationDays = selectedPlan.durationDays + appliedBonusDays;
 
   const [duitkuMethods, setDuitkuMethods] = useState<any[]>([]);
   const [methodsLoading, setMethodsLoading] = useState(true);
@@ -453,24 +607,84 @@ export default function Checkout() {
     }
   }, []);
 
+  const finalizedOrdersRef = useRef<Set<string>>(new Set());
   const finalizePaidPlan = useCallback(
     (invData: DuitkuInvoiceData | null | undefined) => {
       if (!invData || typeof invData !== "object") return;
-      const orderKey = safeText(invData.merchantOrderId) || "paid";
-      if (paidFinalizedRef.current === orderKey) return;
-      paidFinalizedRef.current = orderKey;
+      // Satu invoice = satu aktivasi lokal. Polling 4 detik, efek
+      // timeLeft=0, dan hydrate tautan kembali bisa balapan memanggil
+      // finalize sebelum isSuccess ter-render. Set (bukan satu string):
+      // finalize order B tidak menghapus ingatan order A, jadi polling
+      // telat A sesudah B tidak mengaktifkan A lagi. activateUserPlan
+      // juga idempoten per invoiceId+registry sebagai lapis kedua.
+      const orderId = String(invData.merchantOrderId || "").normalize("NFKC").replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFD]|\uDB40[\uDC00-\uDC7F]|\uDB40[\uDD00-\uDDEF]/g, "").trim();
+      if (!orderId) return;
+      // Status terminal negatif menang atas isPaid yang kontradiksi:
+      // invoice FAILED/EXPIRED/CANCELLED tidak pernah mengaktifkan.
+      const txStatus = normalizeTxStatus(invData.status);
+      if (isTerminalNegativeStatus(invData.status)) {
+        setInvoiceStatusState(txStatus === "EXPIRED" || txStatus === "EXPIRE" ? "EXPIRED" : "FAILED");
+        return;
+      }
+      if (finalizedOrdersRef.current.has(invoiceIdKey(orderId)) || paidFinalizedRef.current === invoiceIdKey(orderId)) {
+        setInvoiceStatusState("SUCCESS"); setIsSuccess(true);
+        return;
+      }
+      // Invoice milik email lain (tautan kembali dibagikan/dibuka akun
+      // lain di browser sama) tidak mengaktifkan paket untuk akun ini.
+      const txEmailRaw = String(invData.email || invData.userEmail || invData.customerEmail || "");
+      const txEmail = canonicalEmailKey(txEmailRaw);
+      const profileEmail = canonicalEmailKey(userProfile.email || "");
+      if (!profileEmail) {
+        // Aktivasi anonim tercatat di registry email kosong; sesudah
+        // login invoice lama yang sama bisa menumpuk masa aktif lagi.
+        setInvoiceError("Masuk dulu dengan email pemilik tagihan agar paketnya aktif di akun yang benar.");
+        setCheckoutStep("select");
+        return;
+      }
+      // Email transaksi yang hadir tetapi rusak bentuknya bukan
+      // "tanpa email": tidak boleh lolos gerbang pemilik.
+      if (txEmailRaw.trim() && txEmail !== profileEmail) {
+        setInvoiceError("Tagihan ini terdaftar untuk email lain, jadi paketnya tidak diaktifkan di akun ini. Masuk dengan email pemilik tagihan untuk melihat masa aktifnya.");
+        setCheckoutStep("select");
+        return;
+      }
       const methodLabel = safeText(invData.paymentMethodName)
         || safeText(duitkuMethods.find((m: any) => m.paymentMethod === (invData.paymentMethod || paymentMethod))?.paymentName)
         || "Pembayaran Aman Portal Uang";
-      const paidAmount = invData.amount != null && Number.isFinite(Number(invData.amount)) ? safeMoney(invData.amount) : finalTotal;
-      try { activateUserPlan(selectedPlan.id, methodLabel, paidAmount, safeText(invData.merchantOrderId)); } catch { /* server subscription remains authoritative */ }
+      // Nominal transaksi korup (NaN/negatif/string) tidak masuk
+      // aktivasi; jatuh ke total yang ditampilkan ke user.
+      const rawAmount = strictQuoteInt(invData.amount);
+      const paidAmount = rawAmount !== null && rawAmount >= 0 ? rawAmount : finalTotal;
+      // Paket dari invoice itu sendiri menang, tetapi invoice berbayar
+      // tidak pernah paket trial: planId free_trial dari transaksi
+      // korup akan memberi 24 jam untuk pembayaran penuh.
+      const paidPlanId = validPlanIds.includes(invData.planId as SubscriptionPlanId) &&
+          invData.planId !== "free_trial"
+        ? (invData.planId as SubscriptionPlanId)
+        : selectedPlan.id !== "free_trial" ? selectedPlan.id : "monthly";
+      const paidBonusDays = strictQuoteInt(invData.bonusDays) ?? 0;
+      const paidDurationDays = strictQuoteInt(invData.planDurationDays);
+      try {
+        activateUserPlan(paidPlanId, methodLabel, paidAmount, orderId, {
+          bonusDays: paidBonusDays >= 0 && paidBonusDays <= 3650 ? paidBonusDays : 0,
+          planDurationDays: paidDurationDays !== null && paidDurationDays >= 1 && paidDurationDays <= 3650
+            ? paidDurationDays : undefined,
+        });
+      } catch { return; /* belum ditandai final: polling berikutnya retry */ }
+      // Ditandai sesudah aktivasi berhasil: aktivasi yang melempar
+      // (mis. localStorage penuh) masih bisa di-retry polling, tidak
+      // terkunci sebagai SUCCESS tanpa masa aktif. activateUserPlan
+      // sinkron + idempoten registry, jadi tidak ada celah balapan.
+      finalizedOrdersRef.current.add(invoiceIdKey(orderId));
+      paidFinalizedRef.current = invoiceIdKey(orderId);
       // Samakan salinan lokal dengan masa berlaku otoritatif server
-      // (aktivasi hanya terjadi sesudah callback/status Duitku sah).
+      // (aktivasi hanya terjadi sesudah callback/status pembayaran sah).
       try { syncUserSubscriptionFromServer(userProfile.email).catch(() => {}); } catch { /* ignore sync failure */ }
       setInvoiceStatusState("SUCCESS");
       setIsSuccess(true);
     },
-    [duitkuMethods, paymentMethod, finalTotal, selectedPlan.id]
+    [duitkuMethods, paymentMethod, finalTotal, selectedPlan.id, userProfile.email]
   );
 
   const hydrateInvoiceFromTx = useCallback(
@@ -497,6 +711,10 @@ export default function Checkout() {
         status: safeInvoiceStatus(tx.status),
         expiresAt: safeText(tx.expiresAt) || undefined,
         createdAt: safeText(tx.createdAt) || undefined,
+        planId: safeText(tx.planId) || undefined,
+        email: safeText(tx.email || tx.userEmail || tx.customerEmail) || undefined,
+        bonusDays: strictQuoteInt(tx.bonusDays) ?? undefined,
+        planDurationDays: strictQuoteInt(tx.planDurationDays) ?? undefined,
       };
       setDuitkuInvoice(restored);
       setTimeLeft(computeRemainingSeconds(tx.expiresAt, restoredType));
@@ -641,8 +859,20 @@ export default function Checkout() {
   }, [isTrial, finalTotal, checkoutStep]);
 
   const createInvoiceForMethod = async (methodCode: string) => {
-    if (isTrial || finalTotal <= 0 || invoiceLoading || createInvoiceLockRef.current) return;
+    // Dobel klik / klik dua metode beruntun: satu proses saja, respons
+    // lambat metode pertama tidak boleh menimpa invoice metode kedua.
+    if (isTrial || finalTotal <= 0 || invoiceLoading || invoiceCreateInFlightRef.current || createInvoiceLockRef.current) return;
+    invoiceCreateInFlightRef.current = true;
     createInvoiceLockRef.current = true;
+    try {
+      await createInvoiceForMethodInner(methodCode);
+    } finally {
+      invoiceCreateInFlightRef.current = false;
+      createInvoiceLockRef.current = false;
+    }
+  };
+
+  const createInvoiceForMethodInner = async (methodCode: string) => {
 
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
     if ((methodCode === "OV" || methodCode === "OL") && !normalizedPhone) {
@@ -664,9 +894,61 @@ export default function Checkout() {
     setQrDataUrl("");
     setInvoiceStatusState("PENDING");
 
+    // Revalidasi quote tepat sebelum invoice dibuat: harga admin/prorata
+    // bisa berubah sesudah halaman tampil (atau prorata lokal beda dari
+    // snapshot server walau tanpa kupon). Total server beda dari yang
+    // dilihat user = berhenti dan minta periksa ulang, jangan buat
+    // invoice bertotal lain. Quote gagal jaringan/5xx tidak memblokir:
+    // server create-invoice tetap penjaga akhir drift.
+    try {
+      const qRes = await fetchWithTimeout("/api/pricing/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...userAuthHeaders() },
+        body: JSON.stringify({
+          planId: selectedPlan.id,
+          couponCode: appliedVoucher && appliedVoucher.planId === selectedPlan.id ? appliedVoucher.code : "",
+          email: userProfile.email,
+          renew: isRenewMode,
+        }),
+      }, 8000);
+      const qData = await safeParseJson(qRes);
+      if (qData?.success) {
+        const voucherForPlan = appliedVoucher && appliedVoucher.planId === selectedPlan.id ? appliedVoucher : null;
+        if (!quoteMatchesDisplay(qData, {
+          planId: selectedPlan.id,
+          price: selectedPlan.price,
+          total: finalTotal,
+          discount: voucherForPlan ? voucherForPlan.discount : 0,
+          prorateDiscount: effectiveProratedDiscount,
+          bonusDays: voucherForPlan?.bonusDays || 0,
+          durationDays: selectedPlan.durationDays,
+        })) {
+          void syncSubscriptionPlans();
+          setCheckoutStep("select");
+          setInvoiceLoading(false);
+          setInvoiceError("Harga, potongan, bonus, atau durasi paket baru saja berubah. Periksa kembali rincian tagihan, lalu pilih metode pembayaran lagi.");
+          return;
+        }
+      } else if (qRes.status >= 400 && qRes.status < 500 && qRes.status !== 429 && qRes.status !== 408) {
+        // 4xx bukan hanya kupon: paket habis/nonaktif atau akun ditolak
+        // juga tidak boleh lanjut membuat invoice. 429/408 dikecualikan
+        // (pembatas quote saja; server create-invoice penjaga akhir).
+        if (appliedVoucher) {
+          setAppliedVoucher(null);
+          setVoucherSuccess("");
+        }
+        setCheckoutStep("select");
+        setInvoiceLoading(false);
+        setInvoiceError(qData?.error || "Paket atau kode kupon tidak lagi berlaku. Periksa kembali total tagihan.");
+        return;
+      }
+    } catch {
+      // lanjut: penjaga akhir di server create-invoice
+    }
+
     try {
       const selectedMethodObj = duitkuMethods.find((m: any) => m.paymentMethod === methodCode);
-      const res = await fetch("/api/payment/duitku/create-invoice", {
+      const res = await fetchWithTimeout("/api/payment/duitku/create-invoice", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...userAuthHeaders() },
         body: JSON.stringify({
@@ -674,7 +956,7 @@ export default function Checkout() {
           renew: isRenewMode,
           planName: selectedPlan.name,
           amount: finalTotal,
-          voucherCode: appliedVoucher?.code || '',
+          voucherCode: appliedVoucher && appliedVoucher.planId === selectedPlan.id ? appliedVoucher.code : '',
           paymentMethod: methodCode,
           paymentMethodName: selectedMethodObj?.paymentName,
           email: userProfile.email || "user@portaluang.id",
@@ -682,16 +964,26 @@ export default function Checkout() {
           ...(normalizedPhone ? { phoneNumber: normalizedPhone } : {}),
           affiliateCode: (() => { try { return localStorage.getItem('pu_affiliate_ref') || ''; } catch { return ''; } })(),
         }),
-      });
+      }, 30000);
 
       const data = ((await safeParseJson(res)) ?? {}) as any;
-      if (data?.success) {
+      const createdAmount = Math.floor(Number(data?.amount ?? finalTotal));
+      if (data?.success && (!String(data.merchantOrderId || "").trim() || !Number.isFinite(createdAmount) || createdAmount < 0)) {
+        // Sukses tanpa nomor tagihan/nominal sah: status belum pasti,
+        // jangan tampilkan halaman tagihan kosong yang tidak bisa
+        // dipolling. Tagihan aktif (bila benar terbuat) akan muncul
+        // lewat pengunci tagihan pending saat halaman dimuat ulang.
+        setDuitkuInvoice(null);
+        setQrDataUrl("");
+        setCheckoutStep("select");
+        setInvoiceError("Server mengembalikan tagihan yang tidak lengkap. Muat ulang halaman untuk melihat tagihan aktifmu sebelum mencoba lagi.");
+      } else if (data?.success) {
         setPendingLockMessage("");
         const createdType = inferPaymentType(data.paymentMethod || methodCode, data.paymentType, data.paymentMethodName || selectedMethodObj?.paymentName);
         const created: DuitkuInvoiceData = {
           merchantOrderId: safeText(data.merchantOrderId),
           reference: safeText(data.reference),
-          amount: Number.isFinite(Number(data.amount)) && data.amount != null ? Number(data.amount) : finalTotal,
+          amount: createdAmount,
           vaNumber: safeText(data.vaNumber) || undefined,
           paymentCode: safeText(data.paymentCode) || undefined,
           qrString: safeText(data.qrString) || undefined,
@@ -702,8 +994,17 @@ export default function Checkout() {
           status: "PENDING",
           expiresAt: safeText(data.expiresAt) || undefined,
           createdAt: new Date().toISOString(),
+          planId: data.planId || selectedPlan.id,
+          bonusDays: strictQuoteInt(data.bonusDays) ??
+            (appliedVoucher && appliedVoucher.planId === selectedPlan.id ? appliedVoucher.bonusDays || 0 : 0),
+          planDurationDays: strictQuoteInt(data.planDurationDays) ?? selectedPlan.durationDays,
         };
         setDuitkuInvoice(created);
+        if (typeof created.amount === "number" && created.amount !== finalTotal) {
+          setPendingLockMessage(
+            `Nominal tagihan dari server Rp ${created.amount.toLocaleString("id-ID")} berbeda dari total yang tampil sebelumnya. Bayar sesuai nominal tagihan ini, atau tunggu tagihan kedaluwarsa bila tidak sesuai.`
+          );
+        }
         setTimeLeft(computeRemainingSeconds(data.expiresAt, createdType));
         setLastCheckedAt(
           new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -724,11 +1025,15 @@ export default function Checkout() {
           setMethodsReloadKey((k) => k + 1);
         }
       }
-    } catch {
+    } catch (err: any) {
       setDuitkuInvoice(null);
       setQrDataUrl("");
       setCheckoutStep("select");
-      setInvoiceError("Terjadi kesalahan jaringan saat membuat tagihan.");
+      setInvoiceError(
+        err?.name === "AbortError"
+          ? "Pembuatan tagihan melewati batas waktu, statusnya belum pasti. Muat ulang halaman: tagihan yang sudah terbuat akan tampil sebagai tagihan aktif, jangan membuat tagihan dobel."
+          : "Terjadi kesalahan jaringan saat membuat tagihan."
+      );
     } finally {
       createInvoiceLockRef.current = false;
       setInvoiceLoading(false);
@@ -759,8 +1064,8 @@ export default function Checkout() {
           new Date().toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
         );
 
-        if (data.success && data.isPaid) {
-          finalizePaidPlan(duitkuInvoice);
+        if (data.success && data.isPaid && !isTerminalNegativeStatus(data.transaction?.status)) {
+          finalizePaidPlan({ ...duitkuInvoice, ...(data.transaction || {}), merchantOrderId: orderId });
         } else if (data.success && data.transaction?.status === "EXPIRED") {
           setInvoiceStatusState("EXPIRED");
         } else if (data.success && data.transaction?.status === "FAILED") {
@@ -809,9 +1114,9 @@ export default function Checkout() {
       })
         .then((res) => safeParseJson(res))
         .then((rawData) => {
-        const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
-          if (data.success && data.isPaid) {
-            finalizePaidPlan(duitkuInvoice);
+          const data = (rawData && typeof rawData === "object" ? rawData : {}) as any;
+          if (data.success && data.isPaid && !isTerminalNegativeStatus(data.transaction?.status)) {
+            finalizePaidPlan({ ...duitkuInvoice, ...(data.transaction || {}), merchantOrderId: duitkuInvoice.merchantOrderId });
           } else if (data.success && data.transaction?.status === "EXPIRED") {
             setInvoiceStatusState("EXPIRED");
             setPendingLockMessage("");
@@ -848,6 +1153,7 @@ export default function Checkout() {
 
   const handleApplyVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (voucherChecking) return;
     setVoucherError("");
     setVoucherSuccess("");
 
@@ -862,8 +1168,21 @@ export default function Checkout() {
     }
     // Validasi kupon hanya di server (kupon admin di Supabase).
     // Tidak ada daftar kupon di klien.
+    // Cermin aturan server: simbol tidak diam-diam dibuang/diabaikan
+    // (HEMAT.20 bukan HEMAT20, !!! bukan tanpa kupon harga penuh).
+    if (!/^[A-Z0-9_-]{1,64}$/.test(cleanCode)) {
+      setAppliedVoucher(null);
+      setVoucherError("Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.");
+      return;
+    }
+    // Kupon hanya sah bila server (admin/Supabase) mengatakannya lewat
+    // quote: tidak ada kode seed hardcoded di klien, jadi kupon yang
+    // dimatikan/dihapus admin tidak bisa tetap memberi diskon di UI.
+    const seq = ++voucherQuoteSeqRef.current;
+    const planAtQuote = selectedPlan;
+    setVoucherChecking(true);
     try {
-      const res = await fetch("/api/pricing/quote", {
+      const res = await fetchWithTimeout("/api/pricing/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...userAuthHeaders() },
         body: JSON.stringify({
@@ -872,29 +1191,66 @@ export default function Checkout() {
           email: userProfile.email,
           renew: isRenewMode,
         }),
-      });
+      }, 15000);
       const data = ((await safeParseJson(res)) ?? {}) as any;
+      if (seq !== voucherQuoteSeqRef.current) return; // respons basi (ganti paket/kode)
       if (!data?.success) {
         setAppliedVoucher(null);
-        setVoucherError(safeErrorText(data?.error, "Terjadi kendala pembayaran. Coba lagi."));
+        setVoucherError(safeErrorText(data?.error, "Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi."));
         return;
       }
-      const discountAmount = safeMoney(data.discount);
-      const bonusDays = safeMoney(data.bonusDays);
-      setAppliedVoucher({ code: cleanCode, discountAmount, bonusDays });
-      setServerProrateDiscount(safeMoney(data.prorateDiscount));
+      const serverPrice = strictQuoteInt(data.price);
+      const discount = strictQuoteInt(data.discount);
+      const bonusDays = strictQuoteInt(data.bonusDays);
+      const prorateDiscount = strictQuoteInt(data.prorateDiscount);
+      const serverTotal = strictQuoteInt(data.total);
+      const serverTotalDuration = strictQuoteInt(data.totalDurationDays);
+      // Konsistensi aritmetika quote: total wajib = harga - diskon -
+      // prorata (lantai 0). Respons korup/parsial tidak dipasang sebagai
+      // total UI yang pasti ditolak server saat buat invoice.
+      if (serverPrice === null || discount === null || bonusDays === null || prorateDiscount === null ||
+          serverTotal === null || serverTotalDuration === null ||
+          discount < 0 || discount > planAtQuote.price || prorateDiscount < 0 || prorateDiscount > planAtQuote.price ||
+          bonusDays < 0 || bonusDays > 3650 ||
+          serverTotal !== Math.max(0, serverPrice - discount - prorateDiscount)) {
+        setAppliedVoucher(null);
+        setVoucherError("Harga paket baru saja berubah. Tunggu sebentar lalu periksa kembali kode kupon.");
+        return;
+      }
+      // Harga server beda dari yang tampil = sync realtime belum sampai;
+      // jangan pasang diskon atas harga basi.
+      const serverDuration = strictQuoteInt(data.planDurationDays);
+      if (String(data.planId || "") !== planAtQuote.id ||
+          serverDuration !== planAtQuote.durationDays ||
+          serverTotalDuration !== planAtQuote.durationDays + bonusDays ||
+          serverPrice !== planAtQuote.price || serverTotal < 0) {
+        setAppliedVoucher(null);
+        void syncSubscriptionPlans();
+        setVoucherError("Harga paket baru saja berubah. Tunggu sebentar lalu periksa kembali kode kupon.");
+        return;
+      }
+      if (discount === 0 && bonusDays === 0) {
+        setAppliedVoucher(null);
+        setVoucherError("Kode kupon tidak memberi potongan atau bonus untuk paket ini.");
+        return;
+      }
+      setAppliedVoucher({ code: cleanCode, discountAmount: discount, discount, type: "fixed", planId: planAtQuote.id, bonusDays, priceAtQuote: serverPrice, durationAtQuote: serverDuration, prorateDiscount, serverTotal });
+      setServerProrateDiscount(prorateDiscount);
       const remainingRaw = data.coupon?.remaining;
       const remaining = Number.isFinite(Number(remainingRaw)) && remainingRaw != null ? Number(remainingRaw) : null;
-      setVoucherSuccess(
-        (discountAmount > 0
-          ? `Kupon berhasil digunakan! Potongan Rp ${discountAmount.toLocaleString(numLocale)} diterapkan.${bonusDays > 0 ? ` Bonus ${bonusDays} hari masa aktif.` : ""}`
+      setVoucherSuccess((
+        bonusDays > 0 && discount > 0
+          ? `Kupon berhasil digunakan! Potongan Rp ${discount.toLocaleString(numLocale)} + bonus ${bonusDays} hari diterapkan.`
           : bonusDays > 0
-            ? `Kupon berhasil digunakan! Bonus ${bonusDays} hari masa aktif.`
-            : "Kupon berhasil digunakan!")
+          ? `Kupon berhasil digunakan! Bonus ${bonusDays} hari diterapkan.`
+          : `Kupon berhasil digunakan! Potongan Rp ${discount.toLocaleString(numLocale)} diterapkan.`)
         + (remaining === null ? "" : ` Sisa kupon: ${remaining}.`)
       );
     } catch {
-      setVoucherError("Terjadi kesalahan jaringan saat memeriksa kupon.");
+      if (seq === voucherQuoteSeqRef.current)
+        setVoucherError("Terjadi kesalahan jaringan saat memeriksa kupon.");
+    } finally {
+      if (seq === voucherQuoteSeqRef.current) setVoucherChecking(false);
     }
   };
 
@@ -916,35 +1272,79 @@ export default function Checkout() {
   };
 
   const handleActivateFreeTrial = async () => {
-    if (!isTrial || !isTrialAllowed) return;
-    setIsProcessing(true);
+    if (!isTrial || !isTrialAllowed || isProcessing) return;
+    setTrialError("");
     setInvoiceError("");
+    setIsProcessing(true);
     setProcessingStep("Mengaktifkan uji coba gratis 24 jam di server...");
     try {
-      const claim: any = await claimTrialFromServer(userProfile.email, userProfile.name, userProfile.city).catch(() => null);
-      if (!claim || typeof claim !== "object" || !claim.ok || !claim.subscription || typeof claim.subscription !== "object") {
-        setInvoiceError(safeErrorText(claim?.error, "Uji coba gratis sudah pernah dipakai untuk email ini."));
-        if (claim?.code === "trial_already_used") setSelectedPlanId("annual");
+      // Trial sekali per email diputuskan server; klien tidak lagi
+      // mengaktifkan sendiri lewat setTimeout + nomor invoice karangan.
+      const res = await fetchWithTimeout("/api/user/trial/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...userAuthHeaders() },
+        body: JSON.stringify({ email: userProfile.email, name: userProfile.name, city: userProfile.city }),
+      }, 30000);
+      const data = ((await safeParseJson(res)) ?? {}) as any;
+      if (!data?.success) {
+        setTrialError(safeErrorText(data?.error, "Uji coba gratis belum bisa diaktifkan. Coba lagi sebentar."));
+        if (data?.code === "trial_already_used") setSelectedPlanId("annual");
         return;
       }
-      setDuitkuInvoice({
-        merchantOrderId: safeText(claim.subscription.invoiceId) || "TRIAL",
-        paymentMethodName: "Uji Coba Gratis (Rp 0)",
-        amount: 0,
+      const trialExpiryMs = Date.parse(data.subscription?.expiresAt || data.expiresAt || "");
+      if (!Number.isFinite(trialExpiryMs) || trialExpiryMs <= Date.now()) {
+        setTrialError("Masa uji coba gratis untuk email ini sudah berakhir atau belum terkonfirmasi server. Periksa dashboard, atau pilih paket berbayar untuk melanjutkan.");
+        return;
+      }
+      const trialInv = safeText(data.subscription?.invoiceId).trim() || `UJI-COBA-${canonicalEmailKey(userProfile.email)}-${trialExpiryMs}`;
+      setDuitkuInvoice({ merchantOrderId: trialInv, paymentMethodName: "Uji Coba Gratis (Rp 0)", amount: 0 });
+      activateUserPlan("free_trial", "Uji Coba Gratis (Rp 0)", 0, trialInv, {
+        expiresAt: data.subscription?.expiresAt || data.expiresAt,
       });
+      // Salinan lokal disamakan dengan langganan otoritatif server
+      // (sesudah aktivasi agar registry anti-restack tetap tercatat).
+      try { applyServerSubscription(data.subscription); } catch { /* aktivasi lokal sudah tercatat */ }
       setIsSuccess(true);
+    } catch {
+      setTrialError("Terjadi kesalahan jaringan saat mengaktifkan uji coba gratis.");
     } finally {
       setIsProcessing(false);
     }
   };
 
   const handleActivateFreeCoupon = async () => {
-    if (isTrial || finalTotal > 0 || !appliedVoucher) return;
+    if (isTrial || finalTotal > 0 || isProcessing || !appliedVoucher || appliedVoucher.planId !== selectedPlan.id) return;
     setCouponError("");
     setIsProcessing(true);
     setProcessingStep(`Mengaktifkan ${selectedPlan.name} dengan kupon ${appliedVoucher.code}...`);
     try {
-      const res = await fetch("/api/payment/duitku/activate-free-coupon", {
+      // Revalidasi quote seperti jalur berbayar: kupon bisa diturunkan
+      // dari 100% / bonus-durasi berubah sesudah tampil, total UI Rp0
+      // tidak boleh mengaktifkan paket atas syarat lama.
+      try {
+        const qRes = await fetchWithTimeout("/api/pricing/quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...userAuthHeaders() },
+          body: JSON.stringify({ planId: selectedPlan.id, couponCode: appliedVoucher.code, email: userProfile.email, renew: isRenewMode }),
+        }, 8000);
+        const qData = await safeParseJson(qRes);
+        if (qData?.success && !quoteMatchesDisplay(qData, {
+          planId: selectedPlan.id, price: selectedPlan.price, total: 0,
+          discount: appliedVoucher.discount, prorateDiscount: effectiveProratedDiscount,
+          bonusDays: appliedVoucher.bonusDays || 0, durationDays: selectedPlan.durationDays,
+        })) {
+          void syncSubscriptionPlans();
+          setCouponError("Syarat kupon atau paket baru saja berubah. Periksa kembali kode kupon sebelum mengaktifkan.");
+          return;
+        }
+        if (!qData?.success && qRes.status >= 400 && qRes.status < 500 && qRes.status !== 429 && qRes.status !== 408) {
+          setAppliedVoucher(null);
+          setVoucherSuccess("");
+          setCouponError(qData?.error || "Kode kupon tidak lagi berlaku.");
+          return;
+        }
+      } catch { /* jaringan/timeout: server aktivasi penjaga akhir */ }
+      const res = await fetchWithTimeout("/api/payment/duitku/activate-free-coupon", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...userAuthHeaders() },
         body: JSON.stringify({
@@ -955,21 +1355,46 @@ export default function Checkout() {
           customerName: userProfile.name || "Pengguna Portal Uang",
           userId: userProfile.email,
         }),
-      });
+      }, 30000);
       const data = ((await safeParseJson(res)) ?? {}) as any;
-      if (data?.success) {
+      const freeExpiryMs = Date.parse(data?.subscription?.expiresAt || data?.expiresAt || "");
+      const freeAmount = Number(data?.amount ?? data?.total ?? 0);
+      if (data?.success && (!Number.isFinite(freeExpiryMs) || freeExpiryMs <= Date.now() || !Number.isFinite(freeAmount) || freeAmount > 0)) {
+        setCouponError("Aktivasi kupon belum terkonfirmasi sebagai paket gratis yang masih aktif. Periksa dashboard sebelum mencoba lagi, atau hubungi dukungan lewat halaman kontak.");
+      } else if (data?.success) {
+        // Bonus/durasi dari respons server bila dikirim (wajib utuh),
+        // fallback quote hanya bila field benar-benar absen. Nilai
+        // korup tidak disamarkan jadi bonus quote: expiry server tetap
+        // otoritatif, durationDays lokal tidak melebihkan janji.
+        const serverBonus = data.bonusDays === undefined || data.bonusDays === null
+          ? (appliedVoucher.bonusDays || 0)
+          : (() => { const b = strictQuoteInt(data.bonusDays); return b !== null && b >= 0 && b <= 3650 ? b : 0; })();
+        const serverDuration = data.planDurationDays === undefined || data.planDurationDays === null
+          ? selectedPlan.durationDays
+          : (() => { const d = strictQuoteInt(data.planDurationDays); return d !== null && d >= 1 && d <= 3650 ? d : undefined; })();
         setDuitkuInvoice({
-          merchantOrderId: safeText(data.merchantOrderId),
+          merchantOrderId: safeText(data.merchantOrderId).trim() || `SRV-${selectedPlan.id}-${canonicalEmailKey(userProfile.email)}-${freeExpiryMs}`,
           paymentMethodName: safeText(data.paymentMethodName) || `Kupon Promo (${appliedVoucher.code})`,
           amount: 0,
+          bonusDays: serverBonus,
+          planDurationDays: serverDuration,
+          planId: selectedPlan.id,
         });
+        // Aktivasi dulu (registry anti-restack + expiry/bonus/durasi
+        // snapshot server), lalu salinan lokal disamakan ke langganan
+        // otoritatif server; bila tidak ada, sinkronkan dari server.
+        activateUserPlan(
+          selectedPlan.id,
+          safeText(data.paymentMethodName) || `Kupon ${appliedVoucher.code}`,
+          0,
+          safeText(data.merchantOrderId).trim() || undefined,
+          {
+            expiresAt: data.subscription?.expiresAt || data.expiresAt,
+            bonusDays: serverBonus,
+            planDurationDays: serverDuration,
+          }
+        );
         if (!applyServerSubscription(data.subscription)) {
-          activateUserPlan(
-            selectedPlan.id,
-            safeText(data.paymentMethodName) || `Kupon ${appliedVoucher.code}`,
-            0,
-            safeText(data.merchantOrderId)
-          );
           syncUserSubscriptionFromServer(userProfile.email).catch(() => {});
         }
         setIsSuccess(true);
@@ -1010,13 +1435,28 @@ export default function Checkout() {
     a.remove();
   };
 
-  const calculatedExpiry: any = calculateSubscriptionExpiration(selectedPlan.id);
-  const expiryDate = new Date(calculatedExpiry?.expiresAt);
+  const calculatedExpiry = (() => {
+    const renewFrom = isRenewMode && userProfile.subscription?.status === "active"
+      ? userProfile.subscription.expiresAt : undefined;
+    const base = calculateSubscriptionExpiration(selectedPlan.id, new Date(), renewFrom);
+    // Estimasi sukses memakai snapshot invoice (durasi+bonus yang
+    // dibayar), bukan durasi paket hari ini; bonus korup tidak dicap
+    // diam-diam jadi 3650 hari di tampilan.
+    const snapDur = strictQuoteInt(duitkuInvoice?.planDurationDays);
+    const baseMs = snapDur !== null && snapDur >= 1 && snapDur <= 3650 && selectedPlan.id !== "free_trial"
+      ? Math.max(Date.now(), renewFrom ? new Date(renewFrom).getTime() : 0) + snapDur * 24 * 60 * 60 * 1000
+      : base.expiresAt.getTime();
+    const rawBonus = duitkuInvoice?.bonusDays ?? appliedBonusDays;
+    const bonus = strictQuoteInt(rawBonus);
+    const bonusDays = bonus !== null && bonus >= 0 && bonus <= 3650 ? bonus : 0;
+    return { expiresAt: new Date(baseMs + bonusDays * 24 * 60 * 60 * 1000) };
+  })();
+  const expiryDate = calculatedExpiry.expiresAt;
   const formattedExpiryDate = new Intl.DateTimeFormat(numLocale, {
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date((Number.isFinite(expiryDate.getTime()) ? expiryDate.getTime() : Date.now() + selectedPlan.durationDays * 24 * 60 * 60 * 1000) + (appliedVoucher?.bonusDays || 0) * 24 * 60 * 60 * 1000));
+  }).format(Number.isFinite(expiryDate.getTime()) ? expiryDate : new Date(Date.now() + totalDurationDays * 24 * 60 * 60 * 1000));
 
   const displayedInvoiceId =
     safeText(duitkuInvoice?.merchantOrderId) || (isTrial ? "TRIAL-OTOMATIS" : "Dibuat saat pilih metode");
@@ -1226,8 +1666,7 @@ export default function Checkout() {
                       </p>
                       <p>
                         Pembelian <span className="font-bold text-[#2563EB]">{selectedPlan.name}</span> akan menambah
-                        masa aktif <span className="font-bold text-[#2563EB]">{selectedPlan.durationDays + (appliedVoucher?.bonusDays || 0)} Hari</span>
-                        {appliedVoucher?.bonusDays ? ` (termasuk bonus kupon ${appliedVoucher.bonusDays} hari)` : ""}.
+                        masa aktif <span className="font-bold text-[#2563EB]">{totalDurationDays} Hari</span>{appliedBonusDays > 0 ? ` (termasuk bonus kupon +${appliedBonusDays} hari)` : ""}.
                       </p>
                       <div className="mt-1.5 pt-1.5 border-t border-blue-200/80 text-slate-700 font-medium">
                         Perkiraan masa aktif berakhir:{" "}
@@ -1237,7 +1676,7 @@ export default function Checkout() {
                             const now = new Date();
                             const baseDate = Number.isFinite(currentExpiry.getTime()) && currentExpiry > now ? currentExpiry : now;
                             const newExpiry = new Date(
-                              baseDate.getTime() + (selectedPlan.durationDays + (appliedVoucher?.bonusDays || 0)) * 24 * 60 * 60 * 1000
+                              baseDate.getTime() + totalDurationDays * 24 * 60 * 60 * 1000
                             );
                             return newExpiry.toLocaleDateString(numLocale, {
                               day: "numeric",
@@ -1336,11 +1775,11 @@ export default function Checkout() {
               </div>
 
               <div className="pt-4 border-t border-slate-100 text-xs space-y-2 bg-slate-50 p-3.5 rounded-xl">
-                {proratedDiscount > 0 && (
+                {effectiveProratedDiscount > 0 && (
                   <div className="flex justify-between items-center text-emerald-700 bg-emerald-50 -mx-3.5 -mt-3.5 px-3.5 py-2.5 mb-2 border-b border-emerald-200 rounded-t-xl">
                     <span className="font-medium">Potongan dari sisa masa paket lama:</span>
                     <span className="font-bold tracking-wider tabular-nums">
-                      -Rp {proratedDiscount.toLocaleString(numLocale)}
+                      -Rp {effectiveProratedDiscount.toLocaleString(numLocale)}
                     </span>
                   </div>
                 )}
@@ -1371,15 +1810,23 @@ export default function Checkout() {
                   <input
                     type="text"
                     value={voucherCode}
-                    onChange={(e) => setVoucherCode(e.target.value)}
+                    disabled={voucherChecking}
+                    onChange={(e) => {
+                      setVoucherCode(e.target.value);
+                      if (appliedVoucher && e.target.value.trim().toUpperCase() !== appliedVoucher.code) {
+                        setAppliedVoucher(null);
+                        setVoucherSuccess("");
+                      }
+                    }}
                     placeholder="Masukkan kode kupon"
                     className="flex-1 min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] rounded-xl px-3.5 py-2 text-xs text-slate-900 uppercase tracking-wider outline-none"
                   />
                   <button
                     type="submit"
-                    className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-colors"
+                    disabled={voucherChecking}
+                    className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold rounded-xl text-xs transition-colors"
                   >
-                    Gunakan
+                    {voucherChecking ? "Memeriksa..." : "Gunakan"}
                   </button>
                 </form>
 
@@ -1422,6 +1869,20 @@ export default function Checkout() {
                 <div className="flex justify-between text-xs text-[#2563EB] font-semibold">
                   <span>{`Kupon Promo (${appliedVoucher?.code})`}</span>
                   <span>- Rp {extraVoucherDiscount.toLocaleString(numLocale)}</span>
+                </div>
+              )}
+
+              {effectiveProratedDiscount > 0 && (
+                <div className="flex justify-between text-xs text-emerald-700 font-medium">
+                  <span>Potongan sisa masa aktif sebelumnya</span>
+                  <span>- Rp {effectiveProratedDiscount.toLocaleString("id-ID")}</span>
+                </div>
+              )}
+
+              {appliedVoucher && appliedVoucher.planId === selectedPlan.id && (appliedVoucher.bonusDays || 0) > 0 && (
+                <div className="flex justify-between text-xs text-emerald-700 font-medium">
+                  <span>Bonus masa aktif kupon</span>
+                  <span>+ {appliedVoucher.bonusDays} hari</span>
                 </div>
               )}
 
@@ -1480,6 +1941,13 @@ export default function Checkout() {
                   </div>
                 </div>
 
+                {trialError && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-rose-700">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{trialError}</span>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={handleActivateFreeTrial}
@@ -1499,7 +1967,7 @@ export default function Checkout() {
                   )}
                 </button>
               </div>
-            ) : finalTotal === 0 && checkoutStep === "select" ? (
+            ) : finalTotal === 0 && appliedVoucher && appliedVoucher.planId === selectedPlan.id && checkoutStep === "select" ? (
               <div className="bg-white border border-emerald-300 rounded-3xl p-6 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-6">
                 <div className="text-center py-4">
                   <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 mx-auto mb-4">
@@ -2401,7 +2869,7 @@ export default function Checkout() {
               </div>
               <div className="flex justify-between text-slate-500">
                 <span>Durasi Masa Aktif:</span>
-                <span className="text-[#2563EB] font-bold">{selectedPlan.durationLabel}</span>
+                <span className="text-[#2563EB] font-bold">{selectedPlan.durationLabel}{(duitkuInvoice?.bonusDays ?? appliedBonusDays) > 0 ? ` + bonus ${duitkuInvoice?.bonusDays ?? appliedBonusDays} hari` : ""}</span>
               </div>
               <div className="flex justify-between text-slate-500">
                 <span>Berlaku Hingga:</span>

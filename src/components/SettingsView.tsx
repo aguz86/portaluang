@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NotificationSettings, ThemeMode } from '../types';
 import { ACCENT_COLORS, CURATED_THEMES, normalizeAccent, normalizeThemeMode } from '../utils/theme';
+import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
 import {
   Settings,
   BellRing,
@@ -51,26 +52,76 @@ const THEME_TYPEAHEAD_NAMES: Record<string, string> = {
 };
 
 // Roving tabindex radiogroup: panah/Home/End memilih + fokus mengikuti.
+
+const normalizeRadioTypeAhead = (s: string) => s.normalize('NFKC').toLowerCase().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+  .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
+  .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
+const isRadioImeComposing = (e: React.KeyboardEvent<HTMLButtonElement>) =>
+  e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
+// Safari bisa mengirim compositionend sebelum keydown Enter/Escape
+// konfirmasi kandidat, sehingga isComposing sudah false. Aktivasi
+// dalam 50ms sesudah compositionend masih bagian konfirmasi IME.
+// Timestamp compositionend dibagi lewat <html>: fokus bisa pindah elemen
+// (klik/panah) di antara compositionend Safari dan keydown Enter/Escape
+// konfirmasi kandidat, dan handler ini terduplikasi di 3 file — cap
+// per-elemen saja lolos di elemen/file tujuan. Umur negatif (jam sistem
+// mundur) tidak boleh mengunci aktivasi selamanya.
+const radioCompositionJustEnded = (el: HTMLButtonElement) => {
+  const endedAt = Math.max(
+    Number(el.dataset.compositionEndedAt || 0),
+    Number(document.documentElement.dataset.radioCompositionEndedAt || 0),
+  );
+  const age = Date.now() - endedAt;
+  return age >= 0 && age < 50;
+};
+const handleRadioCompositionEnd = (e: React.CompositionEvent<HTMLButtonElement>) => {
+  const now = String(Date.now());
+  e.currentTarget.dataset.compositionEndedAt = now;
+  document.documentElement.dataset.radioCompositionEndedAt = now;
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+const handleRadioCompositionStart = (e: React.CompositionEvent<HTMLButtonElement>) => {
+  // Komposisi mulai di tengah chord Space/buffer type-ahead: Space yang
+  // dilepas sesudah compositionend (>50ms) tidak boleh mengklik, dan
+  // huruf sesudah kandidat tidak boleh menyambung buffer sebelum IME.
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+  const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
+  if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
+};
+const handleRadioBlur = (e: React.FocusEvent<HTMLButtonElement>) => {
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+const handleRadioPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+
 const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   const keys = ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'];
   const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
-  // Komposisi IME (mis. memilih kandidat) tidak boleh dibajak panah/
-  // Home/End: handler pulang utuh, buffer type-ahead tidak disentuh.
-  // Safari/Android lama: komposisi IME dilaporkan sebagai key
-  // 'Process'/keyCode 229 tanpa isComposing. Enter/Space konfirmasi
-  // kandidat IME tidak boleh mengklik tombol native (return saja tidak
-  // cukup: aktivasi Enter terjadi di keydown), dan Enter yang ditahan
-  // (auto-repeat) tidak boleh mengklik berulang/membuka-tutup popover.
-  const composing = e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
-  if (composing || (e.repeat && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'))) {
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
+  const activation = key === 'Enter' || key === ' ';
+  // Komposisi IME tidak boleh dibajak. Enter/Space konfirmasi kandidat,
+  // pintasan Ctrl/Alt/Meta+Enter/Space, dan aktivasi sesaat sesudah
+  // compositionend (urutan Safari) tidak boleh mengklik tombol native.
+  // Enter/Space ditahan juga tidak mengklik berulang; tanda Space awal
+  // tetap disimpan agar satu aktivasi keyup yang sah tetap terjadi.
+  const composing = isRadioImeComposing(e);
+  const blockedActivation = activation && (composing || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget));
+  if (composing || blockedActivation || (activation && e.repeat)) {
+    if (activation) e.preventDefault();
+    if (blockedActivation) delete e.currentTarget.dataset.spaceKeyDownAt;
     return;
   }
-  // Tahan huruf = auto-repeat: satu lompatan saja, bukan siklus tema
-  // berkedip + klik/persist berulang sampai tombol dilepas. Panah
-  // yang ditahan tetap navigasi berulang seperti radio native.
-  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
-  const typeAhead = key.length === 1 && key !== ' ' && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
+  if (key === ' ') e.currentTarget.dataset.spaceKeyDownAt = String(Date.now());
+  else delete e.currentTarget.dataset.spaceKeyDownAt;
+  // Huruf satu code point (termasuk astral) dan rangkaian huruf+combining
+  // mark (mis. e + aksen) adalah type-ahead; nama tombol seperti Dead
+  // bukan. Tahan huruf tetap satu lompatan, bukan siklus berkedip.
+  const printableKey = [...key].length === 1 || (/^[\p{L}\p{M}]+$/u.test(key) && /\p{M}/u.test(key));
+  const typedKey = printableKey ? normalizeRadioTypeAhead(key) : '';
+  const typeAhead = !!typedKey && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
   if (!keys.includes(key) && !typeAhead) {
     // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
     // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
@@ -89,7 +140,14 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
   // tombol yang tidak terlihat (mis. varian responsif yang disembunyikan).
   const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
-    .filter((item) => !item.disabled && item.getClientRects().length > 0);
+    .filter((item) => item.closest('[role="radiogroup"]') === group && !item.disabled
+      && item.getClientRects().length > 0 && !item.closest('[hidden],[aria-hidden="true"],[inert]')
+      && getComputedStyle(item).visibility !== 'hidden'
+      // Opsi opacity:0/content-visibility:hidden masih punya rect dan
+      // visibility visible: fokus keyboard tidak boleh mendarat di
+      // pilihan yang tidak terlihat user.
+      && (typeof item.checkVisibility !== 'function'
+        || item.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
   const idx = items.indexOf(e.currentTarget);
   if (idx < 0 || items.length === 0) return;
   // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
@@ -119,13 +177,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     // Normalisasi: huruf beraksen jadi huruf dasar, spasi/tanda baca
     // dibuang — nama dua kata bisa diketik tanpa spasi ("warmsand",
     // "darkyellow", "slateblack") karena Space adalah aktivasi tombol.
-    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
-      .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
-      .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
-    const typed = normalize(key);
-    if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
+    const typed = typedKey;
     // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
     // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
     // bukan sambungan buffer lama ("e" Emerald, klik Clean, "m" harus
@@ -144,12 +196,13 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
       // ("Warm Sand" hanya cocok "warm..." sebelum ini).
       const full = [label, ...(item.dataset.typeaheadNames || '').split('|')];
       return [...full, ...full.flatMap((n) => n.split(/\s+/))]
-        .map(normalize).filter(Boolean);
+        .map(normalizeRadioTypeAhead).filter(Boolean);
     };
     // Indeks saja tidak cukup: opsi terlihat bisa berubah karena resize/
     // breakpoint <800ms, indeks sama lalu menunjuk opsi lain. Buffer hanya
     // sah bila identitas nama opsi saat ini sama dengan tujuan terakhir.
-    const prev = now - Number(g.dataset.typeAheadAt || 0) < 800
+    const bufferAge = now - Number(g.dataset.typeAheadAt || 0);
+    const prev = bufferAge >= 0 && bufferAge < 800
       && Number(g.dataset.typeAheadTarget) === idx
       && (!g.dataset.typeAheadTargetKey || namesOf(e.currentTarget).includes(g.dataset.typeAheadTargetKey))
       ? (g.dataset.typeAheadBuffer || '') : '';
@@ -201,9 +254,11 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
     target = items.indexOf(nearest);
   } else {
+    const rtl = getComputedStyle(group as HTMLElement).direction === 'rtl';
+    const forward = key === 'ArrowDown' || (rtl ? key === 'ArrowLeft' : key === 'ArrowRight');
     target = key === 'Home' ? 0
       : key === 'End' ? items.length - 1
-      : (key === 'ArrowRight' || key === 'ArrowDown')
+      : forward
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
@@ -216,6 +271,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     delete g.dataset.typeAheadTarget;
     delete g.dataset.typeAheadTargetKey;
   }
+  items.forEach((item) => delete item.dataset.spaceKeyDownAt);
   e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
@@ -228,7 +284,18 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
 // Space mengaktifkan tombol native di keyup: bila komposisi IME masih
 // berjalan saat Space dilepas, cegah klik tema/bahasa yang tidak disengaja.
 const handleRadioGroupKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-  if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
+  if (e.key === 'Process') { e.preventDefault(); delete e.currentTarget.dataset.spaceKeyDownAt; return; }
+  const key = e.key === 'Spacebar' ? ' ' : e.key;
+  if (key !== ' ') return;
+  const startedHere = Number(e.currentTarget.dataset.spaceKeyDownAt || 0);
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  if (group) group.querySelectorAll<HTMLButtonElement>('[role="radio"]').forEach((item) => delete item.dataset.spaceKeyDownAt);
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+  // Space hanya mengaktifkan bila keydown-nya mulai di opsi ini dan
+  // dilepas tanpa komposisi IME/modifier pintasan. Ini menutup chord
+  // tahan Space lalu panah/klik pindah fokus: keyup di opsi baru
+  // tidak boleh ikut memilih/menutup popover.
+  if (!startedHere || isRadioImeComposing(e) || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget)) e.preventDefault();
 };
 
 interface SettingsViewProps {
@@ -264,7 +331,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [disconnecting, setDisconnecting] = useState<boolean>(false);
   const [showManualInput, setShowManualInput] = useState<boolean>(false);
 
-  const effectiveUserId = propUserId || localStorage.getItem('auraledger_user_id') || 'pengguna@portaluang.id';
+  // Identitas Telegram/pengingat hanya akun yang sedang masuk. Fallback
+  // user_id mentah/email karangan lama bisa memutuskan/mengirim atas nama
+  // akun lain di browser bersama; prop yang tidak se-inbox diabaikan.
+  const authIdentity = getCurrentAuthIdentity();
+  const effectiveUserId = authIdentity.key &&
+    (!propUserId || canonicalEmailKey(propUserId) === authIdentity.key)
+    ? authIdentity.email
+    : '';
 
   useEffect(() => {
     setLocalSettings(settings);
@@ -286,6 +360,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisconnectTelegram = async () => {
+    if (!effectiveUserId) { showToast('Masuk dulu sebelum memutuskan Telegram.'); return; }
     const disconnectConfirmed = await userConfirm(
       'Apakah kamu yakin ingin memutuskan koneksi bot Telegram? Kamu bisa menghubungkannya lagi kapan saja.',
       { title: 'Putuskan Koneksi Telegram', confirmLabel: 'Ya, putuskan', danger: true },
@@ -449,7 +524,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   role="radio"
                   aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                   tabIndex={selected ? 0 : -1}
-                  onKeyDown={handleRadioGroupKeyDown} onKeyUp={handleRadioGroupKeyUp}
+                  onKeyDown={handleRadioGroupKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown} onKeyUp={handleRadioGroupKeyUp}
                   aria-label={`Tema ${theme.name}. ${theme.description}${theme.recommended ? '. Rekomendasi' : ''}`}
                   data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                   onClick={(e) => {
@@ -518,7 +593,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       role="radio"
                       aria-checked={selected} aria-posinset={accentIdx + 1} aria-setsize={ACCENT_COLORS.length}
                       tabIndex={selected ? 0 : -1}
-                      onKeyDown={handleRadioGroupKeyDown} onKeyUp={handleRadioGroupKeyUp}
+                      onKeyDown={handleRadioGroupKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown} onKeyUp={handleRadioGroupKeyUp}
                       className={`scroll-mt-28 min-h-[52px] flex items-center gap-2 pl-2 pr-3 py-2 rounded-2xl border text-xs font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${selected ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white' : 'border-slate-200 bg-slate-50 hover:border-slate-400'}`}
                     >
                       <span className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ backgroundColor: a.value }}>
@@ -875,6 +950,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={async () => {
+              if (!effectiveUserId) {
+                showToast('Masuk dulu sebelum menguji pengingat.');
+                return;
+              }
               if (!isTelegramConnected) {
                 showToast('Hubungkan Telegram terlebih dahulu');
                 return;

@@ -62,7 +62,7 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
-import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, normalizePlanId, couponDateMs, couponReservedCount, planReservedCount } from './server/pricing';
+import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, normalizePlanId, couponDateMs, strictInt, strictNum, couponReservedCount, planReservedCount } from './server/pricing';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
@@ -660,16 +660,30 @@ async function startServer() {
   // IP+email kanonis (GET publik tidak ikut dibatasi bucket ini).
   const profileTrackLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `track:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`,
+    keyGenerator: (req: any) => `track:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || '').slice(0, 254))}`,
     message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
   });
-  app.use('/api/admin/track-user', profileTrackLimiter);
-  app.use('/api/admin/track-login', profileTrackLimiter);
+  // Cap IP saja juga wajib: bucket IP+email saja bisa dirotasi
+  // emailnya per request dari satu IP sehingga spam track/review
+  // memaksa baca DB tanpa batas (bucket baru tiap email).
+  const trackIpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `track-ip:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/admin/track-user', trackIpLimiter, profileTrackLimiter);
+  app.use('/api/admin/track-login', trackIpLimiter, profileTrackLimiter);
   const reviewPostLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-    keyGenerator: (req: any) => `review:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`,
+    keyGenerator: (req: any) => `review:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || '').slice(0, 254))}`,
     message: { success: false, error: 'Terlalu banyak ulasan dikirim. Silakan coba lagi dalam beberapa menit.' },
   });
+  const reviewIpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `review-ip:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak ulasan dikirim. Silakan coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/reviews', (req: any, res: any, next: any) => req.method === 'POST' ? reviewIpLimiter(req, res, next) : next());
   app.use('/api/reviews', (req: any, res: any, next: any) => req.method === 'POST' ? reviewPostLimiter(req, res, next) : next());
 
   // Initialize Gemini server-side client lazily/safely
@@ -1543,24 +1557,369 @@ async function startServer() {
   // Teks tampil dibersihkan dari kontrol/bidi/zero-width: nama profil
   // atau ulasan berisi U+202E dsb dulu bisa membalik/menyamarkan teks
   // di halaman publik dan daftar admin (spoofing tampilan).
-  const cleanDisplayText = (v: any, max: number): string =>
-    Array.from(String(v ?? '').normalize('NFKC')
-      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
-      .replace(/\s+/g, ' ').trim()).slice(0, max).join('');
+  const cleanDisplayText = (v: any, max: number): string => {
+    // Selain bidi/kontrol v12: ALM, soft-hyphen, grapheme-joiner,
+    // Hangul filler, variation selector, dan tag tak terlihat
+    // (U+E0001/U+E0020-E007F) dulu lolos dan bisa menyamarkan nama
+    // resmi/tautan. Tanda gabung beruntun dibatasi 3 (zalgo merusak
+    // layout daftar admin/publik), tanda gabung di awal dibuang.
+    const base = String(v ?? '').normalize('NFKC')
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+      .replace(/[\p{Cf}\u00ad\u034f\u061c\u061d\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufffd\ufdd0-\ufdef\ufffe\uffff\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D182}\u{13430}-\u{13438}\u{13447}-\u{13455}\u{1BC9D}\u{1BC9E}\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu, '')
+      .replace(/\s+/g, ' ').trim();
+    const out: string[] = [];
+    let marks = 0;
+    for (const ch of base) {
+      if (/\p{M}/u.test(ch)) { if (!out.length || ++marks > 3) continue; }
+      else marks = 0;
+      out.push(ch);
+      if (out.length >= max) break;
+    }
+    return out.join('').trim();
+  };
+  // Nama tampil tidak boleh menyamar jadi pihak resmi atau membawa
+  // kontak/tautan phishing (ulasan publik + daftar admin): token
+  // resmi, gabungan portal+uang/customer+service, URL/email/@handle,
+  // dan deret digit panjang ditolak ke fallback.
+  // Kerangka confusable: huruf Cyrillic/Greek yang mirip Latin
+  // (аdmin, suppοrt) dulu lolos token ASCII v13. v15: Cherokee,
+  // Armenian, Coptic, IPA/small-caps, dan Latin khusus (Ꭺdmin,
+  // օfficial, ⲁdmin, ɑdmin, ᴬdmin) juga dipetakan. Petakan ke
+  // Latin hanya untuk DETEKSI nama resmi; nama sah non-Latin
+  // tidak diubah.
+  const CONFUSABLE_MAP: Record<string, string> = {};
+  const mapConfusables = (chars: string, latin: string) => { for (const c of chars) CONFUSABLE_MAP[c] = latin; };
+  mapConfusables('аАαΑὰἀἁᾳᾴᾀᾁᾂᾃᾄᾅᾆᾇᾈᾉᾊᾋᾌᾍᾎᾏᾰᾱᾲᾳᾴᾶᾷᎪԱաⲁⲀɑᴀᴬª', 'a');
+  mapConfusables('вВβΒᏴԲբⲃⲂʙᴃß', 'b');
+  mapConfusables('сСϲϹᏟԾծⲥⲤᴄƈ¢', 'c');
+  mapConfusables('ԁԴդⲇⲆᴅɗđð', 'd');
+  mapConfusables('еЕєЄεΕὲἐἑἒἓἔἕᎬԵեⲉⲈəɛᴇ€', 'e');
+  mapConfusables('ꜰֆՖⲫⲪƒ', 'f');
+  mapConfusables('ԌԳգⲅⲄɡɢ', 'g');
+  mapConfusables('нНηΗἠἡἢἣἤἥἦἧᾐᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟὴήῆῇῂῃῄῆῇᎻհՀⲏⲎʜħɦ', 'h');
+  mapConfusables('іІїЇιΙὶἰἱἲἳἴἵἶἷῐῑῒΐῖῗᎢԻիⲓⲒɪɩı', 'i');
+  mapConfusables('јЈϳᎫՋջᴊ', 'j');
+  mapConfusables('кКκΚϰᏦԿկⲕⲔᴋƙ', 'k');
+  mapConfusables('ԼլⲗⲖʟł', 'l');
+  mapConfusables('мМμΜᎷՄմⲙⲘᴍ', 'm');
+  mapConfusables('ՆնՈոⲛⲚɴŋ', 'n');
+  mapConfusables('оОοΟὸὀὁὂὃὄὅὈὉὊὋὌὍօՕⲟⲞᴏø', 'o');
+  mapConfusables('рРρΡϱᏢՊպփՓⲡⲠᴘƥ', 'p');
+  mapConfusables('ԚՔքʠ', 'q');
+  mapConfusables('ՌռրⲣⲢʀɍ', 'r');
+  mapConfusables('ѕЅςσΣᏍՍꜱʂ§$', 's');
+  mapConfusables('тТτΤՏտⲧⲦᴛŧ', 't');
+  mapConfusables('υΥὑὒὓὔὕὖὗὙὛὝὟὺύῦῠῡῢΰῦῧսⲩⲨᴜʊʉ', 'u');
+  mapConfusables('νΝᏉՎվᴠʋʌ', 'v');
+  mapConfusables('ѡѠωΩὠὡὢὣὤὥὦὧᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯὼώῶῲῳῴῶῷⲱⲰᴡ', 'w');
+  mapConfusables('хХχΧԽխⲭⲬ', 'x');
+  mapConfusables('уУγΓᎩՅյʏɏ', 'y');
+  mapConfusables('ԶզⲍⲌᴢʐ', 'z');
+  mapConfusables('эЭєЄѣѢ', 'e');
+  mapConfusables('яЯгГґҐѓЃ', 'r');
+  mapConfusables('лЛпПπΠ', 'n');
+  mapConfusables('фФθΘϑ', 'o');
+  mapConfusables('цЦџЏ', 'u');
+  mapConfusables('шШщЩ', 'w');
+  mapConfusables('ъЪьЬҍ', 'b');
+  mapConfusables('һҺђЂ', 'h');
+  mapConfusables('ӏ', 'i');
+  mapConfusables('æÆ', 'ae');
+  mapConfusables('œŒ', 'oe');
+  mapConfusables('þÞ', 'th');
+// v16: aksara lain yang terbaca Latin di font umum dulu lolos
+// (🅰dmin negatif kotak, 🅐dmin lingkaran negatif, 🇦 regional,
+// ᚨdmin runik, 𐌀dmin Italic kuno, ⠁⠙⠍⠊⠝ braille, ɐdmin IPA
+// terbalik, ꓮdmin Lisu, ⰰdmin Glagolitik, ⴰdmin Tifinagh,
+// 𐒰dmin Osage, 𐌰dmin Gothik, 𐤀dmin Fenisia, ㄚdmin bopomofo).
+// Peta fonetik/visual hanya untuk deteksi nama resmi.
+mapConfusables('🅰🅐🇦ɐꓮⰰⰀⴰᚨᚪᛅᛆ𐌀𐒰𐌰𐤀ㄚ⠁', 'a');
+mapConfusables('🅱🅑🇧ꓐⰱⰁⴱᛒᛓ𐌁𐌱𐤁ㄅ⠃', 'b');
+mapConfusables('🅒🇨ꓚᚲᛍ𐌂Ⱌㄘ⠉', 'c');
+mapConfusables('🅓🇩ꓓⰴⰄⴷᛞᛑ𐌃𐒵𐌳𐤃ㄉ⠙ꝄꝅꝹꝺꞹ', 'd');
+mapConfusables('🅔🇪ꓰⰵⰅⴻᛖᛂ𐌄𐒶𐌴𐤄ㄜ⠑ɘɜ℮ℯ', 'e');
+mapConfusables('🅕🇫ꓩⱇⰗⴼᚠ𐌚𐒸𐍆ㄈ⠋ɟʄꝻꝼ', 'f');
+mapConfusables('🅖🇬ꓖⰳⰃⴳᚷᚵᚸ𐒹𐌲𐤂ㄍ⠛ꞠꞡꝽꝾ', 'g');
+mapConfusables('🅗🇭ꓦⱈⰘⵀᚺᚻᚼᚽ𐌇𐒺𐌷ㄏ⠓ɥꞍꞎ', 'h');
+mapConfusables('🅘🇮ꓲⰹⰉⰊⰋⵉᛁᛇ𐌉𐒻𐌹ㄧ⠊ℹꞮꞯㅣ', 'i');
+mapConfusables('🅙🇯ꓙⰼⰌⵊᛃᛄ𐒼𐌾ㄐ⠚ꞲꞳ', 'j');
+mapConfusables('🅚🇰ꓗⰽⰍⴽᚴᚳᛢᛣᛤᛱ𐌊𐒽𐌺𐤊ㄎ⠅ꝂꝃꞰꞱ', 'k');
+mapConfusables('🅛🇱ꓡⰾⰎⵍᛚᛛ𐌋𐒿𐌻𐤋ㄌ⠇ʅℓꝆꝇꝈꝉꞤꞥ', 'l');
+mapConfusables('🅜🇲ꓟⰿⰏⵎᛗᛘᛙ𐌌𐓀𐌼𐤌ㄇ⠍ʍɱꝿꞀ', 'm');
+mapConfusables('🅝🇳ꓠⱀⰐⵏᚾᚿᛀ𐌍𐓁𐌽𐤍ㄋ⠝ɲɳꞁꞐꞑ', 'n');
+mapConfusables('🅞🅾🇴ꓳⱁⰑᛟᚬᚭᚮ𐌏𐓂𐍉𐤏ㄛ⠕ɒɵɸℴꝊꝋꝌꝍㅇロ', 'o');
+mapConfusables('🅟🅿🇵ꓑⱂⰒᛈᛔ𐌐𐓅𐍀𐤐ㄆ⠏℘ꝐꝑꝒꝓꝔꝕ', 'p');
+mapConfusables('🅠🇶Ⱎᛩ𐌒𐌵𐤒ㄑ⠟ꝖꝗꝘꝙ', 'q');
+mapConfusables('🅡🇷ꓣⱃⰓⵔᚱᛦ𐌓𐓆𐍂𐤓ㄖ⠗ɹɺɻɼɽɾʁꝚꝛꝜꝝꞂꞃꞦꞧ', 'r');
+mapConfusables('🅢🇸ꓢⱄⰔⵙᛊᛋᛌ𐌔𐓇𐍃𐤎𐤑𐤔ㄙ⠎ʃʆꞄꞅꞨꞩ', 's');
+mapConfusables('🅣🇹ꓔⱅⰕⵜᛏᛐ𐌕𐓉𐍄𐤈𐤕ㄊ⠞ʈʇꞆꞇꞪꞫト', 't');
+mapConfusables('🅤🇺ꓴⱆⰖⵤᚢ𐌖𐓋𐌿ㄨ⠥', 'u');
+mapConfusables('🅥🇻ⰲⰂ𐌅𐓌ㄩ⠧Ꝟꝟ', 'v');
+mapConfusables('🅦🇼ꓪⱉⰙⵡᚹ𐓍𐍅𐤅ㄨ⠺ɯɰ', 'w');
+mapConfusables('🅧🇽ꓧᛎᛪ𐌗𐓎ㄒ⠭', 'x');
+mapConfusables('🅨🇾ꓬⵢᛨ𐓏ㄧ⠽ʎ', 'y');
+mapConfusables('🅩🇿ꓤⰸⰇⵣᛉ𐌆𐓐𐌶𐤆ㄗ⠵ʑʒʓ', 'z');
+// v17: IPA/Latin-extended sisa (ɔfficial, suppɔrt, Ɵfficial,
+// ɓilling), Deseret/Warang Citi/Canadian Aboriginal/Cherokee
+// small (sisa jujur v16), dan ligatur Latin dulu lolos.
+mapConfusables('ꜲꜳꜴꜵꜶꜷꜸꜹꜼꜽ𐐂𐐃𐐈𐐉𐐌𐐪𐐫𐐰𐐱𐐴𑢡𑢪𑢴𑢵𑢶𑣁𑣊𑣔𑣕𑣖ᐊᐋꭰꭺ', 'a');
+mapConfusables('ɓƀƁƂƄƅ𐐒𐐺𑢷𑣗', 'b');
+mapConfusables('ɕƇ𐐕𐐽ᒋᒍᒐꝮꝯ', 'c');
+mapConfusables('ɖƊƋƌ𐐔𐐼𑢴𑣔ꭣꭧꭩ꭫', 'd');
+mapConfusables('ƎƏƐɚɝɞʚ𐐁𐐇𐐩𐐯𑢨𑢰𑢭𑣈𑣐𑣍ᐁᐂꭱꭸꝪꝫ', 'e');
+mapConfusables('Ƒ𐐙𐑁', 'f');
+mapConfusables('ɠƓ𐐘𐑀𑢫𑣋ꭶꭸꭹꭺꭻꭼ', 'g');
+mapConfusables('ɥɧ𐐐𐐸𑢹𑢺𑢻𑢼𑣙𑣚𑣛𑣜ꭽꭾꭿꮀꮁꮂꮏ', 'h');
+mapConfusables('ɨƖƗ𐐀𐐆𐐨𐐮𑢦𑢮𑢷𑢸𑢹𑢺𑢻𑣆𑣎ᐃᐄꭲꭹꮟꮥꮨꮯꮵꝬꝭ', 'i');
+mapConfusables('ʝ𐐖𐐾𑢯𑣏ꭻ', 'j');
+mapConfusables('Ƙ𐐗𐐿𑢬𑣌ᑭᑯᑲꭷ', 'k');
+mapConfusables('ɫɬɭɮ𐐢𐑊𑢲𑣒ᓕᓗᓚꮃꮄꮅꮆꮇꮈꮬꮭꮮꮯꮰꮱꮲ', 'l');
+mapConfusables('𐐣𐑋𑢶𑣖ᒥᒧᒪꮉꮊꮋꮌꮍ', 'm');
+mapConfusables('Ɲƞɳ𐐤𐐥𐑌𐑍𑢠𑢳𑣀𑣓ᓂᓄᓇᖏᖑᖓꮎꮏꮐꮑꮒꮓꮔꮕ', 'n');
+mapConfusables('ɔƆƟɶɷʘƠơƢƣ𐐄𐐊𐐍𐐦𐐬𐐲𐐵𐑎𑢩𑢱𑢳𑣉𑣑𑣓ᐅᐆꭳꭺꮓꮩꮶꝎꝏ', 'o');
+mapConfusables('Ƥ𐐑𐐹𑢸𑣘ᐯᐱᐳᐸ', 'p');
+mapConfusables('ᖁᖂᖃꮖꮗꮘꮙꮚꮛ', 'q');
+mapConfusables('Ʀ𐐡𐑉𑢻𑣛ᕆᕈᕋ', 'r');
+mapConfusables('ƧƨƩƪʅ𐐝𐐟𐑅𐑇𑢽𑢾𑣝𑣞ᓯᓱᓴꮜꮝꮞꮟꮠꮡꮢꮳꮴꮵꮶꮷꮸ', 's');
+mapConfusables('ƬƭƮʈꝤꝥ𐐓𐐛𐐜𐐻𐑃𐑄𑢲𑢵𑣒𑣕ᑎᑐᑕᖦᖨᖪꮤꮦꮨꮭꮮꮯꮰꮱꮲꮳꮴꮵꮶꮷꮸ', 't');
+mapConfusables('Ʊ𐐅𐐋𐐎𐐭𐐳𐐶𑢧𑢯𑢿𑣇𑣏𑣟ꭴꭻꮔꮚꮡꮪꮷꮽꝰ', 'u');
+mapConfusables('ƲꝠꝡ𐐚𐑂𑢿𑣟ꭵꭼꮂꮈꮕꮛꮢꮫꮲꮸꮾᕕᕗᕙ', 'v');
+mapConfusables('Ɯ𐐍𐐎𐐵𐐶𑢢𑣂ꮹꮺꮻꮼꮽꮾ', 'w');
+mapConfusables('ƳƴɣƔ𐐏𐐷𑢣𑢤𑢥𑢮𑣃𑣄𑣅𑣎ᔨᔪᔭꮿ', 'y');
+mapConfusables('ƵƶƷʒƸƹƺƻƼƽƾꝢꝣ𐐞𐐠𐑆𐑈', 'z');
+// v22: ©/₵/Ɔ terbaca C (©S Budi/ƆS Budi dulu lolos).
+mapConfusables('©₵Ɔ', 'c');
+
+  const confusableSkeleton = (s: string): string => Array.from(s).map((c) => CONFUSABLE_MAP[c] || c).join('');
+  const isReservedDisplayName = (name: string): boolean => {
+    const flat = confusableSkeleton(name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')).toLowerCase();
+    if (/https?:|www\.|@|\.(com|net|org|id|io|xyz|top|click)\b/.test(flat)) return true;
+    if (flat.replace(/\D/g, '').length >= 9) return true;
+    // Badge verifikasi palsu (✅✔🛡) menyamar akun resmi.
+    if (/[\u2705\u2713\u2714\u2611\u269C\u2B50\u{1F451}\u{1F3C5}\u{1F5F8}\u{1F5F9}\u{1F6E1}\u{1F535}\u{1F7E2}\u{1F194}\u{1F197}\u{1F199}\u{1FAAA}\u{1F396}\u{1F7E6}\u{1F537}\u{1F7E6}\u{1F7E9}\u{1F7E8}\u{1F7E7}\u{1F7EA}\u{1F7EB}\u{1F7EC}\u{1F7ED}\u{1F7EE}\u{1F7EF}\u{1F7F0}\u{1F7F1}\u{1F7F2}\u{1F7F3}\u{1F7F4}\u{1F7F5}\u{1F7F6}\u{1F7F7}\u{1F7F8}\u{1F7F9}\u{1F7FA}\u{1F7FB}\u{1F7FC}\u{1F7FD}\u{1F7FE}\u{1F7FF}\u{1F534}\u{1F7E0}\u{1F7E1}\u{1F7E3}\u{1F7E4}\u{1F7E5}\u{1F191}\u{1F192}\u{1F193}\u{1F195}\u{1F196}\u{1F198}\u{1F31F}\u{1F3C6}\u{1F947}\u{1F948}\u{1F949}\u{1F4A0}\u{1F538}\u{1F539}\u{1F530}\u26AA\u26AB\u2B55\u2B1B\u2B1C]/u.test(name)) return true;
+    // Nama resmi aksara non-Latin (管理员/客服/官方, 관리자/공식,
+    // ادمن/الدعم, אדמין, админ/модератор, แอดมิน, एडमिन) dulu
+    // lolos token Latin; cek frasa aslinya.
+    if (/管理员|客服|官方|支持团队|管理者|サポート|公式|관리자|고객지원|고객센터|공식|ادمن|الدعم|رسمي|خدمة العملاء|אדמין|תמיכה|админ|модератор|поддержка|официальный|администратор|служба поддержки|แอดมิน|ฝ่ายสนับสนุน|ทางการ|एडमिन|आधिकारिक|ადმინი|ադմին|αδμιν|υποστήριξη|επίσημο|管理員|管理人|支援團隊|運営|運営者|운영자|운영팀|quản trị|hỗ trợ|chính thức|ผู้ดูแล|pentadbir|sokongan|administrateur|officiel|beheerder|amministratore|supporto|ufficiale|адмін|підтримка|офіційний|wsparcie|yönetici|destek|مدیر|پشتیبانی|ایڈمن|অ্যাডমিন|সাপোর্ট|অফিসিয়াল|নিরাপত্তা|நிர்வாகி|నిర్వాహకుడు|ನಿರ್ವಾಹಕ|അഡ്മിൻ|એડમિન|ਐਡਮਿਨ|පරිපාලක|អ្នកគ្រប់គ្រង|ຜູ້ດູແລ|အက်ဒမင်/i.test(name)) return true;
+    // Simbol leet di tengah kata ($upport, adm!n, supp@rt) jangan
+    // memecah token sebelum deteksi.
+    const symbolFlat = flat.replace(/\$/g, 's').replace(/@/g, 'a').replace(/!/g, 'i').replace(/\|/g, 'i').replace(/\+/g, 't');
+    const tokens = symbolFlat.split(/[^a-z0-9]+/).filter(Boolean);
+    // Kerangka visual: l/I/1 tak terbedakan di banyak font
+    // (offlcial/porta1uang), rn terbaca m (adrnin), vv terbaca w.
+    // Kata resmi ikut ditransformasi sama agar perbandingan adil;
+    // Adminah/Badminton tetap sah (bukan kata resmi utuh).
+    const visual = (t: string) => t
+      .replace(/0/g, 'o').replace(/1/g, 'i').replace(/2/g, 'z').replace(/3/g, 'e')
+      .replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't')
+      .replace(/8/g, 'b').replace(/9/g, 'g').replace(/l/g, 'i')
+      .replace(/rn/g, 'm').replace(/vv/g, 'w');
+    const reservedWords = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'helpdesk', 'moderator', 'moderador', 'official', 'oficial', 'resmi', 'portaluang', 'jargonpayment', 'jargonpay', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemilik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'cs', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiel', 'ufficiale', 'beheerder', 'destek', 'wsparcie', 'verifikasi', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwalter'];
+    const reserved = new Set(reservedWords.map(visual));
+    if (tokens.some((t) => [t, t.replace(/\d+$/, ''), t.replace(/s$/, ''), t.replace(/\d+$/, '').replace(/s$/, '')].some((c) => reserved.has(visual(c))))) return true;
+    const joined = tokens.map(visual).join(' ');
+    if (/\bportai uang\b|\bcustomer (service|care|support)\b|\bhelp desk\b|\bcs portai\b|\btim (support|portai|bantuan|keamanan|security|biiiing|penagihan|refund|promo|hadiah|manajemen|management)\b|\blayanan (peianggan|bantuan|keamanan|refund|promo)\b|\bpusat (bantuan|iayanan)\b|\b(caii|contact) center\b|\bsupport team\b|\badmin team\b|\bofficiai account\b|\bakun terverifikasi\b|\bjargon payment\b|\b(promo|hadiah|giveaway|refund) (portai|uang|cs|admin|officiai|resmi)\b|\bportai (team|tim|crew|staff|staf|petugas|karyawan|pegawai)\b|\b(team|tim|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit) (portai|uang|jargon|biiiing|penagihan|verifikasi)\b|\bverifikasi (akun|portai|uang)\b|\bakun verifikasi\b|\bbiiiing (team|tim)\b|\b(divisi|bagian) (biiiing|penagihan)\b|\bcentang biru\b|\bblue (check|tick|badge)\b|\btanda verifikasi\b|\b(staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai|crew) [a-z]{3,}\b|\b[a-z]{3,} (staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai)\b|\biayanan (konsumen|nasabah)\b|\bdukungan (peianggan|teknis|konsumen|nasabah)\b|\btim (dukungan|iayanan|operasionai)\b|\bservice ciient\b|\bmusteri hizmetieri\b/.test(joined)) return true;
+    // Huruf dieja terpisah (a d m i n / p.o.r.t.a.l.u.a.n.g) dan
+    // gabungan tanpa spasi (adminportal/csportal/portaluangadmin/
+    // officialaccount): bentuk rapat kata resmi atau resmi+penanda
+    // resmi/brand = resmi. Substring bebas tidak ditolak agar
+    // Badminton/Adminah tetap sah.
+    const compact = visual(tokens.join('')).replace(/\d+$/, '');
+    if (reserved.has(compact) || compact === 'customerservice' || compact === 'helpdesk') return true;
+    if (compact.includes('portaiuang') || compact.includes('jargonpayment') || compact.includes('jargonpay')) return true;
+    if (compact.includes('centangbiru') || compact.includes('biuecheck') || compact.includes('biuetick')) return true;
+    // Kata resmi/brand ditempel nama tanpa spasi (AdminBudi,
+    // BudiOfficial, PortalBudi, RealAdmin) dulu lolos karena
+    // compound hanya resmi+penanda resmi. Sisa >=3 huruf di
+    // awal/akhir kata kuat = penyamaran; Adminah (sisa 2),
+    // Badminton (admin di tengah), Portal/Uang sendiri sah.
+    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient'];
+    if (strongCompact.some((w) => (compact.startsWith(w) && compact.length - w.length >= 3) || (compact.endsWith(w) && compact.length - w.length >= 3))) return true;
+    // v19: CS kapital ditempel nama (CSBudi/BudiCS) dulu lolos
+    // (sisa jujur v18); Csilla title-case tetap sah karena pola
+    // menuntut CS kapital persis + nama Kapital/akhiran CS.
+    if (/\bCS[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}CS\b/.test(name)) return true;
+    // v20: CS pemisah/variasi kapital/leet (C.S. Budi, C S Budi,
+    // CS-Budi, CsBudi, csBudi, CSBUDI, BudiCs, BUDICS, C5Budi)
+    // dulu lolos; Csilla tetap sah (satu kata title-case biasa).
+    if (/\bC\s*[.\-_/|:]\s*S\b|\bC\s+S\s+[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s+C\s+S\b/i.test(name)) return true;
+    if (/\b(?:Cs|cS|cs)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Cs|cS)\b|\bCS[A-Z]{3,}\b|\b[A-Z]{3,}CS\b|\bC5[A-Za-z]{3,}\b|\b[A-Za-z]{3,}C5\b/.test(name)) return true;
+    // v21: CS token terpisah segala pemisah (C)(S)Budi/C-S-Budi,
+    // dieja penuh (C S B u d i), simbol plus/leet (CS+Budi/C$Budi),
+    // CS di tengah camelCase (BudiCSSantoso/MyCSBudi), dan CS
+    // confusable (🅒🅢Budi/ⒸⓈBudi/C🅢Budi) dulu lolos. Nama polos
+    // csbudi/Csbudi tetap ambigu dan tidak ditolak; Csilla sah.
+    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === 's' && tokens.slice(2).join('').length >= 3) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === 's' && tokens.slice(0, -2).join('').length >= 3))) return true;
+    // v22: CS leet berpemisah (C.5 Budi/C-5-Budi/C 5 Budi/Budi C.5)
+    // dulu lolos; C5Budi/C5 Budi sudah tertolak token visual cs.
+    if (tokens.length >= 3 && ((tokens[0] === 'c' && tokens[1] === '5' && tokens.slice(2).join('').length >= 3) || (tokens[tokens.length - 2] === 'c' && tokens[tokens.length - 1] === '5' && tokens.slice(0, -2).join('').length >= 3))) return true;
+    if (tokens.length >= 5 && tokens.filter((t) => t.length === 1).length >= 4 && (/^cs[a-z]{3,}$/.test(compact) || /^[a-z]{3,}cs$/.test(compact))) return true;
+    if (/\b(?:CS|Cs|cS|cs)\s*[+&@#~^*=]\s*[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]\s*(?:CS|Cs|cS|cs)\b|\bC\s*[+&@#~^*=]\s*S\s+[A-Za-z]{3,}\b|\b[A-Za-z]{3,}\s*[+&@#~^*=]?\s*C\s*[+&@#~^*=]\s*S\b|\bC[$§][A-Za-z]{3,}\b|\b[A-Za-z]{3,}C[$§](?![A-Za-z])/i.test(name)) return true;
+    if (/\b[A-Z][a-z]+(?:CS|Cs|cS|cs)[A-Z][a-z]{2,}\b|\b[a-z]{2,}(?:CS|Cs|cS)[A-Z][a-z]{2,}\b/.test(name)) return true;
+    const compactChars = Array.from(name).filter((c) => /[\p{L}\p{N}]/u.test(c) || CONFUSABLE_MAP[c] || /^[a-z]$/i.test(c.normalize('NFKD')));
+    if (compactChars.length >= 5 && ((/^cs[a-z]{3,}$/.test(compact) && !(/^[cC]$/.test(compactChars[0]) && /^[sS5$§]$/.test(compactChars[1]))) || (/^[a-z]{3,}cs$/.test(compact) && !(/^[cC]$/.test(compactChars[compactChars.length - 2]) && /^[sS5$§]$/.test(compactChars[compactChars.length - 1]))))) return true;
+    // Kata resmi di tengah (MyAdminBudi/TheOfficialBudi) dulu
+    // lolos; Badminton aman (admin mulai indeks 1).
+    if (strongCompact.some((w) => { const i = compact.indexOf(w); return i >= 2 && compact.length - i - w.length >= 3; })) return true;
+    const compound = /^(admin|administrator|administrador|support|soporte|suporte|heipdesk|moderator|moderador|officiai|oficiai|resmi|system|sistem|verified|terverifikasi|owner|pemiiik|founder|manajemen|management|keamanan|security|promo|hadiah|giveaway|refund|biiiing|penagihan|cs|staff|staf|petugas|karyawan|pegawai|crew|divisi|bagian|departemen|unit|verifikasi)(portai|uang|team|tim|crew|staff|staf|petugas|karyawan|pegawai|jargon|cs|id|officiai|oficiai|resmi|support|admin|heipdesk|moderator|system|sistem|account|akun|center|centre|care|service|iayanan|bantuan|peianggan|verified|verifikasi|jargon|payment|promo|hadiah|giveaway|refund|biiiing|penagihan)$/;
+    const compoundRev = /^(portai|uang|tim|team|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit|verifikasi|biiiing|penagihan|cs|officiai|oficiai|resmi|jargon|payment|promo|hadiah|giveaway|refund)(admin|administrator|administrador|support|soporte|suporte|heipdesk|moderator|moderador|officiai|oficiai|resmi|system|sistem|verified|terverifikasi|owner|pemiiik|founder|manajemen|management|keamanan|security|cs|portai|uang|jargon|team|tim|crew|staff|staf|petugas|karyawan|pegawai|biiiing|penagihan|verifikasi)$/;
+    return compound.test(compact) || compoundRev.test(compact) || /^(cs|tim|team|officiai|resmi)(portai|uang)$/.test(compact);
+  };
+  const safeDisplayName = (v: any, max: number, fallback = ''): string => {
+    const name = cleanDisplayText(v, max);
+    // Nama hanya tanda baca/emoji/1 huruf bukan nama tampil sah.
+    if ((name.match(/\p{L}/gu) || []).length < 2) return fallback;
+    return !name || isReservedDisplayName(name) ? fallback : name;
+  };
+  // Teks ulasan publik: tautan/email/@handle/nomor panjang dibuang
+  // agar ulasan tidak jadi papan phishing berkedok testimoni.
+  // v14: samaran hxxp, spasi di skema/domain, [.] , domain polos
+  // tanpa skema (evil.com/path, wa.me/628..), email "nama at
+  // gmail dot com", dan digit fullwidth/Arab ikut dibuang.
+  const cleanReviewText = (v: any): string => cleanDisplayText(
+    String(v ?? '').normalize('NFKC')
+      // Karakter tak terlihat/format (variation selector suplemen
+      // U+E0100, U+206A, zero-width) dibuang DULU tanpa spasi:
+      // evil<tak terlihat>.com dulu lolos regex domain lalu tampil
+      // persis evil.com. Titik samaran aksara lain ikut dinormalkan.
+      .replace(/[\p{Cf}\u00ad\u034f\u061c\u061d\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufffd\ufdd0-\ufdef\ufffe\uffff\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D182}\u{13430}-\u{13438}\u{13447}-\u{13455}\u{1BC9D}\u{1BC9E}\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu, '')
+      .replace(/[\u3002\u2024\uff61\u06d4\u0964\u0965\u104a\u104b\u17d4\u17d5\u1803\ua4f8\u00b7\u30fb\uff65\u2027\ua60f]/g, '.')
+      .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (c) => String(c.codePointAt(0)! % 10))
+      .replace(/h(?:ttps?|[xX]{2}ps?|\*\*ps?)\s*(?:\[\:\]|\(\:\)|:)?\s*\/\/\S+/gi, ' ')
+      // v22: skema backslash (https:\\evil.com, https:/\/evil.com) dulu
+      // hanya domainnya yang terbuang, sisa skema tampil.
+      .replace(/\bhttps?\s*:\s*(?:\\\\|\/\\|\\\/)\s*\S+/gi, ' ')
+      .replace(/\bwww\s*(?:\[\.\]|\(\.\)|\{\.\}|\{dot\}|\[dot\]|\(dot\)|\.)\s*\S+/gi, ' ')
+      .replace(/[\w.+-]+\s*(?:@|\[at\]|\(at\)|\{at\}|\bat\b)\s*[\w-]+\s*(?:\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}|\.|\bdot\b)\s*[\w.-]+/gi, ' ')
+      .replace(/\[[0-9a-fA-F:]+\](?:\s*\/\s*\S*)?|\b(?:\d{1,3}\.){3}\d{1,3}(?:\s*\/\s*\S*)?/g, ' ')
+      .replace(/@[\w.]{2,}/g, ' ')
+      .replace(/\b[\w-]+\s*(?:\[\.\]|\(\.\)|\{\.\}|\{dot\}|\[dot\]|\(dot\)|\(\s*dot\s*\)|\bdot\b|\.|,)\s*(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|ly|ee|gg|app|dev|ai|my|sg|cc|tv|fm|am|sh|to|be|gl|gd|vc|ws|mobi|name|pro|asia|club|store|shop|fun|vip|live|life|world|today|agency|digital|finance|money|cash|pay|ink|ae|do|gy|su|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|pk|bd|ph|vn|th|mm|kh|la|bn|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|om|bh|jo|lb|iq|ir|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|zip|mov|us|eu|buzz|cam|icu|monster|rest|sbs|cfd|bond|cyou|qpon|quest|best|pics|photo|guru|expert|support|help|chat|social|network|company|business|group|team|zone|space|website|host|press|news|blog|page|cloud|email|market|trade|capital|fund|loan|credit|cards|bank|secure|security|win|prize|gift|free|promo|sale|discount|deals|coupon|offer|casino|bet|poker|games|game|lol|meme|art|design|studio|media|video|tube|stream|music|film|movie|cool|style|fashion|health|clinic|doctor|fitness|travel|tours|flights|hotel|house|home|properties|property|estate|food|restaurant|cafe|delivery|menu)(?![a-z0-9-])(?:\s*(?:\.|\bdot\b)\s*(?:id|co|ac|or|go|sch|my|net|com|org|uk|au|nz|za|br|mx|ar|tr|pl|es|it|fr|de|nl|be|ch|at|se|no|dk|fi|ie|pt|gr|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ee|ua|ru|cn|jp|kr|tw|hk|sg|th|vn|ph|in|pk|bd|lk|np|mm|kh|la|bn|ae|sa|qa|kw|om|bh|jo|lb|eg|ng|ke|gh|ma|dz|tn)(?![a-z0-9-]))*(?:\s*\/\s*\S*|[?#]\S*)?/gi, ' ')
+      .replace(/\b(?:ig|instagram|telegram|tiktok)\s*[:\-]\s*@?[\w.]{3,}|\b(?:ig|instagram|telegram|tiktok)\s+[\w]+[._][\w.]+/gi, ' ')
+      .replace(/\bIG\s+@?[\w.]{3,}|\b(?:dm|chat|hubungi|kontak|wa|whatsapp)\b[^.]{0,30}?\b(?:ig|instagram|telegram|tiktok|wa|whatsapp)\b\s*:?\s*@?[\w.]{3,}/gi, ' ')
+      .replace(/\b(?:wa|whatsapp|line|discord|signal|wechat|kakao(?:talk)?|skype|viber|snapchat|threads)\s*(?:id)?\s*[:\-]?\s*@?[\w.]{3,}/gi, ' ')
+      .replace(/\b(?:dm|chat|hubungi|kontak)\b[^.]{0,30}?\b(?:line|discord|signal|wechat|kakao(?:talk)?|skype|viber|snapchat|threads)\b\s*(?:id)?\s*:?\s*@?[\w.]{3,}/gi, ' ')
+      .replace(/\b(?:x|twitter|fb|facebook|youtube|github|linkedin|pinterest|reddit)\s*(?:id|username|handle)?\s*[:\-]\s*@?[\w.]{3,}|\b(?:tg|tele)\s+@?[\w.]{3,}|\b(?:twitter|facebook|youtube|github|linkedin|pinterest|reddit|telegram)\s+@?[\w]+[._][\w.]+|\bu\/[\w-]{3,}/gi, ' ')
+      .replace(/\b(?:dm|chat|hubungi|kontak)\b[^.]{0,30}?\b(?:x|twitter|fb|facebook|youtube|github|linkedin|reddit|tg|tele)\b\s*:?\s*@?[\w.]{3,}/gi, ' ')
+      .replace(/\b(?:kunjungi|visit|buka|klik|cek|ke)\s+[\w-]+\s+(?:com|net|org|xyz|top|click|site|online|link)(?![a-z0-9-])(?:\s*\/\s*\S*)?/gi, ' ')
+      // v22: platform lain berisyarat kontak (cari/akun/profil/follow
+      // instagram budisantoso) dan platform baru (mastodon/bluesky/
+      // twitch/steam/kick/rumble/odysee/vk/weibo/rednote/keybase/
+      // threema) dulu tampil; kalimat normal tanpa isyarat utuh.
+      .replace(/\b(?:cari|akun|profil|profile|follow|ikuti|add)\s+(?:di\s+|ke\s+|via\s+)?(?:ig|instagram|telegram|tiktok|mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s*:?\s*@?[\w.]{3,}/gi, ' ')
+      .replace(/\b(?:mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s*(?:id|username|handle)?\s*[:\-]\s*@?[\w.]{3,}|\b(?:mastodon|bluesky|bsky|twitch|steam|kick|rumble|odysee|vk|weibo|rednote|xiaohongshu|keybase|threema)\s+@?[\w]+[._][\w.]+/gi, ' ')
+      // v22: TLD bisnis/teknologi sisa (evil.technology/.solutions/
+      // .exchange/.billing/.checkout/.payments/.insurance/.software)
+      // dulu tampil; tanpa spasi sesudah titik agar kalimat normal
+      // "bagus. Technology ..." tidak ikut terbuang.
+      .replace(/\b[\w-]+\.(?:technology|solutions|services|systems|global|exchange|financial|billing|checkout|payments|insurance|academy|software|international|photography|graphics|computer|engineering|construction|consulting|partners|holdings|ventures|education|institute|foundation|accountant|mortgage|slots|bingo|lotto|betting|holiday|vacations|cruises|autos|cars|cleaning|repair|builders|contractors|legal|lawyer|attorney|tax|investments)(?![a-z0-9-])(?:\s*\/\s*\S*|[?#]\S*)?/gi, ' ')
+      // v22: nomor HP dieja kata (nol delapan satu dua ...) dulu
+      // tampil utuh; deret >=9 kata digit ID/EN dibuang, deret
+      // pendek normal ("satu dua tiga empat lima bintang") utuh.
+      .replace(/\b(?:(?:nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)[\s-]+){8,}(?:nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)\b/gi, ' ')
+      .replace(/(?:\+?\d[\s().-]?){9,}\d/g, ' '), 500);
+  // Tanggal tampil legacy: epoch detik/ms dibaca, tanggal mustahil/
+  // masa depan jauh/epoch 1970 tidak ditampilkan mentah ke admin.
+  const cleanIsoDate = (v: any): string => {
+    let ms = NaN;
+    if (typeof v === 'number' && Number.isFinite(v)) ms = v < 1e12 ? v * 1000 : v;
+    else if (typeof v === 'string' && /^\d{10,13}$/.test(v.trim())) { const n = Number(v.trim()); ms = n < 1e12 ? n * 1000 : n; }
+    else if (typeof v === 'string') ms = Date.parse(v);
+    if (!Number.isFinite(ms) || ms < Date.UTC(2000, 0, 1) || ms > Date.now() + 5 * 60 * 1000) return '';
+    return new Date(ms).toISOString();
+  };
   const safeAvatarUrl = (v: any): string => {
     const raw = String(v || '').trim();
     if (!raw || raw.length > 500) return '';
+    // Parser URL membuang tab/newline dan menormalkan backslash:
+    // bentuk mentah begitu bisa menyamarkan host sebenarnya.
+    if (/[\s\\\u0000-\u001f\u007f]/.test(raw)) return '';
     try {
       const u = new URL(raw);
-      const host = u.hostname.toLowerCase();
+      // Titik akhir dibuang dulu: 'localhost.'/'foo.local.' dulu
+      // lolos cek persis/suffix dan tetap resolve ke host internal.
+      const host = u.hostname.toLowerCase().replace(/\.+$/, '');
       // Hanya https publik tanpa kredensial/port aneh/IP literal/
       // localhost: avatar dimuat browser admin, URL internal/pixel
       // pelacak ber-IP literal tidak boleh ikut tersimpan.
       if (u.protocol !== 'https:' || u.username || u.password) return '';
       if (u.port && u.port !== '443') return '';
-      if (!host.includes('.') || host === 'localhost' || host.endsWith('.local')) return '';
-      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return '';
-      return u.toString().slice(0, 500);
+      if (!host.includes('.') || host === 'localhost' || host.length > 253) return '';
+      // Label DNS sah saja: underscore/label kosong/awalan-akhiran
+      // hyphen/label >63 dulu lolos parser URL.
+      if (host.split('.').some((l) => !l || l.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l))) return '';
+      if (/\.(localhost|local|localdomain|internal|lan|home|corp|intranet|private|onion|invalid|test|example|arpa|alt)$/.test(host)) return '';
+      if (host === 'portaluang.id' || host.endsWith('.portaluang.id') || host === 'sugarceve.my.id' || host.endsWith('.sugarceve.my.id') || host === 'skillhub.my.id' || host.endsWith('.skillhub.my.id') || host === 'portaluang.go.altare.global') return '';
+      if (host === 'metadata.google.internal' || host === 'metadata.google.com' || host === 'metadata.goog' || host === 'broadcasthost') return '';
+      // Label internal di subdomain host publik mana pun
+      // (localhost.evil.com/metadata.evil.com) bisa di-resolve
+      // wildcard DNS penyerang ke layanan internal.
+      if (host.split('.').some((l) => ['localhost', 'metadata', 'internal', 'intranet', 'localdomain', 'broadcasthost', 'instance-data'].includes(l))) return '';
+      if (host.endsWith('.translate.goog')) return '';
+      if (host.split('.').some((l) => ['imageproxy', 'imgproxy', 'thumbor', 'corsproxy', 'allorigins', 'proxy', 'cors', 'openproxy', 'webproxy', 'fetchproxy', 'redirect', 'redirector', 'urlshortener', 'shortlink'].includes(l))) return '';
+      // v22: label proxy bertanda hubung/gabungan (image-proxy,
+      // proxy-cdn, proxycdn) dulu lolos cek label persis.
+      if (host.split('.').some((l) => /(?:^|-)proxy(?:-|$)/.test(l) || /proxy(?:cdn|server|api|image|img|fetch)/.test(l) || l === 'proxies')) return '';
+      // Wildcard-DNS publik yang resolve ke IP tertanam/internal
+      // (127.0.0.1.nip.io, lvh.me) dan tunnel ke mesin pribadi
+      // melewati cek IP literal v13.
+      if (/(^|\.)(nip\.io|sslip\.io|xip\.io|xip\.name|lvh\.me|localtest\.me|vcap\.me|traefik\.me|local\.gd|fuf\.me|ngrok\.io|ngrok-free\.app|ngrok\.app|ngrok\.dev|zrok\.io|localhost\.run|bore\.pub|pinggy\.io|pinggy\.link|devtunnels\.ms|rbndr\.us|rebind\.network|tunnelmole\.net|localxpose\.io|telebit\.io|packetriot\.net|cfargotunnel\.com|trycloudflare\.com|loca\.lt|localtunnel\.me|serveo\.net|pagekite\.me|ts\.net|github\.dev|gitpod\.io|repl\.co|replit\.dev|replit\.app|stackblitz\.io|csb\.app|glitch\.me|webhook\.site|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|ceye\.io|requestbin\.com|pipedream\.net|hookbin\.com|beeceptor\.com|mockbin\.org|ngrok-free\.dev|serveousercontent\.com|localcan\.dev|expose\.sh|sharedwithexpose\.com|instatunnel\.my|bit\.ly|t\.co|tinyurl\.com|rb\.gy|cutt\.ly|shorturl\.at|is\.gd|v\.gd|ow\.ly|buff\.ly|rebrand\.ly|bl\.ink|s\.id|wa\.me|lnkd\.in|goo\.gl|youtu\.be|fb\.watch|amzn\.to|a\.co|x\.co|trib\.al|dlvr\.it|ift\.tt|snip\.ly|soo\.gd|href\.li|anonym\.to|duckduckgo\.com|l\.instagram\.com|lm\.facebook\.com|l\.facebook\.com|out\.reddit\.com|cc\.bingj\.com|images\.weserv\.nl|wsrv\.nl|r\.jina\.ai|external-content\.duckduckgo\.com|corsproxy\.io|corsproxy\.org|corsproxy\.com|api\.allorigins\.win|allorigins\.win|api\.codetabs\.com|codetabs\.com|thingproxy\.freeboard\.io|whateverorigin\.org|cors-anywhere\.herokuapp\.com|proxy\.cors\.sh|corsproxy\.link|test\.cors\.workers\.dev|jsonp\.afeld\.me|textance\.herokuapp\.com|translate\.google\.com|translate\.goog|webcache\.googleusercontent\.com|cc\.bingj\.com|imageproxy\.ifunny\.co|images1-focus-opensocial\.googleusercontent\.com|thumbor\.[a-z0-9.-]+|imgproxy\.[a-z0-9.-]+|imageproxy\.[a-z0-9.-]+|i[0-2]\.wp\.com|photon\.wp\.com|s\.wordpress\.com|api\.scrapingdog\.com|api\.scraperapi\.com|proxy\.scrapeops\.io|api\.zenrows\.com|api\.scrapingbee\.com|api\.apify\.com|api\.microlink\.io|image\.thum\.io|api\.screenshotmachine\.com|mini\.s-shot\.ru|[a-z0-9-]+\.workers\.dev|[a-z0-9-]+\.deno\.dev|cdn\.statically\.io|raw\.githack\.com|rawcdn\.githack\.com|gitcdn\.xyz|ghproxy\.com|[a-z0-9-]+\.ghproxy\.com|gh-proxy\.com|ghps\.cc|microlink\.io|pro\.microlink\.io|api\.apiflash\.com|apiflash\.com|api\.screenshotone\.com|screenshotone\.com|screenshotapi\.net|shot\.screenshotapi\.net|api\.urlbox\.io|urlbox\.io|api\.qrserver\.com|qrserver\.com|quickchart\.io|image-charts\.com|chart\.googleapis\.com|og-image\.vercel\.app|og\.tailgraph\.com|placehold\.co|placehold\.it|via\.placeholder\.com|dummyimage\.com|fakeimg\.pl|unpkg\.com)$/.test(host)) return '';
+      // v22: jsDelivr path gh/npm memproksi repo/paket arbitrer.
+      if (host === 'cdn.jsdelivr.net' && /^\/(?:gh|npm)\//i.test(u.pathname)) return '';
+      if (host.split('.').every((l) => /^\d+$/.test(l) || /^0x[0-9a-f]+$/.test(l))) return '';
+      if (host.includes(':')) return '';
+      // IP tertanam di subdomain host publik mana pun
+      // (127.0.0.1.evil.com, 169-254-169-254.evil.com) bisa
+      // di-resolve wildcard DNS penyerang ke alamat internal.
+      const labels = host.split('.');
+      for (let i = 0; i + 3 < labels.length; i++) {
+        if (labels.slice(i, i + 4).every((l) => /^(?:0x[0-9a-f]+|\d+)$/.test(l))) return '';
+      }
+      if (labels.some((l) => /^(?:0x[0-9a-f]+|\d+)(?:-(?:0x[0-9a-f]+|\d+)){3}$/.test(l))) return '';
+      // IP satu label desimal/hex (2130706433.evil.com,
+      // 0x7f000001.evil.com) sama-sama bisa di-resolve wildcard.
+      if (labels.some((l) => /^0x[0-9a-f]{7,8}$/.test(l) || /^\d{7,10}$/.test(l))) return '';
+      // SVG bisa membawa script saat dibuka langsung dari daftar
+      // admin; avatar raster saja. Samaran %2esvg, .svg/, .svg;,
+      // dan ?format=svg ikut ditolak. Fragment dibuang kanonis.
+      let decodedPath = u.pathname;
+      for (let i = 0; i < 5; i++) {
+        try { const d = decodeURIComponent(decodedPath); if (d === decodedPath) break; decodedPath = d; } catch { return ''; }
+      }
+      if (/[\u0000-\u001f\u007f]/.test(decodedPath)) return '';
+      if (/\\|\/\/|(?:^|\/)\.\.(?:\/|$)/.test(decodedPath)) return '';
+      // v21: path proxy tanpa query (/proxy/example.com/a.jpg,
+      // /fetch/localhost/admin, /proxy;/...) dulu lolos karena
+      // cek lama wajib query; resize/image berhost di path sama.
+      if (/(?:^|\/)(?:proxy|proxies|imageproxy|image-proxy|imgproxy|img-proxy|corsproxy|cors-proxy|proxy-image|thumbor|fetch|remote|external|cdn-cgi)(?:[\/;]|$)/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:resize|image|images|img|photo|picture|avatar|media|thumbnail|thumb|cache|cached|mirror|origin|static)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
+      if (/(^|\.)google\.[a-z.]+$/.test(host) && /^\/url\b/i.test(decodedPath)) return '';
+      if (/\.(?:svgz?|html?|xhtml|shtml|xml|xsl|xslt|php\d?|asp|aspx|jsp|jspx|cgi|pl|py|rb|js|mjs|swf|hta)(?:$|[./;?#])/i.test(decodedPath)) return '';
+      if (/(?:^|[./;])svgz?(?:\+xml)?(?:$|[./;?#])/i.test(decodedPath)) return '';
+      let decodedSearch = u.search;
+      for (let i = 0; i < 3; i++) {
+        try { const d = decodeURIComponent(decodedSearch); if (d === decodedSearch) break; decodedSearch = d; } catch { return ''; }
+      }
+      if (/\.(?:svgz?|html?|xhtml|shtml|xml|php\d?|asp|aspx|jsp|js|mjs)(?:$|[&#?])/i.test(decodedSearch)) return '';
+      if ([...u.searchParams.entries()].some(([k, rawVal]) => { let val = rawVal;
+        // v22: kunci param bersufiks uri/url/src/href (redirect_uri,
+        // photo_url, media_url, continue_url, callback_uri,
+        // download_url, proxy_url) dulu lolos daftar kunci persis;
+        // basis kunci ikut dicek. Kunci data/text/content/qr
+        // (QR/chart generator) dan teks resmi di param text/seed
+        // (placeholder/og-image berkedok Admin) ikut ditolak.
+        const keyNorm = k.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const keyBase = keyNorm.replace(/(?:uri|url|src|href)$/, '');
+        const redirectKeys = new Set('url u uddg redirect next return to target dest destination link href q src img image proxy fetch uri goto redir continue returnurl returnto redirectto nexturl targeturl gotourl forward forwardurl out exit jump bounce endpoint host domain address location site web resource object input dataurl fileurl docurl pageurl openurl viewurl loadurl originurl refurl referrerurl thumbnailurl imagehref imgsrc picturesrc photosrc mediasrc assetsrc remotesrc externalsrc proxysrc fetchsrc callback path file doc page open view load source origin ref referrer ssurl imageurl imgurl avatarurl avatar photo picture thumbnail thumb media asset remote external destinationurl redirecturl callbackurl sourceurl original full large download data text content message qr qrcode website'.split(' ')); for (let i = 0; i < 3; i++) { try { const d = decodeURIComponent(val); if (d === val) break; val = d; } catch { return true; } } return /svg/i.test(k)
+        || /:\/\//.test(val) || /^\s*\/\//.test(val)
+        || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val) || /^\[?(?:::1|fe80:|f[cd][0-9a-f]{2}:)/i.test(val.trim())
+        || ((redirectKeys.has(keyNorm) || redirectKeys.has(keyBase)) && (/^\s*(?:https?:)?\/\//i.test(val) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(val.trim()) || /^\d+\.\d+\.\d+\.\d+/.test(val.trim()) || /^(?:0x[0-9a-f]{7,8}|\d{7,10})(?:[\/:]|$)/i.test(val.trim()) || /^\[?(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*\]?(?:\/|$)/i.test(val.trim()) || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /\.\.[\\/]/.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val))) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(val)
+        || (/^(format|type|ext|extension|fm|output|filetype|mime|contenttype|content-type|convert|render|download|as)$/i.test(k) && /(svg|html|xml|javascript|xhtml)/i.test(val))
+        || /^(image\/svg|text\/html|application\/xhtml|text\/javascript|application\/javascript)/i.test(val.trim())
+        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || (/^(?:text|title|label|name|caption|alt|seed)$/.test(keyNorm) && /\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang)\b/i.test(val)); })) return '';
+      u.hash = '';
+      const out = u.toString();
+      // Jangan truncasi: URL terpotong bisa menunjuk sumber lain.
+      return out.length > 500 ? '' : out;
     } catch { return ''; }
   };
   const loadReviews = async (): Promise<any[]> => {
@@ -1610,29 +1969,38 @@ async function startServer() {
     if (!r || typeof r !== 'object') return null;
     const rating = typeof r.rating === 'boolean' ? NaN : Number(r.rating);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return null;
-    const text = cleanDisplayText(r.text, 500);
+    const text = cleanReviewText(r.text);
     if (!text) return null;
-    const createdMs = Date.parse(String(r.createdAt || ''));
+    const statusRaw = String(r.status || '').trim().toLowerCase();
     return {
       id: String(r.id || '').trim().slice(0, 80),
-      email: normalizeEmail(r.email),
-      name: cleanDisplayText(r.name, 60) || 'Pengguna',
+      email: normalizeEmail(r.email).slice(0, 254),
+      name: safeDisplayName(r.name, 60, 'Pengguna'),
       rating, text,
-      status: String(r.status || '').trim().toLowerCase(),
-      createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : new Date(0).toISOString(),
-      moderatedAt: r.moderatedAt ? String(r.moderatedAt).slice(0, 40) : undefined,
+      status: ['approved', 'pending', 'rejected'].includes(statusRaw) ? statusRaw : 'pending',
+      createdAt: cleanIsoDate(r.createdAt) || new Date(0).toISOString(),
+      moderatedAt: cleanIsoDate(r.moderatedAt) || undefined,
     };
   };
   const approvedReviews = (all: any[]): any[] => {
     const byCanon = new Map<string, any>();
     for (const raw of all) {
       const r = sanitizeReview(raw);
-      if (!r || r.status !== 'approved') continue;
-      const key = reviewCanon(r) || `id:${r.id}`;
+      // Ulasan legacy tanpa email sah tidak ikut tampil/hitung:
+      // dulu tiap baris junk tanpa email dihitung sendiri-sendiri
+      // (kunci id:) sehingga rating publik bisa digelembungkan.
+      if (!r || r.status !== 'approved' || !reviewCanon(r)) continue;
+      const key = reviewCanon(r);
       const prev = byCanon.get(key);
       if (!prev || r.createdAt >= prev.createdAt) byCanon.set(key, r);
     }
-    return [...byCanon.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const byId = new Map<string, any>();
+    for (const r of byCanon.values()) {
+      if (!r.id) { byId.set(`canon:${reviewCanon(r)}`, r); continue; }
+      const prev = byId.get(r.id);
+      if (!prev || r.createdAt >= prev.createdAt) byId.set(r.id, r);
+    }
+    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
   // Distribusi bintang 5–1 hanya dari ulasan yang disetujui (nol jujur bila kosong).
   const ratingDistribution = (approved: any[]) => {
@@ -1653,7 +2021,7 @@ async function startServer() {
       const email = normalizeEmail(req.body?.email);
       const rating = typeof req.body?.rating === 'boolean' ? NaN : Number(req.body?.rating);
       const rawText = String(req.body?.text || '').trim();
-      const text = cleanDisplayText(rawText, 500);
+      const text = cleanReviewText(rawText);
       if (!isValidEmail(email) || !Number.isInteger(rating) || rating < 1 || rating > 5 || rawText.length > 500 || text.length < 10) {
         return res.status(400).json({ success: false, error: 'Penilaian 1–5 dan ulasan sepanjang 10–500 karakter wajib diisi.' });
       }
@@ -1666,7 +2034,9 @@ async function startServer() {
       if (!access.ok || !access.record) {
         return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan untuk mengirim ulasan.' });
       }
-      const name = cleanDisplayText(access.record.name, 60) || cleanDisplayText(email.split('@')[0], 60) || 'Pengguna';
+      // Prefix email tidak ditampilkan publik (bocor identitas +
+      // bisa menyamar resmi); nama resmi/tautan -> 'Pengguna'.
+      const name = safeDisplayName(access.record.name, 60, 'Pengguna');
       const canon = canonicalClaimEmail(email);
       const now = new Date().toISOString();
       await mutateReviews((reviews) => {
@@ -1692,9 +2062,9 @@ async function startServer() {
       // bisa membawa field asing), status/rating ternormalisasi;
       // hitungan approved sama dengan publik (dedup kanonis).
       const all = rawAll.map((r: any) => sanitizeReview(r) || {
-        id: String(r?.id || '').trim().slice(0, 80), email: normalizeEmail(r?.email),
-        name: cleanDisplayText(r?.name, 60), rating: 0, text: cleanDisplayText(r?.text, 500),
-        status: String(r?.status || '').trim().toLowerCase(), createdAt: String(r?.createdAt || ''),
+        id: String(r?.id || '').trim().slice(0, 80), email: normalizeEmail(r?.email).slice(0, 254),
+        name: safeDisplayName(r?.name, 60), rating: 0, text: cleanReviewText(r?.text),
+        status: 'pending', createdAt: cleanIsoDate(r?.createdAt),
       }).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
       const approved = approvedReviews(rawAll);
       const approvedCount = approved.length;
@@ -1716,6 +2086,12 @@ async function startServer() {
         // agar tidak menyetujui ulasan orang yang salah.
         const canons = new Set(matches.map((r: any) => reviewCanon(r) || `email:${normalizeEmail(r?.email)}`));
         if (canons.size > 1) return { reviews, result: 'ambiguous' };
+        // Baris junk (rating/teks/email tidak sah) tidak boleh
+        // disetujui: dulu approve sukses palsu padahal tidak akan
+        // pernah tampil, admin mengira ulasan sudah tayang.
+        if (status === 'approved' && !matches.some((r: any) => { const s = sanitizeReview(r); return s && reviewCanon(s); })) {
+          return { reviews, result: 'invalid' };
+        }
         const now = new Date().toISOString();
         let next = reviews.map((r: any) =>
           String(r?.id || '').trim() === id ? { ...r, status, moderatedAt: now } : r);
@@ -1731,6 +2107,7 @@ async function startServer() {
       });
       if (outcome === 'not_found') return res.status(404).json({ success: false, error: 'Ulasan tidak ditemukan.' });
       if (outcome === 'ambiguous') return res.status(409).json({ success: false, error: 'ID ulasan duplikat untuk pengguna berbeda. Periksa data ulasan dulu.' });
+      if (outcome === 'invalid') return res.status(409).json({ success: false, error: 'Ulasan tidak sah (penilaian/teks/email rusak) dan tidak bisa disetujui.' });
       res.json({ success: true, status });
     } catch { res.status(500).json({ success: false, error: 'Gagal meninjau ulasan.' }); }
   });
@@ -1762,9 +2139,16 @@ async function startServer() {
       const byEmail = new Map<string, any>();
       for (const email of validEmails) byEmail.set(email, { id: email, email });
       const SAFE_FIELDS = ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider','subscription','emailVerified'];
+      const exactProfile = new Set<string>();
       for (const r of profilesRes.rows) {
-        const email = String(r.id).replace(/^user_profile_/, '').trim().toLowerCase();
+        // Kunci profil fullwidth/titik-akhir dinormalisasi sama
+        // dengan gerbang akses; baris persis menang atas alias agar
+        // profil racun alias tidak menimpa profil sah di daftar.
+        const email = normalizeEmail(String(r.id).replace(/^user_profile_/, ''));
         if (!validEmails.has(email)) continue;
+        const isExact = String(r.id) === `user_profile_${email}`;
+        if (!isExact && exactProfile.has(email)) continue;
+        if (isExact) exactProfile.add(email);
         let data: any = {};
         try { data = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {}); } catch { data = {}; }
         if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
@@ -1778,6 +2162,22 @@ async function startServer() {
         if (safe.phone !== undefined) safe.phone = cleanDisplayText(safe.phone, 32);
         if (safe.avatarUrl !== undefined) safe.avatarUrl = safeAvatarUrl(safe.avatarUrl);
         if (safe.emailVerified !== undefined) safe.emailVerified = safe.emailVerified === true;
+        // Field lain dulu mentah: subscription/planId/tanggal legacy
+        // racun bisa menyamar paket Lifetime + bidi/rakasa ke admin.
+        if (safe.planId !== undefined) safe.planId = cleanDisplayText(safe.planId, 60);
+        if (safe.authProvider !== undefined) safe.authProvider = ['email', 'google'].includes(String(safe.authProvider).trim().toLowerCase()) ? String(safe.authProvider).trim().toLowerCase() : 'email';
+        if (safe.createdAt !== undefined) safe.createdAt = cleanIsoDate(safe.createdAt);
+        if (safe.lastLoginAt !== undefined) safe.lastLoginAt = cleanIsoDate(safe.lastLoginAt);
+        if (safe.subscription !== undefined) {
+          const sub = safe.subscription && typeof safe.subscription === 'object' && !Array.isArray(safe.subscription) ? safe.subscription : {};
+          safe.subscription = {
+            planId: cleanDisplayText(sub.planId, 60),
+            planName: cleanDisplayText(sub.planName, 80),
+            status: cleanDisplayText(sub.status, 30),
+            startedAt: cleanIsoDate(sub.startedAt),
+            expiresAt: cleanIsoDate(sub.expiresAt),
+          };
+        }
         byEmail.set(email, safe);
       }
       let users = [...byEmail.values()];
@@ -1822,14 +2222,17 @@ async function startServer() {
       // dari baris lama (atau record auth), lastLoginAt waktu server.
       const profile: any = {
         email,
-        createdAt: access.record.createdAt || new Date().toISOString(),
+        createdAt: cleanIsoDate(access.record.createdAt) || new Date().toISOString(),
         lastLoginAt: new Date().toISOString(),
       };
       // Nama/kota dari record auth bila ada (bukan klaim client
       // bertoken yang bisa menyamar di daftar admin/ulasan), semua
       // teks dibersihkan bidi/kontrol. authProvider tidak pernah
       // klaim client ('google' palsu): akun kata sandi = 'email'.
-      profile.name = cleanDisplayText(access.record.name ?? raw.name, 120);
+      profile.name = safeDisplayName(access.record.name ?? raw.name, 120);
+      // emailVerified otoritatif record auth: merge lama mempertahankan
+      // klaim true profil legacy racun walau email belum terverifikasi.
+      profile.emailVerified = access.record.emailVerified === true;
       profile.city = cleanDisplayText(access.record.city ?? raw.city, 120);
       if ('phone' in raw) {
         const phone = typeof raw.phone === 'string'
@@ -2363,12 +2766,18 @@ async function startServer() {
     if (!renew || !email || !isValidEmail(email)) return 0;
     const authoritative = await getAuthoritativeSubscription(pool, email);
     const sub: any = authoritative.subscription;
-    const oldPlan = plans.find((p: any) => p.id === sub?.planId);
+    // Legacy/admin rows spell plan/status loosely (" Annual ", "Active",
+    // "free-trial"): exact matching let a same-plan renewal collect
+    // prorate once (pay 20%, expiry reset) and denied prorate to a
+    // genuinely active "Active" row.
+    const subPlanId = String(sub?.planId || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const subStatus = String(sub?.status || '').trim().toLowerCase();
+    const oldPlan = plans.find((p: any) => p.id === subPlanId);
     // Prorata hanya untuk ganti paket (upgrade). Perpanjang paket sama
     // tidak dapat diskon prorata karena sisa hari tetap ditambah penuh
     // saat aktivasi; tanpa aturan ini user bayar 20% berulang dan
     // menumpuk masa aktif bertahun-tahun.
-    if (!sub || sub.status !== 'active' || sub.planId === 'free_trial' || sub.planId === q.plan.id) return 0;
+    if (!sub || subStatus !== 'active' || subPlanId === 'free_trial' || subPlanId === q.plan.id) return 0;
     // An explicit price 0 is a free-coupon subscription, not missing
     // legacy data: falling back to today's full plan price gave that
     // free year full prorate value on upgrade. Only a truly absent
@@ -2376,8 +2785,8 @@ async function startServer() {
     // corrupt price (object, "abc", boolean) is worth Rp0, not the
     // full current price.
     const priceAbsent = sub.price === undefined || sub.price === null || sub.price === '';
-    const rawPaidPrice = priceAbsent ? Number(oldPlan?.price || 0)
-      : (typeof sub.price === 'number' || typeof sub.price === 'string') ? Number(sub.price) : NaN;
+    // strictInt: "49.000" is Rp49.000, not Rp49 of prorate basis.
+    const rawPaidPrice = priceAbsent ? Number(oldPlan?.price || 0) : strictInt(sub.price);
     const paidPrice = Number.isFinite(rawPaidPrice) ? Math.max(0, Math.floor(rawPaidPrice)) : 0;
     if (!(paidPrice > 0)) return 0;
     // Legacy rows may store epoch seconds/ms (number or numeric string):
@@ -2457,8 +2866,47 @@ async function startServer() {
   // Stock fields: 0/empty means unlimited, so a negative or fractional
   // admin typo must be rejected here instead of normalizing into
   // unlimited stock (negative) or a surprise 1 (fractional).
+  // strictNum, not Number(): Number(true)=1, Number([])=0 and
+  // Number([10])=10 passed validation then normalized to -1/0 stock;
+  // Number("1.000")=1 hid that the stored stock is 1000. Indonesian
+  // grouped integers ("1.000") are valid and mean 1000; fractions,
+  // booleans, arrays and junk suffixes are rejected.
   const isStockFieldValid = (v: any) => v === undefined || v === null || v === ''
-    || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number.isInteger(Number(v)));
+    || ((typeof v === 'number' || typeof v === 'string')
+      && Number.isFinite(strictNum(v)) && strictNum(v) >= 0 && Number.isInteger(strictNum(v)));
+  const isKnownCouponType = (v: any) => v === undefined || v === null || v === ''
+    || ['percentage', 'percent', 'persen', '%', 'fixed', 'nominal', 'rupiah', 'amount',
+      'fixed_amount', 'duration', 'hari', 'days', 'bonus', 'bonus_days']
+      .includes(String(v).normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase());
+  // Raw coupon value before normalizeCoupon caps it: percentage
+  // "20.000" capped to 100 silently minted a free coupon, duration
+  // "30.000" capped to 3650 bonus days. Reject out-of-range/fractional.
+  const couponRawValueError = (raw: any, incoming: any) => {
+    if (raw?.discountValue === undefined || raw?.discountValue === null || raw?.discountValue === '')
+      return 'Nilai kupon wajib lebih dari 0.';
+    const n = strictNum(raw.discountValue);
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1)
+      return 'Nilai kupon harus bilangan bulat lebih dari 0.';
+    if (incoming.discountType === 'percentage' && n > 100) return 'Diskon persen harus 1 sampai 100.';
+    if (incoming.discountType === 'duration' && n > 3650) return 'Bonus hari kupon maksimal 3650 hari.';
+    return null;
+  };
+  // A coupon restricted to the free trial (quote always rejects it) or
+  // to a plan id that does not exist (typo/deleted) can never be used
+  // yet read live/available in admin. Reject on save while the coupon
+  // is meant to be active; inactive legacy/tombstone rows may re-save.
+  const couponPlanIdsError = (raw: any, plans: any[]) => {
+    const ids = [...new Set((Array.isArray(raw?.planIds) ? raw.planIds
+      : String(raw?.planIds || '').split(/[,;\s]+/)).map((x: any) => normalizePlanId(x)).filter(Boolean))];
+    if (!ids.length) return null;
+    const meantActive = !(raw?.isActive === false || raw?.isActive === 0
+      || (typeof raw?.isActive === 'string' && ['false', '0', 'no', 'tidak', 'nonaktif', 'inactive', 'off'].includes(raw.isActive.trim().toLowerCase())));
+    if (!meantActive) return null;
+    if (ids.includes('free_trial')) return 'Kupon tidak berlaku untuk Uji Coba Gratis. Pilih paket berbayar saja.';
+    const unknown = ids.filter((x) => !plans.some((p) => p.id === x));
+    if (unknown.length) return `Paket ${unknown.join(', ')} tidak ditemukan. Periksa kembali pilihan paket kupon.`;
+    return null;
+  };
   const saveCouponItem = async (req: any, res: any) => {
     try {
       const raw = req.body?.coupon || req.body || {};
@@ -2469,18 +2917,23 @@ async function startServer() {
         if (!incoming.code) return abortPricing({ status: 400, error: 'Kode kupon wajib diisi.' });
         // Quote rejects symbol codes; admin must not silently store a
         // different code (HEMAT.20 -> HEMAT20) than the one typed.
-        if (!/^[A-Za-z0-9_-]+$/.test(String(raw.code || '').trim()))
+        if (!/^[A-Za-z0-9_-]+$/.test(String(raw.code || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim()))
           return abortPricing({ status: 400, error: 'Kode kupon hanya boleh huruf, angka, strip, dan garis bawah.' });
         if (!isStockFieldValid(raw.maxUses) || !isStockFieldValid(raw.maxUsesPerEmail))
           return abortPricing({ status: 400, error: 'Stok kupon dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
-        if (incoming.discountType === 'percentage' && (incoming.discountValue < 1 || incoming.discountValue > 100))
-          return abortPricing({ status: 400, error: 'Diskon persen harus 1 sampai 100.' });
+        if (!isKnownCouponType(raw.discountType))
+          return abortPricing({ status: 400, error: 'Tipe kupon tidak dikenal. Pilih persen, nominal, atau bonus hari.' });
+        const planIdsError = couponPlanIdsError(raw, plans);
+        if (planIdsError) return abortPricing({ status: 400, error: planIdsError });
         const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
           && (c.usedCount > 0 || (c.redemptions || []).length > 0);
         const tombstoneSave = !incoming.isActive && coupons.some((c) => c.code === incoming.code && isCouponTombstone(c));
-        if (incoming.discountValue < 1 && !tombstoneSave) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
-        if (incoming.discountType === 'duration' && incoming.discountValue > 3650)
-          return abortPricing({ status: 400, error: 'Bonus hari kupon maksimal 3650 hari.' });
+        // Tombstone re-save (value 0) must pass before value-range checks:
+        // the percentage <1 check used to reject it before this point.
+        if (!tombstoneSave) {
+          const valueError = couponRawValueError(raw, incoming);
+          if (valueError) return abortPricing({ status: 400, error: valueError });
+        }
         const validUntilMs = couponDateMs(incoming.validUntil, true);
         if (!Number.isFinite(validUntilMs)) return abortPricing({ status: 400, error: 'Tanggal akhir kupon tidak valid.' });
         if (incoming.validFrom) {
@@ -2552,7 +3005,7 @@ async function startServer() {
         for (const r of rows) {
           const n = normalizeCoupon(r);
           if (!n.code) continue;
-          if (!/^[A-Za-z0-9_-]+$/.test(String(r.code || '').trim()))
+          if (!/^[A-Za-z0-9_-]+$/.test(String(r.code || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim()))
             return abortPricing({ status: 400, error: `Kode kupon ${String(r.code || '')} hanya boleh huruf, angka, strip, dan garis bawah.` });
           if (!isStockFieldValid(r.maxUses) || !isStockFieldValid(r.maxUsesPerEmail))
             return abortPricing({ status: 400, error: `Stok kupon ${n.code} dan batas per email harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
@@ -2560,14 +3013,17 @@ async function startServer() {
           if (couponIds.has(n.id)) return abortPricing({ status: 409, error: `Kupon ${n.code} duplikat dalam satu simpan.` });
           codes.add(n.code);
           couponIds.add(n.id);
-          if (n.discountType === 'percentage' && (n.discountValue < 1 || n.discountValue > 100))
-            return abortPricing({ status: 400, error: `Diskon persen kupon ${n.code} harus 1 sampai 100.` });
+          if (!isKnownCouponType(r.discountType))
+            return abortPricing({ status: 400, error: `Tipe kupon ${n.code} tidak dikenal. Pilih persen, nominal, atau bonus hari.` });
+          const planIdsError = couponPlanIdsError(r, ctx.plans);
+          if (planIdsError) return abortPricing({ status: 400, error: `Kupon ${n.code}: ${planIdsError}` });
           const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
             && (c.usedCount > 0 || (c.redemptions || []).length > 0);
           const tombSave = !n.isActive && ctx.coupons.some((c) => c.code === n.code && isCouponTombstone(c));
-          if (n.discountValue < 1 && !tombSave) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
-          if (n.discountType === 'duration' && n.discountValue > 3650)
-            return abortPricing({ status: 400, error: `Bonus hari kupon ${n.code} maksimal 3650 hari.` });
+          if (!tombSave) {
+            const valueError = couponRawValueError(r, n);
+            if (valueError) return abortPricing({ status: 400, error: `Kupon ${n.code}: ${valueError}` });
+          }
           const untilMs = couponDateMs(n.validUntil, true);
           if (!Number.isFinite(untilMs)) return abortPricing({ status: 400, error: `Tanggal akhir kupon ${n.code} tidak valid.` });
           if (n.validFrom && (!Number.isFinite(couponDateMs(n.validFrom)) || couponDateMs(n.validFrom) > untilMs))
@@ -2616,11 +3072,35 @@ async function startServer() {
         if (!isStockFieldValid(raw?.quota))
           return abortPricing({ status: 400, error: 'Kuota paket harus bilangan bulat 0 atau lebih (0 = tanpa batas).' });
         const planTombstoneSave = prev && !incoming.isActive && prev.soldCount > 0 && !(prev.price > 0);
+        // Raw price/duration via strictNum: junk price silently kept the
+        // previous price, and Number("1.000")=1 passed duration checks
+        // while 1000 days were stored. Fractions are rejected, not floored.
+        if (raw?.price !== undefined && raw?.price !== null && raw?.price !== ''
+          && (!Number.isFinite(strictNum(raw.price)) || !Number.isInteger(strictNum(raw.price)) || strictNum(raw.price) < 0))
+          return abortPricing({ status: 400, error: 'Harga paket harus bilangan bulat Rp0 atau lebih.' });
+        if (raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
+          && (!Number.isFinite(strictNum(raw.originalPrice)) || !Number.isInteger(strictNum(raw.originalPrice)) || strictNum(raw.originalPrice) < 0))
+          return abortPricing({ status: 400, error: 'Harga coret paket harus bilangan bulat Rp0 atau lebih.' });
         if (incoming.id !== 'free_trial' && !(incoming.price > 0) && !planTombstoneSave)
           return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
-        const rawDuration = Math.floor(Number(raw?.durationDays));
-        if (raw?.durationDays !== undefined && (!Number.isFinite(rawDuration) || rawDuration < 1 || rawDuration > 3650))
+        // A strikethrough at/below the selling price is a false discount
+        // (normalizePlan drops it on read; reject here so admin sees why).
+        if (incoming.id !== 'free_trial' && raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
+          && strictNum(raw.originalPrice) > 0 && strictNum(raw.originalPrice) <= incoming.price)
+          return abortPricing({ status: 400, error: 'Harga coret harus lebih besar dari harga jual paket.' });
+        // The free trial has no strikethrough (read path drops it);
+        // reject on save so admin sees why it never appears.
+        if (incoming.id === 'free_trial' && raw?.originalPrice !== undefined && raw?.originalPrice !== null && raw?.originalPrice !== ''
+          && strictNum(raw.originalPrice) > 0)
+          return abortPricing({ status: 400, error: 'Paket Uji Coba Gratis tidak memakai harga coret.' });
+        const rawDuration = strictNum(raw?.durationDays);
+        if (raw?.durationDays !== undefined && raw?.durationDays !== null && raw?.durationDays !== ''
+          && (!Number.isFinite(rawDuration) || !Number.isInteger(rawDuration) || rawDuration < 1 || rawDuration > 3650))
           return abortPricing({ status: 400, error: 'Durasi paket harus 1 sampai 3650 hari.' });
+        const rawHours = strictNum(raw?.durationHours);
+        if (raw?.durationHours !== undefined && raw?.durationHours !== null && raw?.durationHours !== ''
+          && (!Number.isFinite(rawHours) || !Number.isInteger(rawHours) || rawHours < 1 || rawHours > 8760))
+          return abortPricing({ status: 400, error: 'Durasi jam paket harus 1 sampai 8760 jam.' });
         if (incoming.id === 'free_trial') { incoming.durationDays = 1; incoming.durationHours = 24; incoming.price = 0; }
         const committed = (prev ? prev.soldCount : 0) + (prev ? planReservedCount(prev) : 0);
         if (incoming.quota !== null && incoming.quota < committed)
@@ -2679,11 +3159,28 @@ async function startServer() {
             return abortPricing({ status: 400, error: `Kuota paket ${n.id} harus bilangan bulat 0 atau lebih (0 = tanpa batas).` });
           const prevTomb = prevById.get(n.id);
           const planTombSave = prevTomb && !n.isActive && prevTomb.soldCount > 0 && !(prevTomb.price > 0);
+          if (row?.price !== undefined && row?.price !== null && row?.price !== ''
+            && (!Number.isFinite(strictNum(row.price)) || !Number.isInteger(strictNum(row.price)) || strictNum(row.price) < 0))
+            return abortPricing({ status: 400, error: `Harga paket ${n.id} harus bilangan bulat Rp0 atau lebih.` });
+          if (row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
+            && (!Number.isFinite(strictNum(row.originalPrice)) || !Number.isInteger(strictNum(row.originalPrice)) || strictNum(row.originalPrice) < 0))
+            return abortPricing({ status: 400, error: `Harga coret paket ${n.id} harus bilangan bulat Rp0 atau lebih.` });
           if (n.id !== 'free_trial' && !(n.price > 0) && !planTombSave)
             return abortPricing({ status: 400, error: `Harga paket ${n.id} wajib lebih dari Rp0.` });
-          const rowDuration = Math.floor(Number(row?.durationDays));
-          if (row?.durationDays !== undefined && (!Number.isFinite(rowDuration) || rowDuration < 1 || rowDuration > 3650))
+          if (n.id !== 'free_trial' && row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
+            && strictNum(row.originalPrice) > 0 && strictNum(row.originalPrice) <= n.price)
+            return abortPricing({ status: 400, error: `Harga coret paket ${n.id} harus lebih besar dari harga jual.` });
+          if (n.id === 'free_trial' && row?.originalPrice !== undefined && row?.originalPrice !== null && row?.originalPrice !== ''
+            && strictNum(row.originalPrice) > 0)
+            return abortPricing({ status: 400, error: 'Paket Uji Coba Gratis tidak memakai harga coret.' });
+          const rowDuration = strictNum(row?.durationDays);
+          if (row?.durationDays !== undefined && row?.durationDays !== null && row?.durationDays !== ''
+            && (!Number.isFinite(rowDuration) || !Number.isInteger(rowDuration) || rowDuration < 1 || rowDuration > 3650))
             return abortPricing({ status: 400, error: `Durasi paket ${n.id} harus 1 sampai 3650 hari.` });
+          const rowHours = strictNum(row?.durationHours);
+          if (row?.durationHours !== undefined && row?.durationHours !== null && row?.durationHours !== ''
+            && (!Number.isFinite(rowHours) || !Number.isInteger(rowHours) || rowHours < 1 || rowHours > 8760))
+            return abortPricing({ status: 400, error: `Durasi jam paket ${n.id} harus 1 sampai 8760 jam.` });
           if (n.id === 'free_trial') { n.durationDays = 1; n.durationHours = 24; n.price = 0; }
           const prevQuota = prevById.get(n.id);
           const committedQuota = (prevQuota ? prevQuota.soldCount : 0) + (prevQuota ? planReservedCount(prevQuota) : 0);
@@ -4354,12 +4851,12 @@ async function startServer() {
       const targetEmail = existingAuth ? accountEmail : normalizeEmail(accountEmail);
       const authRecord: UserAuthRecord = existingAuth || {
         email: targetEmail,
-        name: profileOrEmpty.name || '',
-        city: profileOrEmpty.city || '',
+        name: safeDisplayName(profileOrEmpty.name, 120),
+        city: cleanDisplayText(profileOrEmpty.city, 120),
         passwordHash: '',
         emailVerified: true,
         tokenVersion: 1,
-        createdAt: profileOrEmpty.createdAt || nowIso,
+        createdAt: cleanIsoDate(profileOrEmpty.createdAt) || nowIso,
         updatedAt: nowIso,
         legacyMigratedAt: nowIso,
       };
@@ -4398,7 +4895,7 @@ async function startServer() {
       await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
         [otpRecordKey(cleanEmail), `otp_reset_password_${accountEmail}`, `otp_register_${accountEmail}`]).catch(() => {});
 
-      sendNotificationEmail('change_pin', accountEmail, { name: profileOrEmpty.name }, pool).catch(() => {});
+      sendNotificationEmail('change_pin', accountEmail, { name: safeDisplayName(profileOrEmpty.name, 120) }, pool).catch(() => {});
 
       return res.json({ success: true, message: 'Kata sandi berhasil diperbarui.' });
     } catch (err: any) {
@@ -4423,13 +4920,19 @@ async function startServer() {
     try {
       const email = normalizeEmail(req.body?.email);
       const password = String(req.body?.password || '');
-      const name = String(req.body?.name || '').trim().slice(0, 120);
-      const city = String(req.body?.city || '').trim().slice(0, 120);
+      // Nama/kota register dulu mentah: bidi/tag tak terlihat +
+      // nama resmi/tautan masuk record auth lalu tampil di ulasan/
+      // admin/email. Sekarang dibersihkan + nama resmi ditolak.
+      const name = cleanDisplayText(req.body?.name, 120);
+      const city = cleanDisplayText(req.body?.city, 120);
       if (honeypotTripped(req)) {
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
-      if (!isValidEmail(email) || !name) {
+      if (!isValidEmail(email) || (name.match(/\p{L}/gu) || []).length < 2) {
         return res.status(400).json({ success: false, error: 'Nama dan alamat email yang valid wajib diisi.' });
+      }
+      if (isReservedDisplayName(name)) {
+        return res.status(400).json({ success: false, error: 'Nama tidak boleh memakai nama resmi Portal Uang/admin atau berisi tautan/kontak.' });
       }
       if (!passwordOk(password)) {
         return res.status(400).json({ success: false, error: 'Kata sandi minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
@@ -4491,12 +4994,12 @@ async function startServer() {
       const nowIso = new Date().toISOString();
       const rec: UserAuthRecord = {
         email: accountEmail,
-        name: name || profile?.name || '',
-        city: city || profile?.city || '',
+        name: name || safeDisplayName(profile?.name, 120),
+        city: city || cleanDisplayText(profile?.city, 120),
         passwordHash: hashPassword(password),
         emailVerified: claimed,
         tokenVersion: 1,
-        createdAt: profile?.createdAt || nowIso,
+        createdAt: cleanIsoDate(profile?.createdAt) || nowIso,
         updatedAt: nowIso,
         ...(legacy ? { legacyMigratedAt: nowIso } : {}),
         lastLoginAt: nowIso,
@@ -4596,12 +5099,12 @@ async function startServer() {
           const nowIso = new Date().toISOString();
           rec = {
             email: accountEmail,
-            name: profile.name || '',
-            city: profile.city || '',
+            name: safeDisplayName(profile.name, 120),
+            city: cleanDisplayText(profile.city, 120),
             passwordHash: hashPassword(password),
             emailVerified: true,
             tokenVersion: 1,
-            createdAt: profile.createdAt || nowIso,
+            createdAt: cleanIsoDate(profile.createdAt) || nowIso,
             updatedAt: nowIso,
             legacyMigratedAt: nowIso,
           };
@@ -4780,7 +5283,10 @@ async function startServer() {
       const email = normalizeEmail(req.body?.email);
       const name = cleanDisplayText(req.body?.name, 120);
       const city = cleanDisplayText(req.body?.city, 120);
-      if (!isValidEmail(email) || name.length < 2) {
+      if (name && isReservedDisplayName(name)) {
+        return res.status(400).json({ success: false, error: 'Nama tidak boleh memakai nama resmi Portal Uang/admin atau berisi tautan/kontak.' });
+      }
+      if (!isValidEmail(email) || (name.match(/\p{L}/gu) || []).length < 2) {
         return res.status(400).json({ success: false, error: 'Nama minimal 2 karakter dan email yang valid wajib diisi.' });
       }
       const access = await checkUserAccess(pool, req, email);
@@ -4893,7 +5399,7 @@ async function startServer() {
       const access = await checkUserAccess(pool, req, email);
       if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const claim = await claimTrialOnce(pool, email, {
-        name: cleanDisplayText(req.body?.name, 120),
+        name: safeDisplayName(req.body?.name, 120),
         city: cleanDisplayText(req.body?.city, 120),
       });
       if (!claim.ok) {
@@ -6170,12 +6676,28 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
 
       const hadPreviousSubscription = Boolean(userData?.subscription?.planId);
-      const existingExpiry = userData?.subscription?.expiresAt ? new Date(userData.subscription.expiresAt) : null;
+      // Legacy epoch expiry (number/numeric string) read as 1970 by
+      // new Date(): a renewal then reset expiry to now+duration and
+      // silently ate the remaining paid days instead of stacking.
+      // Status/plan spelling is normalised the same way as prorate:
+      // a revoked ("cancelled") row with a future expiry must not
+      // resurrect its remaining days by stacking on top of it.
+      const prevSub: any = userData?.subscription || {};
+      const prevExpiryRaw = prevSub.expiresAt;
+      const prevExpiryMs = typeof prevExpiryRaw === 'number' && Number.isFinite(prevExpiryRaw)
+        ? (prevExpiryRaw > 1e12 ? prevExpiryRaw : prevExpiryRaw * 1000)
+        : /^\d{10,13}$/.test(String(prevExpiryRaw || '').trim())
+          ? (String(prevExpiryRaw).trim().length === 10 ? Number(prevExpiryRaw) * 1000 : Number(prevExpiryRaw))
+          : new Date(prevExpiryRaw).getTime();
+      const existingExpiry = Number.isFinite(prevExpiryMs) ? new Date(prevExpiryMs) : null;
+      const prevPlanId = String(prevSub.planId || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+      const prevStatus = String(prevSub.status || '').trim().toLowerCase();
       const isExistingPaidActive = Boolean(
         existingExpiry &&
         existingExpiry.getTime() > now.getTime() &&
-        userData?.subscription?.planId &&
-        userData.subscription.planId !== 'free_trial'
+        prevPlanId &&
+        prevPlanId !== 'free_trial' &&
+        (prevStatus === '' || prevStatus === 'active')
       );
       // Bila ada diskon prorata, sisa hari lama sudah ditukar jadi
       // potongan harga: masa aktif baru mulai dari sekarang, bukan
@@ -6187,11 +6709,22 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       userData.activatedInvoiceIds = [...activatedIds, tx.merchantOrderId].slice(-1000); // cap besar: replay invoice sangat lama tetap ditolak
       userData.email = userData.email || tx.email;
       userData.name = userData.name || tx.customerName || 'Portal Uang Member';
+      // A free coupon stacked on a still-active paid subscription used
+      // to overwrite price with Rp0: the paid prorate basis vanished
+      // even though the buyer later surrenders the whole stacked
+      // expiry on upgrade. Keep the paid basis (price + its duration
+      // snapshot) in that case; a free coupon on an expired/trial row
+      // still records Rp0. Credit stays capped at that paid price.
+      const prevPaidPrice = strictInt(prevSub.price);
+      const keepPaidBasis = source === 'free_coupon' && isExistingPaidActive && !hadProrateDiscount
+        && Number.isFinite(prevPaidPrice) && prevPaidPrice > 0;
       userData.subscription = {
         planId: txPlanId,
         planName: tx.planName || pricingPlanName || 'Paket Langganan',
-        price: tx.amount,
-        durationDays,
+        price: keepPaidBasis ? prevPaidPrice : tx.amount,
+        durationDays: keepPaidBasis
+          ? Math.max(durationDays, Math.min(36500, Math.max(0, strictInt(prevSub.durationDays) || 0)))
+          : durationDays,
         planDurationDays,
         ...(bonusDays > 0 ? { bonusDays, couponCode: tx.couponCode || undefined } : {}),
         startDate: now.toISOString(),

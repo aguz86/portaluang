@@ -1,6 +1,103 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Lock, ShieldCheck, AlertCircle } from 'lucide-react';
 import { hashPin } from '../utils/crypto';
+import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
+
+// PIN cadangan wajib per akun. Kunci global lama membuat akun B diminta
+// PIN akun A, dan setup PIN B menimpa PIN A (A terkunci dari cadangannya
+// sendiri). PIN global lama hanya diklaim bila terbukti milik akun yang
+// sedang masuk (profil se-inbox atau subscription ber-owner akun ini),
+// sama seperti migrasi state keuangan; tanpa bukti B membuat PIN sendiri
+// dan PIN lama A tetap utuh untuk saat A masuk lagi.
+const LEGACY_PIN_KEY = 'portal_uang_pin_hash';
+const pinStorageKey = (emailKey: string) => (emailKey ? `${LEGACY_PIN_KEY}:${emailKey}` : '');
+const legacyPinBelongsTo = (emailKey: string): boolean => {
+  if (!emailKey) return false;
+  // Tiap sumber bukti dicek terpisah: profil JSON korup tidak boleh
+  // membatalkan bukti subscription ber-owner akun ini (dan sebaliknya).
+  try {
+    const profile = JSON.parse(localStorage.getItem('auraledger_user_profile') || 'null');
+    if (profile && typeof profile === 'object' && !Array.isArray(profile) &&
+        canonicalEmailKey(profile.email) === emailKey) return true;
+  } catch { /* profil korup: lanjut cek subscription */ }
+  try {
+    const sub = JSON.parse(localStorage.getItem('auraledger_subscription') || 'null');
+    return !!sub && typeof sub === 'object' && !Array.isArray(sub) &&
+      canonicalEmailKey(sub.ownerEmail) === emailKey;
+  } catch { return false; }
+};
+// Hash PIN sah persis SHA-256 hex 64 karakter (hashPin). Nilai korup/
+// terpotong/bukan hash di kunci scoped dulu dianggap PIN ada: verify
+// tidak akan pernah cocok, setup menolak menimpa, akun terkunci permanen
+// dari cadangan. Hash korup diperlakukan belum ada PIN (setup bisa
+// memulihkan); huruf kapital/spasi tepi dinormalkan.
+const normalizePinHash = (value: string | null): string => {
+  const clean = (value || '').trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(clean) ? clean : '';
+};
+export const getStoredPinHash = (): string => {
+  try {
+    const { key } = getCurrentAuthIdentity();
+    if (!key) return '';
+    const scoped = normalizePinHash(localStorage.getItem(pinStorageKey(key)));
+    if (scoped) return scoped;
+    const legacyRaw = localStorage.getItem(LEGACY_PIN_KEY);
+    const legacy = normalizePinHash(legacyRaw);
+    if (legacyRaw && legacyPinBelongsTo(key)) {
+      if (!legacy) {
+        // Legacy terbukti milik akun ini tetapi hash-nya korup: bersihkan
+        // agar tidak menghalangi setup PIN baru akun ini.
+        try { localStorage.removeItem(LEGACY_PIN_KEY); } catch { /* abaikan */ }
+        return '';
+      }
+      try {
+        localStorage.setItem(pinStorageKey(key), legacy);
+        // Kunci global WAJIB dihapus sesudah migrasi terbukti: bukti
+        // kepemilikan hanya profil/subscription yang sedang tertulis,
+        // jadi sesudah akun B masuk (profil/subscription berganti B)
+        // PIN legacy A yang tertinggal akan diklaim ulang oleh B.
+        localStorage.removeItem(LEGACY_PIN_KEY);
+      } catch { /* migrasi gagal, PIN lama tetap terbaca sesi ini */ }
+      return legacy;
+    }
+  } catch { /* storage tidak terbaca: anggap belum ada PIN akun ini */ }
+  return '';
+};
+export const hasStoredPin = (): boolean => !!getStoredPinHash();
+
+// Percobaan PIN salah dibatasi per akun: tanpa batas, PIN 4-8 digit bisa
+// ditebak berulang di browser bersama sampai ketemu. 5x salah = kunci
+// 60 detik, kunci berikutnya berlipat sampai maks 15 menit; sukses
+// menghapus catatan gagal akun ini saja.
+const pinLockKey = (emailKey: string) => (emailKey ? `portal_uang_pin_lock:${emailKey}` : '');
+const readPinLock = (emailKey: string): { fails: number; lockedUntil: number } => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(pinLockKey(emailKey)) || 'null');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+        Number.isFinite(parsed.fails) && Number.isFinite(parsed.lockedUntil)) {
+      // Sanitasi catatan korup: fails negatif/pecahan memberi jatah tebak
+      // ekstra, lockedUntil tahun jauh mengunci permanen. Batas sah:
+      // fails bilangan bulat 0..1000, kunci maks 15 menit dari sekarang.
+      return {
+        fails: Math.min(1000, Math.max(0, Math.floor(parsed.fails))),
+        lockedUntil: Math.min(Math.max(0, parsed.lockedUntil), Date.now() + 15 * 60 * 1000),
+      };
+    }
+  } catch { /* catatan kunci korup: mulai dari nol */ }
+  return { fails: 0, lockedUntil: 0 };
+};
+const recordPinFailure = (emailKey: string): number => {
+  const lock = readPinLock(emailKey);
+  const fails = lock.fails + 1;
+  const lockedUntil = fails >= 5
+    ? Date.now() + Math.min(15 * 60, 60 * 2 ** Math.floor((fails - 5) / 5)) * 1000
+    : 0;
+  try { localStorage.setItem(pinLockKey(emailKey), JSON.stringify({ fails, lockedUntil })); } catch { /* abaikan */ }
+  return lockedUntil;
+};
+const clearPinFailures = (emailKey: string) => {
+  try { localStorage.removeItem(pinLockKey(emailKey)); } catch { /* abaikan */ }
+};
 
 interface PinModalProps {
   isOpen: boolean;
@@ -13,6 +110,12 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState('');
+
+  // Komponen tetap terpasang saat modal tertutup: PIN yang diketik tidak
+  // boleh tertinggal tampil pada pembukaan berikutnya (browser bersama).
+  useEffect(() => {
+    if (!isOpen) { setPin(''); setConfirmPin(''); setError(''); }
+  }, [isOpen, mode]);
 
   if (!isOpen) return null;
 
@@ -30,14 +133,59 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
         setError('PIN konfirmasi tidak cocok.');
         return;
       }
-      localStorage.setItem('portal_uang_pin_hash', hashPin(pin));
+      const { key } = getCurrentAuthIdentity();
+      if (!key) {
+        setError('Masuk dulu sebelum membuat PIN cadangan.');
+        return;
+      }
+      // Setup tidak boleh menimpa PIN akun ini yang sudah ada tanpa
+      // verifikasi PIN lama (jalur setup hanya untuk akun belum ber-PIN).
+      if (getStoredPinHash()) {
+        setError('Akun ini sudah memiliki PIN. Masukkan PIN yang ada untuk melanjutkan.');
+        return;
+      }
+      try {
+        const hash = hashPin(pin);
+        localStorage.setItem(pinStorageKey(key), hash);
+        // Sukses palsu dilarang: PIN hanya dianggap tersimpan bila
+        // terbaca kembali persis untuk akun yang sama.
+        if (getCurrentAuthIdentity().key !== key ||
+            normalizePinHash(localStorage.getItem(pinStorageKey(key))) !== hash) {
+          throw new Error('PIN tidak tersimpan');
+        }
+      } catch {
+        setError('PIN gagal disimpan di perangkat ini. Coba lagi.');
+        return;
+      }
+      clearPinFailures(key);
+      setPin(''); setConfirmPin('');
       onSuccess(pin);
     } else {
-      const storedHash = localStorage.getItem('portal_uang_pin_hash');
+      const { key } = getCurrentAuthIdentity();
+      if (!key) {
+        setError('Masuk dulu sebelum memasukkan PIN cadangan.');
+        return;
+      }
+      const lock = readPinLock(key);
+      if (lock.lockedUntil > Date.now()) {
+        setError(`Terlalu banyak PIN salah. Coba lagi dalam ${Math.ceil((lock.lockedUntil - Date.now()) / 1000)} detik.`);
+        return;
+      }
+      const storedHash = getStoredPinHash();
+      if (!storedHash) {
+        setError('Akun ini belum memiliki PIN cadangan.');
+        return;
+      }
       if (storedHash === hashPin(pin)) {
+        clearPinFailures(key);
+        setPin(''); setConfirmPin('');
         onSuccess(pin);
       } else {
-        setError('PIN salah. Silakan coba lagi.');
+        const lockedUntil = recordPinFailure(key);
+        setPin('');
+        setError(lockedUntil > Date.now()
+          ? `PIN salah. Terlalu banyak percobaan, coba lagi dalam ${Math.ceil((lockedUntil - Date.now()) / 1000)} detik.`
+          : 'PIN salah. Silakan coba lagi.');
       }
     }
   };

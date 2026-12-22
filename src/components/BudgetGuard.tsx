@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ActiveTab, BudgetCategory, SinkingFund, Transaction, formatRupiah } from '../types';
 import { jakartaMonthStr, jakartaTodayStr } from '../utils/format';
 import { AlertTriangle, CalendarDays, CheckCircle2, PiggyBank, Scale, X } from 'lucide-react';
+import { getCurrentAuthIdentity } from '../utils/auth';
 
 interface BudgetGuardProps {
   transactions: Transaction[];
@@ -31,8 +32,14 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
   setActiveTab,
   onOpenQuickAdd,
 }) => {
+  // Onboarding per akun: penanda global lama membuat akun B tidak pernah
+  // melihat onboarding hanya karena akun A pernah menutupnya.
+  const onboardingKey = (() => {
+    const { key } = getCurrentAuthIdentity();
+    return key ? `portaluang-onboarding-dismissed:${key}` : '';
+  })();
   const [onboardingDismissed, setOnboardingDismissed] = useState(
-    () => typeof window !== 'undefined' && window.localStorage.getItem('portaluang-onboarding-dismissed') === '1'
+    () => typeof window !== 'undefined' && !!onboardingKey && window.localStorage.getItem(onboardingKey) === '1'
   );
 
   const data = useMemo(() => {
@@ -108,7 +115,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
               aria-label="Tutup onboarding"
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-slate-500"
               onClick={() => {
-                window.localStorage.setItem('portaluang-onboarding-dismissed', '1');
+                if (onboardingKey) window.localStorage.setItem(onboardingKey, '1');
                 setOnboardingDismissed(true);
               }}
             >

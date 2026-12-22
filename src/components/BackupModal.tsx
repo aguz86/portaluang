@@ -46,7 +46,7 @@ interface BackupModalProps {
   isOpen: boolean;
   onClose: () => void;
   fullData: any;
-  onImportData: (importedData: any) => void;
+  onImportData: (importedData: any) => boolean | void;
   onResetData: () => void;
 }
 
@@ -105,13 +105,19 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileReader = new FileReader();
-    if (e.target.files && e.target.files[0]) {
-      fileReader.readAsText(e.target.files[0], 'UTF-8');
+    const input = e.target;
+    if (input.files && input.files[0]) {
+      fileReader.readAsText(input.files[0], 'UTF-8');
       fileReader.onload = (event) => {
         try {
           const parsed = JSON.parse(event.target?.result as string);
           if (Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
-            onImportData(parsed);
+            // Impor bisa ditolak pemilik akun: jangan tampilkan sukses
+            // palsu dan jangan tutup modal bila data tidak diterapkan.
+            if (onImportData(parsed) === false) {
+              setErrorMsg('Cadangan ini milik akun lain atau akun berubah, tidak dipulihkan ke akun ini.');
+              return;
+            }
             setSuccessMsg('Cadangan berhasil dipulihkan!');
             setTimeout(() => {
               setSuccessMsg(null);
@@ -122,6 +128,8 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           }
         } catch {
           setErrorMsg('Gagal membaca file JSON. Pastikan file tersebut adalah file cadangan Portal Uang yang benar.');
+        } finally {
+          input.value = '';
         }
       };
     }
@@ -179,7 +187,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           if (seenIds.has(tx.id) || seenKeys.has(txKey(tx))) { skippedDuplicate++; return; }
           seenIds.add(tx.id); seenKeys.add(txKey(tx)); added.push(tx);
         });
-        if (added.length) onImportData({ transactions: [...existing, ...added] });
+        if (added.length && onImportData({ transactions: [...existing, ...added] }) === false) {
+          setErrorMsg('Akun berubah, impor file tabel dibatalkan.');
+          return;
+        }
         setErrorMsg(null);
         setSuccessMsg(`Masukkan file tabel selesai: ${added.length} transaksi ditambahkan, ${skippedDuplicate} dobel dilewati, ${skippedInvalid} baris tidak valid dilewati.`);
         setTimeout(() => setSuccessMsg(null), 6000);
@@ -195,7 +206,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="bg-slate-50/80 border-b border-slate-100 p-5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#2563EB]" />
-            <h3 className="font-bold text-slate-900 text-base">Backup &amp; Manajemen Data</h3>
+            <h3 className="font-bold text-slate-900 text-base">Cadangan &amp; Pengelolaan Data</h3>
           </div>
           <button
             type="button"

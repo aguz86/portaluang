@@ -5,6 +5,7 @@ import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
 import { getStoredThemeMode, getThemeMeta } from './utils/theme';
 import { LanguageProvider, useLanguage } from './i18n';
+import { getCurrentAuthIdentity } from './utils/auth';
 import { ModalBehavior } from './components/ModalBehavior';
 import { preloadMainRoutesWhenIdle, routeLoaders } from './utils/preloadRoutes';
 // Pricing is eager (small page) so clicking Harga never keeps the homepage
@@ -98,6 +99,14 @@ const NotFound = () => {
   );
 };
 
+// Legacy/bare dashboard paths (old bookmarks, account-menu links, emails)
+// must land on the real dashboard instead of the 404 page. Query + hash are
+// preserved so deep links keep working.
+const LegacyAppRedirect = ({ to }: { to: string }) => {
+  const location = useLocation();
+  return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
+};
+
 function AppRoutes() {
   const location = useLocation();
   useEffect(() => { preloadMainRoutesWhenIdle(); }, []);
@@ -107,15 +116,19 @@ function AppRoutes() {
   const storedRef = localStorage.getItem('pu_affiliate_ref');
   if (storedRef) {
     try {
-      const profile = JSON.parse(localStorage.getItem('auraledger_user_profile') || '{}');
-      if (profile.email && !sessionStorage.getItem('pu_affiliate_attributed')) {
-        sessionStorage.setItem('pu_affiliate_attributed', '1');
+      // Atribusi hanya untuk akun yang sedang masuk. Profil basi akun A
+      // sesudah logout/ganti akun tidak boleh mengklaim referral atas
+      // nama A, dan penanda sesi per akun+ref agar B tetap teratribusi.
+      const identity = getCurrentAuthIdentity();
+      const attributedKey = identity.key ? `pu_affiliate_attributed:${identity.key}:${storedRef}` : '';
+      if (identity.email && attributedKey && !sessionStorage.getItem(attributedKey)) {
+        sessionStorage.setItem(attributedKey, '1');
         let deviceId = localStorage.getItem('pu_device_id');
         if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem('pu_device_id', deviceId); }
         const memberToken = localStorage.getItem('auraledger_auth_token') || '';
-        if (!memberToken) { sessionStorage.removeItem('pu_affiliate_attributed'); }
+        if (!memberToken) { sessionStorage.removeItem(attributedKey); }
         else fetch('/api/affiliate/attribute', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
-          body: JSON.stringify({ code: storedRef, email: profile.email, deviceId }) }).catch(() => {});
+          body: JSON.stringify({ code: storedRef, email: identity.email, deviceId }) }).catch(() => {});
       }
     } catch {}
   }
@@ -154,6 +167,20 @@ function AppRoutes() {
             <Route path="/app/*" element={<ProtectedRoute />}>
               <Route path="*" element={<DashboardApp />} />
             </Route>
+            {/* Legacy aliases -> real /app/* routes (never 404) */}
+            <Route path="/dashboard" element={<LegacyAppRedirect to="/app/dashboard" />} />
+            <Route path="/profile" element={<LegacyAppRedirect to="/app/profile" />} />
+            <Route path="/settings" element={<LegacyAppRedirect to="/app/settings" />} />
+            <Route path="/transactions" element={<LegacyAppRedirect to="/app/transactions" />} />
+            <Route path="/budget" element={<LegacyAppRedirect to="/app/budget" />} />
+            <Route path="/bills" element={<LegacyAppRedirect to="/app/bills" />} />
+            <Route path="/goals" element={<LegacyAppRedirect to="/app/goals" />} />
+            <Route path="/accounts" element={<LegacyAppRedirect to="/app/accounts" />} />
+            <Route path="/investments" element={<LegacyAppRedirect to="/app/investments" />} />
+            <Route path="/net-worth" element={<LegacyAppRedirect to="/app/net-worth" />} />
+            <Route path="/payday" element={<LegacyAppRedirect to="/app/payday" />} />
+            <Route path="/reports" element={<LegacyAppRedirect to="/app/reports" />} />
+            <Route path="/guide" element={<LegacyAppRedirect to="/app/guide" />} />
             
             {/* Admin Routes */}
             <Route path="/admin/login" element={<AdminLogin />} />

@@ -5,6 +5,7 @@ import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { safeParseJson } from '../utils/safeFetch';
+import { getCurrentAuthIdentity, userAuthHeaders } from '../utils/auth';
 
 interface AiAdvisorModalProps {
   isOpen: boolean;
@@ -67,14 +68,21 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
     };
 
     try {
+      // Payload keuangan hanya atas nama identitas sesi yang sedang
+      // masuk; user_id mentah lama bisa basi/bertabrakan akun lain.
+      const identity = getCurrentAuthIdentity();
+      if (!identity.key) {
+        setErrorMsg('Masuk dulu sebelum memakai penasihat AI.');
+        return;
+      }
       const res = await fetch('/api/ai-insights', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
         body: JSON.stringify({
           mode,
           payload,
           userPrompt,
-          userId: localStorage.getItem('auraledger_user_id'),
+          userId: identity.email,
         }),
       });
 

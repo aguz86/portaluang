@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { Wrench, Gift, RefreshCw, Clock, ShieldCheck, X, ArrowRight, Sparkles } from 'lucide-react';
 import { safeParseJson } from '../utils/safeFetch';
+import { getCurrentAuthIdentity } from '../utils/auth';
+import { useRealtimePoll } from '../hooks/useRealtimePoll';
 
 export interface MaintenanceConfig {
   enabled: boolean;
@@ -31,7 +33,7 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
 
   const checkMaintenance = async () => {
     try {
-      const res = await fetch('/api/public-settings');
+      const res = await fetch('/api/public-settings', { cache: 'no-store' });
       const data = await safeParseJson(res);
       if (data?.success) {
         if (data.appName) setAppName(data.appName);
@@ -64,7 +66,12 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
     } else {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdminRoute, location.pathname]);
+
+  // Realtime: admin menyalakan/mematikan mode perawatan berlaku tanpa
+  // reload — user tidak terjebak di halaman perawatan setelah selesai.
+  useRealtimePoll(checkMaintenance, 30_000, !isAdminRoute);
 
   if (isAdminRoute) {
     return <>{children}</>;
@@ -149,9 +156,15 @@ export const CompensationNoticeBanner: React.FC<{
   userCompensationNotice: UserCompensationNotice | null;
   onViewProfile: () => void;
 }> = ({ maintenanceConfig, userCompensationNotice, onViewProfile }) => {
+  // Penanda tutup banner per akun: kunci global lama membuat banner
+  // kompensasi yang ditutup akun A ikut hilang untuk akun B.
+  const dismissedStorageKey = (() => {
+    const { key } = getCurrentAuthIdentity();
+    return key ? `pu_dismissed_compensation_key:${key}` : '';
+  })();
   const [dismissedKey, setDismissedKey] = useState<string | null>(() => {
     try {
-      return localStorage.getItem('pu_dismissed_compensation_key');
+      return dismissedStorageKey ? localStorage.getItem(dismissedStorageKey) : null;
     } catch {
       return null;
     }
@@ -176,7 +189,7 @@ export const CompensationNoticeBanner: React.FC<{
 
   const handleDismiss = () => {
     try {
-      localStorage.setItem('pu_dismissed_compensation_key', activeKey);
+      if (dismissedStorageKey) localStorage.setItem(dismissedStorageKey, activeKey);
     } catch {
       // ignore
     }

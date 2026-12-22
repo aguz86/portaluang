@@ -11,6 +11,60 @@ const AUTH_SESSION_KEY = 'auraledger_auth_session';
 const SAVED_EMAIL_KEY = 'auraledger_remembered_email';
 const AUTH_TOKEN_KEY = 'auraledger_auth_token';
 
+// Identitas kanonis satu inbox: alias Gmail (titik/+tag/googlemail),
+// fullwidth, zero-width, titik akhir domain, dan IDNA/punycode tidak
+// boleh membuka profil/state/bahasa akun lain di browser bersama.
+export const stripInvisibleChars = (v: string): string =>
+  v.normalize('NFKC').replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFD]|\uDB40[\uDC00-\uDC7F]|\uDB40[\uDD00-\uDDEF]/g, '');
+export const canonicalEmailKey = (email: unknown): string => {
+  if (typeof email !== 'string') return '';
+  const raw = stripInvisibleChars(email).trim().toLowerCase();
+  const at = raw.lastIndexOf('@');
+  if (at <= 0) return '';
+  let local = raw.slice(0, at);
+  let domain = raw.slice(at + 1).replace(/\.+$/, '');
+  if (!local || /[\s"'<>()[\]\\,;:@]/.test(local)) return '';
+  if (!domain || !domain.includes('.') || /[^a-z0-9.\-\u0080-\uFFFF]/.test(domain) ||
+      domain.startsWith('.') || domain.startsWith('-') || domain.includes('..')) return '';
+  try { domain = new URL(`https://${domain}`).hostname.replace(/\.+$/, ''); } catch { return ''; }
+  if (!domain.includes('.')) return '';
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    local = local.split('+')[0].replace(/\./g, '');
+    domain = 'gmail.com';
+  }
+  return local ? `${local}@${domain}` : '';
+};
+export const cleanAuthEmail = (email: unknown): string =>
+  stripInvisibleChars(typeof email === 'string' ? email : '').trim().toLowerCase().replace(/\.+$/, '');
+
+// Sumber identitas akun yang sedang masuk. Profil lokal TIDAK dipakai:
+// sesudah logout A lalu login B, profil A masih tertinggal dan tidak
+// boleh menghidupkan nama/email/state A. Sesi belum kedaluwarsa menang;
+// tanpa sesi, user_id email adalah jalur legacy. Sesi korup/kedaluwarsa
+// atau bertabrakan dengan user_id lain fail-closed anonim.
+export const getCurrentAuthIdentity = (): { email: string; key: string } => {
+  try {
+    const rawSession = localStorage.getItem(AUTH_SESSION_KEY);
+    const rawUserId = localStorage.getItem(AUTH_USER_KEY) || '';
+    const userIdKey = canonicalEmailKey(rawUserId);
+    if (rawSession) {
+      const session = JSON.parse(rawSession);
+      const sessionEmail = typeof session?.email === 'string'
+        ? session.email
+        : (typeof session?.userId === 'string' ? session.userId : '');
+      const sessionKey = canonicalEmailKey(sessionEmail);
+      const expiresAt = session?.expiresAt == null ? null : Number(session.expiresAt);
+      if (!sessionKey || (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) ||
+          (userIdKey && userIdKey !== sessionKey)) {
+        return { email: '', key: '' };
+      }
+      return { email: cleanAuthEmail(sessionEmail), key: sessionKey };
+    }
+    if (userIdKey) return { email: cleanAuthEmail(rawUserId), key: userIdKey };
+  } catch { /* identitas korup: fail-closed */ }
+  return { email: '', key: '' };
+};
+
 // Default session without "remember me" is 24 hours (1 day), with "remember me" is 30 days
 const DEFAULT_SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 1 day
 const REMEMBER_ME_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -19,7 +73,7 @@ const REMEMBER_ME_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
  * Creates and saves user authentication session with optional 30-day "Remember Me"
  */
 export const setUserAuthSession = async (email: string, rememberMe: boolean, token?: string, serverExpiresAt?: string): Promise<void> => {
-  const cleanEmail = email.trim().toLowerCase();
+  const cleanEmail = cleanAuthEmail(email);
   const now = Date.now();
   // Durasi sesi diatur admin di dashboard (Supabase), berlaku login berikutnya.
   let duration = rememberMe ? REMEMBER_ME_DURATION_MS : DEFAULT_SESSION_DURATION_MS;
@@ -71,31 +125,14 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean, tok
  */
 export const checkIsAuthenticated = (): boolean => {
   try {
-    const rawSession = localStorage.getItem(AUTH_SESSION_KEY);
-    const userId = localStorage.getItem(AUTH_USER_KEY);
-
-    if (!userId) {
-      return false;
-    }
-
-    if (!rawSession) {
-      // Legacy session check
-      return true;
-    }
-
-    const session: UserAuthSession = JSON.parse(rawSession);
-    const now = Date.now();
-
-    // If session has expired, clean up
-    if (session.expiresAt && now > session.expiresAt) {
-      clearUserAuthSession();
-      return false;
-    }
-
-    return true;
-  } catch (e) {
-    console.error('Error checking auth session:', e);
-    return !!localStorage.getItem(AUTH_USER_KEY);
+    const identity = getCurrentAuthIdentity();
+    if (identity.key) return true;
+    // Sesi ada tetapi korup/kedaluwarsa/bertabrakan: bersihkan sesi saja
+    // (profil/state akun lama tidak dihapus, hanya tidak ditampilkan).
+    if (localStorage.getItem(AUTH_SESSION_KEY)) clearUserAuthSession();
+    return false;
+  } catch {
+    return false;
   }
 };
 

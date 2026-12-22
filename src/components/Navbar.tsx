@@ -55,29 +55,79 @@ const THEME_TYPEAHEAD_NAMES: Record<string, string> = {
 // (pilihan terpilih), panah/Home/End berpindah melingkar. Grup dengan
 // data-manual-activation (popover tema yang menutup saat klik) hanya
 // memindahkan fokus; Enter/Space yang memilih + menutup.
+
+const normalizeRadioTypeAhead = (s: string) => s.normalize('NFKC').toLowerCase().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+  .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
+  .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
+const isRadioImeComposing = (e: React.KeyboardEvent<HTMLButtonElement>) =>
+  e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
+// Safari bisa mengirim compositionend sebelum keydown Enter/Escape
+// konfirmasi kandidat, sehingga isComposing sudah false. Aktivasi
+// dalam 50ms sesudah compositionend masih bagian konfirmasi IME.
+// Timestamp compositionend dibagi lewat <html>: fokus bisa pindah elemen
+// (klik/panah) di antara compositionend Safari dan keydown Enter/Escape
+// konfirmasi kandidat, dan handler ini terduplikasi di 3 file — cap
+// per-elemen saja lolos di elemen/file tujuan. Umur negatif (jam sistem
+// mundur) tidak boleh mengunci aktivasi selamanya.
+const radioCompositionJustEnded = (el: HTMLButtonElement) => {
+  const endedAt = Math.max(
+    Number(el.dataset.compositionEndedAt || 0),
+    Number(document.documentElement.dataset.radioCompositionEndedAt || 0),
+  );
+  const age = Date.now() - endedAt;
+  return age >= 0 && age < 50;
+};
+const handleRadioCompositionEnd = (e: React.CompositionEvent<HTMLButtonElement>) => {
+  const now = String(Date.now());
+  e.currentTarget.dataset.compositionEndedAt = now;
+  document.documentElement.dataset.radioCompositionEndedAt = now;
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+const handleRadioCompositionStart = (e: React.CompositionEvent<HTMLButtonElement>) => {
+  // Komposisi mulai di tengah chord Space/buffer type-ahead: Space yang
+  // dilepas sesudah compositionend (>50ms) tidak boleh mengklik, dan
+  // huruf sesudah kandidat tidak boleh menyambung buffer sebelum IME.
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+  const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
+  if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
+};
+const handleRadioBlur = (e: React.FocusEvent<HTMLButtonElement>) => {
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+const handleRadioPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+};
+
 const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
   // Type-ahead huruf: lompat ke opsi berikutnya yang namanya diawali
   // huruf itu (mis. "m" -> Midnight/Merah Muda), melingkar. Space tetap
   // aktivasi tombol native, modifier tetap pintasan browser/OS.
   const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
-  // Komposisi IME (mis. memilih kandidat) tidak boleh dibajak panah/
-  // Home/End: handler pulang utuh, buffer type-ahead tidak disentuh.
-  // Safari/Android lama: komposisi IME dilaporkan sebagai key
-  // 'Process'/keyCode 229 tanpa isComposing. Enter/Space konfirmasi
-  // kandidat IME tidak boleh mengklik tombol native (return saja tidak
-  // cukup: aktivasi Enter terjadi di keydown), dan Enter yang ditahan
-  // (auto-repeat) tidak boleh mengklik berulang/membuka-tutup popover.
-  const composing = e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229;
-  if (composing || (e.repeat && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar'))) {
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
+  const activation = key === 'Enter' || key === ' ';
+  // Komposisi IME tidak boleh dibajak. Enter/Space konfirmasi kandidat,
+  // pintasan Ctrl/Alt/Meta+Enter/Space, dan aktivasi sesaat sesudah
+  // compositionend (urutan Safari) tidak boleh mengklik tombol native.
+  // Enter/Space ditahan juga tidak mengklik berulang; tanda Space awal
+  // tetap disimpan agar satu aktivasi keyup yang sah tetap terjadi.
+  const composing = isRadioImeComposing(e);
+  const blockedActivation = activation && (composing || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget));
+  if (composing || blockedActivation || (activation && e.repeat)) {
+    if (activation) e.preventDefault();
+    if (blockedActivation) delete e.currentTarget.dataset.spaceKeyDownAt;
     return;
   }
-  // Tahan huruf = auto-repeat: satu lompatan saja, bukan siklus tema
-  // berkedip + klik/persist berulang sampai tombol dilepas. Panah
-  // yang ditahan tetap navigasi berulang seperti radio native.
-  const key = ({ Spacebar: ' ', Esc: 'Escape', Left: 'ArrowLeft', Right: 'ArrowRight', Up: 'ArrowUp', Down: 'ArrowDown' } as Record<string, string>)[e.key] || e.key;
-  const typeAhead = key.length === 1 && key !== ' ' && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
+  if (key === ' ') e.currentTarget.dataset.spaceKeyDownAt = String(Date.now());
+  else delete e.currentTarget.dataset.spaceKeyDownAt;
+  // Huruf satu code point (termasuk astral) dan rangkaian huruf+combining
+  // mark (mis. e + aksen) adalah type-ahead; nama tombol seperti Dead
+  // bukan. Tahan huruf tetap satu lompatan, bukan siklus berkedip.
+  const printableKey = [...key].length === 1 || (/^[\p{L}\p{M}]+$/u.test(key) && /\p{M}/u.test(key));
+  const typedKey = printableKey ? normalizeRadioTypeAhead(key) : '';
+  const typeAhead = !!typedKey && !e.repeat && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey));
   if (!keys.includes(key) && !typeAhead) {
     // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
     // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
@@ -96,7 +146,14 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
   // tombol yang tidak terlihat (mis. varian responsif yang disembunyikan).
   const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
-    .filter((item) => !item.disabled && item.getClientRects().length > 0);
+    .filter((item) => item.closest('[role="radiogroup"]') === group && !item.disabled
+      && item.getClientRects().length > 0 && !item.closest('[hidden],[aria-hidden="true"],[inert]')
+      && getComputedStyle(item).visibility === 'visible'
+      // Opsi opacity:0/content-visibility:hidden masih punya rect dan
+      // visibility visible: fokus keyboard tidak boleh mendarat di
+      // pilihan yang tidak terlihat user.
+      && (typeof item.checkVisibility !== 'function'
+        || item.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
   const idx = items.indexOf(e.currentTarget);
   if (idx < 0 || items.length === 0) return;
   // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
@@ -126,13 +183,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     // Normalisasi: huruf beraksen jadi huruf dasar, spasi/tanda baca
     // dibuang — nama dua kata bisa diketik tanpa spasi ("warmsand",
     // "darkyellow", "slateblack") karena Space adalah aktivasi tombol.
-    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
-      .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
-      .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
-    const typed = normalize(key);
-    if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
+    const typed = typedKey;
     // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
     // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
     // bukan sambungan buffer lama ("e" Emerald, klik Clean, "m" harus
@@ -151,12 +202,13 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
       // ("Warm Sand" hanya cocok "warm..." sebelum ini).
       const full = [label, ...(item.dataset.typeaheadNames || '').split('|')];
       return [...full, ...full.flatMap((n) => n.split(/\s+/))]
-        .map(normalize).filter(Boolean);
+        .map(normalizeRadioTypeAhead).filter(Boolean);
     };
     // Indeks saja tidak cukup: opsi terlihat bisa berubah karena resize/
     // breakpoint <800ms, indeks sama lalu menunjuk opsi lain. Buffer hanya
     // sah bila identitas nama opsi saat ini sama dengan tujuan terakhir.
-    const prev = now - Number(g.dataset.typeAheadAt || 0) < 800
+    const bufferAge = now - Number(g.dataset.typeAheadAt || 0);
+    const prev = bufferAge >= 0 && bufferAge < 800
       && Number(g.dataset.typeAheadTarget) === idx
       && (!g.dataset.typeAheadTargetKey || namesOf(e.currentTarget).includes(g.dataset.typeAheadTargetKey))
       ? (g.dataset.typeAheadBuffer || '') : '';
@@ -208,9 +260,11 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
     target = items.indexOf(nearest);
   } else {
+    const rtl = getComputedStyle(group as HTMLElement).direction === 'rtl';
+    const forward = key === 'ArrowDown' || (rtl ? key === 'ArrowLeft' : key === 'ArrowRight');
     target = key === 'Home' ? 0
       : key === 'End' ? items.length - 1
-      : (key === 'ArrowRight' || key === 'ArrowDown')
+      : forward
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
@@ -223,6 +277,7 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     delete g.dataset.typeAheadTarget;
     delete g.dataset.typeAheadTargetKey;
   }
+  items.forEach((item) => delete item.dataset.spaceKeyDownAt);
   e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
@@ -235,7 +290,18 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
 // Space mengaktifkan tombol native di keyup: bila komposisi IME masih
 // berjalan saat Space dilepas, cegah klik tema/bahasa yang tidak disengaja.
 const handleRadioGroupKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-  if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
+  if (e.key === 'Process') { e.preventDefault(); delete e.currentTarget.dataset.spaceKeyDownAt; return; }
+  const key = e.key === 'Spacebar' ? ' ' : e.key;
+  if (key !== ' ') return;
+  const startedHere = Number(e.currentTarget.dataset.spaceKeyDownAt || 0);
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  if (group) group.querySelectorAll<HTMLButtonElement>('[role="radio"]').forEach((item) => delete item.dataset.spaceKeyDownAt);
+  delete e.currentTarget.dataset.spaceKeyDownAt;
+  // Space hanya mengaktifkan bila keydown-nya mulai di opsi ini dan
+  // dilepas tanpa komposisi IME/modifier pintasan. Ini menutup chord
+  // tahan Space lalu panah/klik pindah fokus: keyup di opsi baru
+  // tidak boleh ikut memilih/menutup popover.
+  if (!startedHere || isRadioImeComposing(e) || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget)) e.preventDefault();
 };
 
 interface NavbarProps {
@@ -282,13 +348,45 @@ export const Navbar: React.FC<NavbarProps> = ({
   const notificationsRef = useRef<HTMLDivElement>(null);
   const notificationsButtonRef = useRef<HTMLButtonElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const sheetDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseDy: number; dy: number; peakY: number; peakWindow: { y: number; t: number }; minX: number; maxX: number; samples: { x: number; y: number; t: number; peakY: number }[] } | null>(null);
+  const sheetBackdropRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const themeButtonRef = useRef<HTMLButtonElement>(null);
+  const compositionEndedAtRef = useRef(0);
+  const dropdownOpenRef = useRef(false);
+  useEffect(() => { dropdownOpenRef.current = isThemeMenuOpen || isNotificationsOpen; }, [isThemeMenuOpen, isNotificationsOpen]);
+
+  const snapSheetBack = () => {
+    const reduced = typeof window !== 'undefined'
+      && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = reduced ? 'none' : 'transform 180ms ease-out';
+      sheetRef.current.style.transform = '';
+    }
+    if (sheetBackdropRef.current) {
+      sheetBackdropRef.current.style.transition = reduced ? 'none' : 'opacity 180ms ease-out';
+      sheetBackdropRef.current.style.opacity = '';
+    }
+  };
 
   const closeMobileSheet = (returnFocus = true) => {
+    // Drag yang terputus (Escape/resize di tengah geser) tidak boleh
+    // meninggalkan ref basi: pointerup di handle yang unmount bisa
+    // tidak pernah sampai dan swipe berikutnya mati selamanya.
+    sheetDragRef.current = null;
     setIsMobileSheetOpen(false);
-    if (returnFocus) requestAnimationFrame(() => moreButtonRef.current?.focus({ preventScroll: true }));
+    if (returnFocus) requestAnimationFrame(() => {
+      // Jangan tarik balik fokus yang sudah pindah (Tab/klik cepat
+      // sesudah Escape): hanya kembalikan bila fokus masih di sheet
+      // yang unmount (body) atau sudah di tombol Lainnya.
+      const active = document.activeElement;
+      if (!active || active === document.body || active === moreButtonRef.current
+        || document.getElementById('mobile-more-sheet')?.contains(active)) {
+        moreButtonRef.current?.focus({ preventScroll: true });
+      }
+    });
   };
 
   const normalizedTheme = normalizeThemeMode(themeMode);
@@ -301,7 +399,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   useEffect(() => {
     setSub(getUserSubscription());
     setProfile(getUserProfile());
+    sheetDragRef.current = null;
     setIsMobileSheetOpen(false);
+    setIsThemeMenuOpen(false);
+    setIsNotificationsOpen(false);
+    dropdownOpenRef.current = false;
   }, [location.pathname]);
 
   const remaining = getRemainingTimeDisplay(sub.expiresAt);
@@ -313,20 +415,127 @@ export const Navbar: React.FC<NavbarProps> = ({
   useEffect(() => {
     if (!isMobileSheetOpen) return;
     const prevOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
-    sheetCloseRef.current?.focus();
+    // Sebagian browser mobile menggulir <html>, bukan <body>: kunci
+    // keduanya agar latar benar-benar diam di belakang sheet.
+    document.documentElement.style.overflow = 'hidden';
+    sheetCloseRef.current?.focus({ preventScroll: true });
+    const trapRoots = () => {
+      const sheet = document.getElementById('mobile-more-sheet');
+      if (!sheet) return null;
+      // Panel dropdown tema/notifikasi hidup di dalam header (z-30),
+      // jadi secara visual di BAWAH backdrop sheet (z-50): memasukkan
+      // elemennya ke trap = fokus ke elemen tak terlihat di balik
+      // backdrop. Dropdown ditutup saat sheet dibuka (tombol Lainnya),
+      // trap cukup sheet saja.
+      return { sheet, roots: [sheet] };
+    };
+    const onCompositionEnd = () => {
+      compositionEndedAtRef.current = Date.now();
+      // Tab saat komposisi IME dibiarkan (siklus kandidat), tetapi
+      // bila fokus terlanjur bocor keluar sheet modal, tarik kembali
+      // begitu komposisi selesai.
+      requestAnimationFrame(() => {
+        const found = trapRoots();
+        if (!found) return;
+        const active = document.activeElement;
+        if (!active || active === document.body
+          || !found.roots.some((root) => root.contains(active))) {
+          sheetCloseRef.current?.focus({ preventScroll: true });
+        }
+      });
+    };
     const onKey = (e: KeyboardEvent) => {
-      // Escape saat komposisi IME = batalkan kandidat, bukan tutup sheet.
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape' || e.key === 'Esc') closeMobileSheet();
+      const composing = e.isComposing || e.key === 'Process' || e.keyCode === 229
+        || (Date.now() - compositionEndedAtRef.current >= 0 && Date.now() - compositionEndedAtRef.current < 50);
+      // Escape saat komposisi IME = batalkan kandidat, bukan tutup
+      // sheet. Ctrl/Alt/Meta+Escape pintasan OS, bukan tutup sheet.
+      // Satu Escape menutup satu lapis teratas: dropdown yang terbuka
+      // di atas sheet ditutup handler-nya sendiri.
+      // e.repeat: Escape ditahan hanya menutup satu lapis; repeat
+      // berikutnya tidak boleh ikut menutup sheet di bawahnya.
+      // Ref dropdown bisa basi (panel ter-unmount/resize): hanya panel
+      // yang benar-benar terlihat yang boleh menahan Escape sheet.
+      const dropdownVisible = ['theme-menu-panel', 'notifications-panel'].some((id) => {
+        const panel = document.getElementById(id);
+        return !!panel && panel.getClientRects().length > 0
+          && getComputedStyle(panel).visibility === 'visible';
+      });
+      if ((e.key === 'Escape' || e.key === 'Esc') && !composing && !e.repeat
+        && !e.ctrlKey && !e.altKey && !e.metaKey && !(dropdownOpenRef.current && dropdownVisible)) {
+        e.preventDefault(); closeMobileSheet(); return;
+      }
+      // Sheet aria-modal: Tab/Shift+Tab melingkar di dalam sheet
+      // (+ panel dropdown di atasnya), tidak bocor ke belakang
+      // backdrop. Saat komposisi IME Tab dibiarkan untuk siklus
+      // kandidat; kebocoran fokus ditarik kembali di compositionend.
+      // Ctrl/Alt/Meta+Tab pintasan browser/OS, bukan trap sheet.
+      if (e.key !== 'Tab' || composing || e.ctrlKey || e.altKey || e.metaKey) return;
+      const found = trapRoots();
+      if (!found) return;
+      const focusable = found.roots.flatMap((root) => Array.from(root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, audio[controls], video[controls], iframe, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])',
+      ))).filter((item) => item.getClientRects().length > 0
+        // tabindex negatif selain -1 dan kontrol nonaktif lewat
+        // fieldset[disabled] (properti disabled ikut true) bukan
+        // tabbable walau cocok selektor.
+        && item.tabIndex >= 0
+        && !(item as HTMLButtonElement).disabled
+        && !item.closest('[hidden],[aria-hidden="true"],[inert]')
+        && getComputedStyle(item).visibility === 'visible'
+        && (typeof (item as HTMLButtonElement).checkVisibility !== 'function'
+          || (item as HTMLButtonElement).checkVisibility({ opacityProperty: true, visibilityProperty: true })))
+        // Urutan Tab asli: tabindex positif dulu menaik, lalu urutan
+        // DOM (sort stabil). Tanpa ini wrap di ujung DOM bisa bocor
+        // bila ada tabindex positif di dalam sheet.
+        .sort((a, b) => (a.tabIndex > 0 && b.tabIndex > 0 ? a.tabIndex - b.tabIndex
+          : a.tabIndex > 0 ? -1 : b.tabIndex > 0 ? 1 : 0));
+      if (focusable.length === 0) { e.preventDefault(); found.sheet.focus({ preventScroll: true }); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      // Fokus di elemen non-tabbable di dalam sheet (opsi radio
+      // tabindex=-1 yang diklik, kontainer sheet) juga harus
+      // melingkar: Tab alami dari sana bisa mendarat di header.
+      const activeIdx = active ? focusable.indexOf(active) : -1;
+      if (activeIdx === -1 && active && found.roots.some((root) => root.contains(active))) {
+        // Non-tabbable di tengah sheet: lanjut ke tetangga terdekat
+        // menurut urutan DOM, melingkar bila tidak ada.
+        e.preventDefault();
+        // Tetangga menurut urutan DOM, bukan urutan hasil sort tabindex
+        // positif: posisi aktif non-tabbable adalah posisi DOM-nya.
+        const domOrder = [...focusable].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+        const following = domOrder.find((item) => !!(active.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING));
+        const preceding = [...domOrder].reverse().find((item) => !!(active.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_PRECEDING));
+        (e.shiftKey ? (preceding || last) : (following || first)).focus({ preventScroll: true });
+      }
+      else if (e.shiftKey && activeIdx <= 0) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && (activeIdx === -1 || activeIdx === focusable.length - 1)) { e.preventDefault(); first.focus({ preventScroll: true }); }
     };
     const mq = window.matchMedia('(min-width: 1024px)');
-    const onMq = () => { if (mq.matches) setIsMobileSheetOpen(false); };
+    const onMq = () => {
+      if (!mq.matches) return;
+      // Melebar ke desktop: sheet unmount, tombol Lainnya ikut
+      // tersembunyi (lg:hidden). Fokus di dalam sheet jangan hilang
+      // ke body — pindahkan ke tombol tema yang terlihat di desktop.
+      const sheet = document.getElementById('mobile-more-sheet');
+      const focusWasInSheet = !!sheet?.contains(document.activeElement);
+      setIsMobileSheetOpen(false);
+      if (focusWasInSheet) requestAnimationFrame(() => {
+        if (!document.activeElement || document.activeElement === document.body) {
+          themeButtonRef.current?.focus({ preventScroll: true });
+        }
+      });
+    };
     document.addEventListener('keydown', onKey);
+    document.addEventListener('compositionend', onCompositionEnd);
     mq.addEventListener('change', onMq);
     return () => {
       document.body.style.overflow = prevOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('compositionend', onCompositionEnd);
       mq.removeEventListener('change', onMq);
     };
   }, [isMobileSheetOpen]);
@@ -335,34 +544,98 @@ export const Navbar: React.FC<NavbarProps> = ({
   // jadi tidak boleh membajak Escape ModalBehavior).
   useEffect(() => {
     if (!isThemeMenuOpen && !isNotificationsOpen) return;
+    const onCompositionEnd = () => { compositionEndedAtRef.current = Date.now(); };
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.isComposing || e.key === 'Process' || e.keyCode === 229 || (Date.now() - compositionEndedAtRef.current >= 0 && Date.now() - compositionEndedAtRef.current < 50)) return;
       if (e.key !== 'Escape' && e.key !== 'Esc') return;
+      // Escape ditahan: repeat tidak menutup lapis berikutnya.
+      if (e.repeat) return;
+      // Ctrl/Alt/Meta+Escape pintasan OS/browser, bukan tutup panel.
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
       e.preventDefault();
+      // Ref diperbarui sinkron: Escape kedua yang sangat cepat harus
+      // langsung menutup sheet di bawahnya, bukan menunggu effect.
+      // Bila dua dropdown somehow terbuka, ref tetap true untuk lapis
+      // lain yang belum ditutup Escape ini.
+      dropdownOpenRef.current = isThemeMenuOpen && isNotificationsOpen;
+      const active = document.activeElement;
       if (isNotificationsOpen) {
         setIsNotificationsOpen(false);
-        notificationsButtonRef.current?.focus({ preventScroll: true });
+        // Fokus hanya dikembalikan bila masih di panel/tombolnya/body:
+        // Escape dari input lain tidak boleh menarik fokus user.
+        const panel = document.getElementById('notifications-panel');
+        if (!active || active === document.body || active === notificationsButtonRef.current || panel?.contains(active)) {
+          notificationsButtonRef.current?.focus({ preventScroll: true });
+        }
       } else if (isThemeMenuOpen) {
         setIsThemeMenuOpen(false);
-        themeButtonRef.current?.focus({ preventScroll: true });
+        const panel = document.getElementById('theme-menu-panel');
+        if (!active || active === document.body || active === themeButtonRef.current || panel?.contains(active)) {
+          themeButtonRef.current?.focus({ preventScroll: true });
+        }
       }
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('compositionend', onCompositionEnd);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('compositionend', onCompositionEnd);
+    };
   }, [isThemeMenuOpen, isNotificationsOpen]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
-        setIsNotificationsOpen(false);
-      }
-      if (themeMenuRef.current && !themeMenuRef.current.contains(event.target as Node)) {
-        setIsThemeMenuOpen(false);
-      }
+      const outsideNotifications = !!notificationsRef.current && !notificationsRef.current.contains(event.target as Node);
+      const outsideTheme = !!themeMenuRef.current && !themeMenuRef.current.contains(event.target as Node);
+      if (outsideNotifications) setIsNotificationsOpen(false);
+      if (outsideTheme) setIsThemeMenuOpen(false);
+      // Ref hanya false bila klik di luar keduanya: klik di dalam panel
+      // tema juga "di luar" notifikasi, padahal tema masih terbuka.
+      if (outsideNotifications && outsideTheme) dropdownOpenRef.current = false;
+      else dropdownOpenRef.current = (isThemeMenuOpen && !outsideTheme)
+        || (isNotificationsOpen && !outsideNotifications);
+    };
+    // Fokus pindah programatik/keyboard ke luar panel (modal lain,
+    // sheet, input halaman) menutup dropdown yang ditinggalkan; blur
+    // relatedTarget null saja tidak cukup membedakan klik di dalam
+    // panel non-fokusabel vs fokus benar-benar pergi.
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      const insideNotifications = !!notificationsRef.current?.contains(target);
+      const insideTheme = !!themeMenuRef.current?.contains(target);
+      if (!insideNotifications) setIsNotificationsOpen(false);
+      if (!insideTheme) setIsThemeMenuOpen(false);
+      dropdownOpenRef.current = (isThemeMenuOpen && insideTheme)
+        || (isNotificationsOpen && insideNotifications);
+    };
+    // Alt+Tab / klik chrome browser: dropdown tidak boleh tetap
+    // terbuka menggantung saat user kembali.
+    const handleWindowBlur = () => {
+      setIsThemeMenuOpen(false);
+      setIsNotificationsOpen(false);
+      dropdownOpenRef.current = false;
+    };
+    // Trigger+panel tema hidden di bawah sm: resize ke mobile saat
+    // menu terbuka tidak boleh meninggalkan lapis tak terlihat yang
+    // memakan Escape pertama.
+    const mq = window.matchMedia('(max-width: 639px)');
+    const handleMq = () => {
+      if (!mq.matches) return;
+      setIsThemeMenuOpen(false);
+      dropdownOpenRef.current = isNotificationsOpen;
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('focusin', handleFocusIn);
+    window.addEventListener('blur', handleWindowBlur);
+    mq.addEventListener('change', handleMq);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('focusin', handleFocusIn);
+      window.removeEventListener('blur', handleWindowBlur);
+      mq.removeEventListener('change', handleMq);
+    };
+  }, [isThemeMenuOpen, isNotificationsOpen]);
 
   const notifications = React.useMemo(() => {
     const notifs: {
@@ -588,7 +861,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     role="radio"
                     aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                     tabIndex={selected ? 0 : -1}
-                    onKeyDown={handleRadioGroupKeyDown}
+                    onKeyDown={handleRadioGroupKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown}
                             onKeyUp={handleRadioGroupKeyUp}
                     className={`w-11 h-11 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
@@ -690,30 +963,64 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             {/* Theme Color Mode Switcher Dropdown */}
-            <div className="relative hidden sm:block" ref={themeMenuRef} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsThemeMenuOpen(false); }}>
+            <div className="relative hidden sm:block" ref={themeMenuRef} onBlur={(e) => { const next = e.relatedTarget as Node | null; if (next && !e.currentTarget.contains(next)) { setIsThemeMenuOpen(false); dropdownOpenRef.current = isNotificationsOpen; } }}>
               <button
                 ref={themeButtonRef}
                 type="button"
-                onClick={() => setIsThemeMenuOpen((prev) => !prev)}
+                onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = !isThemeMenuOpen; setIsThemeMenuOpen((prev) => !prev); }}
                 onKeyDown={(e) => {
-                  // Enter/Space konfirmasi IME / Enter ditahan: jangan
-                  // toggle popover berulang (klik native di keydown).
-                  if ((e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229 || e.repeat)
-                    && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); return; }
-                  const key = e.key === 'Down' ? 'ArrowDown' : e.key === 'Up' ? 'ArrowUp' : e.key;
+                  const key = e.key === 'Down' ? 'ArrowDown' : e.key === 'Up' ? 'ArrowUp' : e.key === 'Spacebar' ? ' ' : e.key;
+                  const activation = key === 'Enter' || key === ' ';
+                  const composing = isRadioImeComposing(e);
+                  const blockedActivation = activation && (composing || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget));
+                  // Enter/Space konfirmasi IME, pintasan modifier, dan
+                  // Enter ditahan: jangan toggle popover berulang.
+                  if (composing || blockedActivation || (activation && e.repeat)) {
+                    if (activation) e.preventDefault();
+                    if (blockedActivation) delete e.currentTarget.dataset.spaceKeyDownAt;
+                    return;
+                  }
+                  if (key === ' ') { e.currentTarget.dataset.spaceKeyDownAt = String(Date.now()); return; }
+                  delete e.currentTarget.dataset.spaceKeyDownAt;
                   if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
-                  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-                  if (e.nativeEvent.isComposing || e.key === 'Process' || e.nativeEvent.keyCode === 229 || e.repeat) return;
+                  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+                  delete e.currentTarget.dataset.spaceKeyDownAt;
                   e.preventDefault();
+                  setIsNotificationsOpen(false);
+                  dropdownOpenRef.current = true;
                   setIsThemeMenuOpen(true);
-                  const selector = key === 'ArrowUp'
-                    ? '#theme-menu-panel [role="radio"]:last-of-type'
-                    : '#theme-menu-panel [role="radio"][aria-checked="true"]';
+                  const trigger = e.currentTarget;
+                  const wantLast = key === 'ArrowUp';
                   window.setTimeout(() => {
-                    document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
+                    // Fokus hanya bila user masih di trigger/panel: Tab/
+                    // klik/Escape dalam jeda timeout tidak boleh ditarik
+                    // balik masuk panel. Opsi terpilih/terakhir yang
+                    // tersembunyi/nonaktif dilewati seperti handler radio.
+                    const panel = document.getElementById('theme-menu-panel');
+                    if (!panel || !(document.activeElement === trigger || panel.contains(document.activeElement))) return;
+                    const options = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+                      .filter((item) => !item.disabled && item.getClientRects().length > 0
+                        && !item.closest('[hidden],[aria-hidden="true"],[inert]')
+                        && getComputedStyle(item).visibility === 'visible'
+                        && (typeof item.checkVisibility !== 'function'
+                          || item.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+                    const target = (wantLast ? options[options.length - 1]
+                      : options.find((item) => item.getAttribute('aria-checked') === 'true')) || options[0];
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
                   }, 0);
                 }}
-                onKeyUp={(e) => { if ((e.key === ' ' || e.key === 'Spacebar') && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault(); }}
+                onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd}
+                onBlur={handleRadioBlur}
+                onPointerDown={handleRadioPointerDown}
+                onKeyUp={(e) => {
+                  if (e.key === 'Process') { e.preventDefault(); delete e.currentTarget.dataset.spaceKeyDownAt; return; }
+                  const key = e.key === 'Spacebar' ? ' ' : e.key;
+                  if (key !== ' ') return;
+                  const startedHere = Number(e.currentTarget.dataset.spaceKeyDownAt || 0);
+                  delete e.currentTarget.dataset.spaceKeyDownAt;
+                  if (!startedHere || isRadioImeComposing(e) || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget)) e.preventDefault();
+                }}
                 aria-haspopup="dialog"
                 aria-expanded={isThemeMenuOpen}
                 aria-controls="theme-menu-panel" 
@@ -737,7 +1044,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => { setIsThemeMenuOpen(false); themeButtonRef.current?.focus({ preventScroll: true }); }}
+                        onClick={() => { setIsThemeMenuOpen(false); dropdownOpenRef.current = isNotificationsOpen; themeButtonRef.current?.focus({ preventScroll: true }); }}
                         className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
                         aria-label="Tutup"
                       >
@@ -754,13 +1061,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                             role="radio"
                             aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                             tabIndex={selected ? 0 : -1}
-                            onKeyDown={handleRadioGroupKeyDown}
+                            onKeyDown={handleRadioGroupKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown}
                             onKeyUp={handleRadioGroupKeyUp}
                             aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                     data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                             onClick={() => {
                               setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);
+                              dropdownOpenRef.current = isNotificationsOpen;
                               themeButtonRef.current?.focus({ preventScroll: true });
                             }}
                             className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
@@ -792,12 +1100,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* Notifications Dropdown */}
-            <div className="relative" ref={notificationsRef} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsNotificationsOpen(false); }}>
+            <div className="relative" ref={notificationsRef} onBlur={(e) => { const next = e.relatedTarget as Node | null; if (next && !e.currentTarget.contains(next)) { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; } }}>
               <button
                 ref={notificationsButtonRef}
                 type="button"
-                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                aria-haspopup="true"
+                onClick={() => { setIsThemeMenuOpen(false); dropdownOpenRef.current = !isNotificationsOpen; setIsNotificationsOpen(!isNotificationsOpen); }}
+                aria-haspopup="dialog"
                 aria-expanded={isNotificationsOpen}
                 aria-controls="notifications-panel" 
                 className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
@@ -815,7 +1123,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div
                     data-no-modal-dismiss
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
-                    onClick={() => setIsNotificationsOpen(false)}
+                    onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; }}
                   />
                   <div id="notifications-panel" role="region" aria-label="Notifikasi" className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
                     <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-slate-100 px-4 py-3 flex items-center justify-between">
@@ -830,7 +1138,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           </span>
                         )}
                         <button
-                          onClick={() => setIsNotificationsOpen(false)}
+                          onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; }}
                           className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg"
                           aria-label="Tutup"
                         >
@@ -852,6 +1160,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             className="w-full text-left p-3 rounded-xl hover:bg-slate-50 transition-colors flex gap-3 cursor-pointer"
                             onClick={() => {
                               setIsNotificationsOpen(false);
+                              dropdownOpenRef.current = isThemeMenuOpen;
                               if (notif.path) navigate(notif.path);
                             }}
                           >
@@ -922,21 +1231,435 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* MOBILE SLIDE-UP APP LAUNCHER BOTTOM SHEET */}
       {isMobileSheetOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end no-print">
-          <button
-            type="button"
-            aria-label={t('menu.closeMenu')}
-            className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm cursor-default"
+          {/* Backdrop murni pointer: tombol tutup aksesibel ada di dalam
+              dialog; backdrop sebagai button di luar aria-modal bisa
+              ditemukan browse mode screen reader di belakang modal. */}
+          <div
+            ref={sheetBackdropRef}
+            aria-hidden="true"
+            className="absolute inset-0 bg-slate-950/55 backdrop-blur-sm cursor-default touch-none"
             onClick={() => closeMobileSheet()}
           />
-          <div id="mobile-more-sheet" role="dialog" aria-modal="true" aria-label={t('menu.allMenus')} className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto shadow-2xl animate-fadeIn custom-scrollbar">
-            {/* Top Grab Handle */}
-            <div className="flex justify-center mb-3">
+          <div ref={sheetRef} id="mobile-more-sheet" role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="mobile-more-sheet-title" className="relative bg-white border-t border-slate-200 rounded-t-[1.75rem] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-h-[88dvh] overflow-y-auto overscroll-contain shadow-2xl animate-fadeIn custom-scrollbar">
+            {/* Top Grab Handle: geser turun untuk menutup seperti
+                bottom sheet e-wallet; area sentuh diperbesar, drag
+                hanya dari handle agar scroll isi sheet tidak konflik. */}
+            <div
+              className="sticky top-0 z-10 bg-white flex justify-center -mt-1 mb-2 py-2 touch-none cursor-grab active:cursor-grabbing select-none [-webkit-touch-callout:none]"
+              aria-hidden="true"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                if (sheetDragRef.current) return;
+                if (!e.isPrimary) return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                // Re-grab di tengah snap-back: posisi visual sheet masih
+                // bergeser walau transform inline sudah dikosongkan.
+                // Ambil ty terhitung sebagai basis agar sheet tidak
+                // melompat ke 0 saat disentuh lagi.
+                let baseDy = 0;
+                if (sheetRef.current) {
+                  // Animasi fadeIn 200ms menimpa transform inline:
+                  // drag yang mulai sesaat sesudah sheet dibuka tidak
+                  // mengikuti jari lalu melompat saat animasi selesai.
+                  sheetRef.current.style.animation = 'none';
+                  const matrix = getComputedStyle(sheetRef.current).transform;
+                  const match = matrix.match(/matrix\(([^)]+)\)/);
+                  if (match) {
+                    const ty = Number(match[1].split(',')[5]);
+                    if (Number.isFinite(ty)) baseDy = Math.max(0, ty);
+                  }
+                  sheetRef.current.style.transition = 'none';
+                  sheetRef.current.style.transform = `translateY(${baseDy}px)`;
+                }
+                sheetDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseDy, dy: baseDy, peakY: e.clientY, peakWindow: { y: e.clientY, t: e.timeStamp }, minX: e.clientX, maxX: e.clientX, samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp, peakY: e.clientY }] };
+                try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* capture opsional */ }
+                if (sheetBackdropRef.current) sheetBackdropRef.current.style.transition = 'none';
+              }}
+              onPointerMove={(e) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                // Sampel posisi jendela 120ms terakhir untuk velocity
+                // flick: EMA lama menghaluskan flick pertama jadi
+                // separuh kecepatan aslinya (velocity awal 0) dan
+                // segmen akhir saja membatalkan flick yang melambat
+                // wajar sebelum lepas. Coalesced events memberi
+                // posisi antara yang dibuang throttling rAF browser.
+                const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [];
+                const points = coalesced.length ? coalesced : [e.nativeEvent];
+                for (const point of points) {
+                  if (point.pointerId !== e.pointerId) continue;
+                  const last = drag.samples[drag.samples.length - 1];
+                  // Coalesced sub-frame bisa datang <4ms sekali dan
+                  // menghabiskan cap sampel sebelum jendela 120ms
+                  // penuh: velocity lalu dihitung dari potongan ekor
+                  // yang terlalu pendek. Tipiskan sampel <4ms dengan
+                  // mengganti sampel terakhir (sampel pointerdown
+                  // dipertahankan), dan abaikan titik duplikat /
+                  // timestamp mundur. Pengecualian: sampel terakhir
+                  // yang merupakan puncak/lembah lokal (arah x atau y
+                  // berbalik di titik itu) tidak boleh ditimpa —
+                  // puncak itu bukti guard reversal dan lembah itu
+                  // anchor flick naik-lalu-turun; menimpanya membuat
+                  // keduanya hilang hanya karena event berikutnya
+                  // datang <4ms kemudian.
+                  if (last && point.timeStamp < last.t) continue;
+                  // Puncak/rentang horizontal dilacak di luar sampel:
+                  // cap 64 bisa membuang sampel puncak yang masih di
+                  // dalam jendela 120ms (guard reversal lalu buta),
+                  // dan zigzag horizontal yang kembali ke x awal
+                  // terbaca dx neto ~0 di jalur geser lambat.
+                  drag.peakY = Math.max(drag.peakY, point.clientY);
+                  if (point.clientY >= drag.peakWindow.y || point.timeStamp - drag.peakWindow.t > 120) {
+                    drag.peakWindow = { y: point.clientY, t: point.timeStamp };
+                  }
+                  drag.minX = Math.min(drag.minX, point.clientX);
+                  drag.maxX = Math.max(drag.maxX, point.clientX);
+                  const prev = drag.samples[drag.samples.length - 2];
+                  // Ekstrem hanya dipertahankan bila salah satu kakinya
+                  // >=3px: jitter sub-piksel/±1px pada coalesced
+                  // frekuensi tinggi berbalik arah di hampir setiap
+                  // sampel, dan mempertahankan semuanya menghabiskan
+                  // cap 64 lalu membuang anchor/puncak tertua yang
+                  // masih di dalam jendela. Puncak/lembah bermakna
+                  // (bukti reversal >16px, anchor dy >24px) selalu
+                  // punya kaki jauh di atas 3px; kehilangan <3px di
+                  // titik balik lambat tidak mengubah keputusan.
+                  const lastIsExtremum = !!last && !!prev && (
+                    ((last.y - prev.y) * (point.clientY - last.y) < 0
+                      && Math.max(Math.abs(last.y - prev.y), Math.abs(point.clientY - last.y)) >= 3)
+                    || ((last.x - prev.x) * (point.clientX - last.x) < 0
+                      && Math.max(Math.abs(last.x - prev.x), Math.abs(point.clientX - last.x)) >= 3)
+                  );
+                  // Titik belok akselerasi monoton bukan ekstrem:
+                  // gerak pelan lalu burst cepat searah tidak
+                  // berbalik arah, jadi thinning <4ms menimpa sampel
+                  // titik beloknya berulang kali dan hanya menyisakan
+                  // sampel awal + terbaru. Segmen burst akhir lalu
+                  // tidak punya anchor dan rata-rata seluruh grab
+                  // yang terencerkan fase pelan menentukan. Sampel
+                  // yang sudah >=16ms sesudah sampel sebelumnya
+                  // dipertahankan sebagai anchor periodik; dalam
+                  // jendela 120ms itu hanya sekitar 8 anchor, jauh
+                  // di bawah cap 64.
+                  const lastIsPeriodicAnchor = !!last && !!prev && last.t - prev.t >= 16;
+                  if (last && drag.samples.length > 1 && point.timeStamp - last.t < 4 && !lastIsExtremum && !lastIsPeriodicAnchor) {
+                    drag.samples[drag.samples.length - 1] = { x: point.clientX, y: point.clientY, t: point.timeStamp, peakY: drag.peakY };
+                  } else if (!last || point.timeStamp !== last.t || point.clientX !== last.x || point.clientY !== last.y) {
+                    drag.samples.push({ x: point.clientX, y: point.clientY, t: point.timeStamp, peakY: drag.peakY });
+                  }
+                }
+                const cutoff = e.timeStamp - 120;
+                while (drag.samples.length > 1 && drag.samples[0].t < cutoff) drag.samples.shift();
+                // Cap 64 (bukan 32): ekstrem lokal yang dipertahankan
+                // di atas dan coalesced 240Hz+ bisa melewati 32 titik
+                // dalam jendela 120ms; memotong dari depan membuang
+                // anchor/puncak tertua yang masih di dalam jendela.
+                if (drag.samples.length > 64) drag.samples.splice(0, drag.samples.length - 64);
+                const maxDy = sheetRef.current?.offsetHeight || Number.POSITIVE_INFINITY;
+                drag.dy = Math.min(maxDy, Math.max(0, drag.baseDy + e.clientY - drag.startY));
+                if (sheetRef.current) sheetRef.current.style.transform = `translateY(${drag.dy}px)`;
+                if (sheetBackdropRef.current) sheetBackdropRef.current.style.opacity = String(Math.max(0.25, 1 - drag.dy / 320));
+              }}
+              onPointerUp={(e) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                sheetDragRef.current = null;
+                // dy dari posisi lepas, bukan move terakhir: flick cepat
+                // bisa melepas jauh sesudah event move terakhir.
+                const maxDy = sheetRef.current?.offsetHeight || Number.POSITIVE_INFINITY;
+                const dy = Math.min(maxDy, Math.max(0, drag.baseDy + e.clientY - drag.startY));
+                // Velocity dari sampel tertua di jendela 120ms ke
+                // posisi lepas: flick yang ditahan diam dulu sampelnya
+                // kedaluwarsa keluar jendela (velocity 0, snap-back),
+                // flick sparse-event tanpa move tetap terbaca dari
+                // sampel pointerdown, dan flick yang melambat wajar
+                // sebelum lepas tidak dibatalkan segmen akhir saja.
+                // Jarak flick dihitung dari perjalanan jari, bukan dy
+                // total: re-grab di tengah snap-back mewarisi baseDy
+                // besar, dan jitter turun kecil saat user menangkap
+                // sheet untuk menahannya tidak boleh terbaca flick.
+                // Dihitung sebelum pindai segmen karena gerbang
+                // kelayakan segmen pendek di bawah membutuhkannya.
+                const fingerDy = e.clientY - drag.startY;
+                const windowSamples = drag.samples.filter((sample) => sample.t >= e.timeStamp - 120 && sample.t <= e.timeStamp);
+                let velocity = 0;
+                let flickDx = Math.abs(e.clientX - drag.startX);
+                let flickDy = e.clientY - drag.startY;
+                if (windowSamples.length) {
+                  // Segmen tercepat yang *layak* di jendela yang
+                  // menentukan, bukan hanya rata-rata dari sampel
+                  // tertua atau dari titik terendah (trough): flick
+                  // dua tahap (turun, jeda sebentar, lalu jentik lagi)
+                  // dan flick yang diawali gerakan naik sama-sama
+                  // terencerkan rata-rata jendela, padahal segmen
+                  // akhirnya jelas flick tutup. Pindai semua sampel
+                  // sebagai anchor segmen ke posisi lepas, asal
+                  // perjalanan segmen itu sendiri >24px agar jitter
+                  // penyesuaian tidak menutup, dan span segmen
+                  // umumnya >=16ms agar satu sampel noise yang
+                  // menyimpang sesaat sebelum lepas tidak terbaca
+                  // velocity raksasa. Burst akselerasi 8–15ms dari
+                  // anchor non-tertua tetap sah bila terkorroborasi
+                  // sampel sebelumnya (lihat pengecualian di loop):
+                  // fase pelan 4px/40ms lalu burst 17px/12ms adalah
+                  // flick tutup yang jelas, tetapi rata-rata segmen
+                  // utuh 21px/52ms di bawah threshold dan segmen
+                  // burst-nya dulu dibuang hanya karena span-nya
+                  // 12ms, bukan 16ms.
+                  // Anchor tertua tetap memakai lantai span 8ms
+                  // (flick sparse tanpa move) dan tanpa syarat >24px
+                  // (tahap kedua pendek sesudah sheet sudah bergeser
+                  // jauh pada tahap pertama tetap flick).
+                  //
+                  // Kelayakan dinilai per segmen sebelum memilih yang
+                  // tercepat: sebelumnya segmen diagonal tercepat
+                  // dipilih dulu lalu gagal uji dominansi vertikal,
+                  // sehingga segmen vertikal bersih yang sedikit
+                  // lebih lambat ikut terblokir dan sheet snap-back
+                  // padahal ada flick tutup yang sah. Dominansi juga
+                  // diukur dari rentang horizontal penuh selama
+                  // segmen (maxX−minX termasuk posisi lepas), bukan
+                  // dx neto anchor→lepas dan bukan ekskursi dari
+                  // anchor: zigzag menyamping yang kembali ke x awal
+                  // tidak boleh terbaca vertikal bersih karena dx
+                  // neto ~0, dan anchor di tengah zigzag (x=50,
+                  // osilasi 0..100) tidak boleh mengecilkan perjalanan
+                  // horizontal 100px menjadi ekskursi 50px saja.
+                  //
+                  // Pengecualian anchor tertua dibatasi span: segmen
+                  // tertua <16ms hanya sah bila dy >24px dan anchor
+                  // itu titik pointerdown sendiri (flick sparse
+                  // sungguhan). Tanpa batas ini, sheet yang ditahan
+                  // diam (sampel lama kedaluwarsa) lalu jitter naik
+                  // 5px dan lepas 2ms kemudian terbaca velocity
+                  // 5/8=0,63 dari anchor noise tertua dan menutup
+                  // sheet yang sedang ditahan user.
+                  //
+                  // Segmen pendek (dy <=24px) dari anchor mana pun
+                  // kini sah asal posisi lepas melewati puncak
+                  // perjalanan jari grab ini >=4px: flick tahap
+                  // kedua 20px/20ms sesudah sheet ditahan dulu
+                  // terblokir hanya karena ada sampel lama di
+                  // jendela (anchor flick bukan yang tertua dan
+                  // dy-nya tidak >24px), sedangkan jitter yang
+                  // hanya kembali ke puncak lama tidak melewati
+                  // puncak itu dan tetap snap-back. Puncak pada
+                  // saat anchor (anchor.peakY, dilacak di luar
+                  // sampel) yang dibandingkan, bukan puncak akhir
+                  // grab: sampel move flick itu sendiri sudah
+                  // menaikkan puncak akhir mendekati posisi lepas,
+                  // dan puncak lama tetap terbaca walau sampelnya
+                  // sudah kedaluwarsa dari jendela atau terbuang cap. Burst
+                  // pendek <16ms dari anchor tertua butuh korroborasi
+                  // puncak yang lebih kuat (lihat di loop); velocity
+                  // tetap memakai lantai span 8ms di bawah.
+                  for (let i = 0; i < windowSamples.length; i++) {
+                    const anchor = windowSamples[i];
+                    const segmentDy = e.clientY - anchor.y;
+                    const segmentSpan = e.timeStamp - anchor.t;
+                    if (segmentDy <= 0) continue;
+                    if (segmentDy <= 24 && e.clientY - anchor.peakY < 4) continue;
+                    if (i === 0) {
+                      const anchorIsStart = anchor.x === drag.startX && anchor.y === drag.startY;
+                      // Burst 8–15ms dari anchor tertua non-pointerdown
+                      // dengan dy >24px dulu ditolak mutlak, padahal
+                      // burst yang sama sah bila ada satu sampel lama
+                      // lagi di jendela (anchor bukan tertua, jalur
+                      // terkorroborasi di bawah). Sheet yang ditahan
+                      // >120ms membuat sampel lama kedaluwarsa, jadi
+                      // anchor awal burst menjadi yang tertua: tahan
+                      // di dy 30 lalu jentik 32px dalam 12ms snap-back,
+                      // sedangkan jentik 24px tertutup dan jentik
+                      // 32px ber-span 16ms juga tertutup — flick yang
+                      // lebih besar justru gagal. Cap 64 yang membuang
+                      // sampel lama memberi lubang yang sama. Tanpa
+                      // sampel sebelumnya, korroborasinya dari puncak
+                      // perjalanan jari: posisi lepas wajib melewati
+                      // anchor.peakY sejauh minimal separuh segmen
+                      // (dan >=12px), artinya sebagian besar segmen
+                      // adalah wilayah baru di bawah puncak, bukan
+                      // sekadar kembali ke posisi normal sesudah satu
+                      // sampel noise menyimpang naik. Sampel noise
+                      // yang lepasnya hanya beberapa px melewati
+                      // puncak tetap ditolak; burst lembah dalam yang
+                      // lepasnya belum separuh segmen melewati puncak
+                      // juga tetap snap-back pada jalur tertua ini
+                      // (satu sampel tertua tidak bisa membedakan
+                      // lembah asli dari noise), sedangkan jalur
+                      // anchor non-tertua dan span >=16ms tidak berubah.
+                      const corroboratedOldestBurst = segmentSpan >= 8
+                        && segmentDy > 24
+                        && e.clientY - anchor.peakY >= Math.max(12, segmentDy / 2);
+                      // Burst pendek 12–24px dari anchor tertua dulu
+                      // lolos tanpa korroborasi apa pun, termasuk
+                      // span <8ms: sheet yang ditahan >120ms (sampel
+                      // lama kedaluwarsa, anchor noise jadi tertua)
+                      // lalu satu sampel menyimpang naik 20px dan
+                      // lepas kembali hanya 4px melewati puncak
+                      // dalam 10ms terbaca segmen 24px velocity
+                      // 2,4px/ms dan menutup sheet yang sedang
+                      // ditahan, padahal hampir seluruh segmennya
+                      // hanya kembali ke posisi normal. Jalur
+                      // non-tertua menolaknya lewat cek lompatan
+                      // naik dari sampel sebelumnya, tetapi anchor
+                      // tertua tidak punya sampel sebelumnya, jadi
+                      // korroborasinya sama seperti burst >24px di
+                      // atas: span >=8ms dan posisi lepas melewati
+                      // anchor.peakY sejauh minimal separuh segmen
+                      // (dan >=8px). Flick tahap kedua sungguhan
+                      // dari posisi tahan melewati puncak sejauh
+                      // seluruh segmennya dan tetap tertutup;
+                      // flick dari lembah yang lepasnya separuh
+                      // segmen melewati puncak juga tetap sah.
+                      const corroboratedOldestShortBurst = segmentSpan >= 8
+                        && segmentDy >= 12 && segmentDy <= 24
+                        && e.clientY - anchor.peakY >= Math.max(8, segmentDy / 2);
+                      if (segmentSpan < 16 && !(segmentDy > 24 && anchorIsStart)
+                        && !corroboratedOldestShortBurst
+                        && !corroboratedOldestBurst) continue;
+                    } else if (segmentSpan < 16) {
+                      // Pengecualian burst akselerasi terkorroborasi:
+                      // span 8–15ms sah asal segmennya cukup panjang
+                      // (>=16px, atau >=12px pada jalur tahap kedua
+                      // fingerDy >24px), posisi lepas melewati
+                      // puncak perjalanan jari >=4px, dan anchor-nya
+                      // bukan lompatan naik sesaat dari sampel
+                      // sebelumnya. Sampel noise yang menyimpang
+                      // naik jauh dalam satu langkah lalu kembali ke
+                      // posisi normal tetap ditolak: lompatan naiknya
+                      // melebihi gerak naik wajar selama selang
+                      // sampel sebelumnya (lantai 4px, lalu
+                      // 0,5px/ms). Anchor lembah hasil gerakan naik
+                      // bertahap tetap sah karena sampel tepat
+                      // sebelumnya sudah dekat dengan anchor.
+                      const prevSample = windowSamples[i - 1];
+                      const upwardJump = prevSample.y - anchor.y;
+                      const upwardSpan = anchor.t - prevSample.t;
+                      const corroboratedBurst = segmentSpan >= 8
+                        && segmentDy >= (fingerDy > 24 ? 12 : 16)
+                        && e.clientY - anchor.peakY >= 4
+                        && upwardJump <= Math.max(4, upwardSpan / 2);
+                      if (!corroboratedBurst) continue;
+                    }
+                    let segmentMinX = Math.min(anchor.x, e.clientX);
+                    let segmentMaxX = Math.max(anchor.x, e.clientX);
+                    for (let j = i + 1; j < windowSamples.length; j++) {
+                      segmentMinX = Math.min(segmentMinX, windowSamples[j].x);
+                      segmentMaxX = Math.max(segmentMaxX, windowSamples[j].x);
+                    }
+                    const segmentDx = segmentMaxX - segmentMinX;
+                    if (segmentDy < segmentDx) continue;
+                    // Segmen yang tidak memenuhi gerbang flick pendek
+                    // di bawah (perjalanan jari total <=24px tetapi
+                    // segmennya <16px) tidak boleh memenangkan
+                    // pemilihan segmen tercepat: flick yang
+                    // berakselerasi di akhir (mis. 6px dalam 20ms
+                    // lalu 15px dalam 16ms, total 21px) segmen
+                    // akhirnya tercepat tetapi dy-nya 15px, sehingga
+                    // flickDy terpilih 15px dan gerbang >=16px
+                    // menolaknya, padahal segmen utuh dari titik
+                    // sentuh (21px/36ms) sah sebagai flick pendek.
+                    // Kelayakan gerbang dinilai per segmen sebelum
+                    // memilih yang tercepat, sama seperti dominansi
+                    // vertikal di atas. Jalur fingerDy >24px (tahap
+                    // kedua pendek sesudah sheet bergeser jauh)
+                    // tidak berubah: segmen pendek tetap boleh
+                    // memenangkan pemilihan di jalur itu.
+                    if (fingerDy <= 24 && segmentDy < 16) continue;
+                    const segmentVelocity = segmentDy / (i === 0 ? Math.max(segmentSpan, 8) : segmentSpan);
+                    if (segmentVelocity > velocity) {
+                      velocity = segmentVelocity;
+                      flickDx = segmentDx;
+                      flickDy = segmentDy;
+                    }
+                  }
+                  // Jari sudah berbalik naik jauh dari puncak jendela:
+                  // user menarik sheet kembali, bukan flick menutup,
+                  // walau rata-rata jendela masih positif.
+                  // Puncak jendela dari sampel atau pelacak di luar
+                  // sampel: cap 64 pada coalesced zigzag frekuensi
+                  // tinggi bisa membuang sampel puncak yang masih
+                  // di dalam jendela, dan guard reversal tidak
+                  // boleh buta karenanya.
+                  const peakY = Math.max(
+                    ...windowSamples.map((sample) => sample.y),
+                    drag.peakWindow.t >= e.timeStamp - 120 && drag.peakWindow.t <= e.timeStamp
+                      ? drag.peakWindow.y : Number.NEGATIVE_INFINITY,
+                  );
+                  if (peakY - e.clientY > 16) velocity = Math.min(velocity, 0);
+                }
+                // Geser dominan horizontal bukan swipe tutup: flick
+                // wajib vertikal dominan di jendela velocity-nya
+                // sendiri (geseran horizontal lama di awal drag tidak
+                // memblokir flick turun bersih di akhir, dan sebaliknya
+                // gerakan menyamping di akhir tidak lolos hanya karena
+                // total dx kecil), geser lambat wajib dy setidaknya
+                // separuh jarak horizontal total.
+                // Rentang horizontal penuh grab ini, bukan dx neto:
+                // zigzag menyamping lebar yang kembali ke x awal
+                // terbaca dx neto ~0 dan geser lambatnya menutup
+                // sheet walau perjalanan horizontalnya jauh lebih
+                // besar dari dy, tidak konsisten dengan dominansi
+                // rentang di jalur flick.
+                const dx = Math.max(drag.maxX, e.clientX) - Math.min(drag.minX, e.clientX);
+                // Flick turun cepat menutup walau jarak pendek, seperti
+                // bottom sheet e-wallet; geser lambat tetap threshold 80px.
+                // Dominansi vertikal flick diukur pada segmen
+                // velocity-nya sendiri (flickDy vs flickDx dari anchor
+                // yang sama), bukan perjalanan jari total: segmen
+                // akhir diagonal dominan menyamping tidak lolos hanya
+                // karena total perjalanan jari vertikalnya besar.
+                // Jalur lambat juga wajib ada gerakan turun pada
+                // grab ini: re-grab di tengah snap-back mewarisi
+                // baseDy >80 dari animasi yang sudah diputuskan
+                // snap-back, dan melepasnya diam/bergerak naik
+                // tidak boleh membalik keputusan itu jadi tutup
+                // hanya karena dy total warisan melewati threshold.
+                // Melintasi threshold dari bawah pada grab ini
+                // tetap menutup; warisan di atas threshold butuh
+                // gerakan turun lanjutan >8px sebagai niat tutup.
+                const slowClose = dy > 80 && dy > dx / 2 && fingerDy > 0 && (drag.baseDy <= 80 || fingerDy > 8);
+                // Flick pendek sah tidak boleh terblokir gerbang
+                // perjalanan jari total >24px: jentik 16–24px dari
+                // diam, flick sesudah gerakan naik (perjalanan
+                // segmen dari lembah >24px tetapi posisi lepas
+                // hanya belasan px di bawah titik sentuh), dan
+                // re-grab snap-back yang dijentik turun lagi
+                // semuanya segmen flick yang sudah lolos uji
+                // puncak/span/dominansi di atas, tetapi snap-back
+                // hanya karena fingerDy totalnya <=24px. Segmen
+                // pendek tetap wajib >=16px dan posisi lepas
+                // >=12px di bawah titik sentuh grab ini: jitter
+                // tangkap-sheet <16px tidak menutup, dan flick
+                // naik-jauh-lalu-turun yang posisi lepasnya masih
+                // di atas titik sentuh (sheet belum bergeser
+                // turun) juga tidak menutup. Jalur lama
+                // fingerDy >24px (termasuk tahap kedua pendek
+                // sesudah sheet bergeser jauh) tidak berubah.
+                const flickClose = velocity > 0.5 && flickDy >= flickDx
+                  && (fingerDy > 24 || (fingerDy >= 12 && flickDy >= 16));
+                if (slowClose || flickClose) { closeMobileSheet(); return; }
+                snapSheetBack();
+              }}
+              onPointerCancel={(e) => {
+                // Cancel pointer kedua (multi-touch) tidak boleh mereset
+                // drag aktif pointer pertama di tengah geser.
+                if (!sheetDragRef.current || sheetDragRef.current.pointerId !== e.pointerId) return;
+                sheetDragRef.current = null;
+                snapSheetBack();
+              }}
+              onLostPointerCapture={(e) => {
+                if (!sheetDragRef.current || sheetDragRef.current.pointerId !== e.pointerId) return;
+                sheetDragRef.current = null;
+                snapSheetBack();
+              }}
+            >
               <div className="w-10 h-1.5 rounded-full bg-slate-300/80" />
             </div>
 
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="font-display font-bold text-base text-slate-900">{t('menu.allMenus')}</h3>
+                <h3 id="mobile-more-sheet-title" className="font-display font-bold text-base text-slate-900">{t('menu.allMenus')}</h3>
                 <p className="text-xs text-slate-500">
                   {sub.planName} · {t('menu.remaining')} {remaining.text}
                 </p>
@@ -968,7 +1691,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       role="radio"
                       aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                       tabIndex={selected ? 0 : -1}
-                      onKeyDown={handleRadioGroupKeyDown}
+                      onKeyDown={handleRadioGroupKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown}
                             onKeyUp={handleRadioGroupKeyUp}
                       aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                     data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
@@ -1131,7 +1854,17 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             ref={moreButtonRef}
             type="button"
-            onClick={() => setIsMobileSheetOpen((v) => !v)}
+            onClick={() => {
+              // Sheet modal di atas header: dropdown yang masih terbuka
+              // akan tertutup backdrop tetapi tetap bisa menerima fokus
+              // trap — tutup dulu, ref sinkron untuk Escape berikutnya.
+              if (!isMobileSheetOpen) {
+                setIsThemeMenuOpen(false);
+                setIsNotificationsOpen(false);
+                dropdownOpenRef.current = false;
+              }
+              setIsMobileSheetOpen((v) => !v);
+            }}
             className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
               isMobileSheetOpen || isSheetModuleActive ? 'text-[#2563EB] bg-blue-50 rounded-2xl' : 'text-slate-400 hover:text-slate-700'
             }`}
