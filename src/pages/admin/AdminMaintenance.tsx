@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { adminToast } from '../../components/admin/AdminFeedback';
 import {
   Wrench,
   Gift,
@@ -243,7 +244,7 @@ export const AdminMaintenance: React.FC = () => {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error(err);
-      alert('Gagal mengunduh file invoice PDF.');
+      adminToast('Gagal mengunduh file tagihan PDF.', 'error');
     }
   };
 

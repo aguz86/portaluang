@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { jakartaMonthStr } from '../utils/format';
 import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
@@ -29,20 +29,14 @@ import {
   ArrowRightLeft,
   PiggyBank,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-} from 'recharts';
+// Recharts besar: grafik dimuat terpisah setelah kartu dashboard tampil.
+const CashFlowChart = lazy(() => import('./DashboardCharts').then((m) => ({ default: m.CashFlowChart })));
+const ExpenseDonutChart = lazy(() => import('./DashboardCharts').then((m) => ({ default: m.ExpenseDonutChart })));
+const ChartFallback = () => (
+  <div className="flex h-full w-full items-center justify-center" role="status" aria-label="Memuat grafik">
+    <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-[#2563EB]" />
+  </div>
+);
 
 interface DashboardViewProps {
   accounts: Account[];
@@ -605,89 +599,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              {chartStyle === 'bar' ? (
-                <BarChart data={cashFlowTrendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
-                  <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis
-                    stroke="var(--ut-chart-tick)"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(val) =>
-                      val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
-                    }
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--ut-tooltip-bg)',
-                      borderColor: 'var(--ut-tooltip-border)',
-                      borderRadius: '14px',
-                      boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-                      fontSize: '12px',
-                      color: 'var(--ut-ink)',
-                    }}
-                    formatter={(val: number) => formatRupiah(val)}
-                  />
-                  <Bar dataKey="income" name={t('common.income')} fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
-                  <Bar dataKey="expense" name={t('common.expense')} fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
-                </BarChart>
-              ) : (
-                <AreaChart data={cashFlowTrendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="cobaltIncomeGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.26} />
-                      <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="emeraldExpGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.24} />
-                      <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
-                  <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis
-                    stroke="var(--ut-chart-tick)"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(val) =>
-                      val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
-                    }
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--ut-tooltip-bg)',
-                      borderColor: 'var(--ut-tooltip-border)',
-                      borderRadius: '14px',
-                      boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-                      fontSize: '12px',
-                      color: 'var(--ut-ink)',
-                    }}
-                    formatter={(val: number) => formatRupiah(val)}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    name={t('common.income')}
-                    stroke="#3B82F6"
-                    fillOpacity={1}
-                    fill="url(#cobaltIncomeGrad)"
-                    strokeWidth={2.5}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    name={t('common.expense')}
-                    stroke="#10B981"
-                    fillOpacity={1}
-                    fill="url(#emeraldExpGrad)"
-                    strokeWidth={2.5}
-                  />
-                </AreaChart>
-              )}
-            </ResponsiveContainer>
+            <Suspense fallback={<ChartFallback />}>
+              <CashFlowChart
+                data={cashFlowTrendData}
+                style={chartStyle}
+                incomeLabel={t('common.income')}
+                expenseLabel={t('common.expense')}
+              />
+            </Suspense>
           </div>
         </div>
 
@@ -701,34 +620,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {pieData.length > 0 ? (
             <>
               <div className="relative h-48 w-full flex items-center justify-center my-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pieData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={52}
-                      outerRadius={76}
-                      paddingAngle={3}
-                      dataKey="value"
-                      stroke="none"
-                    >
-                      {pieData.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--ut-tooltip-bg)',
-                        borderColor: 'var(--ut-tooltip-border)',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                        color: 'var(--ut-ink)',
-                      }}
-                      formatter={(val: number) => formatRupiah(val)}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                <Suspense fallback={<ChartFallback />}>
+                  <ExpenseDonutChart data={pieData} />
+                </Suspense>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Total Keluar

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { adminPrompt } from '../../components/admin/AdminFeedback';
 import {
   Save,
   FileEdit,
@@ -285,10 +286,10 @@ export const AdminContent: React.FC = () => {
     }, 0);
   };
 
-  const insertImagePrompt = () => {
-    const url = prompt('Masukkan URL gambar (https://...):');
+  const insertImagePrompt = async () => {
+    const url = await adminPrompt('Masukkan URL gambar yang aman.', { title: 'Sisipkan gambar', placeholder: 'https://...', confirmLabel: 'Lanjut' });
     if (url && isSafeUrl(url)) {
-      const alt = prompt('Deskripsi singkat gambar:') || 'Gambar';
+      const alt = (await adminPrompt('Tulis deskripsi singkat gambar untuk pembaca layar.', { title: 'Deskripsi gambar', placeholder: 'Contoh: Grafik arus uang', confirmLabel: 'Sisipkan gambar' })) || 'Gambar';
       insertText(`\n![${alt}](${url})\n`);
     } else if (url) {
       setMessage({ type: 'error', text: 'URL gambar tidak valid.' });

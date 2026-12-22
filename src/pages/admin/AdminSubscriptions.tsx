@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { adminConfirm, adminToast } from '../../components/admin/AdminFeedback';
 import { Package, Plus, Edit2, Trash2, Save, X, Check, Loader2 } from 'lucide-react';
 import { SUBSCRIPTION_PLANS, syncSubscriptionPlans } from '../../utils/subscription';
 
@@ -69,7 +70,7 @@ export const AdminSubscriptions: React.FC = () => {
       await syncSubscriptionPlans();
     } catch (err) {
       console.error(err);
-      alert("Gagal menyimpan ke server");
+      adminToast('Gagal menyimpan ke server.', 'error');
     }
   };
 
@@ -90,7 +91,7 @@ export const AdminSubscriptions: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Hapus plan ini?')) return;
+    if (!(await adminConfirm('Hapus paket ini?', { title: 'Hapus paket', confirmLabel: 'Hapus paket' }))) return;
     const newPlans = plans.filter(p => p.id !== id);
     setPlans(newPlans);
     await saveToBackend(newPlans);

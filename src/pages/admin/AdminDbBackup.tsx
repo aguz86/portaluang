@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { adminConfirm } from '../../components/admin/AdminFeedback';
 import {
   AlertTriangle,
   CalendarClock,
@@ -184,7 +185,7 @@ export const AdminDbBackup: React.FC = () => {
   };
 
   const deleteBackup = async (meta: BackupMeta) => {
-    if (!window.confirm(`Hapus backup ${formatTime(meta.createdAt)}? Backup yang dihapus tidak bisa dipulihkan.`)) return;
+    if (!(await adminConfirm(`Hapus backup ${formatTime(meta.createdAt)}? Backup yang dihapus tidak bisa dipulihkan.`, { title: 'Hapus backup', confirmLabel: 'Hapus backup' }))) return;
     setDeletingId(meta.id);
     setError('');
     try {

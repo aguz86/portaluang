@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { adminConfirm } from '../../components/admin/AdminFeedback';
 import {
   Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
   Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText,
@@ -407,8 +408,8 @@ export const AdminPayloadCMS: React.FC = () => {
                   <button
                     type="button"
                     disabled={busy !== ''}
-                    onClick={() => {
-                      if (!confirm(`Hapus "${selected.title}" dari CMS? Konten terbit juga ditarik dari situs.`)) return;
+                    onClick={async () => {
+                      if (!(await adminConfirm(`Hapus "${selected.title}" dari CMS? Konten terbit juga ditarik dari situs.`, { title: 'Hapus konten CMS', confirmLabel: 'Hapus konten' }))) return;
                       call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE' })
                         .then(() => setSelected(null));
                     }}

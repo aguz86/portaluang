@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { adminConfirm, adminPrompt } from '../../components/admin/AdminFeedback';
 import {
   Save,
   Plus,
@@ -231,7 +232,7 @@ export const AdminPosts: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus artikel lokal ini?')) return;
+    if (!(await adminConfirm('Apakah kamu yakin ingin menghapus artikel lokal ini?', { title: 'Hapus artikel', confirmLabel: 'Hapus artikel' }))) return;
 
     const updatedLocalPosts = posts.filter((p) => p.source !== 'payload' && p.id !== id);
     try {
@@ -271,10 +272,10 @@ export const AdminPosts: React.FC = () => {
     }, 0);
   };
 
-  const insertImagePrompt = () => {
-    const url = prompt('Masukkan URL gambar (https://...):');
+  const insertImagePrompt = async () => {
+    const url = await adminPrompt('Masukkan URL gambar yang aman.', { title: 'Sisipkan gambar', placeholder: 'https://...', confirmLabel: 'Lanjut' });
     if (url && isSafeUrl(url)) {
-      const alt = prompt('Deskripsi singkat gambar (alt text):') || 'Ilustrasi Artikel';
+      const alt = (await adminPrompt('Tulis deskripsi singkat gambar untuk pembaca layar.', { title: 'Deskripsi gambar', placeholder: 'Contoh: Ilustrasi artikel', confirmLabel: 'Sisipkan gambar' })) || 'Ilustrasi Artikel';
       insertText(`\n![${alt}](${url})\n`);
     } else if (url) {
       setMessage({ type: 'error', text: 'URL gambar tidak valid. Gunakan URL http:// atau https://.' });

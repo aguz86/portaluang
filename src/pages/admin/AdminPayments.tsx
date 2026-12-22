@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { adminToast } from '../../components/admin/AdminFeedback';
 import { CreditCard, RefreshCw, ShieldCheck, Search, Download, Gift } from 'lucide-react';
 import { formatRupiah } from '../../types';
 import { PaymentStatusBadge } from '../../components/PaymentStatusBadge';
@@ -77,9 +78,9 @@ export const AdminPayments: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         if (data.isPaid) {
-          alert('Pembayaran telah lunas!');
+          adminToast('Pembayaran telah lunas.', 'success');
         } else {
-          alert('Pembayaran belum lunas atau masih tertunda.');
+          adminToast('Pembayaran belum lunas atau masih tertunda.', 'warning');
         }
         await fetchTransactions();
       }
@@ -108,7 +109,7 @@ export const AdminPayments: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch {
-      alert('Gagal mengunduh file invoice PDF.');
+      adminToast('Gagal mengunduh file tagihan PDF.', 'error');
     }
   };
 

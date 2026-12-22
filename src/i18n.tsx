@@ -1,8 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { landingDict } from './i18nDictLanding';
-import { dashboardDict } from './i18nDictDashboard';
-import { accountDict } from './i18nDictAccount';
 
 export type Language = 'id' | 'en';
 
@@ -187,8 +184,10 @@ const MONTHS_ID_EN: Record<string, string> = {
   Jumat: 'Friday', Sabtu: 'Saturday', Minggu: 'Sunday',
 };
 
+// Kamus frasa besar dimuat dinamis hanya saat mode EN aktif, agar pengguna
+// Bahasa Indonesia tidak mengunduh ratusan KB kamus di muatan awal.
 const phraseDict: Record<string, string> = {
-  ...landingDict, ...dashboardDict, ...accountDict, ...MONTHS_ID_EN,
+  ...MONTHS_ID_EN,
   /* Banner bawaan dari server (teks admin khusus hanya terjemah bila frasanya dikenal). */
   'Program Afiliasi Komisi Berulang 30%': 'Affiliate Program with Recurring 30% Commission',
   'Ajak teman menggunakan Portal Uang dan terima komisi setiap kali mereka memperpanjang langganan.': 'Invite friends to use Portal Uang and earn commission every time they renew.',
@@ -233,20 +232,47 @@ const phraseDict: Record<string, string> = {
   'Banner sebelumnya': 'Previous banner', 'Banner berikutnya': 'Next banner',
 };
 
-/* Indeks frasa menurut kata pertama agar pencarian cepat. */
+/* Indeks frasa menurut kata pertama agar pencarian cepat. Dibangun ulang
+   setelah kamus dinamis selesai dimuat. */
 const phrasesByFirstWord = new Map<string, Array<[string, string]>>();
-for (const [idPhrase, enPhrase] of Object.entries(phraseDict)) {
-  const key = idPhrase;
-  if (!key.trim() || key === enPhrase) continue;
-  /* Kata alfanumerik pertama: frasa berawalan simbol seperti
-     "% dari alokasi" atau "· Siap Alokasi" tetap terindeks. */
-  const first = key.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)[0];
-  if (!first) continue;
-  const list = phrasesByFirstWord.get(first) || [];
-  list.push([key, enPhrase]);
-  phrasesByFirstWord.set(first, list);
+function rebuildPhraseIndex() {
+  phrasesByFirstWord.clear();
+  for (const [idPhrase, enPhrase] of Object.entries(phraseDict)) {
+    const key = idPhrase;
+    if (!key.trim() || key === enPhrase) continue;
+    /* Kata alfanumerik pertama: frasa berawalan simbol seperti
+       "% dari alokasi" atau "· Siap Alokasi" tetap terindeks. */
+    const first = key.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)[0];
+    if (!first) continue;
+    const list = phrasesByFirstWord.get(first) || [];
+    list.push([key, enPhrase]);
+    phrasesByFirstWord.set(first, list);
+  }
+  for (const list of phrasesByFirstWord.values()) list.sort((a, b) => b[0].length - a[0].length);
 }
-for (const list of phrasesByFirstWord.values()) list.sort((a, b) => b[0].length - a[0].length);
+rebuildPhraseIndex();
+
+let phraseDictPromise: Promise<void> | null = null;
+let phraseDictLoaded = false;
+function loadPhraseDictionaries(): Promise<void> {
+  if (phraseDictLoaded) return Promise.resolve();
+  if (!phraseDictPromise) {
+    phraseDictPromise = Promise.all([
+      import('./i18nDictLanding'),
+      import('./i18nDictDashboard'),
+      import('./i18nDictAccount'),
+    ]).then(([landing, dashboard, account]) => {
+      Object.assign(phraseDict, landing.landingDict, dashboard.dashboardDict, account.accountDict);
+      rebuildPhraseIndex();
+      phraseDictLoaded = true;
+    }).catch(() => {
+      // Gagal memuat kamus tidak boleh memblokir aplikasi; frasa inti
+      // yang sudah ada tetap dipakai dan pemuatan bisa dicoba lagi.
+      phraseDictPromise = null;
+    });
+  }
+  return phraseDictPromise;
+}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -413,10 +439,19 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const location = useLocation();
   const scope = languageScope(location.pathname);
   const [lang, setLang] = useState<Language>(() => getStoredLanguage(scope));
+  const [phraseDictReady, setPhraseDictReady] = useState(phraseDictLoaded);
 
   useEffect(() => { setLang(getStoredLanguage(scope)); }, [scope]);
   useEffect(() => { document.documentElement.lang = lang === 'en' ? 'en' : 'id'; }, [lang]);
-  useEffect(() => (lang === 'en' ? startAutoTranslate() : undefined), [lang, location.pathname]);
+  useEffect(() => {
+    if (lang !== 'en') return undefined;
+    if (!phraseDictReady) {
+      let active = true;
+      loadPhraseDictionaries().then(() => { if (active) setPhraseDictReady(true); });
+      return () => { active = false; };
+    }
+    return startAutoTranslate();
+  }, [lang, location.pathname, phraseDictReady]);
 
   useEffect(() => {
     const onEvent = (e: Event) => {
@@ -441,7 +476,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       formatNumber: (v) => v.toLocaleString(locale),
       formatDate: (v, o) => new Date(v).toLocaleDateString(locale, o || { day: 'numeric', month: 'long', year: 'numeric' }),
     };
-  }, [lang, scope, setLanguage]);
+  }, [lang, scope, setLanguage, phraseDictReady]);
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 };

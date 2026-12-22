@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { adminToast } from '../../components/admin/AdminFeedback';
 import { Save, Megaphone, Timer, PlusCircle } from 'lucide-react';
 import { checkMaliciousContent } from '../../utils/security';
 
@@ -59,7 +60,7 @@ export const AdminMarketing: React.FC = () => {
       if (val) {
         const check = checkMaliciousContent(val);
         if (check.isMalicious) {
-          alert(`Peringatan Keamanan: ${check.reason}`);
+          adminToast(`Peringatan keamanan: ${check.reason}`, 'warning');
           return;
         }
       }
@@ -87,12 +88,12 @@ export const AdminMarketing: React.FC = () => {
         body: JSON.stringify(payload)
       });
       if (res.ok) {
-        alert('Pengaturan marketing berhasil disimpan dan diverifikasi aman!');
+        adminToast('Pengaturan marketing berhasil disimpan dan diverifikasi aman.', 'success');
       } else {
-        alert('Gagal menyimpan pengaturan.');
+        adminToast('Gagal menyimpan pengaturan.', 'error');
       }
     } catch (err) {
-      alert('Error menyimpan pengaturan.');
+      adminToast('Terjadi kesalahan saat menyimpan pengaturan.', 'error');
     }
   };
 

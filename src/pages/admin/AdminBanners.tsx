@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { adminConfirm } from '../../components/admin/AdminFeedback';
 import {
   ArrowDown, ArrowUp, Check, Eye, EyeOff, Loader2, Megaphone, Plus, Save, Trash2,
 } from 'lucide-react';
@@ -61,8 +62,8 @@ export const AdminBanners: React.FC = () => {
     });
   };
 
-  const remove = (banner: HomeBanner) => {
-    if (!window.confirm(`Hapus banner "${banner.title}"? Perubahan berlaku setelah disimpan.`)) return;
+  const remove = async (banner: HomeBanner) => {
+    if (!(await adminConfirm(`Hapus banner "${banner.title}"? Perubahan berlaku setelah disimpan.`, { title: 'Hapus banner', confirmLabel: 'Hapus banner' }))) return;
     setBanners((prev) => prev.filter((b) => b.id !== banner.id).map((b, i) => ({ ...b, order: i + 1 })));
   };
 

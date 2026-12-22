@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { adminConfirm } from '../../components/admin/AdminFeedback';
 import { Save, Plus, Edit, Trash2, Loader2, AlertTriangle, CheckCircle2, X, HelpCircle } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
 import { checkMaliciousContent } from '../../utils/security';
@@ -89,7 +90,7 @@ export const AdminFAQs: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus FAQ ini?')) return;
+    if (!(await adminConfirm('Apakah kamu yakin ingin menghapus FAQ ini?', { title: 'Hapus FAQ', confirmLabel: 'Hapus FAQ' }))) return;
     
     const updatedFaqs = faqs.filter(f => f.id !== id);
     try {

@@ -43,11 +43,14 @@ export default defineConfig(() => {
       reportCompressedSize: false,
       rollupOptions: {
         output: {
+          // Markdown sengaja tidak dipisah manual: chunk manualnya ikut
+          // ter-preload di halaman awal. Ia mengikuti import dinamis
+          // SafeMarkdown. Vendor lain dikonsolidasikan agar tidak pecah
+          // menjadi puluhan chunk ikon kecil.
           manualChunks: {
             'react-vendor': ['react', 'react-dom', 'react-router-dom'],
             'charts-vendor': ['recharts'],
             'icons-vendor': ['lucide-react', 'react-icons'],
-            'markdown-vendor': ['react-markdown', 'remark-gfm', 'rehype-raw'],
             'motion-vendor': ['motion'],
             'pdf-vendor': ['html2pdf.js'],
           },

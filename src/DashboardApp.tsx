@@ -1,7 +1,7 @@
 import { useGlobalSettings } from './hooks/useGlobalSettings';
 import { jakartaTodayStr } from './utils/format';
 import { FaWhatsapp, FaTiktok, FaThreads, FaInstagram, FaYoutube, FaFacebook } from 'react-icons/fa6';
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { 
   Account, 
@@ -37,25 +37,38 @@ import { Navbar } from './components/Navbar';
 import { getUserProfile, syncUserSubscriptionFromServer, UserSubscription } from './utils/subscription';
 import { CompensationNoticeBanner, MaintenanceConfig, UserCompensationNotice } from './components/MaintenanceGate';
 import { DashboardView } from './components/DashboardView';
-import { ZeroBasedBudgetView } from './components/ZeroBasedBudgetView';
-import { TransactionsView } from './components/TransactionsView';
-import { BillsView } from './components/BillsView';
-import { SinkingFundsView } from './components/SinkingFundsView';
-import { AccountsAndDebtView } from './components/AccountsAndDebtView';
-import { NetWorthView } from './components/NetWorthView';
-import { IncomePaydayView } from './components/IncomePaydayView';
-import { FinancialReportsView } from './components/FinancialReportsView';
-import { ProfileView } from './components/ProfileView';
-import { GuideView } from './components/GuideView';
-import { InvestmentsView } from './components/InvestmentsView';
-import { SettingsView } from './components/SettingsView';
+
+// Subhalaman dan modal berat dimuat saat pertama dibuka. Dashboard utama
+// tetap eager agar halaman pertama tidak berkedip, sedangkan charts,
+// markdown, investasi, pengaturan, dan cadangan tidak membebani muatan awal.
+const ZeroBasedBudgetView = lazy(() => import('./components/ZeroBasedBudgetView').then((m) => ({ default: m.ZeroBasedBudgetView })));
+const TransactionsView = lazy(() => import('./components/TransactionsView').then((m) => ({ default: m.TransactionsView })));
+const BillsView = lazy(() => import('./components/BillsView').then((m) => ({ default: m.BillsView })));
+const SinkingFundsView = lazy(() => import('./components/SinkingFundsView').then((m) => ({ default: m.SinkingFundsView })));
+const AccountsAndDebtView = lazy(() => import('./components/AccountsAndDebtView').then((m) => ({ default: m.AccountsAndDebtView })));
+const NetWorthView = lazy(() => import('./components/NetWorthView').then((m) => ({ default: m.NetWorthView })));
+const IncomePaydayView = lazy(() => import('./components/IncomePaydayView').then((m) => ({ default: m.IncomePaydayView })));
+const FinancialReportsView = lazy(() => import('./components/FinancialReportsView').then((m) => ({ default: m.FinancialReportsView })));
+const ProfileView = lazy(() => import('./components/ProfileView').then((m) => ({ default: m.ProfileView })));
+const GuideView = lazy(() => import('./components/GuideView').then((m) => ({ default: m.GuideView })));
+const InvestmentsView = lazy(() => import('./components/InvestmentsView').then((m) => ({ default: m.InvestmentsView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 
 import { QuickAddModal } from './components/QuickAddModal';
-import { AiAdvisorModal } from './components/AiAdvisorModal';
-import { BackupModal } from './components/BackupModal';
+const AiAdvisorModal = lazy(() => import('./components/AiAdvisorModal').then((m) => ({ default: m.AiAdvisorModal })));
+const BackupModal = lazy(() => import('./components/BackupModal').then((m) => ({ default: m.BackupModal })));
 import { ConfirmModal } from './components/ConfirmModal';
 import { InstallAppBanner } from './components/InstallAppBanner';
-import { InstallAppModal } from './components/InstallAppModal';
+const InstallAppModal = lazy(() => import('./components/InstallAppModal').then((m) => ({ default: m.InstallAppModal })));
+
+const DashboardRouteFallback = () => (
+  <div className="flex min-h-[320px] items-center justify-center rounded-3xl border border-slate-200 bg-white p-8" role="status" aria-label="Memuat halaman">
+    <div className="flex flex-col items-center gap-3 text-slate-500">
+      <div className="h-9 w-9 animate-spin rounded-full border-2 border-slate-200 border-t-[#2563EB]" />
+      <span className="text-sm font-medium">Memuat halaman...</span>
+    </div>
+  </div>
+);
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { safeParseJson } from './utils/safeFetch';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -1053,6 +1066,7 @@ export default function DashboardApp() {
           ) : null}
 
           <div className={isBlocked ? "pointer-events-none blur-[2px] opacity-40 select-none" : ""}>
+            <Suspense fallback={<DashboardRouteFallback />}>
             <Routes>
 
 
@@ -1196,6 +1210,7 @@ export default function DashboardApp() {
         <Route path="*" element={<Navigate to="dashboard" replace />} />
 
           </Routes>
+            </Suspense>
           </div>
         </main>
 
@@ -1275,6 +1290,8 @@ export default function DashboardApp() {
         onAddTransaction={handleAddTransaction}
       />
 
+      {isAiAdvisorOpen && (
+        <Suspense fallback={null}>
       <AiAdvisorModal
         isOpen={isAiAdvisorOpen}
         onClose={() => setIsAiAdvisorOpen(false)}
@@ -1283,7 +1300,11 @@ export default function DashboardApp() {
         transactions={transactions}
         unassignedCash={unassignedCash}
       />
+        </Suspense>
+      )}
 
+      {isBackupOpen && (
+        <Suspense fallback={null}>
       <BackupModal
         isOpen={isBackupOpen}
         onClose={() => setIsBackupOpen(false)}
@@ -1300,6 +1321,8 @@ export default function DashboardApp() {
         onImportData={handleImportData}
         onResetData={handleResetData}
       />
+        </Suspense>
+      )}
 
       <ConfirmModal
         isOpen={confirmDialog.isOpen}
@@ -1313,7 +1336,11 @@ export default function DashboardApp() {
       <InstallAppBanner pwa={pwa} />
 
       {/* PWA Installation Guide Modal (iOS/Android/Desktop) */}
-      <InstallAppModal pwa={pwa} onClose={() => pwa.setShowModal(false)} />
+      {pwa.showModal && (
+        <Suspense fallback={null}>
+          <InstallAppModal pwa={pwa} onClose={() => pwa.setShowModal(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

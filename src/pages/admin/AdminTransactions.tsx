@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { adminToast } from '../../components/admin/AdminFeedback';
 import { Search, Download, RefreshCw, Gift, CreditCard } from 'lucide-react';
 import { formatRupiah } from '../../types';
 
@@ -63,7 +64,7 @@ export const AdminTransactions: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch {
-      alert('Gagal mengunduh invoice PDF.');
+      adminToast('Gagal mengunduh tagihan PDF.', 'error');
     }
   };
 

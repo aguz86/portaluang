@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, Outlet, useNavigate, Navigate } from 'react-router-dom';
 import { FaWhatsapp, FaTiktok, FaThreads, FaInstagram, FaYoutube, FaFacebook } from 'react-icons/fa6';
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
+import { AdminFeedbackHost } from '../../components/admin/AdminFeedback';
 import {
   Ticket,
   FileEdit,
@@ -141,6 +142,8 @@ export const AdminLayout: React.FC = () => {
   };
 
   return (
+    <>
+    <AdminFeedbackHost />
     <div className="min-h-screen bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
       {/* Sidebar */}
       <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
@@ -318,5 +321,6 @@ export const AdminLayout: React.FC = () => {
         </main>
       </div>
     </div>
+    </>
   );
 };

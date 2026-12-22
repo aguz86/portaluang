@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { adminConfirm, adminToast } from '../../components/admin/AdminFeedback';
 import { Ticket, Plus, Edit2, Trash2, Save, X, Loader2, Check } from 'lucide-react';
 
 interface Coupon {
@@ -50,7 +51,7 @@ export const AdminCoupons: React.FC = () => {
       });
     } catch (err) {
       console.error(err);
-      alert('Gagal menyimpan ke server');
+      adminToast('Gagal menyimpan ke server.', 'error');
     }
   };
 
@@ -74,7 +75,7 @@ export const AdminCoupons: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Hapus kupon ini?')) return;
+    if (!(await adminConfirm('Hapus kupon ini?', { title: 'Hapus kupon', confirmLabel: 'Hapus kupon' }))) return;
     const newCoupons = coupons.filter(c => c.id !== id);
     setCoupons(newCoupons);
     await saveToBackend(newCoupons);
