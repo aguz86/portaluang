@@ -1145,6 +1145,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     { to: '/visi-misi', label: t('nav.vision') },
     { to: '/faq', label: t('nav.faq') },
   ];
+  const isNavActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
 
   return (
     <div
@@ -1154,7 +1155,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[80] focus:bg-white focus:text-[#1D4ED8] focus:font-bold focus:px-4 focus:py-2 focus:rounded-xl focus:shadow-lg">
-        Lewati ke konten utama
+        {lang === 'en' ? 'Skip to main content' : 'Lewati ke konten utama'}
       </a>
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav aria-label="Navigasi utama" className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
@@ -1166,7 +1167,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
             {/* Center Navigation Links (5 links) */}
             <div className="pu-nav-links hidden lg:flex lg:order-2 items-center gap-6 xl:gap-7 min-w-0">
               {navLinks.map((item) => {
-                const active = location.pathname === item.to;
+                const active = isNavActive(item.to);
                 return (
                   <Link
                     key={item.to}
@@ -1174,7 +1175,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     aria-current={active ? 'page' : undefined}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
-                    className={`inline-flex items-center min-h-[44px] text-sm font-semibold whitespace-nowrap transition-colors ${
+                    className={`inline-flex items-center min-h-[44px] rounded-lg px-1 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                       active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1244,6 +1245,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                       <Link
                         onClick={() => setShowDropdown(false)}
                         to="/app/dashboard"
+                        role="menuitem"
                         className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
                       >
                         <LayoutDashboard className="w-4 h-4" /> Dashboard
@@ -1251,6 +1253,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                       <Link
                         onClick={() => setShowDropdown(false)}
                         to="/app/profile"
+                        role="menuitem"
                         className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
                       >
                         <Settings className="w-4 h-4" /> {t('nav.accountSettings')}
@@ -1262,7 +1265,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                           setShowDropdown(false);
                           handleLogout();
                         }}
-                        className="w-full flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors text-left"
+                        role="menuitem" className="w-full flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors text-left"
                       >
                         <LogOut className="w-4 h-4" /> {t('nav.logout')}
                       </button>
@@ -1303,7 +1306,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           {mobileMenuOpen && (
             <div id="mobile-nav-menu" className="pu-nav-drawer pu-drawer lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
               {navLinks.map((item) => {
-                const active = location.pathname === item.to;
+                const active = isNavActive(item.to);
                 return (
                   <Link
                     key={item.to}
@@ -1324,8 +1327,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               })}
               <Link
                 to="/contact"
+                aria-current={isNavActive('/contact') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold ${isNavActive('/contact') ? 'bg-blue-50 text-[#2563EB]' : 'text-slate-700 hover:bg-slate-50'}`}
               >
                 {lang === 'en' ? 'Contact' : 'Kontak'}
               </Link>
@@ -1343,7 +1347,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
                     className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold text-sm"
                   >
-                    Mulai Uji Coba
+                    {lang === 'en' ? 'Start Free Trial' : 'Mulai Uji Coba'}
                   </Link>
                 </div>
               )}
@@ -1358,7 +1362,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       {/* Unified Light Footer — omitted entirely on payment/checkout so the
           page stays focused (no Produk/Perusahaan/Legal columns). */}
       {!hideFooter && (
-      <footer className="border-t border-slate-200/80 bg-white py-6 sm:py-8">
+      <footer className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:py-8">
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-4 md:gap-y-6">
           <div className="col-span-2 md:col-span-1">
             <div className="pu-brand-footer mb-3 min-w-0">
@@ -1368,13 +1372,17 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <span>{`${(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}.`}</span>{" "}
               <span>{lang === 'en' ? 'A personal finance app that helps you manage budgets, bills, investments, and net worth neatly.' : 'Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.'}</span>
             </p>
-            <div className="mt-3 space-y-0.5 text-sm text-slate-500">
-              <a href={`mailto:${site.contactEmail}`} className="flex min-h-[44px] items-center gap-2 hover:text-[#2563EB] transition-colors break-all">
-                <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail}
-              </a>
-              <div className="flex min-h-[44px] items-center gap-2">
-                <MapPin className="w-4 h-4 shrink-0" /> {site.address}
-              </div>
+            <div className="mt-3 space-y-0.5 text-sm text-slate-600">
+              {site.contactEmail?.trim() && (
+                <a href={`mailto:${site.contactEmail.trim()}`} className="flex min-h-[44px] items-center gap-2 hover:text-[#2563EB] transition-colors break-all">
+                  <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail.trim()}
+                </a>
+              )}
+              {site.address?.trim() && (
+                <div className="flex min-h-[44px] items-center gap-2">
+                  <MapPin className="w-4 h-4 shrink-0" /> {site.address.trim()}
+                </div>
+              )}
             </div>
             <SocialIcons socials={site.socials} className="mt-3" />
           </div>
@@ -1382,8 +1390,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           <div>
             <h3 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Product' : 'Produk'}</h3>
             <ul className="text-sm text-slate-500">
-              <li><Link to="/features" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Fitur</Link></li>
-              <li><Link to="/pricing" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Harga</Link></li>
+              <li><Link to="/features" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Features' : 'Fitur'}</Link></li>
+              <li><Link to="/pricing" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Pricing' : 'Harga'}</Link></li>
               <li><Link to="/landing/pro" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Portal Uang Pro</Link></li>
             </ul>
           </div>
@@ -1391,12 +1399,12 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           <div>
             <h3 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Company' : 'Perusahaan'}</h3>
             <ul className="text-sm text-slate-500">
-              <li><Link to="/about" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Tentang Kami</Link></li>
-              <li><Link to="/visi-misi" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Visi Misi</Link></li>
+              <li><Link to="/about" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'About Us' : 'Tentang Kami'}</Link></li>
+              <li><Link to="/visi-misi" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Vision & Mission' : 'Visi Misi'}</Link></li>
               <li><Link to="/blog" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Blog</Link></li>
               <li><Link to="/program-afiliasi" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Affiliate Program' : 'Program Afiliasi'}</Link></li>
               <li><Link to="/contact" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Contact' : 'Kontak'}</Link></li>
-              <li><Link to="/faq" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Tanya Jawab</Link></li>
+              <li><Link to="/faq" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'FAQ' : 'Tanya Jawab'}</Link></li>
             </ul>
           </div>
 
@@ -1413,13 +1421,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           <span className="pu-copyright min-w-0" title={`${brandName}. ${lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}`}>&copy; {new Date().getFullYear()} {brandName}. {lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}</span>
 
 
-          <span className="font-mono shrink-0 whitespace-nowrap rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-slate-600">v{settings.appVersion}</span>
+          {settings.appVersion?.trim() && <span className="font-mono shrink-0 whitespace-nowrap rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-slate-600">v{settings.appVersion.trim().replace(/^v/i, '')}</span>}
         </div>
       </footer>
       )}
 
       {/* Floating WhatsApp Button */}
-      {whatsapp && isSafeUrl(whatsapp) && (
+      {!hideFooter && whatsapp && isSafeUrl(whatsapp) && (
         <a
           href={whatsapp}
           target="_blank"

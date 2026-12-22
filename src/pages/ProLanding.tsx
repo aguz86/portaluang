@@ -4,10 +4,11 @@ import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { safeParseJson } from "../utils/safeFetch";
 import { checkIsAuthenticated } from "../utils/auth";
-import { saveSelectedPlan } from "../utils/subscription";
+import { saveSelectedPlan, useSubscriptionPlansVersion } from "../utils/subscription";
 import { CheckCircle2, Shield, Zap, Lock, Timer, ArrowRight } from "lucide-react";
 
 export default function ProLanding() {
+  useSubscriptionPlansVersion(); // rerender saat harga admin tersinkron
   const { settings } = useGlobalSettings();
   const [headline, setHeadline] = useState("Otomatiskan Keuangan kamu Sepenuhnya");
   const [subHeadline, setSubHeadline] = useState(
@@ -55,12 +56,12 @@ export default function ProLanding() {
 
     const fetchPlans = async () => {
       try {
-        const res = await fetch("/api/subscriptions");
+        const res = await fetch("/api/pricing", { cache: "no-store" });
         const data = await safeParseJson(res);
-        if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
-          // Match by stable plan id: no plan name contains "pro", so the
-          // old name match never fired and basePrice stayed hardcoded.
-          const proPlan = data.data.find((p: any) => p.id === "monthly");
+        const list = Array.isArray(data?.plans) ? data.plans : data?.data;
+        if (data?.success && Array.isArray(list) && list.length > 0) {
+          // Harga monthly live dari /api/pricing (sumber sama Pricing/artikel).
+          const proPlan = list.find((p: any) => p.id === "monthly") || list.find((p: any) => Number(p.price) > 0);
           if (proPlan) {
             setBasePrice(proPlan.price);
           }

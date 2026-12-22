@@ -152,6 +152,8 @@ function AppRoutes() {
             <Route path="/faq" element={<FAQ />} />
             <Route path="/blog" element={<Blog />} />
             <Route path="/contact" element={<Contact />} />
+            <Route path="/kontak" element={<Navigate to="/contact" replace />} />
+            <Route path="/tentang" element={<Navigate to="/about" replace />} />
             
             {/* Auth & Checkout Pages */}
             <Route path="/login" element={<Login />} />

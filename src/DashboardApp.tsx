@@ -451,18 +451,18 @@ const BillingView = () => {
   );
 };
 
-const BillingCheckoutView = () => (
+const BillingCheckoutView = () => { useSubscriptionPlansVersion(); const monthlyPrice = SUBSCRIPTION_PLANS.find((p) => p.id === 'monthly')?.price ?? 49000; return (
   <div className="p-8 bg-white border border-slate-200/80 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-lg shadow-slate-900/5">
     <h2 className="text-2xl font-bold text-slate-900 mb-2">Pembayaran Portal Uang Pro</h2>
     <p className="text-slate-500 text-sm mb-8">Kamu akan diarahkan ke sistem pembayaran.</p>
     <div className="bg-slate-50 p-4 rounded-2xl mb-6 w-full text-left border border-slate-200/80">
       <div className="flex justify-between text-slate-600 text-sm mb-2">
         <span>Portal Uang Pro (1 Bulan)</span>
-        <span className="tabular-nums font-semibold">Rp 49.000</span>
+        <span className="tabular-nums font-semibold">Rp {formatRupiah(monthlyPrice)}</span>
       </div>
       <div className="border-t border-slate-200 my-2 pt-2 flex justify-between font-bold text-slate-900">
         <span>Total</span>
-        <span className="tabular-nums">Rp 49.000</span>
+        <span className="tabular-nums">Rp {formatRupiah(monthlyPrice)}</span>
       </div>
     </div>
     <button
@@ -472,7 +472,7 @@ const BillingCheckoutView = () => (
       Bayar Sekarang
     </button>
   </div>
-);
+); };
 
 const BillingSuccessView = () => (
   <div className="p-8 bg-white border border-emerald-200 rounded-3xl flex flex-col items-center justify-center text-center max-w-md mx-auto mt-12 shadow-sm">
@@ -1389,6 +1389,7 @@ legacyOwnerProven(legacy, identityKey)) {
 
   // Payday Execution
   const handleExecutePayday = (totalIncome: number) => {
+    if (!accounts[0]?.id) return; // tanpa dompet: jangan catat gajian ke acc-1 yatim
     const today = jakartaTodayStr();
     // Log income deposit
     handleAddTransaction({
@@ -1396,7 +1397,7 @@ legacyOwnerProven(legacy, identityKey)) {
       amount: totalIncome,
       type: 'income',
       category: 'Primary Salary',
-      accountId: accounts[0]?.id || 'acc-1',
+      accountId: accounts[0].id,
       payee: 'Gajian Masuk',
       notes: 'Automated payday distribution execution',
       status: 'cleared',
@@ -1410,7 +1411,7 @@ legacyOwnerProven(legacy, identityKey)) {
         amount: ruleAmt,
         type: 'transfer',
         category: rule.categoryName,
-        accountId: accounts[0]?.id || 'acc-1',
+        accountId: accounts[0].id,
         payee: `Pembagian Gajian: ${rule.categoryName}`,
         notes: `Pembagian gaji otomatis`,
         status: 'cleared',

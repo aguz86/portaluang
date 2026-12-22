@@ -5,6 +5,7 @@ import { useLanguage } from '../i18n';
 import { LandingLayout } from '../components/LandingLayout';
 import { useUserTheme } from '../utils/theme';
 import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
+import { SUBSCRIPTION_PLANS, useSubscriptionPlansVersion } from '../utils/subscription';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
 const planLabel = (id: string, lang: string) => lang === 'en'
@@ -37,6 +38,8 @@ const storedAffiliateSession = (): { email: string; token: string } => {
 };
 
 export default function Affiliate() {
+  useSubscriptionPlansVersion();
+  const annualPrice = SUBSCRIPTION_PLANS.find((p) => p.id === 'annual')?.price ?? 349000;
   const { t, lang } = useLanguage();
   const { themeMode, isDark } = useUserTheme();
   const [busy, setBusy] = useState('');
@@ -63,8 +66,6 @@ export default function Affiliate() {
   const [qrUrl, setQrUrl] = useState('');
   const [emailChecked, setEmailChecked] = useState(false);
   const [emailOk, setEmailOk] = useState(false);
-  const [redirectSeconds, setRedirectSeconds] = useState<number | null>(null);
-  const [redirectCancelled, setRedirectCancelled] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const payoutKeyRef = useRef<{ key: string; amount: number } | null>(null);
@@ -95,12 +96,31 @@ export default function Affiliate() {
     } catch { if (!silent) setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
   };
   useEffect(() => { load(); }, []);
+  // Mode login member: email terdaftar Portal Uang langsung divalidasi
+  // sekali ke server, formulir gabung tampil tanpa klik Periksa dan
+  // tanpa pengalihan otomatis. Password akun member tetap boleh kosong
+  // bila token member email yang sama masih aktif (loggedInSameEmail);
+  // server tetap memverifikasi token/password itu saat gabung/masuk.
+  const autoValidatedRef = useRef(false);
   useEffect(() => {
-    if (hasMemberToken && memberIdentity.email
-      && canonicalEmailKey(memberIdentity.email) === canonicalEmailKey(email)) {
-      setEmailChecked(true); setEmailOk(true);
-    }
-    // Hanya saat halaman dibuka; mengubah email mereset pemeriksaan.
+    if (autoValidatedRef.current || data || token) return;
+    const identity = getCurrentAuthIdentity();
+    if (!identity.email) return;
+    autoValidatedRef.current = true;
+    setEmail(identity.email);
+    (async () => {
+      try {
+        const d = await apiJson('/api/affiliate/validate-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: identity.email }) });
+        setEmailChecked(true); setEmailOk(Boolean(d.registered));
+        if (d.registered) setMsg(lang === 'en' ? 'Your Portal Uang email is registered. Complete the affiliate form below — no automatic redirect.' : 'Email Portal Uangmu terdaftar. Lengkapi formulir afiliator di bawah ini, tanpa pengalihan otomatis.');
+      } catch {
+        // Validasi otomatis gagal (koneksi): sesi member email sama
+        // tetap membuktikan email terdaftar, formulir langsung tampil;
+        // tombol Periksa juga tetap tersedia manual.
+        if (hasMemberToken) { setEmailChecked(true); setEmailOk(true); }
+      }
+    })();
+    // Hanya sekali saat halaman dibuka; mengubah email mereset pemeriksaan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Realtime: saldo komisi, status pencairan/transfer, dan referral diperbarui
@@ -124,18 +144,11 @@ export default function Affiliate() {
       body: JSON.stringify({ email: email.trim() }) });
     setEmailChecked(true); setEmailOk(Boolean(d.registered));
     setMsg(d.message || d.error || 'Gagal memeriksa email.');
-    if (d.registered) { setRedirectCancelled(false); setRedirectSeconds(3); }
-    else setRedirectSeconds(null);
+    // Tidak ada pengalihan otomatis: formulir gabung tetap di halaman ini,
+    // tautan daftar JargonPayment hanya klik manual di tab baru.
     } catch { setMsg('Koneksi gagal saat memeriksa email. Coba lagi sebentar lagi.'); }
     finally { setBusy(''); }
   };
-
-  useEffect(() => {
-    if (redirectSeconds === null || redirectCancelled) return;
-    if (redirectSeconds <= 0) { window.location.href = 'https://jargonpayment.com/register'; return; }
-    const timer = setTimeout(() => setRedirectSeconds((s) => (s === null ? null : s - 1)), 1000);
-    return () => clearTimeout(timer);
-  }, [redirectSeconds, redirectCancelled]);
 
   const login = async () => {
     if (busy) return;
@@ -160,6 +173,7 @@ export default function Affiliate() {
   const payout = async () => {
     if (busy) return;
     if (!data?.codeLocked) { setMsg('ID afiliator PUxxxx belum dibuat sistem. Keluar lalu masuk lagi untuk dibuatkan.'); return; }
+    if (!data?.payoutLocked || !data?.jargonPaymentId) { setMsg('WD belum bisa diajukan: nomor JargonPayment belum terverifikasi/terkunci. Tunggu approval manual admin atas bukti sejak awal daftar.'); return; }
     if (!(Number(amount) >= 20000)) { setMsg('Nominal pencairan minimal Rp20.000.'); return; }
     if (!confirmCredential) { setMsg('Isi konfirmasi pencairan: PIN afiliator lama atau password akun member Portal Uang.'); return; }
     if (!confirm) { setMsg('Centang pernyataan bahwa tujuan pencairan dan nominal sudah benar.'); return; }
@@ -170,7 +184,7 @@ export default function Affiliate() {
     try {
       const d = await apiJson('/api/affiliate/payout', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': payoutKeyRef.current.key },
-        body: JSON.stringify({ payoutId: data.code, amount: Number(amount), pin: /^\d{6}$/.test(confirmCredential) ? confirmCredential : '', password: confirmCredential, confirm, website: honeypot }) });
+        body: JSON.stringify({ payoutId: data.jargonPaymentId, amount: Number(amount), pin: /^\d{6}$/.test(confirmCredential) ? confirmCredential : '', password: confirmCredential, confirm, website: honeypot }) });
       setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).` : (d.error || 'Pencairan gagal diajukan.'));
       if (d.success) { setConfirmCredential(''); setConfirm(false); payoutKeyRef.current = null; await load(); }
     } catch { setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
@@ -229,7 +243,7 @@ export default function Affiliate() {
       const d = await apiJson('/api/affiliate/simulate', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ lang, downlineLevel1: simPeople, planId: simPlan,
-          periods: simTimes, payoutAmount: simAmount, payoutId: data.code }) });
+          periods: simTimes, payoutAmount: simAmount, payoutId: data.jargonPaymentId }) });
       if (!d.success) { setSimResult(null); setMsg(d.error || 'Simulasi gagal dijalankan.'); return; }
       setSimResult(d);
     } catch { setMsg('Koneksi gagal saat menjalankan simulasi. Tidak ada pencairan yang diajukan.'); }
@@ -262,7 +276,7 @@ export default function Affiliate() {
           <ul className="text-sm text-slate-600 space-y-1.5 list-disc pl-5">
             <li>Komisi <strong>30% satu tingkat saja</strong>: hanya dari orang yang <strong>langsung</strong> kamu ajak, pada pembayaran pertama dan setiap perpanjangan yang terverifikasi. Orang yang mereka ajak tidak memberi komisi kepadamu.</li>
             <li>Uji coba gratis tidak menghasilkan komisi. Komisi ditahan <strong>14 hari</strong> untuk mengantisipasi pengembalian dana.</li>
-            <li>Minimal pencairan <strong>Rp20.000</strong>. Contoh: paket 1 Tahun Rp349.000 memberi komisi Rp104.700 tiap perpanjangan.</li>
+            <li>Minimal pencairan <strong>Rp20.000</strong>. Contoh: paket 1 Tahun {rp(annualPrice)} memberi komisi {rp(annualPrice * 0.3)} tiap perpanjangan.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
             Komisi dikirim admin secara manual sebagai <strong>saldo JargonPayment</strong> ke nomor akun JargonPayment tujuan WD terkunci milikmu (awalan J diikuti angka, contoh J123). Kode ajakanmu terpisah, format PUxxxx dari sistem. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).
@@ -273,11 +287,11 @@ export default function Affiliate() {
             <h2 className="font-semibold">Gabung / masuk afiliasi dengan akun member yang sama</h2>
             <p className="text-sm text-slate-600">Pakai email yang sudah terdaftar di Portal Uang dan password akun member yang sama dengan login member. Tidak ada akun baru dan tidak ada PIN baru. Kalau kamu masih login sebagai member dengan email yang sama, password boleh dikosongkan. Sesi afiliator terpisah dan berlaku 12 jam.</p>
             <ol className="text-sm text-slate-600 space-y-1 list-decimal pl-5">
-              <li>Periksa email Portal Uangmu pada formulir di bawah ini (sudah terisi bila kamu masih login member).</li>
-              <li>Daftar JargonPayment untuk mendapat nomor akun (awalan J diikuti angka, contoh J123); pengalihan otomatisnya bisa dibatalkan.</li>
-              <li>Isi nomor akun itu dan password akun member Portal Uangmu. ID afiliator PUxxxx dibuat sistem dan terkunci.</li>
+              <li>Periksa email Portal Uangmu pada formulir di bawah ini (tervalidasi otomatis dan sudah terisi bila kamu masih login member).</li>
+              <li>Kalau belum punya, daftar JargonPayment sendiri untuk mendapat nomor akun WD (awalan J diikuti angka, contoh J123). Halaman ini tidak mengalihkanmu otomatis.</li>
+              <li>Isi nomor WD itu, password akun member Portal Uangmu (boleh dikosongkan bila masih login member dengan email yang sama), dan upload bukti screenshot profil (nomor J + email sama). ID ajakan PUxxxx dibuat sistem dan hanya tampil di dashboard afiliator; nomor J terkunci sesudah admin menyetujui bukti.</li>
             </ol>
-            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
+            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); }} />
             <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
             {emailChecked && !emailOk && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
@@ -288,37 +302,11 @@ export default function Affiliate() {
             {emailOk && (
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
-                  <p>Emailmu terdaftar. Berikutnya daftar JargonPayment dan catat nomor akunmu (awalan J diikuti angka, contoh J123) sebagai tujuan pencairan komisi.</p>
-                  {redirectSeconds !== null && !redirectCancelled ? (
-                    <p className="font-semibold" role="status" aria-live="polite">
-                      {lang === 'en'
-                        ? `Your email is verified as registered. Redirecting to JargonPayment registration in ${Math.max(redirectSeconds, 0)} seconds…`
-                        : `Email terverifikasi terdaftar. Mengalihkan ke pendaftaran JargonPayment dalam ${Math.max(redirectSeconds, 0)} detik…`}
-                    </p>
-                  ) : (
-                    <p className="font-semibold" role="status">
-                      {lang === 'en'
-                        ? 'Redirect cancelled. You can still register whenever you are ready.'
-                        : 'Pengalihan dibatalkan. Kamu tetap bisa mendaftar kapan pun kamu siap.'}
-                    </p>
-                  )}
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <a href="https://jargonpayment.com/register"
-                       className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold">
-                      {lang === 'en' ? 'Register Now' : 'Daftar Sekarang'}
-                    </a>
-                    {redirectSeconds !== null && !redirectCancelled && (
-                      <button type="button"
-                        className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl border border-[#2563EB] bg-white text-[#1D4ED8] font-bold"
-                        onClick={() => { setRedirectCancelled(true); setRedirectSeconds(null); }}>
-                        {lang === 'en' ? 'Cancel Redirect' : 'Batalkan Pengalihan'}
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs text-emerald-700">Sudah punya nomor akun JargonPayment? Batalkan pengalihan, lalu isi nomor tujuan WD itu dan password akun member Portal Uang di bawah ini. ID afiliator PUxxxx dibuat sistem; nomor J terkunci sesudah admin menyetujui bukti.</p>
+                  <p>Emailmu terdaftar. Isi nomor WD JargonPayment, password akun member Portal Uang (boleh dikosongkan bila masih login member dengan email yang sama), dan bukti screenshot di bawah ini. Belum punya nomor J? <a className="font-semibold text-[#1D4ED8] underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">Daftar JargonPayment</a> di tab baru, lalu kembali ke halaman ini.</p>
+                  <p className="text-xs text-emerald-700">ID afiliator PUxxxx dibuat sistem dan hanya tampil di dashboard afiliator. Nomor J hanya tujuan WD, terkunci sesudah admin menyetujui bukti sejak awal daftar.</p>
                 </div>
                 <label className="block text-sm font-semibold">Nomor akun JargonPayment tujuan WD (terkunci sesudah admin approve)
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J00002" maxLength={6} value={jargonPaymentId} onChange={(e) => setJargonPaymentId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ''))} />
+                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J123" maxLength={21} value={jargonPaymentId} onChange={(e) => setJargonPaymentId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ''))} />
                 </label>
                 <p className="text-xs text-slate-500">Sekali bergabung, kode terkunci dan tidak bisa diubah olehmu maupun admin. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
                 <label className="block text-sm font-semibold">Password akun member Portal Uang
@@ -357,7 +345,7 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
               <div className="text-sm">ID afiliator / kode ajakan Portal Uang: <strong>{data.code}</strong> <span className="ml-1 rounded-full bg-slate-900 text-white text-xs font-bold px-2 py-0.5">🔒 Terkunci</span></div>
-              <p className="text-xs text-slate-500">Tautan, QR, dan tujuan pencairan memakai kode terkunci yang sama.</p>
+              <p className="text-xs text-slate-500">Tautan dan QR memakai ID PUxxxx. Tujuan pencairan terpisah: hanya nomor JargonPayment Jxxxx terverifikasi sejak awal daftar.</p>
               <div className="flex gap-2"><input readOnly className="flex-1 min-w-0 border rounded-xl p-3 text-sm" value={link} />
                 <button type="button" className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
               <textarea readOnly className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
@@ -383,7 +371,7 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.payout')}</h2>
               <label className="block text-sm font-semibold">Tujuan pencairan = nomor akun terkunci milikmu
-                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.code} />
+                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
               </label>
               <p className="text-xs text-slate-500">🔒 Tujuan pencairan tidak bisa diganti. Setelah disetujui, admin mengirim komisi manual sebagai saldo JargonPayment ke nomor ini.</p>
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -447,7 +435,7 @@ export default function Affiliate() {
                 </label>
               </div>
               <label className="block text-sm font-semibold">Tujuan pencairan simulasi (terkunci)
-                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.code} />
+                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
               </label>
               <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={simulate}>{busy === 'simulate' ? 'Menghitung…' : 'Jalankan Simulasi (tanpa mengajukan pencairan)'}</button>
               {simResult && (
@@ -463,6 +451,10 @@ export default function Affiliate() {
                       ? (lang === 'en'
                         ? `Simulation passes: the amount meets the ${rp(simResult.minPayout, lang)} minimum and does not exceed the simulated balance. Remaining simulated balance ${rp(simResult.remainingAfterPayout, lang)}. Real commission is still held for ${simResult.holdDays} days, and a real payout still needs your legacy PIN or member password confirmation and admin approval.`
                         : `Simulasi lolos: nominal mencapai minimum ${rp(simResult.minPayout, lang)} dan tidak melebihi saldo simulasi. Sisa saldo simulasi ${rp(simResult.remainingAfterPayout, lang)}. Komisi asli tetap ditahan ${simResult.holdDays} hari dan pencairan asli tetap butuh konfirmasi PIN lama/password akun member serta persetujuan admin.`)
+                      : !simResult.payoutChecks?.affiliateActive || !simResult.payoutChecks?.payoutLocked
+                        ? (lang === 'en' ? 'Not payable yet: affiliate verification/admin approval is not complete, so the JargonPayment payout destination is not locked yet.' : 'Belum bisa dicairkan: verifikasi bukti/approval admin belum selesai, jadi tujuan WD JargonPayment belum terkunci.')
+                        : !simResult.payoutChecks?.deficitCovered
+                        ? (lang === 'en' ? 'Not payable yet in this simulation: a cancelled-commission deficit is not covered yet.' : 'Simulasi belum bisa dicairkan: defisit komisi yang dibatalkan belum tertutup.')
                       : !simResult.payoutChecks?.meetsMinimum
                         ? (lang === 'en' ? `Not payable yet in this simulation: the amount is below the ${rp(simResult.minPayout, lang)} minimum.` : `Simulasi belum bisa dicairkan: nominal di bawah minimum ${rp(simResult.minPayout, lang)}.`)
                         : (lang === 'en' ? 'Not payable yet in this simulation: the amount exceeds available balance + simulated commission.' : 'Simulasi belum bisa dicairkan: nominal melebihi saldo tersedia + komisi simulasi.')}

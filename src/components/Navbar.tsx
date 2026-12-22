@@ -809,7 +809,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { prefix: '/app/profile', title: t('page.profile'), subtitle: t('page.profileSub') },
   ];
 
-  const activePageMeta = pageTitleMap.find((p) => currentPath.startsWith(p.prefix)) || pageTitleMap[0];
+  const activePageMeta = pageTitleMap.find((p) => currentPath === p.prefix || currentPath.startsWith(`${p.prefix}/`)) || { prefix: currentPath, title: t('menu.allMenus'), subtitle: t('page.dashboardSub') };
 
   const isBalancedZero = Math.abs(unassignedCash) < 1;
   const isPathActive = (path: string) => currentPath === path || currentPath.startsWith(`${path}/`);
@@ -828,7 +828,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <nav aria-label={t('menu.allMenus')} className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scroll-py-2 px-1 lg:px-3 py-4 space-y-5 custom-scrollbar [scrollbar-gutter:stable_both-edges] lg:[scrollbar-gutter:stable]">
           {navSections.map((section) => (
             <div key={section.title}>
-              <div className="hidden lg:block px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="hidden lg:block px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                 {section.title}
               </div>
               <div className="space-y-0.5">

@@ -26,6 +26,8 @@ export default function FAQ() {
   const [faqs, setFaqs] = useState<FAQItem[]>(DEFAULT_FAQS);
   const [loading, setLoading] = useState(false);
   const [openId, setOpenId] = useState<string | null>(DEFAULT_FAQS[0].id);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,14 +35,16 @@ export default function FAQ() {
     const load = async () => {
       try {
         const data = await safeParseJson(await fetch("/api/faqs", { cache: "no-store" }));
-        if (cancelled || !data.success || !Array.isArray(data.data)) return;
+        if (cancelled) return;
+        if (!data.success || !Array.isArray(data.data)) { setLoadError(true); return; }
+        setLoadError(false);
         const sorted = [...data.data].sort((a: FAQItem, b: FAQItem) => a.order - b.order);
         if (sorted.length > 0) {
           setFaqs((prev) => JSON.stringify(prev) === JSON.stringify(sorted) ? prev : sorted);
           // Polling realtime tidak menutup FAQ yang sedang dibaca user.
           setOpenId((prev) => firstLoad || !prev || !sorted.some((faq) => faq.id === prev) ? sorted[0].id : prev);
         }
-      } catch { /* pertahankan FAQ terakhir saat koneksi gagal */ }
+      } catch { if (!cancelled) setLoadError(true); /* pertahankan FAQ terakhir/bawaan */ }
       finally { firstLoad = false; if (!cancelled) setLoading(false); }
     };
     void load();
@@ -50,7 +54,7 @@ export default function FAQ() {
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
-  }, []);
+  }, [reloadKey]);
 
   return (
     <LandingLayout>
@@ -67,6 +71,12 @@ export default function FAQ() {
           </p>
         </div>
 
+        {loadError && !loading && (
+          <div role="alert" className="mb-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-900">
+            <span>FAQ terbaru gagal dimuat; menampilkan FAQ terakhir yang diketahui.</span>
+            <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Coba Lagi</button>
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center items-center h-64">
             <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />

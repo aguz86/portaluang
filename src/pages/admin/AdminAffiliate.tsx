@@ -117,7 +117,7 @@ export const AdminAffiliate: React.FC = () => {
         <span className="flex flex-wrap items-center gap-2 text-sm">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 px-2.5 py-1 text-emerald-300">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            Realtime Supabase{updatedAt ? ` · diperbarui ${updatedAt} WIB` : ''}
+            Realtime Supabase{updatedAt ? ` · diperbarui ${updatedAt} WIB` : ''}{data.version != null ? ` · versi data ${data.version}` : ''} · refresh otomatis 15 detik
           </span>
           <button className={`${btn} bg-slate-700`} onClick={() => load()}>Perbarui sekarang</button>
         </span>
@@ -181,7 +181,7 @@ export const AdminAffiliate: React.FC = () => {
       </section>
 
       <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
-        <h2 className="font-semibold mb-2">Approval pencairan</h2>
+        <h2 className="font-semibold mb-2">Monitoring transaksi pencairan / WD ({payouts.length}{data.payouts.length > payouts.length ? ` dari ${data.payouts.length}` : ''})</h2>
         {payouts.length === 0 ? <p className="text-sm text-stone-400">{q ? 'Tidak ada pencairan yang cocok dengan pencarian.' : 'Belum ada pencairan.'}</p> :
           payouts.map((p: any) => (
             <div key={p.id} className="border-b border-stone-800 py-2 text-sm space-y-2">
@@ -249,7 +249,7 @@ export const AdminAffiliate: React.FC = () => {
       </section>
 
       <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
-        <h2 className="font-semibold mb-2">Komisi &amp; anti-fraud</h2>
+        <h2 className="font-semibold mb-2">Monitoring transaksi komisi &amp; anti-fraud ({commissions.length}{data.commissions.length > commissions.length ? ` dari ${data.commissions.length}` : ''})</h2>
         {commissions.length === 0 ? <p className="text-sm text-stone-400">{q ? 'Tidak ada komisi yang cocok dengan pencarian.' : 'Belum ada komisi.'}</p> :
           commissions.map((c: any) => (
             <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 py-2 text-sm">

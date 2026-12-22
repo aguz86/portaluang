@@ -3284,7 +3284,7 @@ export const AFFILIATE_PLAN_PRICES: Record<string, number> = {
 };
 export function simulateAffiliateLevel1(input: {
   downlineLevel1?: any; planId?: any; periods?: any;
-  payoutAmount?: any; availableBalance?: any; deficit?: any; affiliateStatus?: any; planPrice?: any;
+  payoutAmount?: any; availableBalance?: any; deficit?: any; affiliateStatus?: any; planPrice?: any; payoutLocked?: any;
 }) {
   const clampInt = (v: any, min: number, max: number, dflt: number) => {
     // Input simulasi format Indonesia: Number("1.000") = 1 downline.
@@ -3310,6 +3310,7 @@ export function simulateAffiliateLevel1(input: {
     withinSimulatedAvailable: payoutAmount <= simulatedAvailable,
     deficitCovered: totalCommission + availableBalance >= deficit,
     affiliateActive: !input.affiliateStatus || input.affiliateStatus === 'active',
+    payoutLocked: input.payoutLocked === undefined ? true : Boolean(input.payoutLocked),
   };
   return {
     simulation: true, level: 1, rate: AFFILIATE_COMMISSION_RATE,
@@ -3318,7 +3319,7 @@ export function simulateAffiliateLevel1(input: {
     commissionPerPayment, commissionPerPeriod, totalCommission,
     holdDays: AFFILIATE_HOLD_DAYS, minPayout: AFFILIATE_MIN_PAYOUT,
     availableBalance, deficit, simulatedAvailable, payoutAmount,
-    payoutEligible: planValid && payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable && payoutChecks.deficitCovered && payoutChecks.affiliateActive,
+    payoutEligible: planValid && payoutChecks.meetsMinimum && payoutChecks.withinSimulatedAvailable && payoutChecks.deficitCovered && payoutChecks.affiliateActive && payoutChecks.payoutLocked,
     payoutChecks,
     remainingAfterPayout: Math.max(0, simulatedAvailable - payoutAmount),
   };
@@ -4025,7 +4026,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
 
   // Simulasi level 1 + pencairan ID terkunci. AMAN: hanya membaca saldo
   // komisi sendiri, tidak menulis DB, tidak membuat payout, tanpa PIN.
-  // ID pencairan hasil simulasi selalu ID terkunci afiliator; ID lain yang
+  // Tujuan WD simulasi selalu nomor J terverifikasi terkunci (bukan PUxxxx); nomor lain yang
   // dikirim klien ditolak sama seperti pencairan asli.
   app.post('/api/affiliate/simulate', strict, auth, async (req: any, res) => {
     try {
@@ -4068,7 +4069,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const result = simulateAffiliateLevel1({
         downlineLevel1: req.body?.downlineLevel1, planId: req.body?.planId,
         periods: req.body?.periods, payoutAmount: req.body?.payoutAmount,
-        availableBalance: available, deficit, affiliateStatus: a.status, planPrice: realtimePlanPrice,
+        availableBalance: available, deficit, affiliateStatus: a.status, planPrice: realtimePlanPrice, payoutLocked: Boolean(a.payoutLocked) && a.verificationStatus === 'approved' && Boolean(a.proofHash),
       });
       res.json({ success: true, ...result, payoutId, code: a.code, codeLocked: true, payoutLocked: Boolean(a.payoutLocked),
         note: en ? 'Simulation only: no payout is requested, no balance changes, and no money moves. Commission is level 1 only (direct referrals); there is no level 2 or beyond. Real commission is held for ' + AFFILIATE_HOLD_DAYS + ' days before it can be paid out.' : 'Simulasi saja: tidak ada pencairan diajukan, tidak ada saldo berubah, dan tidak ada uang bergerak. Komisi hanya level 1 (langsung), tidak ada level 2 dan seterusnya. Komisi asli ditahan ' + AFFILIATE_HOLD_DAYS + ' hari sebelum bisa dicairkan.' });
@@ -4120,15 +4121,19 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         }
         const a = store.affiliates[req.affiliateEmail];
         if (!a) throw httpError(404, { success: false, error: 'Afiliator tidak ditemukan.' });
-        if (a.status !== 'active')
-          throw httpError(403, { success: false, error: 'Akun afiliator sedang ditangguhkan. Pencairan tidak bisa diajukan.' });
+        // Cek ulang tujuan WD di pengajuan: hanya nomor J terverifikasi
+        // terkunci sejak awal daftar (payoutLocked + verificationStatus
+        // approved + proofHash + status active) yang boleh menerima WD.
+        // Tujuan lain (termasuk PUxxxx) atau belum terverifikasi = 409.
         const payoutId = normalizeJargonPaymentId(a.jargonPaymentId || '');
-        if (!a.payoutLocked || !isValidJargonPaymentId(payoutId))
-          throw httpError(400, { success: false, needJargonPaymentId: true,
-            error: 'Nomor JargonPayment tujuan WD belum terkunci. Tunggu admin menyetujui bukti, lalu WD bisa diajukan.' });
-        if (requestedId && requestedId !== payoutId)
-          throw httpError(409, { success: false, codeLocked: true, code: payoutId,
-            error: `Tujuan WD terkunci ke nomor JargonPayment ${payoutId} dan tidak bisa diganti.` });
+        if (a.status !== 'active' || !a.payoutLocked || a.verificationStatus !== 'approved' || !a.proofHash || !isValidJargonPaymentId(payoutId)
+          || (requestedId && requestedId !== payoutId))
+          throw httpError(409, { success: false, needJargonPaymentId: true, codeLocked: true, code: payoutId,
+            error: requestedId && requestedId !== payoutId && isValidJargonPaymentId(payoutId)
+              ? `Tujuan WD terkunci ke nomor JargonPayment ${payoutId} dan tidak bisa diganti.`
+              : a.status !== 'active' && a.payoutLocked && a.verificationStatus === 'approved' && a.proofHash
+                ? 'Akun afiliator sedang ditangguhkan. Pencairan tidak bisa diajukan.'
+                : 'Nomor JargonPayment tujuan WD belum terverifikasi/terkunci. Tunggu admin menyetujui bukti sejak awal daftar, lalu WD bisa diajukan.' });
         if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
           throw httpError(400, { success: false, error: `Minimal pencairan Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
         const { available, deficit } = affiliateBalances(store, req.affiliateEmail);
@@ -4220,8 +4225,11 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           // setelah pencairan diajukan. Pending sudah mengurangi available,
           // jadi saldo sebelum pencairan ini = available + nominalnya.
           const owner: any = store.affiliates[p.affiliateEmail];
-          if (!owner || owner.status !== 'active')
-            throw httpError(409, { success: false, error: 'Afiliator sedang ditangguhkan/tidak ditemukan. Pencairan tidak bisa disetujui, tolak atau aktifkan dulu.' });
+          // Cek ulang tujuan WD saat approve: payout legacy/korup yang
+          // tujuannya bukan J terverifikasi terkunci pemilik
+          // (payoutLocked + approved + proofHash + active) ditolak 409.
+          if (!owner || owner.status !== 'active' || !owner.payoutLocked || owner.verificationStatus !== 'approved' || !owner.proofHash || normalizeJargonPaymentId(owner.jargonPaymentId || '') !== normalizeJargonPaymentId(p.payoutId || '') || !isValidJargonPaymentId(normalizeJargonPaymentId(p.payoutId || '')))
+            throw httpError(409, { success: false, error: 'Tujuan WD tidak sama dengan nomor J terverifikasi sejak awal daftar. Pencairan tidak bisa disetujui.' });
           const bal = affiliateBalances(store, p.affiliateEmail);
           // Pending ini sudah mengurangi available; defisit berarti
           // komisi tersedia tidak lagi menutup pencairan yang diajukan.
@@ -4267,6 +4275,12 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           throw httpError(404, { success: false, error: 'Pencairan yang disetujui tidak ditemukan.' });
         if (!Number.isFinite(parseMoneyAmount(p.amount)) || Math.floor(parseMoneyAmount(p.amount)) < AFFILIATE_MIN_PAYOUT)
           throw httpError(409, { success: false, error: 'Nominal pencairan tidak sah/di bawah minimum. Transfer ditahan.' });
+        // Cek ulang tujuan WD saat transfer: hanya J terverifikasi
+        // terkunci pemilik (payoutLocked + approved + proofHash +
+        // active) yang boleh ditandai transfer; tujuan lain = 409.
+        const owner: any = store.affiliates[String(p.affiliateEmail || '').trim().toLowerCase()];
+        if (!owner || owner.status !== 'active' || !owner.payoutLocked || owner.verificationStatus !== 'approved' || !owner.proofHash || normalizeJargonPaymentId(owner.jargonPaymentId || '') !== normalizeJargonPaymentId(p.payoutId || '') || !isValidJargonPaymentId(normalizeJargonPaymentId(p.payoutId || '')))
+          throw httpError(409, { success: false, error: 'Tujuan WD tidak sama dengan nomor J terverifikasi sejak awal daftar. Transfer ditahan.' });
         p.amount = Math.floor(parseMoneyAmount(p.amount));
         p.status = 'approved';
         if (payoutTransferStatus(p) === 'transferred')

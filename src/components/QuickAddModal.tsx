@@ -46,7 +46,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payee.trim()) return;
+    const targetAccountId = accountId || accounts[0]?.id;
+    if (!payee.trim() || !targetAccountId) return; // tanpa dompet: jangan buat transaksi yatim acc-1
     if (needsPause && !pauseConfirmed) {
       setPauseConfirmed(true);
       return;
@@ -57,7 +58,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       amount: parseRpInput(amount) || 0,
       type,
       category,
-      accountId: accountId || accounts[0]?.id || 'acc-1',
+      accountId: targetAccountId,
       payee: payee.trim(),
       notes: notes.trim() || undefined,
       status: 'cleared',

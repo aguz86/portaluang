@@ -49,7 +49,7 @@ const ADMIN_NAV = [
   { path: '/admin/transactions', label: 'Transaksi', rail: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', rail: 'Paket', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', rail: 'Kupon', icon: <Ticket className="w-5 h-5" /> },
-  { path: '/admin/payments', label: 'Pembayaran (Duitku)', rail: 'Pembayaran', icon: <CreditCard className="w-5 h-5" /> },
+  { path: '/admin/payments', label: 'Pembayaran', rail: 'Pembayaran', icon: <CreditCard className="w-5 h-5" /> },
   { path: '/admin/telegram', label: 'Telegram Bot', rail: 'Telegram', icon: <Send className="w-5 h-5" /> },
   { path: '/admin/email', label: 'Email & Broadcast', rail: 'Email', icon: <Mail className="w-5 h-5" /> },
   { path: '/admin/log', label: 'Log', rail: 'Log', icon: <ShieldAlert className="w-5 h-5" /> },
@@ -163,12 +163,12 @@ export const AdminLayout: React.FC = () => {
   if (!sessionVerified) {
     return (
       <div className="min-h-screen bg-stone-950 text-stone-300 flex flex-col items-center justify-center gap-3 font-sans">
-        <Loader2 className="w-7 h-7 animate-spin text-rose-500" />
+        <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
         <p className="text-xs font-medium text-stone-400">Memverifikasi sesi admin...</p>
         {verifyStuck && (
           <>
             <p className="text-xs text-amber-300 max-w-sm text-center px-4">Server belum menjawab verifikasi sesi (mungkin sedang restart/deploy). Sesi kamu tidak dihapus — coba lagi, tidak perlu login ulang.</p>
-            <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold">Coba Lagi</button>
+            <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="min-h-11 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">Coba Lagi</button>
           </>
         )}
       </div>
@@ -212,7 +212,7 @@ export const AdminLayout: React.FC = () => {
       <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 max-w-md rounded-xl border border-amber-500/40 bg-stone-900 p-4 text-xs text-amber-200 shadow-2xl">
         <p>Verifikasi ulang sesi belum dijawab server (mungkin restart/deploy). Kamu tidak dikeluarkan — coba lagi beberapa detik lagi.</p>
         <div className="mt-3">
-          <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="px-3 py-2 rounded-lg bg-rose-600 text-white font-bold">Coba Lagi</button>
+          <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="min-h-11 px-3 py-2 rounded-lg bg-blue-600 text-white font-bold">Coba Lagi</button>
         </div>
       </div>
     )}
@@ -220,19 +220,19 @@ export const AdminLayout: React.FC = () => {
       <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 max-w-md rounded-xl border border-amber-500/40 bg-stone-900 p-4 text-xs text-amber-200 shadow-2xl">
         <p>{logoutError}</p>
         <div className="mt-3 flex gap-2">
-          <button onClick={() => { setLogoutError(''); handleLogout(); }} className="px-3 py-2 rounded-lg bg-rose-600 text-white font-bold">Coba Logout Lagi</button>
-          <button onClick={() => handleLogout(true)} className="px-3 py-2 rounded-lg bg-stone-800 text-stone-200 font-bold">Tetap Keluar</button>
+          <button onClick={() => { setLogoutError(''); handleLogout(); }} className="min-h-11 px-3 py-2 rounded-lg bg-blue-600 text-white font-bold">Coba Logout Lagi</button>
+          <button onClick={() => handleLogout(true)} className="min-h-11 px-3 py-2 rounded-lg bg-stone-800 text-stone-200 font-bold">Tetap Keluar</button>
         </div>
       </div>
     )}
-    <div className="admin-shell min-h-[100dvh] bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
+    <div className="admin-shell min-h-[100dvh] bg-stone-950 text-stone-200 flex font-sans selection:bg-blue-600 selection:text-white">
       {/* Sidebar */}
       <div className="pu-sidebar pu-admin-sidebar w-[84px] lg:w-64 bg-stone-900 border-r border-stone-800 flex-col shrink-0 hidden md:flex">
         <div className="h-16 flex items-center justify-center lg:justify-start px-2 lg:px-6 border-b border-stone-800 shrink-0">
           <div className="flex items-center gap-2 group">
             <img src="/icon.svg" alt="Logo Portal Uang" className="w-8 h-8 rounded-lg" />
             <span className="pu-admin-brand-text hidden lg:inline font-extrabold text-lg tracking-tight text-stone-100">
-              Admin<span className="text-rose-500">Panel</span>
+              Admin<span className="text-blue-600">Panel</span>
             </span>
           </div>
         </div>
@@ -244,10 +244,10 @@ export const AdminLayout: React.FC = () => {
               to={item.path}
               title={item.label}
               aria-label={item.label}
-              aria-current={location.pathname === item.path ? 'page' : undefined}
+              aria-current={location.pathname === item.path || location.pathname.startsWith(item.path + '/') ? 'page' : undefined}
               className={`flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-auto lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-3 px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl transition-colors duration-200 [&>svg]:shrink-0 ${
-                location.pathname === item.path
-                  ? 'bg-rose-500 text-stone-950 font-bold shadow-md shadow-rose-500/20'
+                location.pathname === item.path || location.pathname.startsWith(item.path + '/')
+                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/20'
                   : 'text-stone-400 hover:bg-stone-800 hover:text-stone-200 font-medium'
               }`}
             >
@@ -261,10 +261,10 @@ export const AdminLayout: React.FC = () => {
         <div className="px-[10px] py-2 lg:p-4 border-t border-stone-800 shrink-0">
           <button
             onClick={() => handleLogout()}
-            title="Sign Out" aria-label="Sign Out" className="flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-full lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-3 w-full px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl text-stone-400 hover:bg-rose-500/10 hover:text-rose-400 transition-colors font-medium text-sm"
+            title="Keluar" aria-label="Keluar" className="flex flex-col lg:flex-row items-center justify-center lg:justify-start md:w-[min(63px,100%)] md:mx-auto lg:w-full lg:mx-0 min-h-[54px] lg:min-h-[44px] gap-1 lg:gap-3 w-full px-1 lg:px-3 py-2 lg:py-2.5 rounded-xl text-stone-400 hover:bg-blue-600/10 hover:text-blue-400 transition-colors font-medium text-sm"
           >
             <LogOut className="w-5 h-5 shrink-0" />
-            <span className="pu-admin-logout-text block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:w-auto lg:min-w-0 lg:max-w-full lg:whitespace-nowrap lg:text-left lg:text-sm lg:tracking-normal">Sign Out</span>
+            <span className="pu-admin-logout-text block w-full max-w-full whitespace-normal text-balance text-center text-[0.625rem] leading-[1.15] tracking-tight font-medium hyphens-auto [overflow-wrap:anywhere] lg:w-auto lg:min-w-0 lg:max-w-full lg:whitespace-nowrap lg:text-left lg:text-sm lg:tracking-normal">Keluar</span>
           </button>
         </div>
       </div>
@@ -277,10 +277,10 @@ export const AdminLayout: React.FC = () => {
             <span className="flex items-center gap-2">
               <img src="/icon.svg" alt="Logo Portal Uang" className="w-7 h-7 rounded-md" />
               <span className="font-extrabold text-lg tracking-tight text-stone-100">
-                Admin<span className="text-rose-500">Panel</span>
+                Admin<span className="text-blue-600">Panel</span>
               </span>
             </span>
-            <button onClick={() => handleLogout()} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
+            <button onClick={() => handleLogout()} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-blue-600/10 hover:text-blue-300">
               <LogOut className="w-4 h-4" /> Keluar
             </button>
           </div>
@@ -290,7 +290,7 @@ export const AdminLayout: React.FC = () => {
                 key={item.path}
                 to={item.path}
                 className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold ${
-                  location.pathname === item.path ? 'bg-rose-500 text-stone-950' : 'bg-stone-800 text-stone-300'
+                  (location.pathname === item.path || location.pathname.startsWith(item.path + '/')) ? 'bg-blue-600 text-white' : 'bg-stone-800 text-stone-300'
                 }`}
               >
                 {item.icon}<span>{item.label}</span>

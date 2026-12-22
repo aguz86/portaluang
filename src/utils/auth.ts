@@ -10,6 +10,30 @@ const AUTH_USER_KEY = 'auraledger_user_id';
 const AUTH_SESSION_KEY = 'auraledger_auth_session';
 const SAVED_EMAIL_KEY = 'auraledger_remembered_email';
 const AUTH_TOKEN_KEY = 'auraledger_auth_token';
+export const AUTH_SESSION_EVENT = 'portaluang-auth-session-change';
+// Plafon mutlak sesi lokal: pengaturan admin remember maks 90 hari.
+const MAX_SESSION_DURATION_MS = 90 * 24 * 60 * 60 * 1000;
+
+function notifyAuthSessionChange(): void {
+  try { window.dispatchEvent(new Event(AUTH_SESSION_EVENT)); } catch { /* abaikan */ }
+}
+
+/** Dengarkan login/logout di tab ini maupun tab lain (storage event). */
+export const onAuthSessionChange = (cb: () => void): (() => void) => {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === AUTH_USER_KEY || e.key === AUTH_SESSION_KEY || e.key === AUTH_TOKEN_KEY) cb();
+  };
+  try {
+    window.addEventListener(AUTH_SESSION_EVENT, cb);
+    window.addEventListener('storage', onStorage);
+  } catch { /* abaikan */ }
+  return () => {
+    try {
+      window.removeEventListener(AUTH_SESSION_EVENT, cb);
+      window.removeEventListener('storage', onStorage);
+    } catch { /* abaikan */ }
+  };
+};
 
 // Identitas kanonis satu inbox: alias Gmail (titik/+tag/googlemail),
 // fullwidth, zero-width, titik akhir domain, dan IDNA/punycode tidak
@@ -39,28 +63,35 @@ export const cleanAuthEmail = (email: unknown): string =>
 
 // Sumber identitas akun yang sedang masuk. Profil lokal TIDAK dipakai:
 // sesudah logout A lalu login B, profil A masih tertinggal dan tidak
-// boleh menghidupkan nama/email/state A. Sesi belum kedaluwarsa menang;
-// tanpa sesi, user_id email adalah jalur legacy. Sesi korup/kedaluwarsa
-// atau bertabrakan dengan user_id lain fail-closed anonim.
+// boleh menghidupkan nama/email/state A. Fail-closed: record sesi
+// lengkap wajib ada, email kanonisnya wajib cocok dengan user_id,
+// expiry wajib angka sah di masa depan dalam plafon 90 hari. Record
+// hilang (legacy hanya user_id), JSON rusak, expiry NaN/absurd, atau
+// email bertabrakan = anonim; user pra-record-sesi cukup login sekali
+// lagi (login/legacy-claim menulis record sesi). Tanpa ini header
+// tampil login selamanya padahal server menolak sesi (checkout
+// 2026-12-22 "Sesi login sudah berakhir").
 export const getCurrentAuthIdentity = (): { email: string; key: string } => {
   try {
     const rawSession = localStorage.getItem(AUTH_SESSION_KEY);
     const rawUserId = localStorage.getItem(AUTH_USER_KEY) || '';
     const userIdKey = canonicalEmailKey(rawUserId);
-    if (rawSession) {
-      const session = JSON.parse(rawSession);
-      const sessionEmail = typeof session?.email === 'string'
-        ? session.email
-        : (typeof session?.userId === 'string' ? session.userId : '');
-      const sessionKey = canonicalEmailKey(sessionEmail);
-      const expiresAt = session?.expiresAt == null ? null : Number(session.expiresAt);
-      if (!sessionKey || (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) ||
-          (userIdKey && userIdKey !== sessionKey)) {
-        return { email: '', key: '' };
-      }
-      return { email: cleanAuthEmail(sessionEmail), key: sessionKey };
+    if (!rawSession || !userIdKey) return { email: '', key: '' };
+    const session = JSON.parse(rawSession);
+    const sessionEmail = typeof session?.email === 'string' && session.email
+      ? session.email
+      : (typeof session?.userId === 'string' ? session.userId : '');
+    const sessionKey = canonicalEmailKey(sessionEmail);
+    const now = Date.now();
+    const expiresAt = Number(session?.expiresAt);
+    const loginTimestamp = Number(session?.loginTimestamp);
+    if (!sessionKey || sessionKey !== userIdKey ||
+        !Number.isFinite(expiresAt) || expiresAt <= now ||
+        expiresAt > now + MAX_SESSION_DURATION_MS + 60_000 ||
+        (Number.isFinite(loginTimestamp) && loginTimestamp > now + 60_000)) {
+      return { email: '', key: '' };
     }
-    if (userIdKey) return { email: cleanAuthEmail(rawUserId), key: userIdKey };
+    return { email: cleanAuthEmail(sessionEmail), key: sessionKey };
   } catch { /* identitas korup: fail-closed */ }
   return { email: '', key: '' };
 };
@@ -86,7 +117,13 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean, tok
         : Math.min(720, Math.max(1, Number(d.userHours) || 24)) * 3600e3;
     }
   } catch { /* pakai bawaan */ }
-  const expiresAt = serverExpiresAt ? new Date(serverExpiresAt).getTime() : now + duration;
+  // Expiry server hanya diterima bila tanggal sah, di masa depan, dan
+  // tidak melewati plafon 90 hari. Nilai rusak/NaN dulu membuat sesi
+  // tidak pernah kedaluwarsa di UI padahal server sudah menolak.
+  const serverExpiry = serverExpiresAt ? new Date(serverExpiresAt).getTime() : NaN;
+  const expiresAt = Number.isFinite(serverExpiry) && serverExpiry > now
+    ? Math.min(serverExpiry, now + MAX_SESSION_DURATION_MS)
+    : now + Math.min(duration, MAX_SESSION_DURATION_MS);
 
   const session: UserAuthSession = {
     userId: cleanEmail,
@@ -107,7 +144,8 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean, tok
     } else {
       localStorage.removeItem(SAVED_EMAIL_KEY);
     }
-    
+    notifyAuthSessionChange();
+
     // Also update lastLoginAt in backend
     fetch('/api/admin/track-login', {
       method: 'POST',
@@ -127,11 +165,14 @@ export const checkIsAuthenticated = (): boolean => {
   try {
     const identity = getCurrentAuthIdentity();
     if (identity.key) return true;
-    // Sesi ada tetapi korup/kedaluwarsa/bertabrakan: bersihkan sesi saja
-    // (profil/state akun lama tidak dihapus, hanya tidak ditampilkan).
-    if (localStorage.getItem(AUTH_SESSION_KEY)) clearUserAuthSession();
+    // Sesi/user_id basi, korup, kedaluwarsa, atau bertabrakan:
+    // bersihkan kunci auth saja (profil/state akun lama tidak dihapus,
+    // hanya tidak ditampilkan) agar UI tidak tampil login padahal
+    // server menolak.
+    if (localStorage.getItem(AUTH_SESSION_KEY) || localStorage.getItem(AUTH_USER_KEY)) clearUserAuthSession();
     return false;
   } catch {
+    try { clearUserAuthSession(); } catch { /* abaikan */ }
     return false;
   }
 };
@@ -158,6 +199,7 @@ export const clearUserAuthSession = (): void => {
   } catch (e) {
     console.error('Error clearing auth session:', e);
   }
+  notifyAuthSessionChange();
 };
 
 export const getUserAuthToken = (): string => {

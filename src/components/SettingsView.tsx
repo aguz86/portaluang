@@ -1099,18 +1099,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="bg-rose-50/60 border border-rose-200 rounded-3xl p-6">
           <h3 className="font-bold text-rose-800 flex items-center gap-2 mb-2">
             <TriangleAlert className="w-5 h-5 text-rose-600" />
-            <span>Zona Berbahaya</span>
+            <span>{t('settings.dangerZone')}</span>
           </h3>
           <p className="text-sm text-rose-900/80 leading-relaxed max-w-2xl">
-            Reset Data menghapus semua data keuanganmu dan mengembalikan aplikasi ke kondisi awal yang kosong.
-            Tindakan ini tidak dapat dibatalkan. Cadangkan data dulu bila masih dibutuhkan.
+{t('settings.dangerZoneDesc')}
           </p>
           <button
             type="button"
             onClick={onResetData}
             className="mt-4 min-h-[44px] px-4 py-2.5 rounded-xl bg-white border border-rose-300 text-rose-700 text-sm font-bold inline-flex items-center gap-2 hover:bg-rose-100 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-rose-600 focus-visible:ring-offset-2"
           >
-            <RotateCcw className="w-4 h-4" /> Reset Data
+            <RotateCcw className="w-4 h-4" /> {t('settings.resetData')}
           </button>
         </div>
       )}

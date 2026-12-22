@@ -7670,7 +7670,18 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!planId || !amount || !paymentMethod || !email) {
         return res.status(400).json({ success: false, error: 'Parameter pembayaran tidak lengkap.' });
       }
-      const invoiceAccess = await checkUserAccess(pool, req, String(email));
+      // Auth invoice konsisten dengan quote, dicek paling awal sebelum
+      // validasi OVO/konfigurasi/gateway: token user wajib cocok email,
+      // gagal -> 401 code user_auth_required. Akun legacy tanpa
+      // kredensial server harus masuk/claim dulu, bukan lolos sebagian
+      // metode lalu gagal "sesi berakhir" di metode lain (audit
+      // 2026-12-22). Gerbang akhir tetap di sini; quote tidak dilonggarkan
+      // (quote membaca prorata/kupon atas nama email, jadi token wajib).
+      const cleanEmail = normalizeEmail(email);
+      if (!isValidEmail(cleanEmail)) {
+        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
+      }
+      const invoiceAccess = await checkUserAccess(pool, req, cleanEmail);
       if (!invoiceAccess.ok) {
         return res.status(invoiceAccess.status).json({ success: false, code: invoiceAccess.code, error: invoiceAccess.error });
       }
@@ -7712,12 +7723,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       // diabaikan. Nominal klien wajib sama persis dengan quote server
       // (prorata dihitung server dari langganan aktif, bukan rentang
       // nominal yang boleh dipilih klien).
-      const cleanEmail = normalizeEmail(email);
-      if (!isValidEmail(cleanEmail)) {
-        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
-      }
-      const access = await checkUserAccess(pool, req, cleanEmail);
-      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const quote: any = await computeCheckoutQuote({
         planId: String(planId),
         couponCode: (req.body as any)?.voucherCode,
@@ -7915,9 +7920,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             reservedOrderId = '';
             await releaseCreationLock();
             const errMsg = cleanPaymentName(parsedBody?.Message || parsedBody?.statusMessage || 'Pembayaran ditolak penyedia.');
-            return res.status(400).json({
+            if (config.env === 'production') {
+              recordIntegrationError(pool, {
+                integration: 'duitku',
+                action: 'POST /api/payment/duitku/create-invoice',
+                message: `Duitku Production API statusCode ${parsedBody.statusCode}: ${errMsg}`,
+                details: `Order: ${merchantOrderId} | Channel: ${channelCode} | Email: ${maskEmailForLog(email)}`,
+                severity: 'critical',
+              }).catch(() => {});
+            }
+            // Nama gateway/pesan mentah tidak tampil ke user; detail di log internal.
+            return res.status(503).json({
               success: false,
-              error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
+              refreshMethods: true,
+              error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.',
             });
           }
           duitkuResponseData = parsedBody;
@@ -7930,7 +7946,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             reservedOrderId = '';
             await releaseCreationLock();
-          const isChannelOutageOrDisabled = /not active|inactive|maintenance|gangguan|unavailable|disabled|channel/i.test(String(errMsg));
           if (config.env === 'production') {
             recordIntegrationError(pool, {
               integration: 'duitku',
@@ -7943,7 +7958,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           return res.status(503).json({
             success: false,
             refreshMethods: true,
-            error: `Pembayaran aman Portal Uang menolak pembuatan tagihan: ${errMsg}`,
+            error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.',
           });
         }
       } catch (callErr: any) {
@@ -7960,9 +7975,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             reservedOrderId = '';
             await releaseCreationLock();
-          return res.status(502).json({
+          return res.status(503).json({
             success: false,
-            error: 'Gagal menghubungi pembayaran aman Portal Uang. Coba lagi sebentar lagi.',
+            refreshMethods: true,
+            error: 'Metode pembayaran ini sedang gangguan. Pilih metode lain atau coba lagi sebentar.',
           });
         }
       }
@@ -7980,9 +7996,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             reservedOrderId = '';
             await releaseCreationLock();
-        return res.status(502).json({
-          success: false, code: 'gateway_amount_mismatch',
-          error: 'Nominal tagihan dari penyedia pembayaran tidak sama dengan harga paket. Tagihan tidak dibuat, silakan coba lagi.',
+        return res.status(503).json({
+          success: false, code: 'gateway_amount_mismatch', refreshMethods: true,
+          error: 'Metode pembayaran ini sedang gangguan. Tagihan tidak dibuat, pilih metode lain atau coba lagi sebentar.',
         });
       }
       const payableAmount = paymentAmount;
@@ -7993,9 +8009,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             reservedOrderId = '';
             await releaseCreationLock();
-        return res.status(502).json({
-          success: false,
-          error: 'Pembayaran aman Portal Uang tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.',
+        return res.status(503).json({
+          success: false, refreshMethods: true,
+          error: 'Metode pembayaran ini sedang gangguan. Tagihan tidak dibuat, pilih metode lain atau coba lagi sebentar.',
         });
       }
 
@@ -8009,9 +8025,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
             reservedOrderId = '';
             await releaseCreationLock();
-        return res.status(502).json({
-          success: false, code: 'empty_invoice',
-          error: 'Penyedia pembayaran tidak mengembalikan kode atau tautan pembayaran. Tagihan tidak dibuat, silakan coba lagi atau pilih metode lain.',
+        return res.status(503).json({
+          success: false, code: 'empty_invoice', refreshMethods: true,
+          error: 'Metode pembayaran ini sedang gangguan. Tagihan tidak dibuat, pilih metode lain atau coba lagi sebentar.',
         });
       }
 

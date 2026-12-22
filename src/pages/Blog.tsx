@@ -55,6 +55,8 @@ export default function Blog() {
   const [posts, setPosts] = useState<BlogPost[]>(DEFAULT_POSTS);
   const [loading, setLoading] = useState(false);
   const [postsLoaded, setPostsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Semua");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -64,13 +66,15 @@ export default function Blog() {
     const load = async () => {
       try {
         const data = await safeParseJson(await fetch("/api/posts", { cache: "no-store" }));
-        if (cancelled || !data.success || !Array.isArray(data.data)) return;
+        if (cancelled) return;
+        if (!data.success || !Array.isArray(data.data)) { setLoadError(true); return; }
+        setLoadError(false);
         const published = data.data.filter((post: BlogPost) => post.status === "published");
         published.sort((a: BlogPost, b: BlogPost) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         // Realtime admin/CMS: daftar dan artikel terbuka mengikuti server.
         // Bila server kosong, artikel bawaan tetap tampil.
         if (published.length > 0) setPosts((prev) => JSON.stringify(prev) === JSON.stringify(published) ? prev : published);
-      } catch { /* pertahankan artikel terakhir saat koneksi gagal */ }
+      } catch { if (!cancelled) setLoadError(true); /* pertahankan artikel terakhir/bawaan */ }
       finally { if (!cancelled) { setLoading(false); setPostsLoaded(true); } }
     };
     void load();
@@ -80,7 +84,7 @@ export default function Blog() {
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
-  }, []);
+  }, [reloadKey]);
 
   const activeSlug = searchParams.get("slug");
   const activePost = useMemo(
@@ -145,6 +149,12 @@ export default function Blog() {
       <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 w-full">
         {!activePost ? (
           <>
+            {loadError && postsLoaded && (
+              <div className="mb-8 flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-900" role="alert">
+                <span>Artikel terbaru gagal dimuat; menampilkan artikel terakhir yang diketahui.</span>
+                <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Coba Lagi</button>
+              </div>
+            )}
             {activeSlug && postsLoaded && (
               <div className="mb-8 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="alert">
                 Artikel yang kamu buka tidak ditemukan. Tautannya mungkin rusak atau artikelnya sudah dipindah.{' '}

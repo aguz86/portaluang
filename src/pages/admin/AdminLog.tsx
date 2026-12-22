@@ -47,16 +47,16 @@ export const AdminLog: React.FC = () => {
       </div>
       <div className="flex flex-wrap gap-3">
         <label className="text-sm">Halaman
-          <select value={filter} onChange={e => setFilter(e.target.value)} className="ml-2 min-h-11 rounded-lg border px-3 bg-transparent">
+          <select value={filter} onChange={e => setFilter(e.target.value)} className="ml-2 min-h-11 rounded-lg border px-3 bg-stone-900 text-stone-100">
             {pages.map(p => <option key={p} value={p}>{p === 'semua' ? 'Semua halaman' : p}</option>)}
           </select>
         </label>
         <label className="text-sm inline-flex items-center gap-2"><Search className="w-4 h-4" />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Cari pesan error" className="min-h-11 rounded-lg border px-3 bg-transparent" />
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Cari pesan error" className="min-h-11 rounded-lg border px-3 bg-stone-900 text-stone-100" />
         </label>
       </div>
-      {err && <p className="text-red-500 text-sm">Gagal memuat: {err}</p>}
-      {loading ? <p className="text-sm opacity-70">Memuat log…</p> : shown.length === 0 ? (
+      {err && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300"><span>Gagal memuat: {err}</span><button onClick={load} className="min-h-11 rounded-lg bg-[#2563EB] px-4 font-bold text-white hover:bg-[#1D4ED8]">Coba Lagi</button></div>}
+      {loading ? <p aria-busy="true" className="text-sm opacity-70">Memuat log…</p> : shown.length === 0 ? (
         <p className="text-sm opacity-70">Tidak ada error tercatat untuk filter ini. Bagus.</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border">
