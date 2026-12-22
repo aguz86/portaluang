@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { BannerSlider } from "../components/BannerSlider";
 import { RunningText } from "../components/RunningText";
+import { RatingDistribution, RatingDistributionData } from "../components/RatingDistribution";
 import {
   ArrowRight,
   Zap,
@@ -117,6 +118,7 @@ export default function Home() {
   const [reviews, setReviews] = useState<any[]>([]);
   const [reviewAverage, setReviewAverage] = useState<number>(0);
   const [reviewCount, setReviewCount] = useState<number>(0);
+  const [reviewDistribution, setReviewDistribution] = useState<RatingDistributionData>({});
 
   useEffect(() => {
     const load = () => {
@@ -128,7 +130,7 @@ export default function Home() {
         }
       }).catch(() => {});
       fetch("/api/reviews").then((res) => safeParseJson(res)).then((data) => {
-        if (data?.success) { setReviews(data.reviews || []); setReviewAverage(Number(data.average || 0)); setReviewCount(Number(data.count || 0)); }
+        if (data?.success) { setReviews(data.reviews || []); setReviewAverage(Number(data.average || 0)); setReviewCount(Number(data.count || 0)); setReviewDistribution(data.distribution || {}); }
       }).catch(() => {});
     };
     load();
@@ -594,6 +596,9 @@ export default function Home() {
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
             <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
+          </div>
+          <div className="max-w-xl mx-auto mb-6">
+            <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
           </div>
           {reviews.length === 0 ? (
             <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>

@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Star, Check, X, Loader2 } from 'lucide-react';
+import { RatingDistribution, RatingDistributionData } from '../../components/RatingDistribution';
 
 type Review = { id: string; name: string; rating: number; text: string; status: string; createdAt: string };
 const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
 export const AdminReviews: React.FC = () => {
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [distribution, setDistribution] = useState<RatingDistributionData>({});
+  const [approvedCount, setApprovedCount] = useState(0);
+  const [average, setAverage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const load = async () => {
@@ -15,6 +19,9 @@ export const AdminReviews: React.FC = () => {
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Gagal memuat review');
       setReviews(data.reviews || []);
+      setDistribution(data.distribution || {});
+      setApprovedCount(Number(data.approvedCount || 0));
+      setAverage(Number(data.average || 0));
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
@@ -27,6 +34,7 @@ export const AdminReviews: React.FC = () => {
       <div><h1 className="text-xl sm:text-2xl font-extrabold text-white">Ulasan Pengguna</h1>
       <p className="text-sm text-stone-400">Ulasan asli dari pengguna terdaftar. Hanya yang disetujui tampil langsung di halaman depan.</p></div>
       {error && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-300 text-sm">{error}</div>}
+      {!loading && <RatingDistribution distribution={distribution} count={approvedCount} average={average} dark />}
       {loading ? <Loader2 className="w-6 h-6 animate-spin text-stone-400" /> : reviews.length === 0 ? (
         <div className="p-6 rounded-2xl border border-stone-800 text-stone-400 text-sm">Belum ada ulasan masuk.</div>
       ) : reviews.map((r) => (

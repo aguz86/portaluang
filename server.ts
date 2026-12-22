@@ -53,7 +53,6 @@ import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
 import { registerDbBackupRoutes } from './server/dbBackup';
-import { registerCmsStudioRoutes } from './server/cmsStudio';
 import {
   normalizeIp as normalizeAdminIp,
   parseIpRule,
@@ -926,7 +925,6 @@ async function startServer() {
   registerSiteSettingsRoutes(app, pool);
   registerContactTicketRoutes(app, pool);
   registerDbBackupRoutes(app, pool);
-  registerCmsStudioRoutes(app, pool, inspectPayloadForMaliciousContent);
 
   // Verify current admin Bearer token is still valid. totpEnabled=false
   // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
@@ -1103,13 +1101,19 @@ async function startServer() {
       ['user_reviews', JSON.stringify(reviews)]
     );
   };
+  // Distribusi bintang 5–1 hanya dari ulasan yang disetujui (nol jujur bila kosong).
+  const ratingDistribution = (approved: any[]) => {
+    const distribution: Record<string, number> = { '5': 0, '4': 0, '3': 0, '2': 0, '1': 0 };
+    for (const r of approved) { const k = String(Math.round(Number(r.rating) || 0)); if (k in distribution) distribution[k] += 1; }
+    return distribution;
+  };
   app.get('/api/reviews', async (_req, res) => {
     try {
       const approved = (await loadReviews()).filter((r: any) => r.status === 'approved')
         .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
       const count = approved.length;
       const average = count ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / count) * 10) / 10 : 0;
-      res.json({ success: true, count, average, reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
+      res.json({ success: true, count, average, distribution: ratingDistribution(approved), reviews: approved.slice(0, 12).map((r: any) => ({ id: r.id, name: r.name, rating: r.rating, text: r.text, createdAt: r.createdAt })) });
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
   app.post('/api/reviews', async (req, res) => {
@@ -1135,7 +1139,13 @@ async function startServer() {
     } catch (err: any) { res.status(500).json({ success: false, error: 'Gagal mengirim ulasan.' }); }
   });
   app.get('/api/admin/reviews', async (_req, res) => {
-    try { res.json({ success: true, reviews: (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt))) }); }
+    try {
+      const all = (await loadReviews()).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const approved = all.filter((r: any) => r.status === 'approved');
+      const approvedCount = approved.length;
+      const average = approvedCount ? Math.round((approved.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) / approvedCount) * 10) / 10 : 0;
+      res.json({ success: true, reviews: all, approvedCount, average, distribution: ratingDistribution(approved) });
+    }
     catch { res.status(500).json({ success: false, error: 'Gagal memuat ulasan.' }); }
   });
   app.post('/api/admin/reviews/:id/moderate', async (req, res) => {
