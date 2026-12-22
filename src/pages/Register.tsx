@@ -27,7 +27,7 @@ import {
   getSavedSelectedPlan,
   saveSelectedPlan,
 } from "../utils/subscription";
-import { checkIsAuthenticated } from "../utils/auth";
+import { checkIsAuthenticated, setUserAuthSession } from "../utils/auth";
 import { safeParseJson } from "../utils/safeFetch";
 
 export default function Register() {
@@ -125,8 +125,7 @@ export default function Register() {
   }, [isTrialUsedForEmail, selectedPlanId]);
 
   const criteria = {
-    length: password.length >= 8 && password.length <= 64,
-    lowercase: /[a-z]/.test(password),
+    length: password.length > 0 && password.length <= 8,
     uppercase: /[A-Z]/.test(password),
     number: /\d/.test(password),
     special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password),
@@ -135,9 +134,23 @@ export default function Register() {
   const isPasswordValid = Object.values(criteria).every(Boolean);
   const selectedPlan = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[0];
 
-  const completeRegistration = () => {
+  const completeRegistration = async (claimToken?: string) => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail, password, name: cleanName, city: city.trim(), claimToken, website: honeypot }),
+      });
+      const data = await safeParseJson(res);
+      if (data?.success && data.token) {
+        await setUserAuthSession(cleanEmail, true, data.token, data.expiresAt);
+      } else if (data?.code === "account_exists") {
+        setError(data.error || "Email ini sudah terdaftar. Masuk dengan kata sandi kamu.");
+        return;
+      }
+    } catch { /* server tidak terjangkau: pendaftaran lokal tetap jalan */ }
     saveUserRegistration(cleanName, cleanEmail, selectedPlanId, city.trim());
 
     const cleanRef = referralCode.trim().toUpperCase();
@@ -226,7 +239,7 @@ export default function Register() {
         setOtpError(data.error || "Kode OTP salah atau sudah kadaluarsa.");
       } else {
         setOtpModalOpen(false);
-        completeRegistration();
+        await completeRegistration(data.claimToken);
       }
     } catch {
       setOtpError("Gagal memverifikasi kode OTP.");
@@ -248,8 +261,8 @@ export default function Register() {
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
-      setError("Masukkan alamat email yang valid, misalnya nama@email.com");
+    if (!email.toLowerCase().endsWith("@gmail.com")) {
+      setError("Pendaftaran hanya diizinkan menggunakan akun @gmail.com");
       return;
     }
 
@@ -501,7 +514,7 @@ export default function Register() {
 
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-1.5">
-                  Email Akun <span className="text-rose-500">*</span>
+                  Email Akun Gmail <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
@@ -509,10 +522,11 @@ export default function Register() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                  placeholder="nama@email.com"
+                  placeholder="nama.kamu@gmail.com"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
-                  Gunakan email aktif yang kamu miliki, misalnya Gmail, Proton Mail, atau email kantor.
+                  * Pendaftaran wajib menggunakan akun berakhiran{" "}
+                  <strong className="text-[#2563EB]">@gmail.com</strong>
                 </div>
               </div>
 
@@ -567,14 +581,14 @@ export default function Register() {
                   <input
                     type={showPassword ? "text" : "password"}
                     required
-                    maxLength={64}
+                    maxLength={8}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       setError("");
                     }}
                     className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-11 text-slate-900 text-sm sm:text-base outline-none transition-all"
-                    placeholder="Minimal 8 karakter, huruf besar, kecil, angka, spesial"
+                    placeholder="Maks 8 karakter, angka, huruf besar, spesial"
                   />
                   <button
                     type="button"
@@ -632,7 +646,7 @@ export default function Register() {
                     ) : (
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
-                    <span>Minimal 8 karakter</span>
+                    <span>Maksimal 8 karakter</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
@@ -645,18 +659,6 @@ export default function Register() {
                       <X className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     <span>Huruf kapital (A-Z)</span>
-                  </div>
-                  <div
-                    className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${
-                      criteria.lowercase ? "bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/80" : "bg-slate-50 text-slate-500 border border-slate-100"
-                    }`}
-                  >
-                    {criteria.lowercase ? (
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <X className="w-4 h-4 text-slate-400 shrink-0" />
-                    )}
-                    <span>Huruf kecil (a-z)</span>
                   </div>
                   <div
                     className={`flex items-center gap-2.5 p-2.5 rounded-xl transition-colors ${

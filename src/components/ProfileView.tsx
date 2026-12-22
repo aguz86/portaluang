@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PaymentStatusBadge } from './PaymentStatusBadge';
-import { clearUserAuthSession } from '../utils/auth';
+import { clearUserAuthSession, userAuthHeaders } from '../utils/auth';
 import {
   getUserProfile,
   getUserSubscription,
@@ -91,7 +91,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const handleDownloadInvoicePdf = async (invoiceId: string) => {
     try {
       const targetEmail = encodeURIComponent((profile.email || '').toLowerCase());
-      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}?email=${targetEmail}`);
+      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}?email=${targetEmail}`, { headers: userAuthHeaders() });
       if (!res.ok) {
         showToast('PDF tagihan belum tersedia di server untuk transaksi ini.');
         return;

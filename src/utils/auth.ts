@@ -9,6 +9,7 @@ export interface UserAuthSession {
 const AUTH_USER_KEY = 'auraledger_user_id';
 const AUTH_SESSION_KEY = 'auraledger_auth_session';
 const SAVED_EMAIL_KEY = 'auraledger_remembered_email';
+const AUTH_TOKEN_KEY = 'auraledger_auth_token';
 
 // Default session without "remember me" is 24 hours (1 day), with "remember me" is 30 days
 const DEFAULT_SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 1 day
@@ -17,7 +18,7 @@ const REMEMBER_ME_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 /**
  * Creates and saves user authentication session with optional 30-day "Remember Me"
  */
-export const setUserAuthSession = async (email: string, rememberMe: boolean): Promise<void> => {
+export const setUserAuthSession = async (email: string, rememberMe: boolean, token?: string, serverExpiresAt?: string): Promise<void> => {
   const cleanEmail = email.trim().toLowerCase();
   const now = Date.now();
   // Durasi sesi diatur admin di dashboard (Supabase), berlaku login berikutnya.
@@ -31,7 +32,7 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean): Pr
         : Math.min(720, Math.max(1, Number(d.userHours) || 24)) * 3600e3;
     }
   } catch { /* pakai bawaan */ }
-  const expiresAt = now + duration;
+  const expiresAt = serverExpiresAt ? new Date(serverExpiresAt).getTime() : now + duration;
 
   const session: UserAuthSession = {
     userId: cleanEmail,
@@ -44,6 +45,8 @@ export const setUserAuthSession = async (email: string, rememberMe: boolean): Pr
   try {
     localStorage.setItem(AUTH_USER_KEY, cleanEmail);
     localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
 
     if (rememberMe) {
       localStorage.setItem(SAVED_EMAIL_KEY, cleanEmail);
@@ -114,7 +117,17 @@ export const clearUserAuthSession = (): void => {
   try {
     localStorage.removeItem(AUTH_USER_KEY);
     localStorage.removeItem(AUTH_SESSION_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
   } catch (e) {
     console.error('Error clearing auth session:', e);
   }
+};
+
+export const getUserAuthToken = (): string => {
+  try { return localStorage.getItem(AUTH_TOKEN_KEY) || ''; } catch { return ''; }
+};
+
+export const userAuthHeaders = (): Record<string, string> => {
+  const token = getUserAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 };

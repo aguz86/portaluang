@@ -77,6 +77,7 @@ import {
   looksLikeRecoveryCode,
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
+import { normalizeEmail, isValidEmail, getUserAuth, saveUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, checkUserAccess, publicUser, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
@@ -559,6 +560,8 @@ async function startServer() {
   app.use('/api/auth/send-otp', otpLimiter);
   app.use('/api/auth/verify-otp', otpLimiter);
   app.use('/api/auth/reset-password', otpLimiter);
+  app.use('/api/auth/register', otpLimiter);
+  app.use('/api/auth/login', otpLimiter);
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -3249,7 +3252,7 @@ async function startServer() {
         [otpKey, JSON.stringify(record)]
       );
 
-      return res.json({ success: true, verified: true });
+      return res.json({ success: true, verified: true, claimToken: issueClaimToken(cleanEmail, validPurpose) });
     } catch (err: any) {
       console.error('Verify OTP Error:', err);
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
@@ -3298,24 +3301,202 @@ async function startServer() {
         [otpKey, JSON.stringify(record)]
       );
 
-      const userKey = `user_profile_${cleanEmail}`;
-      const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userKey]);
-      const userProfile = userRes.rows.length > 0 && userRes.rows[0].data ? userRes.rows[0].data : { email: cleanEmail };
-      const salt = crypto.randomBytes(16).toString('hex');
-      const pwHash = crypto.scryptSync(password, salt, 64).toString('hex');
-      userProfile.passwordHash = `${salt}:${pwHash}`;
-      userProfile.passwordUpdatedAt = new Date().toISOString();
-
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        [userKey, JSON.stringify(userProfile)]
-      );
+      const userProfile = (await getLegacyProfile(pool, cleanEmail)) || { email: cleanEmail };
+      const existingAuth = await getUserAuth(pool, cleanEmail);
+      const nowIso = new Date().toISOString();
+      const authRecord: UserAuthRecord = existingAuth || {
+        email: cleanEmail,
+        name: userProfile.name || '',
+        city: userProfile.city || '',
+        passwordHash: '',
+        emailVerified: true,
+        tokenVersion: 1,
+        createdAt: userProfile.createdAt || nowIso,
+        updatedAt: nowIso,
+        legacyMigratedAt: nowIso,
+      };
+      authRecord.passwordHash = hashPassword(password);
+      authRecord.emailVerified = true;
+      authRecord.tokenVersion = (authRecord.tokenVersion || 1) + 1;
+      await saveUserAuth(pool, authRecord);
+      if (userProfile.passwordHash) {
+        delete userProfile.passwordHash;
+        userProfile.passwordUpdatedAt = nowIso;
+        await pool.query(
+          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+          [`user_profile_${cleanEmail}`, JSON.stringify(userProfile)]
+        );
+      }
 
       sendNotificationEmail('change_pin', cleanEmail, { name: userProfile.name }, pool).catch(() => {});
 
       return res.json({ success: true, message: 'Kata sandi berhasil diperbarui.' });
     } catch (err: any) {
       console.error('Reset Password Error:', err);
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
+  });
+
+  // API Auth user server-side bertahap. Akun baru langsung punya
+  // kredensial server; akun lama diklaim lewat claimToken OTP/reset.
+  const passwordOk = (pw: string) =>
+    pw.length >= 8 && pw.length <= 64 && /[a-z]/.test(pw) && /[A-Z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw);
+
+  const issueSession = async (rec: UserAuthRecord, rememberMe: boolean) => {
+    const cfg = await loadSessionSettings(pool);
+    const durationMs = rememberMe ? cfg.userRememberDays * 24 * 3600e3 : cfg.userHours * 3600e3;
+    return issueUserToken(rec, durationMs);
+  };
+
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const password = String(req.body?.password || '');
+      const name = String(req.body?.name || '').trim().slice(0, 120);
+      const city = String(req.body?.city || '').trim().slice(0, 120);
+      if (!isValidEmail(email) || !name) {
+        return res.status(400).json({ success: false, error: 'Nama dan alamat email yang valid wajib diisi.' });
+      }
+      if (!passwordOk(password)) {
+        return res.status(400).json({ success: false, error: 'Kata sandi minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
+      }
+      const fw = await checkLoginAttempt('user', req, email);
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
+      if (await getUserAuth(pool, email)) {
+        return res.status(409).json({ success: false, code: 'account_exists', error: 'Email ini sudah terdaftar. Masuk dengan kata sandi kamu atau gunakan lupa kata sandi.' });
+      }
+      const claimToken = String(req.body?.claimToken || '');
+      const claimed = Boolean(claimToken && verifyClaimToken(claimToken, email));
+      const legacy = await legacyAccountExists(pool, email);
+      if (legacy && !claimed) {
+        // Tanpa bukti kepemilikan email, akun lama tidak boleh diambil alih.
+        // Selama email/OTP belum jalan, user lama tetap memakai alur lama.
+        return res.status(409).json({
+          success: false,
+          code: 'legacy_claim_required',
+          error: 'Email ini sudah punya data lama. Demi keamanan, verifikasi email lewat OTP atau lupa kata sandi dulu untuk mengklaim akun. Bila email belum aktif, masuk seperti biasa untuk sementara.',
+        });
+      }
+      const profile = legacy ? await getLegacyProfile(pool, email) : null;
+      const nowIso = new Date().toISOString();
+      const rec: UserAuthRecord = {
+        email,
+        name: name || profile?.name || '',
+        city: city || profile?.city || '',
+        passwordHash: hashPassword(password),
+        emailVerified: claimed,
+        tokenVersion: 1,
+        createdAt: profile?.createdAt || nowIso,
+        updatedAt: nowIso,
+        ...(legacy ? { legacyMigratedAt: nowIso } : {}),
+        lastLoginAt: nowIso,
+      };
+      if (!(await createUserAuth(pool, rec))) {
+        return res.status(409).json({ success: false, code: 'account_exists', error: 'Email ini sudah terdaftar. Masuk dengan kata sandi kamu.' });
+      }
+      await recordLoginSuccess('user', req, email);
+      const session = await issueSession(rec, true);
+      return res.status(201).json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt, legacyMigrated: legacy });
+    } catch (err: any) {
+      console.error('Register Error:', err);
+      return res.status(500).json({ success: false, error: 'Pendaftaran belum bisa diproses. Coba lagi sebentar.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const password = String(req.body?.password || '');
+      const rememberMe = req.body?.rememberMe !== false;
+      if (!isValidEmail(email) || !password) {
+        return res.status(400).json({ success: false, error: 'Email dan kata sandi wajib diisi.' });
+      }
+      const fw = await checkLoginAttempt('user', req, email);
+      if (fw.blocked) {
+        if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
+        return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
+      }
+      let rec = await getUserAuth(pool, email);
+      if (!rec) {
+        // Migrasi otomatis hanya bila reset lama pernah menyimpan hash.
+        const profile = await getLegacyProfile(pool, email);
+        if (profile?.passwordHash && verifyPassword(password, String(profile.passwordHash))) {
+          const nowIso = new Date().toISOString();
+          rec = {
+            email,
+            name: profile.name || '',
+            city: profile.city || '',
+            passwordHash: hashPassword(password),
+            emailVerified: true,
+            tokenVersion: 1,
+            createdAt: profile.createdAt || nowIso,
+            updatedAt: nowIso,
+            legacyMigratedAt: nowIso,
+          };
+          await createUserAuth(pool, rec);
+          delete profile.passwordHash;
+          await pool.query(
+            `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+            [`user_profile_${email}`, JSON.stringify(profile)],
+          );
+        } else if (await legacyAccountExists(pool, email)) {
+          return res.status(409).json({
+            success: false,
+            code: 'legacy_claim_required',
+            error: 'Akun lama ini belum terhubung ke kata sandi server. Verifikasi email lewat OTP atau lupa kata sandi untuk mengklaimnya.',
+          });
+        } else {
+          const fail = await recordLoginFailure('user', req, email, 'unknown_user');
+          await firewallSleep(fail.delayMs);
+          return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
+        }
+      }
+      if (!verifyPassword(password, rec.passwordHash)) {
+        const fail = await recordLoginFailure('user', req, email, 'bad_password');
+        await firewallSleep(fail.delayMs);
+        return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
+      }
+      rec.lastLoginAt = new Date().toISOString();
+      await saveUserAuth(pool, rec);
+      await recordLoginSuccess('user', req, email);
+      const session = await issueSession(rec, rememberMe);
+      return res.json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt });
+    } catch (err: any) {
+      console.error('Login Error:', err);
+      return res.status(500).json({ success: false, error: 'Masuk belum bisa diproses. Coba lagi sebentar.' });
+    }
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.query.email);
+      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email diperlukan.' });
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      return res.json({
+        success: true,
+        legacy: access.legacy,
+        user: access.record ? publicUser(access.record) : { email, emailVerified: false },
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+    }
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      if (access.record && req.body?.allDevices) {
+        access.record.tokenVersion = (access.record.tokenVersion || 1) + 1;
+        await saveUserAuth(pool, access.record);
+      }
+      return res.json({ success: true });
+    } catch {
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
     }
   });
@@ -3330,6 +3511,8 @@ async function startServer() {
       if (!isValidSyncUserId(userId)) {
         return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
+      const access = await checkUserAccess(pool, req, userId);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const result = await pool.query('SELECT data, updated_at FROM app_state WHERE id = $1', [userId]);
       if (result.rows.length > 0) {
         let data: any = result.rows[0].data;
@@ -3357,6 +3540,8 @@ async function startServer() {
       if (!isValidSyncUserId(userId)) {
         return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
+      const access = await checkUserAccess(pool, req, userId);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const incoming = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? { ...req.body } : {};
       if (JSON.stringify(incoming).length > 2 * 1024 * 1024) {
         return res.status(413).json({ success: false, error: 'Data terlalu besar.' });
@@ -3829,6 +4014,8 @@ async function startServer() {
         return res.status(400).json({ success: false, error: 'Email diperlukan.' });
       }
 
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const profileKey = `user_profile_${email}`;
       const profRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [profileKey]);
       let profData: any = profRes.rows.length > 0 ? profRes.rows[0].data : null;
@@ -3892,6 +4079,10 @@ async function startServer() {
       }
 
       const txEmail = String(tx.email || tx.userId || '').toLowerCase();
+      if (!isAdmin) {
+        const access = await checkUserAccess(pool, req, txEmail);
+        if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      }
       if (!isAdmin && (!queryEmail || txEmail !== queryEmail)) {
         return res.status(403).json({ success: false, error: 'Akses tagihan ditolak.' });
       }

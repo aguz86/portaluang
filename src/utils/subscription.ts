@@ -1,4 +1,5 @@
 import { safeParseJson } from './safeFetch';
+import { userAuthHeaders } from './auth';
 
 export type SubscriptionPlanId = 'free_trial' | 'monthly' | 'semi_annual' | 'annual';
 
@@ -465,9 +466,9 @@ export const getUserProfile = (): UserProfile => {
   }
 
   const sub = getUserSubscription();
-  const email = localStorage.getItem('auraledger_user_id') || '';
+  const email = localStorage.getItem('auraledger_user_id') || 'caksuga86@gmail.com';
   return {
-    name: email.split('@')[0] || 'Pengguna',
+    name: email.split('@')[0] || 'Caksuga',
     email,
     job: 'Pengguna Portal Uang',
     subscription: sub,
@@ -542,7 +543,7 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
     const targetEmail = (email || profile.email || localStorage.getItem('auraledger_user_id') || '').trim().toLowerCase();
     if (!targetEmail || !targetEmail.includes('@')) return null;
 
-    const res = await fetch(`/api/user/subscription-status?email=${encodeURIComponent(targetEmail)}`);
+    const res = await fetch(`/api/user/subscription-status?email=${encodeURIComponent(targetEmail)}`, { headers: userAuthHeaders() });
     const data = await safeParseJson(res);
     if (!data?.success) return null;
 

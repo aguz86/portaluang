@@ -35,6 +35,7 @@ import {
 
 import { Navbar } from './components/Navbar';
 import { getUserProfile, syncUserSubscriptionFromServer, UserSubscription } from './utils/subscription';
+import { userAuthHeaders } from './utils/auth';
 import { CompensationNoticeBanner, MaintenanceConfig, UserCompensationNotice } from './components/MaintenanceGate';
 import { DashboardView } from './components/DashboardView';
 
@@ -319,7 +320,7 @@ export default function DashboardApp() {
     const fetchCloud = async (quiet: boolean = false) => {
       if (!quiet) setIsCloudSyncing(true);
       try {
-        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest' } });
+        const res = await fetch(`/api/sync/${encodeURIComponent(userId || 'guest')}`, { cache: 'no-store', headers: { 'x-user-id': userId || 'guest', ...userAuthHeaders() } });
         const result = await safeParseJson(res);
         if (cancelled) return;
         if (result?.success && result.data) {
@@ -439,7 +440,7 @@ export default function DashboardApp() {
         lastLocalMutationAtRef.current = Date.now();
         fetch(`/api/sync/${encodeURIComponent(userId)}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-user-id": userId },
+          headers: { "Content-Type": "application/json", "x-user-id": userId, ...userAuthHeaders() },
           body: JSON.stringify(fullState)
         })
           .then(() => {
