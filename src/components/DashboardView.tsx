@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { jakartaMonthStr } from '../utils/format';
 import { useNavigate } from 'react-router-dom';
-import { Account, Bill, BudgetCategory, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
+import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import {
   TrendingUp,
@@ -42,6 +42,8 @@ import {
 
 interface DashboardViewProps {
   accounts: Account[];
+  investments?: Investment[];
+  marketPrices?: Record<string, { price: number; loading: boolean }>;
   transactions: Transaction[];
   budgetCategories: BudgetCategory[];
   bills: Bill[];
@@ -58,6 +60,8 @@ const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'S
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   accounts,
+  investments = [],
+  marketPrices = {},
   transactions,
   budgetCategories,
   bills,
@@ -75,9 +79,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [chartStyle, setChartStyle] = useState<'area' | 'bar'>('bar');
 
   // Core Calculations
+  const investmentValue = useMemo(
+    () => (investments || []).reduce((sum, inv) => {
+      const price = inv.ticker && marketPrices?.[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
+      return sum + inv.quantity * price * (inv.category === 'saham' ? 100 : 1);
+    }, 0),
+    [investments, marketPrices]
+  );
   const totalAssets = useMemo(
-    () => accounts.filter((a) => a.category === 'asset').reduce((sum, a) => sum + a.balance, 0),
-    [accounts]
+    () => accounts.filter((a) => a.category === 'asset').reduce((sum, a) => sum + a.balance, 0) + investmentValue,
+    [accounts, investmentValue]
   );
 
   const totalLiabilities = useMemo(
@@ -758,7 +769,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ) : (
             <div className="divide-y divide-slate-100">
               {transactions.slice(0, 6).map((tx) => {
-                const isIncome = tx.type === 'income' || /gaji|pemasukan|pendapatan/i.test(tx.category || '');
+                const isIncome = tx.type === 'income';
                 const isTransfer = tx.type === 'transfer';
 
                 return (

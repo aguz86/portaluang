@@ -1072,6 +1072,8 @@ export default function DashboardApp() {
         <Route path="dashboard" element={
           <DashboardView
             accounts={accounts}
+            investments={investments}
+            marketPrices={marketPrices}
             transactions={transactions}
             budgetCategories={budgetCategories}
             bills={bills}
@@ -1154,6 +1156,8 @@ export default function DashboardApp() {
         <Route path="net-worth" element={
           <NetWorthView
             accounts={accounts}
+            investments={investments}
+            marketPrices={marketPrices}
             snapshots={netWorthSnapshots}
             onAddSnapshot={handleAddNetWorthSnapshot}
             onDeleteSnapshot={handleDeleteSnapshot}

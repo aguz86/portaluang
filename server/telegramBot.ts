@@ -883,7 +883,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       await sendReply(
         token,
         chatId,
-        `⚠️ <b>Pemindai Struk AI Belum Aktif</b>\n\nServer belum mengonfigurasi kunci Gemini AI sehingga foto struk belum dapat diproses.`
+        `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi</b>\n\n✅ Foto diterima, tetapi belum bisa dibaca AI.\n📌 Penyebab: GEMINI_API_KEY asli belum terisi di Environment Variables Altare (nilai dummy tidak dihitung).\n👉 Langkah pemilik: isi GEMINI_API_KEY asli di Altare, lalu redeploy dan kirim ulang foto struk.`
       );
       return;
     }
@@ -1043,12 +1043,20 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         receiptCategoryKeyboard
       );
     } catch (err: any) {
-      console.error('[Telegram Receipt OCR Error]:', err);
-      await sendReply(
-        token,
-        chatId,
-        `⚠️ Maaf, terjadi kendala saat memproses foto struk Anda. Pastikan foto struk jelas dan coba kirim ulang beberapa saat lagi.`
-      );
+      console.error('[Telegram Receipt OCR Error]:', err?.message || err);
+      const msg = String(err?.message || err || '').toLowerCase();
+      const status = Number(err?.status || err?.code || 0);
+      let text: string;
+      if (status === 400 || status === 401 || status === 403 || /api.?key|unauthenticated|permission|invalid.*key/.test(msg)) {
+        text = `⚠️ <b>Pemindai Struk AI Belum Terkonfigurasi dengan Benar</b>\n\n✅ Foto diterima, tetapi kunci Gemini AI ditolak server AI.\n📌 Penyebab: GEMINI_API_KEY di Altare belum asli, sudah di-rotate, atau tidak valid.\n👉 Langkah pemilik: perbarui GEMINI_API_KEY asli di Environment Variables Altare, redeploy, lalu kirim ulang foto struk.`;
+      } else if (status === 429 || /quota|rate.?limit|resource_exhausted/.test(msg)) {
+        text = `⚠️ <b>Kuota AI Struk Sedang Penuh</b>\n\n✅ Foto diterima, tetapi kuota Gemini AI sedang habis/terbatas.\n👉 Coba kirim ulang beberapa saat lagi.`;
+      } else if (/not found|model/.test(msg)) {
+        text = `⚠️ <b>Model AI Struk Tidak Tersedia</b>\n\n✅ Foto diterima, tetapi model Gemini yang dikonfigurasi tidak ditemukan.\n👉 Langkah pemilik: periksa GEMINI_MODEL di Altare, redeploy, lalu kirim ulang.`;
+      } else {
+        text = `⚠️ Maaf, terjadi kendala saat memproses foto struk Anda. Pastikan foto struk jelas dan coba kirim ulang beberapa saat lagi.`;
+      }
+      await sendReply(token, chatId, text);
     }
   };
 

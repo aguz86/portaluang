@@ -286,7 +286,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredTransactions.map((tx) => {
                   const accName = accounts.find((a) => a.id === tx.accountId)?.name || tx.accountId;
-                  const isIncome = tx.type === 'income' || /gaji|pemasukan|pendapatan/i.test(tx.category || '');
+                  const isIncome = tx.type === 'income';
                   const isTransfer = tx.type === 'transfer';
 
                   return (

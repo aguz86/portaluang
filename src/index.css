@@ -96,7 +96,8 @@ button, input, select, textarea {
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.2s ease-out both;
+  /* backwards, not both: a retained transform traps position:fixed modals */
+  animation: fadeIn 0.2s ease-out backwards;
 }
 
 @keyframes scaleUp {
@@ -111,7 +112,7 @@ button, input, select, textarea {
 }
 
 .animate-scaleUp {
-  animation: scaleUp 0.2s ease-out both;
+  animation: scaleUp 0.2s ease-out backwards;
 }
 
 /* Multi-Theme User Scope Tokens */
@@ -664,7 +665,7 @@ table { max-width: 100%; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
-div.fixed.inset-0 { overscroll-behavior: contain; }
+div.fixed.inset-0 { overscroll-behavior: contain; z-index: 70; }
 @media (max-width: 640px) {
   /* Every modal becomes a bottom sheet: visible immediately, no scroll hunt,
      above the bottom nav (z-40), safe-area aware. */
@@ -677,7 +678,9 @@ div.fixed.inset-0 { overscroll-behavior: contain; }
     width: 100% !important;
     max-width: 100vw !important;
     max-height: calc(100dvh - max(0.75rem, env(safe-area-inset-top))) !important;
+    min-height: 0;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     border-radius: 1.5rem 1.5rem 0 0 !important;
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
     animation: sheetUp 0.22s cubic-bezier(0.2, 0.9, 0.25, 1) both;

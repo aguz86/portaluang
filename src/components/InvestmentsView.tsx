@@ -229,7 +229,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     };
 
     if (totalValue > 0 && addAccountId) {
-      setAccounts((prev) => prev.map((a) => (a.id === addAccountId ? { ...a, balance: a.balance - totalValue } : a)));
+      // Balance is deducted once by onAddTransaction; do not deduct here too.
       onAddTransaction({
         date: new Date().toISOString().substring(0, 10),
         amount: totalValue,
@@ -287,7 +287,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
         showToast('Saldo rekening tidak mencukupi untuk pembelian ini');
         return;
       }
-      setAccounts((prev) => prev.map((a) => (a.id === txAccountId ? { ...a, balance: a.balance - totalTransactionValue } : a)));
+      // onAddTransaction deducts the wallet once.
     } else {
       if (qty > inv.quantity) {
         showToast(
@@ -295,7 +295,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
         );
         return;
       }
-      setAccounts((prev) => prev.map((a) => (a.id === txAccountId ? { ...a, balance: a.balance + totalTransactionValue } : a)));
+      // onAddTransaction credits the wallet once.
     }
 
     onAddTransaction({

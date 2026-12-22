@@ -394,8 +394,11 @@ async function startServer() {
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
   const getGeminiClient = () => {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey.trim() === '') {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    // Dummy values ('-', placeholder) count as NOT configured, so callers
+    // can tell the user honestly instead of failing with a generic error.
+    const lower = apiKey.toLowerCase();
+    if (!apiKey || apiKey.length < 6 || lower.startsWith('my_') || lower.startsWith('your_') || lower.includes('placeholder')) {
       return null;
     }
     return new GoogleGenAI({

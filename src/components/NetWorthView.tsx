@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { jakartaMonthStr } from '../utils/format';
-import { Account, NetWorthSnapshot, formatRupiah } from '../types';
+import { Account, Investment, NetWorthSnapshot, formatRupiah } from '../types';
 import { TrendingUp, Plus, Trash2 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 
 interface NetWorthViewProps {
   accounts: Account[];
+  investments?: Investment[];
+  marketPrices?: Record<string, { price: number; loading: boolean }>;
   snapshots: NetWorthSnapshot[];
   onAddSnapshot: (snapshot: Omit<NetWorthSnapshot, 'id'>) => void;
   onDeleteSnapshot: (id: string) => void;
@@ -13,15 +15,21 @@ interface NetWorthViewProps {
 
 export const NetWorthView: React.FC<NetWorthViewProps> = ({
   accounts,
+  investments = [],
+  marketPrices = {},
   snapshots,
   onAddSnapshot,
   onDeleteSnapshot,
 }) => {
   const [notes, setNotes] = useState('');
 
+  const investmentValue = investments.reduce((sum, inv) => {
+    const price = inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
+    return sum + inv.quantity * price * (inv.category === 'saham' ? 100 : 1);
+  }, 0);
   const totalAssets = accounts
     .filter((a) => a.category === 'asset')
-    .reduce((sum, a) => sum + a.balance, 0);
+    .reduce((sum, a) => sum + a.balance, 0) + investmentValue;
 
   const totalLiabilities = accounts
     .filter((a) => a.category === 'liability')
