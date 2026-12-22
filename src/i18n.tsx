@@ -1,5 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { landingDict } from './i18nDictLanding';
+import { dashboardDict } from './i18nDictDashboard';
+import { accountDict } from './i18nDictAccount';
 
 export type Language = 'id' | 'en';
 
@@ -163,6 +166,231 @@ const LanguageContext = createContext<LanguageContextValue>({
   formatDate: (v, o) => new Date(v).toLocaleDateString('id-ID', o),
 });
 
+
+/* ============================================================
+   Terjemahan otomatis EN untuk seluruh UI yang tampil.
+   Kamus frasa Indonesia -> English dikumpulkan per area
+   (landing, dashboard, akun/checkout/afiliasi). Saat bahasa EN
+   aktif, teks yang tampil (termasuk toast, banner dari server,
+   placeholder, aria-label, judul tab) diganti memakai kamus
+   frasa terpanjang dulu; teks asli disimpan dan dikembalikan
+   persis saat kembali ke ID. Data user yang tidak cocok dengan
+   frasa UI tidak diubah. Area admin tidak diterjemahkan.
+   ============================================================ */
+const MONTHS_ID_EN: Record<string, string> = {
+  Januari: 'January', Februari: 'February', Maret: 'March', April: 'April',
+  Mei: 'May', Juni: 'June', Juli: 'July', Agustus: 'August',
+  September: 'September', Oktober: 'October', November: 'November', Desember: 'December',
+  Jan: 'Jan', Feb: 'Feb', Mar: 'Mar', Apr: 'Apr', Jun: 'Jun', Jul: 'Jul',
+  Agu: 'Aug', Agt: 'Aug', Sep: 'Sep', Okt: 'Oct', Nov: 'Nov', Des: 'Dec',
+  Senin: 'Monday', Selasa: 'Tuesday', Rabu: 'Wednesday', Kamis: 'Thursday',
+  Jumat: 'Friday', Sabtu: 'Saturday', Minggu: 'Sunday',
+};
+
+const phraseDict: Record<string, string> = {
+  ...landingDict, ...dashboardDict, ...accountDict, ...MONTHS_ID_EN,
+  /* Banner bawaan dari server (teks admin khusus hanya terjemah bila frasanya dikenal). */
+  'Program Afiliasi 30% Recurring': '30% Recurring Affiliate Program',
+  'Ajak teman pakai Portal Uang, komisi masuk tiap mereka perpanjang.': 'Invite friends to use Portal Uang and earn commission every time they renew.',
+  'Lihat Program': 'View Program',
+  'Uang Tenang, Keputusan Jelas': 'Calm Money, Clear Decisions',
+  'Kenali visi misi Portal Uang dan cara kami membantu kamu tidak melewati anggaran.': 'See Portal Uang’s vision and mission and how we help you stay within budget.',
+  'Baca Visi Misi': 'Read Vision & Mission',
+  'Mulai dari Uji Coba Gratis': 'Start with a Free Trial',
+  'Coba semua fitur 24 jam, lanjutkan hanya kalau terasa membantu.': 'Try every feature for 24 hours, and continue only if it truly helps.',
+  'Lihat Paket': 'View Plans',
+  /* Tema & warna aksen (src/utils/theme.ts) */
+  'Clean utama: putih bersih, ruang lega, paling mudah dibaca': 'Main Clean: clean white, roomy space, easiest to read',
+  'Clean berani: border tegas, tetap lega dan terbaca': 'Bold Clean: strong borders, still roomy and readable',
+  'Clean biru abu sangat muda, bebas silau': 'Very light blue-grey Clean, glare-free',
+  'Clean krem hangat sangat muda, nyaman di mata': 'Very light warm cream Clean, easy on the eyes',
+  'Clean gelap navy, kontras terbaca': 'Dark navy Clean, readable contrast',
+  'Clean gelap zamrud, tenang dan terbaca': 'Dark emerald Clean, calm and readable',
+  'Biru': 'Blue', 'Zamrud': 'Emerald', 'Ungu': 'Purple', 'Merah Muda': 'Rose',
+  'Kuning Tua': 'Dark Yellow', 'Toska': 'Teal', 'Hitam Slate': 'Slate Black',
+  'BELUM DISET': 'NOT SET YET',
+  'Ada tagihan jatuh tempo dalam': 'A bill is due within',
+  'hari ke depan. Segera periksa aplikasi Anda.': 'days. Please check your app soon.',
+  'dan melewati rencana pos': 'and exceeds the budget category plan',
+  'Daftar Portal Uang dulu, email kamu terdaftar di database Portal Uang.': 'Register with Portal Uang first, so your email is in the Portal Uang database.',
+  'kamu dapat komisi di pembayaran pertama': 'you earn commission on the first payment',
+  'Aset Cepat & Offline': 'Fast & Offline Assets',
+  'Tanpa Kartu Kredit & Tanpa Pembayaran Awal': 'No Credit Card & No Upfront Payment',
+  'Isi Nama & Email': 'Enter Name & Email',
+  'Sudah Cair': 'Paid Out', 'Baru': 'New', '/hari': '/day', '/bln': '/mo', '/bulan': '/month',
+  'selama downline masih perpanjang': 'while your downline keeps renewing',
+  'Pos Anggaran': 'Budget Item', 'Tambah Pos Anggaran Baru': 'Add New Budget Item',
+};
+
+/* Indeks frasa menurut kata pertama agar pencarian cepat. */
+const phrasesByFirstWord = new Map<string, Array<[string, string]>>();
+for (const [idPhrase, enPhrase] of Object.entries(phraseDict)) {
+  const key = idPhrase;
+  if (!key.trim() || key === enPhrase) continue;
+  const first = key.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/gi, '');
+  if (!first) continue;
+  const list = phrasesByFirstWord.get(first) || [];
+  list.push([key, enPhrase]);
+  phrasesByFirstWord.set(first, list);
+}
+for (const list of phrasesByFirstWord.values()) list.sort((a, b) => b[0].length - a[0].length);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/* Angka Rupiah: pemisah ribuan mengikuti locale EN (1.000.000 -> 1,000,000),
+   mata uang tetap Rp/IDR. Hanya pola berawalan Rp/IDR yang diubah. */
+function localizeAmounts(text: string): string {
+  return text.replace(/\b(Rp|IDR)\s?(-?\d{1,3}(?:\.\d{3})+(?:,\d+)?|-?\d+,\d+)\b/g, (_m, cur, num) => {
+    const normalized = String(num).replace(/\./g, ',').replace(/,(\d{1,2})$/, '.$1');
+    return `${cur} ${normalized}`;
+  });
+}
+
+export function translateTextToEnglish(raw: string): string {
+  if (!raw || !/[A-Za-z]/.test(raw)) return raw;
+  const leading = raw.match(/^\s*/)?.[0] || '';
+  const trailing = raw.match(/\s*$/)?.[0] || '';
+  let core = raw.trim();
+  if (!core) return raw;
+  const exact = phraseDict[core];
+  if (exact) return leading + localizeAmounts(exact) + trailing;
+  core = core.replace(/Portal Uang/g, '\uE000').replace(/JargonPayment/g, '\uE001');
+  const words = new Set(core.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  const candidates: Array<[string, string]> = [];
+  for (const word of words) {
+    const list = phrasesByFirstWord.get(word);
+    if (list) candidates.push(...list);
+  }
+  candidates.sort((a, b) => b[0].length - a[0].length);
+  for (const [idPhrase, enPhrase] of candidates) {
+    if (idPhrase.length < 3) continue;
+    const spaced = idPhrase !== idPhrase.trim();
+    const re = spaced
+      ? new RegExp(escapeRegExp(idPhrase), 'g')
+      : new RegExp(`(?<![A-Za-z])${escapeRegExp(idPhrase)}(?![A-Za-z])`, 'g');
+    core = core.replace(re, enPhrase);
+    const capId = idPhrase.charAt(0).toUpperCase() + idPhrase.slice(1);
+    if (!spaced && capId !== idPhrase) {
+      const capEn = enPhrase.charAt(0).toUpperCase() + enPhrase.slice(1);
+      core = core.replace(new RegExp(`(?<![A-Za-z])${escapeRegExp(capId)}(?![A-Za-z])`, 'g'), capEn);
+    }
+  }
+  core = core.replace(/\uE000/g, 'Portal Uang').replace(/\uE001/g, 'JargonPayment');
+  return leading + localizeAmounts(core) + trailing;
+}
+
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'NOSCRIPT']);
+const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+
+interface Tracked { original: string; translated: string }
+const trackedText = new Map<Text, Tracked>();
+const trackedAttrs = new Map<Element, Map<string, Tracked>>();
+let originalTitle = '';
+
+function shouldSkip(node: Node): boolean {
+  let el: Element | null = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  while (el) {
+    if (SKIP_TAGS.has(el.tagName)) return true;
+    if (el.hasAttribute('data-no-translate')) return true;
+    if ((el as HTMLElement).isContentEditable) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function translateTextNode(node: Text) {
+  if (shouldSkip(node)) return;
+  const current = node.nodeValue || '';
+  const tracked = trackedText.get(node);
+  if (tracked && current === tracked.translated) return;
+  const translated = translateTextToEnglish(current);
+  if (translated !== current) {
+    trackedText.set(node, { original: current, translated });
+    node.nodeValue = translated;
+  } else if (tracked && current !== tracked.original) {
+    trackedText.delete(node);
+  }
+}
+
+function translateElementAttrs(el: Element) {
+  if (shouldSkip(el)) return;
+  for (const attr of ATTRS) {
+    const current = el.getAttribute(attr);
+    if (!current) continue;
+    let perEl = trackedAttrs.get(el);
+    const tracked = perEl?.get(attr);
+    if (tracked && current === tracked.translated) continue;
+    const translated = translateTextToEnglish(current);
+    if (translated !== current) {
+      if (!perEl) { perEl = new Map(); trackedAttrs.set(el, perEl); }
+      perEl.set(attr, { original: current, translated });
+      el.setAttribute(attr, translated);
+    }
+  }
+}
+
+function translateTree(root: Node) {
+  if (root.nodeType === Node.TEXT_NODE) { translateTextNode(root as Text); return; }
+  if (root.nodeType !== Node.ELEMENT_NODE && root.nodeType !== Node.DOCUMENT_NODE) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let node: Node | null = walker.currentNode;
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) translateTextNode(node as Text);
+    else if (node.nodeType === Node.ELEMENT_NODE) translateElementAttrs(node as Element);
+    node = walker.nextNode();
+  }
+}
+
+function restoreOriginals() {
+  for (const [node, tracked] of trackedText) {
+    if (node.isConnected && node.nodeValue === tracked.translated) node.nodeValue = tracked.original;
+  }
+  trackedText.clear();
+  for (const [el, perEl] of trackedAttrs) {
+    for (const [attr, tracked] of perEl) {
+      if (el.isConnected && el.getAttribute(attr) === tracked.translated) el.setAttribute(attr, tracked.original);
+    }
+  }
+  trackedAttrs.clear();
+  if (originalTitle && document.title !== originalTitle) document.title = originalTitle;
+  originalTitle = '';
+}
+
+/* Aktif hanya saat EN dan bukan area admin. Mengembalikan fungsi berhenti
+   yang sekaligus mengembalikan teks Indonesia asli. */
+function startAutoTranslate(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  if (window.location.pathname.startsWith('/admin')) return () => {};
+  originalTitle = document.title;
+  const applyTitle = () => {
+    const translated = translateTextToEnglish(originalTitle || document.title);
+    if (document.title !== translated) document.title = translated;
+  };
+  applyTitle();
+  translateTree(document.body);
+  let scheduled = false;
+  const observer = new MutationObserver((mutations) => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      for (const m of mutations) {
+        if (m.type === 'characterData') translateTextNode(m.target as Text);
+        else if (m.type === 'attributes') translateElementAttrs(m.target as Element);
+        else m.addedNodes.forEach((n) => translateTree(n));
+      }
+      applyTitle();
+    });
+  });
+  observer.observe(document.body, {
+    childList: true, subtree: true, characterData: true,
+    attributes: true, attributeFilter: ATTRS,
+  });
+  return () => { observer.disconnect(); restoreOriginals(); };
+}
+
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
   const scope = languageScope(location.pathname);
@@ -170,6 +398,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => { setLang(getStoredLanguage(scope)); }, [scope]);
   useEffect(() => { document.documentElement.lang = lang === 'en' ? 'en' : 'id'; }, [lang]);
+  useEffect(() => (lang === 'en' ? startAutoTranslate() : undefined), [lang, location.pathname]);
 
   useEffect(() => {
     const onEvent = (e: Event) => {
