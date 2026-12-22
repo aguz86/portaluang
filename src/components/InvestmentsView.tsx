@@ -3,6 +3,7 @@ import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, gen
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { safeParseJson } from '../utils/safeFetch';
 import { TickerBadge } from './FinanceIcon';
+import { UserFeedbackHost, userConfirm } from './UserFeedback';
 import {
   CATEGORY_RULES,
   SHARES_PER_LOT,
@@ -354,7 +355,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setTxAccountId('');
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const target = investments.find((inv) => inv.id === id);
     if (!target) return;
 
@@ -370,7 +371,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       return;
     }
 
-    if (window.confirm(`Konfirmasi Hapus: Apakah kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0)?`)) {
+    const deleteConfirmed = await userConfirm(
+      `Apakah kamu yakin ingin menghapus "${target.name}" (Valuasi Rp 0)? Aset ini akan hilang dari portofolio.`,
+      { title: 'Hapus Aset Investasi', confirmLabel: 'Ya, hapus', danger: true },
+    );
+    if (deleteConfirmed) {
       setInvestments((prev) => prev.filter((inv) => inv.id !== id));
       showToast(`Aset investasi "${target.name}" berhasil dihapus dari portofolio.`);
     }
@@ -405,6 +410,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-fadeIn">
+      <UserFeedbackHost />
       {/* Header Banner */}
       <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>

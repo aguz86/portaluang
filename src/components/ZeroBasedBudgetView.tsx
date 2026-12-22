@@ -2,6 +2,7 @@ import { ExportDateRangeModal } from "./ExportDateRangeModal";
 import { CategoryIcon } from './FinanceIcon';
 import { DataManagementModal } from "./DataManagementModal";
 import { PinModal } from "./PinModal";
+import { UserFeedbackHost, userConfirm, userToast } from './UserFeedback';
 import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
 import React, { useState, useRef } from 'react';
@@ -75,7 +76,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     const hasPin = !!localStorage.getItem('portal_uang_pin_hash');
 
     if ((action === 'import_local' || action === 'restore_drive') && !hasPin) {
-      alert('Kamu belum memiliki PIN. Buat PIN terlebih dahulu sebelum membuat cadangan lokal atau cadangan ke Google Drive.');
+      userToast('Kamu belum memiliki PIN. Buat PIN terlebih dahulu sebelum membuat cadangan lokal atau cadangan ke Google Drive.', 'warning');
       return;
     }
 
@@ -106,22 +107,26 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         const encrypted = encryptData(dataToBackup, pin);
         const token = await getDriveToken();
         await uploadToDrive(token, encrypted, `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`);
-        alert('Cadangan berhasil disimpan ke Google Drive!');
+        userToast('Cadangan berhasil disimpan ke Google Drive!', 'success');
       } catch (err) {
         console.error(err);
-        alert('Gagal menyimpan cadangan ke Google Drive. Pastikan kamu memberikan izin akses.');
+        userToast('Gagal menyimpan cadangan ke Google Drive. Pastikan kamu memberikan izin akses.', 'error');
       }
     } else if (pendingAction === 'restore_drive') {
       try {
         const token = await getDriveToken();
         const files = await listBackupFiles(token);
         if (files.length === 0) {
-          alert('Tidak ditemukan file cadangan Portal Uang di Google Drive kamu.');
+          userToast('Tidak ditemukan file cadangan Portal Uang di Google Drive kamu.', 'warning');
           return;
         }
 
         const latestFile = files[0];
-        if (!confirm(`Cadangan terbaru ditemukan: ${latestFile.name}. Lanjutkan pemulihan data?`)) return;
+        const restoreConfirmed = await userConfirm(
+          `Cadangan terbaru ditemukan: ${latestFile.name}. Lanjutkan pemulihan data? Data saat ini akan diganti isi cadangan.`,
+          { title: 'Pulihkan dari Google Drive', confirmLabel: 'Ya, pulihkan', danger: true },
+        );
+        if (!restoreConfirmed) return;
 
         const fileContent = await downloadFromDrive(token, latestFile.id);
         const decrypted = decryptData(fileContent, pin);
@@ -131,11 +136,11 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
           window.location.reload();
         } else {
-          alert('PIN salah atau format file rusak.');
+          userToast('PIN salah atau format file rusak.', 'error');
         }
       } catch (err) {
         console.error(err);
-        alert('Gagal memulihkan data dari Google Drive.');
+        userToast('Gagal memulihkan data dari Google Drive.', 'error');
       }
     } else if (pendingAction === 'import_local') {
       (window as any).__temp_pin = pin;
@@ -152,7 +157,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     delete (window as any).__temp_pin;
 
     if (!pin) {
-      alert('Sesi PIN tidak valid, silakan ulangi.');
+      userToast('Sesi PIN tidak valid, silakan ulangi.', 'error');
       return;
     }
 
@@ -168,10 +173,10 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
         localStorage.setItem('portal_uang_budget_categories', JSON.stringify(decrypted.budgetCategories));
         localStorage.setItem('portal_uang_transactions', JSON.stringify(decrypted.transactions));
-        alert('Data berhasil dipulihkan! Memuat ulang aplikasi...');
-        window.location.reload();
+        userToast('Data berhasil dipulihkan! Memuat ulang aplikasi...', 'success');
+        window.setTimeout(() => window.location.reload(), 900);
       } catch {
-        alert('Gagal memulihkan data. PIN mungkin salah atau file rusak.');
+        userToast('Gagal memulihkan data. PIN mungkin salah atau file rusak.', 'error');
       }
     };
     reader.readAsText(file);
@@ -310,6 +315,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
   return (
     <>
+      <UserFeedbackHost />
       <ExportDateRangeModal
         isOpen={exportModalConfig.isOpen}
         onClose={() => setExportModalConfig({ ...exportModalConfig, isOpen: false })}

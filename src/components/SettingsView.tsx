@@ -23,6 +23,7 @@ import {
   Palette,
 } from 'lucide-react';
 import { TelegramLinkModal } from './TelegramLinkModal';
+import { UserFeedbackHost, userConfirm } from './UserFeedback';
 import { LanguageToggle, useLanguage } from '../i18n';
 
 interface SettingsViewProps {
@@ -80,7 +81,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisconnectTelegram = async () => {
-    if (!window.confirm('Apakah kamu yakin ingin memutuskan koneksi bot Telegram?')) return;
+    const disconnectConfirmed = await userConfirm(
+      'Apakah kamu yakin ingin memutuskan koneksi bot Telegram? Kamu bisa menghubungkannya lagi kapan saja.',
+      { title: 'Putuskan Koneksi Telegram', confirmLabel: 'Ya, putuskan', danger: true },
+    );
+    if (!disconnectConfirmed) return;
     setDisconnecting(true);
     try {
       const res = await fetch('/api/telegram/disconnect', {
@@ -178,6 +183,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl animate-fadeIn">
+      <UserFeedbackHost />
       {/* Top Banner */}
       <div className="bg-white border border-slate-200/80 p-5 sm:p-6 rounded-3xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-wrap items-center justify-between gap-4">
         <div>
