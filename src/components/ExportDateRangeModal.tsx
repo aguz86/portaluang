@@ -92,7 +92,7 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+            className="min-w-[44px] min-h-[44px] grid place-items-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
             aria-label="Tutup"
           >
             <X className="w-5 h-5" />

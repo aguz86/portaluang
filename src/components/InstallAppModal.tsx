@@ -94,7 +94,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-slate-900 text-xs truncate">Akses 1-Klik</div>
-                <div className="text-[11px] text-slate-500 truncate">Layar utama & taskbar</div>
+                <div className="text-[11px] text-slate-500 truncate">Layar utama & bilah tugas</div>
               </div>
             </div>
 
@@ -104,7 +104,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-slate-900 text-xs truncate">Layar Penuh</div>
-                <div className="text-[11px] text-slate-500 truncate">Bebas address bar</div>
+                <div className="text-[11px] text-slate-500 truncate">Bebas bilah alamat</div>
               </div>
             </div>
 
@@ -213,7 +213,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
                     2
                   </div>
                   <div className="text-xs leading-relaxed">
-                    Atau klik ikon install <Download className="w-3.5 h-3.5 inline text-[#2563EB] mx-0.5" /> di ujung kanan Address Bar browser kamu.
+                    Atau klik ikon install <Download className="w-3.5 h-3.5 inline text-[#2563EB] mx-0.5" /> di ujung kanan bilah alamat peramban kamu.
                   </div>
                 </div>
               </div>

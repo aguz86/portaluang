@@ -221,7 +221,8 @@ export const CompensationNoticeBanner: React.FC<{
           <button
             type="button"
             onClick={handleDismiss}
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100 transition-colors"
+            aria-label="Tutup notifikasi"
+            className="min-w-[44px] min-h-[44px] grid place-items-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100 transition-colors"
             title="Tutup notifikasi"
           >
             <X className="w-4 h-4" />

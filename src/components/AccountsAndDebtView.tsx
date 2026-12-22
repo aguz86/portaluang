@@ -203,7 +203,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   const interestSaved = Math.max(0, baselineSim.totalInterest - currentSim.totalInterest);
 
   const handleSharePlan = () => {
-    const text = `Rencana Bebas Utang Saya!\nDengan strategi ${payoffStrategy === 'avalanche' ? 'Avalanche' : 'Snowball'} dan tambahan dana Rp ${extraPayment.toLocaleString('id-ID')}/bln, saya akan lunas dalam ${monthsToPayoff} bulan (hemat ${monthsSaved} bulan)! Dibuat via Portal Uang.`;
+    const text = `Rencana Bebas Utang Saya!\nDengan strategi ${payoffStrategy === 'avalanche' ? 'Bunga Tertinggi Dulu' : 'Saldo Terkecil Dulu'} dan tambahan dana Rp ${extraPayment.toLocaleString('id-ID')}/bln, saya akan lunas dalam ${monthsToPayoff} bulan (hemat ${monthsSaved} bulan)! Dibuat via Portal Uang.`;
     if (navigator.share) {
       navigator.share({ title: 'Rencana Bebas Utang', text }).catch(() => {});
     } else if (navigator.clipboard) {
@@ -468,7 +468,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   </div>
                   <div className="text-left">
                     <div className={`font-bold text-sm ${payoffStrategy === 'avalanche' ? 'text-[#1D4ED8]' : 'text-slate-800'}`}>
-                      Avalanche (Bunga Tertinggi)
+                      Bunga Tertinggi Dulu
                     </div>
                     <div className="text-[11px] text-slate-500">Hemat total bunga paling maksimal</div>
                   </div>
@@ -493,7 +493,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
                   </div>
                   <div className="text-left">
                     <div className={`font-bold text-sm ${payoffStrategy === 'snowball' ? 'text-[#1D4ED8]' : 'text-slate-800'}`}>
-                      Snowball (Saldo Terkecil)
+                      Saldo Terkecil Dulu
                     </div>
                     <div className="text-[11px] text-slate-500">Lunasi utang kecil duluan</div>
                   </div>

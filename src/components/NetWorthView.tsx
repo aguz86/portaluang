@@ -58,7 +58,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
         <div>
           <div className="flex items-center gap-2 mb-1">
             <TrendingUp className="w-5 h-5 text-[#2563EB]" />
-            <h2 className="text-xl font-bold text-slate-900">Kekayaan Bersih (Net Worth)</h2>
+            <h2 className="text-xl font-bold text-slate-900">Kekayaan Bersih</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
             Pantau pertumbuhan kekayaan bersih kamu dari waktu ke waktu dengan mencatat rekap bulanan total aset dikurangi kewajiban.

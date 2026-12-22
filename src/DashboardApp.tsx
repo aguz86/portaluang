@@ -1280,7 +1280,7 @@ export default function DashboardApp() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-center gap-4">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 w-full">
               <div>
-                <span className="font-bold text-slate-700">{settings.appName}</span> • Personal Wealth &amp; Budget Engine
+                <span className="font-bold text-slate-700">{settings.appName}</span> • Pengelola Anggaran &amp; Kekayaan Pribadi
               </div>
               <div className="flex items-center gap-4">
                 {socials.whatsapp && (
@@ -1317,7 +1317,7 @@ export default function DashboardApp() {
             </div>
             <div className="w-full h-px bg-slate-200/70"></div>
             <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
-              <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. All rights reserved.</div>
+              <div>&copy; {new Date().getFullYear()} {settings.appName || 'Portal Uang'}. Seluruh hak cipta dilindungi.</div>
               <div>Privasi Terjaga • Penyimpanan Online Aman</div>
             </div>
           </div>

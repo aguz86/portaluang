@@ -253,15 +253,15 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       {!hideFooter && (
       <footer className="border-t border-slate-200/80 bg-white py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-6">
-          <div className="col-span-2 md:col-span-1">
+          <div className="col-span-2 min-w-0 md:col-span-1">
             <div className="mb-3">
               <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
             </div>
-            <p className="max-w-prose break-words text-slate-500 text-sm leading-relaxed">
+            <p className="max-w-none line-clamp-none break-words text-slate-500 text-sm leading-relaxed">
               {(customTagline || t('brand.tagline')).replace(/[.,;:\s]+$/, "")}. Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.
             </p>
             <div className="mt-4 space-y-1.5 text-sm text-slate-500">
-              <a href={`mailto:${site.contactEmail}`} className="flex items-center gap-2 hover:text-[#2563EB] transition-colors">
+              <a href={`mailto:${site.contactEmail}`} className="flex min-w-0 items-center gap-2 break-all hover:text-[#2563EB] transition-colors">
                 <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail}
               </a>
               <div className="flex items-start gap-2 break-words">

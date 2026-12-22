@@ -7,7 +7,6 @@ import { BannerSlider } from "../components/BannerSlider";
 import { RunningText } from "../components/RunningText";
 import { RatingDistribution, RatingDistributionData } from "../components/RatingDistribution";
 import { useSiteSettings, clampHeroTypingSpeed } from "../hooks/useSiteSettings";
-import { saveSelectedPlan } from "../utils/subscription";
 import {
   ArrowRight,
   Zap,
@@ -34,23 +33,20 @@ export const HERO_TITLE_2_PREFIX = "kuasai laporan keuanganmu dengan ";
 function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: string; title2Prefix: string; appName: string; speedMs: number }) {
   // Mengetik teks per teks: frasa highlight tampil sebagai satu teks utuh,
   // kata lain satu per satu, kursor kedip mengikuti teks terakhir.
-  // Frasa highlight adalah SATU token utuh (termasuk tanda baca di
-  // ujungnya) supaya kotaknya menyatu, tidak pecah per kata.
   const tokenize = (text: string) =>
-    text.trim().match(/spreadsheet (?:yang )?rumit[.,!?]?|aplikasi berat (?:yang )?penuh iklan[.,!?]?|complicated spreadsheets[.,!?]?|heavy,? ad-filled apps[.,!?]?|laporan keuanganmu[.,!?]?|financial reports[.,!?]?|\S+/gi) || [];
+    text.trim().match(/spreadsheet rumit[.,!?]?|aplikasi berat penuh iklan[.,!?]?|laporan keuanganmu[.,!?]?|\S+/gi) || [];
   const words: HeroWord[] = [
     ...tokenize(title1).map((text): HeroWord => ({
       text,
-      tone: /^(?:spreadsheet (?:yang )?rumit|complicated spreadsheets)[.,!?]*$/i.test(text)
+      tone: /^spreadsheet rumit[.,!?]*$/i.test(text)
         ? "green"
-        : /^(?:aplikasi berat (?:yang )?penuh iklan|heavy,? ad-filled apps)[.,!?]*$/i.test(text)
+        : /^aplikasi berat penuh iklan[.,!?]*$/i.test(text)
           ? "red"
           : "plain",
       line: 1,
     })),
     ...tokenize(title2Prefix).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
-    // Nama aplikasi satu token utuh: "Portal Uang." satu kotak biru menyatu.
-    { text: `${appName.trim()}.`, tone: "blue", line: 2 },
+    ...`${appName.trim()}.`.split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "blue", line: 2 })),
   ];
   const [visibleCount, setVisibleCount] = useState(0);
   const speed = clampHeroTypingSpeed(speedMs);
@@ -64,16 +60,13 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
       count += 1;
       setVisibleCount(count);
       if (count < words.length) {
-        // Token terakhir ("Portal Uang.") muncul utuh segera setelah kata
-        // sebelumnya, tidak menunggu satu ketukan penuh lagi.
-        const delay = count === words.length - 1 ? Math.min(speed, 180) : speed;
-        timer = window.setTimeout(tick, delay);
+        timer = window.setTimeout(tick, speed);
       } else {
         timer = window.setTimeout(() => {
           count = 0;
           setVisibleCount(0);
           timer = window.setTimeout(tick, Math.max(240, speed));
-        }, 4200);
+        }, 2600);
       }
     };
     timer = window.setTimeout(tick, 120);
@@ -87,7 +80,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
     <span aria-label={fullText}>
       <span aria-hidden="true">
         {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
-        {words.map((word, index) => {
+        {words.slice(0, Math.max(visibleCount, 1)).map((word, index) => {
           const visible = index < visibleCount;
           const isCurrent = index === Math.max(0, visibleCount - 1);
           const highlight =
@@ -102,11 +95,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
               {index > 0 && word.line !== words[index - 1].line ? <br /> : index > 0 ? " " : null}
               <span
-                className={
-                  highlight
-                    ? "relative rounded-[0.16em] px-[0.16em] py-0 -mx-[0.03em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
-                    : "relative"
-                }
+                className="relative rounded-[0.18em] px-[0.14em] -mx-[0.04em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
                 style={{
                   ...highlight,
                   visibility: visible ? "visible" : "hidden",
@@ -220,7 +209,7 @@ export default function Home() {
       icon: Target,
       accent: "bg-blue-50 text-[#2563EB] border-blue-100",
       title: "Anggaran yang terencana sampai rupiah terakhir",
-      desc: "Tentukan tujuan setiap rupiah penghasilanmu untuk kebutuhan, tagihan, tabungan untuk tujuan, dan investasi sebelum bulan dimulai.",
+      desc: "Tentukan tujuan setiap rupiah penghasilanmu untuk kebutuhan, tagihan, tabungan untuk tujuanmu, dan investasi sebelum bulan dimulai.",
       span: "md:col-span-2",
     },
     {
@@ -235,7 +224,7 @@ export default function Home() {
       num: "03",
       icon: Calendar,
       accent: "bg-sky-50 text-sky-600 border-sky-100",
-      title: "Kalender Tagihan Rutin",
+      title: "Kalender tagihan rutin",
       desc: "Pantau jatuh tempo listrik, internet, dan cicilan. Saat kamu menandai tagihan lunas, saldo rekeningmu langsung berkurang.",
       span: "md:col-span-1",
     },
@@ -251,7 +240,7 @@ export default function Home() {
       num: "05",
       icon: TrendingUp,
       accent: "bg-emerald-50 text-emerald-600 border-emerald-100",
-      title: "Portofolio & Kekayaan Bersih",
+      title: "Portofolio dan kekayaan bersih",
       desc: "Pantau aset di bank, saham, emas, dan reksa dana, serta susun strategi melunasi utang dengan metode saldo terkecil atau bunga terbesar.",
       span: "md:col-span-1",
     },
@@ -292,7 +281,7 @@ export default function Home() {
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.42] max-w-4xl mx-auto mb-5 min-h-[2.84em]"
+            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5 min-h-[2.35em]"
             style={{
               fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
               fontFamily: settings.heroFont || undefined,
@@ -302,12 +291,12 @@ export default function Home() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-6">
-            Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
+            Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">anggaran bulanan yang terencana</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
             <Link
-              to="/register?plan=free_trial" onClick={() => saveSelectedPlan("free_trial")}
+              to="/register"
               className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
@@ -324,16 +313,16 @@ export default function Home() {
           </div>
 
           <p className="text-xs text-slate-600 font-medium mb-6">
-            Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa Kartu Kredit
+            Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa kartu kredit
           </p>
 
           {/* 4-Card Trust Bar */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-5xl mx-auto">
             {[
-              { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% Bebas Iklan", sub: "Privasi terenkripsi", to: "/features" },
-              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram + Struk", sub: "Foto struk tercatat otomatis", to: "/features" },
-              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Anggaran Terencana", sub: "Alokasi terencana", to: "/features" },
-              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "Penasihat Keuangan AI", sub: "Deteksi pengeluaran bocor", to: "/features" },
+              { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% bebas iklan", sub: "Privasi terenkripsi", to: "/features" },
+              { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram dan struk", sub: "Foto struk tercatat otomatis", to: "/features" },
+              { icon: Target, color: "bg-indigo-50 text-indigo-600", title: "Anggaran terencana", sub: "Alokasi terencana", to: "/features" },
+              { icon: Bot, color: "bg-sky-50 text-sky-600", title: "Penasihat keuangan AI", sub: "Deteksi pengeluaran bocor", to: "/features" },
             ].map((item, idx) => {
               const IconComp = item.icon;
               return (
@@ -377,7 +366,7 @@ export default function Home() {
                 </h2>
               </div>
               <Link
-                to="/register?plan=free_trial" onClick={() => saveSelectedPlan("free_trial")}
+                to="/register"
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-colors whitespace-nowrap"
               >
                 <span>Mulai Atur Sekarang</span>
@@ -545,8 +534,8 @@ export default function Home() {
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-500">{feat.num}.</span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5 break-words">{feat.title}</h3>
-                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed break-words">{feat.desc}</p>
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{feat.title}</h3>
+                    <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">{feat.desc}</p>
                   </div>
                 </Link>
               );
@@ -560,7 +549,7 @@ export default function Home() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-5">
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">
-              Perbandingan Transparan
+              Perbandingan transparan
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
               Mengapa Beralih ke {settings.appName}?
@@ -599,7 +588,7 @@ export default function Home() {
 
           <div className="text-center">
             <Link
-              to="/register?plan=free_trial" onClick={() => saveSelectedPlan("free_trial")}
+              to="/register"
               className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
             >
               <span>Coba gratis sekarang selama 24 jam</span>
@@ -613,15 +602,15 @@ export default function Home() {
       <section className="py-8 md:py-10 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-5">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
+            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan pengguna</div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata pengguna Portal Uang</h2>
             <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli dari pengguna terdaftar yang sudah ditinjau admin yang ditampilkan.</p>
           </div>
-          {reviewCount > 0 && (<div className="max-w-xl mx-auto mb-6">
+          <div className="max-w-xl mx-auto mb-6">
             <RatingDistribution distribution={reviewDistribution} count={reviewCount} average={reviewAverage} />
-          </div>)}
+          </div>
           {reviews.length === 0 ? (
-            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang ditampilkan. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-600">Belum ada ulasan yang disetujui. Pengguna terdaftar dapat mengirim ulasan melalui halaman Profil.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (
@@ -650,7 +639,7 @@ export default function Home() {
 
             <div className="flex justify-center mb-6">
               <Link
-                to="/register?plan=free_trial" onClick={() => saveSelectedPlan("free_trial")}
+                to="/register"
                 className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
               >
                 <Zap className="w-4 h-4 text-[#2563EB]" />
@@ -664,7 +653,7 @@ export default function Home() {
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Uji Coba Gratis 24 Jam
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Tanpa Kartu Kredit
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Tanpa kartu kredit
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Unduh datamu kapan saja

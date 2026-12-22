@@ -731,7 +731,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-start gap-2.5">
             <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
             <div className="text-xs">
-              <div className="font-bold text-slate-800">Android &amp; iOS Support</div>
+              <div className="font-bold text-slate-800">Dukungan Android &amp; iOS</div>
               <div className="text-[11px] text-slate-500 mt-0.5">Add to Home Screen instan di semua smartphone</div>
             </div>
           </div>

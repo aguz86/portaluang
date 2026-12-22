@@ -1069,7 +1069,11 @@ body { background-color: #F7F8FA; color: #0F172A; }
 .member-portal-shell { font-size: 1.0625rem; line-height: 1.6; }
 .member-portal-shell .text-\[9px\],
 .member-portal-shell .text-\[10px\],
-.member-portal-shell .text-\[11px\] { font-size: 0.8125rem; line-height: 1.35; }
+.member-portal-shell .text-\[11px\],
+.member-portal-shell .sm\:text-\[10px\],
+.member-portal-shell .sm\:text-\[11px\] { font-size: 0.875rem; line-height: 1.4; }
+/* dashboard-a11y: icon-only close/dismiss buttons get a 44px tap target */
+.member-portal-shell button[aria-label^="Tutup"] { min-width: 44px; min-height: 44px; }
 .member-portal-shell label { font-size: 0.875rem; line-height: 1.4; }
 .member-portal-shell table th { font-size: 0.875rem; line-height: 1.4; }
 .member-portal-shell table td { font-size: 0.9375rem; line-height: 1.5; }
