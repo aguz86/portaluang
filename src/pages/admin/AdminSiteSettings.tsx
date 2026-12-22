@@ -43,6 +43,7 @@ export const AdminSiteSettings: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState('');
 
   const dirty = useMemo(() => JSON.stringify(settings) !== savedSnapshot, [settings, savedSnapshot]);
@@ -64,13 +65,13 @@ export const AdminSiteSettings: React.FC = () => {
   }, [previewSpeed]);
 
   const load = async (silent = false) => {
-    if (!silent) { setLoading(true); setError(''); }
+    if (!silent) { setLoading(true); setError(''); setLoadError(false); }
     try {
       const res = await fetch('/api/admin/site-settings', {
         headers: { Authorization: `Bearer ${token()}` },
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal memuat pengaturan situs');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal memuat pengaturan situs');
       const loaded: SiteSettings = {
         ...EMPTY,
         ...data.settings,
@@ -80,9 +81,11 @@ export const AdminSiteSettings: React.FC = () => {
           return { platform, url: found?.url || '', active: Boolean(found?.active) };
         }),
       };
+      setLoadError(false);
       setSettings(loaded);
       setSavedSnapshot(JSON.stringify(loaded));
     } catch (e: any) {
+      setLoadError(true);
       setError(e.message || 'Gagal memuat pengaturan situs');
     } finally { setLoading(false); }
   };
@@ -96,6 +99,12 @@ export const AdminSiteSettings: React.FC = () => {
     }));
 
   const save = async () => {
+    if (saving || loading || loadError) return;
+    const badSocial = settings.socials.find((s) => s.active && s.url.trim() && !s.url.trim().toLowerCase().startsWith('https://'));
+    if (badSocial) {
+      setError(`Link ${SOCIAL_PLATFORM_LABELS[badSocial.platform]} wajib diawali https:// sebelum diaktifkan.`);
+      return;
+    }
     setSaving(true); setError(''); setMessage('');
     try {
       const res = await fetch('/api/admin/site-settings', {
@@ -103,8 +112,8 @@ export const AdminSiteSettings: React.FC = () => {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
         body: JSON.stringify({ settings }),
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal menyimpan pengaturan situs');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal menyimpan pengaturan situs');
       setSettings(data.settings);
       setSavedSnapshot(JSON.stringify(data.settings));
       setMessage(data.message || 'Pengaturan situs tersimpan dan langsung tampil.');
@@ -113,7 +122,7 @@ export const AdminSiteSettings: React.FC = () => {
     } finally { setSaving(false); }
   };
 
-  const inputClass = 'w-full min-h-[44px] rounded-xl border border-stone-700 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-400';
+  const inputClass = 'w-full min-h-[44px] rounded-xl border border-stone-700 bg-stone-950 px-3 text-base text-stone-100 outline-none sm:text-sm focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/30';
   const labelClass = 'mb-1 block text-xs font-bold text-stone-400';
 
   return (
@@ -122,7 +131,7 @@ export const AdminSiteSettings: React.FC = () => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-extrabold text-white sm:text-2xl">
-            <Globe className="h-6 w-6 text-rose-400" /> Pengaturan Situs
+            <Globe className="h-6 w-6 text-[#2563EB]" /> Pengaturan Situs
           </h1>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-stone-400">
             Tagline web, email kontak, alamat, link icon sosmed footer, dan kecepatan ketik hero. Tampil di halaman kontak
@@ -131,21 +140,31 @@ export const AdminSiteSettings: React.FC = () => {
           </p>
         </div>
         <button
-          type="button" onClick={save} disabled={saving || loading || !dirty}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-500 px-4 text-sm font-bold text-stone-950 transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40"
+          type="button" onClick={save} disabled={saving || loading || loadError || !dirty}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2563EB] px-4 text-sm font-bold text-white transition hover:bg-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
           Simpan &amp; Tampilkan
         </button>
       </div>
 
-      {error && <div className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</div>}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">
+          <span>{error}</span>
+          {loadError && (
+            <button type="button" onClick={load} disabled={loading}
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-[#2563EB] px-3 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-40">
+              Coba Lagi
+            </button>
+          )}
+        </div>
+      )}
       {message && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
+        <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
           <Check className="h-4 w-4" /> {message}
         </div>
       )}
-      {dirty && !message && (
+      {dirty && !message && !loadError && (
         <div className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-300">
           Ada perubahan belum disimpan. Pengguna masih melihat versi sebelumnya.
         </div>
@@ -194,7 +213,7 @@ export const AdminSiteSettings: React.FC = () => {
               <div>
                 <label className={labelClass} htmlFor="site-email">Email kontak</label>
                 <input
-                  id="site-email" type="email" className={inputClass} maxLength={120}
+                  id="site-email" type="email" autoComplete="email" inputMode="email" className={inputClass} maxLength={120}
                   value={settings.contactEmail}
                   onChange={(e) => setSettings({ ...settings, contactEmail: e.target.value })}
                   placeholder="support@portaluang.id"
@@ -214,7 +233,7 @@ export const AdminSiteSettings: React.FC = () => {
 
           <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-4">
             <h2 className="mb-1 flex items-center gap-2 text-sm font-extrabold text-white">
-              <Keyboard className="h-4 w-4 text-rose-400" /> Kecepatan Ketik Hero
+              <Keyboard className="h-4 w-4 text-[#2563EB]" /> Kecepatan Ketik Hero
             </h2>
             <p className="mb-3 text-xs leading-relaxed text-stone-400">
               Jeda munculnya tiap kata di judul halaman depan. Makin kecil makin cepat.
@@ -244,7 +263,7 @@ export const AdminSiteSettings: React.FC = () => {
                   Kecepatan ketik hero: {previewSpeed} milidetik per kata
                 </label>
                 <input
-                  id="hero-typing-speed" type="range" className="w-full accent-rose-500"
+                  id="hero-typing-speed" type="range" className="w-full accent-[#2563EB]"
                   min={HERO_TYPING_SPEED_MIN_MS} max={HERO_TYPING_SPEED_MAX_MS} step={20}
                   value={previewSpeed}
                   onChange={(e) => setSettings({ ...settings, heroTypingSpeedMs: clampHeroTypingSpeed(e.target.value) })}
@@ -276,8 +295,8 @@ export const AdminSiteSettings: React.FC = () => {
                   key={preset.value} type="button"
                   onClick={() => setSettings({ ...settings, heroTypingSpeedMs: preset.value })}
                   aria-pressed={previewSpeed === preset.value}
-                  className={`min-h-[40px] rounded-xl px-3 text-xs font-bold ${
-                    previewSpeed === preset.value ? 'bg-rose-500 text-stone-950' : 'bg-stone-800 text-stone-200'
+                  className={`min-h-[44px] rounded-xl px-3 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    previewSpeed === preset.value ? 'bg-[#2563EB] text-white' : 'bg-stone-800 text-stone-200'
                   }`}
                 >
                   {preset.label}
@@ -312,15 +331,15 @@ export const AdminSiteSettings: React.FC = () => {
                       value={social.url}
                       onChange={(e) => updateSocial(social.platform, { url: e.target.value })}
                       placeholder={PLACEHOLDERS[social.platform]}
-                      inputMode="url"
+                      inputMode="url" autoComplete="url" spellCheck={false}
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => updateSocial(social.platform, { active: !social.active })}
                     aria-pressed={social.active}
-                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold ${
-                      social.active ? 'bg-emerald-600 text-white' : 'bg-stone-800 text-stone-300'
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                      social.active ? 'bg-[#2563EB] text-white' : 'bg-stone-800 text-stone-300'
                     }`}
                   >
                     {social.active ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
@@ -336,8 +355,8 @@ export const AdminSiteSettings: React.FC = () => {
           </section>
 
           <button
-            type="button" onClick={save} disabled={saving || !dirty}
-            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-500 px-4 text-sm font-bold text-stone-950 transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+            type="button" onClick={save} disabled={saving || loading || loadError || !dirty}
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 text-sm font-bold text-white transition hover:bg-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Simpan &amp; Tampilkan ke Pengguna

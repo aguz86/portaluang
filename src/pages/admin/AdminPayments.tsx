@@ -74,8 +74,12 @@ export const AdminPayments: React.FC = () => {
     setActionLoading(merchantOrderId);
     try {
       const res = await fetch(`/api/payment/duitku/check-status/${merchantOrderId}`);
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        // Error server tidak boleh diam (target60 v6): admin harus tahu
+        // cek status gagal, bukan mengira tombol tidak merespons.
+        adminToast(data.error || `Gagal memeriksa status pembayaran (HTTP ${res.status}). Coba lagi.`, 'error');
+      } else {
         if (data.isPaid) {
           adminToast('Pembayaran telah lunas.', 'success');
         } else {
@@ -85,6 +89,7 @@ export const AdminPayments: React.FC = () => {
       }
     } catch (err) {
       console.error('Check status failed', err);
+      adminToast('Gagal menghubungi server untuk memeriksa status pembayaran.', 'error');
     } finally {
       setActionLoading(null);
     }

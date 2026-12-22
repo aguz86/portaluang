@@ -690,48 +690,98 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
   const customTagline = cleanedTagline && !isDefaultTagline && /[\p{L}\p{N}]/u.test(cleanedTagline)
     ? cleanedTagline
     : undefined;
-  const whatsapp = site.socials.find((s) => s.platform === 'whatsapp' && s.active && s.url)?.url;
+  const socials = Array.isArray(site.socials) ? site.socials : [];
+  const whatsappRaw = socials.find((s) => s?.platform === 'whatsapp' && s.active && typeof s.url === 'string')?.url?.trim();
+  let whatsapp: string | undefined;
+  try {
+    const waUrl = whatsappRaw ? new URL(whatsappRaw) : null;
+    if (waUrl && waUrl.protocol === 'https:' && !waUrl.username && !waUrl.password && (!waUrl.port || waUrl.port === '443') && (waUrl.hostname === 'wa.me' || waUrl.hostname === 'whatsapp.com' || waUrl.hostname.endsWith('.whatsapp.com'))) {
+      whatsapp = waUrl.toString();
+    }
+  } catch { whatsapp = undefined; }
+  const siteAddress = Array.from((typeof site.address === 'string' ? site.address : '')
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, ' ')
+    .replace(/\s+/g, ' ').trim()).slice(0, 200).join('').trim();
 
   const [isAuth, setIsAuth] = useState(checkIsAuthenticated);
   const [userProfile, setUserProfile] = useState(() => (checkIsAuthenticated() ? getUserProfile() : null));
   const [showDropdown, setShowDropdown] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
 
 
   useEffect(() => {
     const authStatus = checkIsAuthenticated();
     setIsAuth(authStatus);
-    if (authStatus) {
-      setUserProfile(getUserProfile());
-    }
+    setUserProfile(authStatus ? getUserProfile() : null);
     setMobileMenuOpen(false);
+    setShowDropdown(false);
   }, [location.pathname]);
 
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)');
-    const onChange = (e: MediaQueryListEvent) => { if (e.matches) setMobileMenuOpen(false); };
+    const syncAuth = () => {
+      const authStatus = checkIsAuthenticated();
+      setIsAuth(authStatus);
+      setUserProfile(authStatus ? getUserProfile() : null);
+      if (!authStatus) { setShowDropdown(false); }
+    };
+    window.addEventListener('storage', syncAuth);
+    window.addEventListener('focus', syncAuth);
+    return () => { window.removeEventListener('storage', syncAuth); window.removeEventListener('focus', syncAuth); };
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => { if (e.matches) { const drawer = document.getElementById('pu-nav-drawer'); const focusInDrawer = !!drawer && drawer.contains(document.activeElement); const focusOnToggle = document.activeElement === mobileToggleRef.current; setMobileMenuOpen(false); if (focusInDrawer || focusOnToggle) requestAnimationFrame(() => document.querySelector<HTMLElement>('.pu-nav-links a')?.focus()); } };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleClickOutside = (event: PointerEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setShowDropdown(false);
       }
+      // Ketuk konten di luar header menutup drawer mobile juga,
+      // sama seperti dropdown; sebelumnya drawer tetap menutupi
+      // konten sampai hamburger/link diklik.
+      if (mobileMenuOpen && navRef.current && !navRef.current.contains(event.target as Node)) {
+        setMobileMenuOpen(false);
+      }
     };
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setShowDropdown(false); setMobileMenuOpen(false); }
+      if (event.key !== 'Escape' || !(showDropdown || mobileMenuOpen)) return;
+      // Hanya tangani bila fokus memang di menu/tombol pembukanya.
+      // Escape dari input/konten utama (mis. menutup saran browser)
+      // tidak boleh menutup menu diam-diam apalagi mencuri fokus
+      // ke tombol header.
+      const active = document.activeElement;
+      const drawer = document.getElementById('pu-nav-drawer');
+      const focusInDropdown = !!dropdownRef.current && !!active && dropdownRef.current.contains(active);
+      const focusInDrawer = !!drawer && !!active && drawer.contains(active);
+      if (!focusInDropdown && !focusInDrawer && active !== mobileToggleRef.current) return;
+      // Kembalikan fokus ke tombol pembuka agar pengguna keyboard
+      // tidak kehilangan posisi sesudah menu ditutup.
+      if (showDropdown && focusInDropdown) accountButtonRef.current?.focus();
+      else if (mobileMenuOpen) mobileToggleRef.current?.focus();
+      setShowDropdown(false);
+      setMobileMenuOpen(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
-    return () => { document.removeEventListener('mousedown', handleClickOutside); document.removeEventListener('keydown', handleEscape); };
-  }, []);
+    return () => { document.removeEventListener('pointerdown', handleClickOutside); document.removeEventListener('keydown', handleEscape); };
+  }, [showDropdown, mobileMenuOpen]);
 
   const handleLogout = () => {
     clearUserAuthSession();
     setIsAuth(false);
+    setUserProfile(null);
+    setShowDropdown(false);
+    setMobileMenuOpen(false);
     navigate('/login');
   };
 
@@ -1146,6 +1196,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     { to: '/faq', label: t('nav.faq') },
   ];
   const isNavActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
+  const contactEmail = typeof site.contactEmail === 'string' ? site.contactEmail.trim() : '';
+  const rawVersion = (typeof settings.appVersion === 'string' || (typeof settings.appVersion === 'number' && Number.isFinite(settings.appVersion)))
+    ? String(settings.appVersion) : '';
+  const appVersion = Array.from(rawVersion.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\uFEFF]/gu, '').trim().replace(/^v/i, '')).slice(0, 32).join('').trim();
+  const contactEmailValid = contactEmail.length <= 254 && !contactEmail.includes('..')
+    && /^[^\s@?#]+@[^\s@?#]+\.[^\s@?#]+$/.test(contactEmail)
+    && contactEmail.split('@')[0].length <= 64;
 
   return (
     <div
@@ -1154,15 +1211,15 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       data-accent="blue"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[80] focus:bg-white focus:text-[#1D4ED8] focus:font-bold focus:px-4 focus:py-2 focus:rounded-xl focus:shadow-lg">
+      <a href="#main-content" onClick={(e) => { e.preventDefault(); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView(); }} className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[60] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:ring-offset-2">
         {lang === 'en' ? 'Skip to main content' : 'Lewati ke konten utama'}
       </a>
       {/* Unified Top Navigation (Strict 3 Zones) */}
-      <nav aria-label="Navigasi utama" className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
+      <nav ref={navRef} aria-label={lang === 'en' ? 'Primary' : 'Utama'} className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="pu-topbar-inner max-w-7xl mx-auto px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 lg:px-8">
           <div className="pu-topbar-row flex flex-nowrap justify-between h-16 items-center gap-1.5 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
-            <div className="pu-brand-wrap min-w-0 shrink [&_.font-display]:hidden min-[400px]:[&_.font-display]:block"><BrandLogo to="/" appName={brandName} hideTagline /></div>
+            <div className="pu-brand-wrap min-w-0 shrink [&_a]:rounded-xl [&_a]:focus-visible:outline-none [&_a]:focus-visible:ring-2 [&_a]:focus-visible:ring-[#2563EB] [&_a]:focus-visible:ring-offset-2 [&_.font-display]:hidden min-[400px]:[&_.font-display]:block"><BrandLogo to="/" appName={brandName} hideTagline /></div>
 
             {/* Center Navigation Links (5 links) */}
             <div className="pu-nav-links hidden lg:flex lg:order-2 items-center gap-6 xl:gap-7 min-w-0">
@@ -1175,7 +1232,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     aria-current={active ? 'page' : undefined}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
-                    className={`inline-flex items-center min-h-[44px] rounded-lg px-1 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    className={`inline-flex min-h-[44px] items-center rounded-lg px-1 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${
                       active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1192,9 +1249,11 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               {isAuth ? (
                 <div className="relative" ref={dropdownRef}>
                   <button
+                    ref={accountButtonRef}
                     type="button"
-                    onClick={() => setShowDropdown(!showDropdown)}
-                    aria-haspopup="menu" aria-expanded={showDropdown} title={accountLabel} aria-label={`${lang === 'en' ? 'Account' : 'Akun'} ${accountLabel}`} className="flex items-center gap-1 px-1.5 min-[340px]:px-2 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[44px] min-w-0 max-w-full whitespace-nowrap"
+                    onClick={() => { setMobileMenuOpen(false); setShowDropdown(!showDropdown); }}
+                    onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const last = e.key === 'ArrowUp'; setMobileMenuOpen(false); setShowDropdown(true); requestAnimationFrame(() => { const items = document.querySelectorAll<HTMLElement>('#pu-account-menu [role="menuitem"]'); items[last ? items.length - 1 : 0]?.focus(); }); } }}
+                    aria-haspopup="menu" aria-expanded={showDropdown} aria-controls="pu-account-menu" title={accountLabel} aria-label={`${lang === 'en' ? 'Account' : 'Akun'} ${accountLabel}`} className="flex items-center gap-1 px-1.5 min-[340px]:px-2 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[44px] min-w-0 max-w-full whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     <div className="flex items-center gap-1.5 min-w-0 whitespace-nowrap">
                       <span className="pu-account-email hidden sm:block text-slate-900 text-sm font-semibold truncate max-w-[150px] lg:max-w-[170px]">
@@ -1233,11 +1292,30 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                           );
                         })()}
                     </div>
-                    <ChevronDown className="hidden min-[340px]:block w-4 h-4 text-slate-400 shrink-0" />
+                    <ChevronDown aria-hidden="true" className="hidden min-[340px]:block w-4 h-4 text-slate-400 shrink-0" />
                   </button>
 
                   {showDropdown && (
-                    <div role="menu" className="pu-dropdown absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
+                    <div id="pu-account-menu" role="menu" aria-label={lang === 'en' ? 'Account menu' : 'Menu akun'}
+                      onKeyDown={(e) => {
+                        const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+                        const idx = items.indexOf(document.activeElement as HTMLElement);
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          setShowDropdown(false);
+                          if (e.shiftKey) { accountButtonRef.current?.focus(); return; }
+                          const toggle = mobileToggleRef.current;
+                          if (toggle && toggle.offsetParent !== null) { toggle.focus(); return; }
+                          document.querySelector<HTMLElement>('#main-content a[href], #main-content button:not([disabled]), #main-content input:not([disabled]), #main-content select:not([disabled]), #main-content textarea:not([disabled]), #main-content [tabindex]:not([tabindex="-1"])')?.focus();
+                          return;
+                        }
+                        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || !items.length) return;
+                        e.preventDefault();
+                        const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                          : (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                        items[next]?.focus();
+                      }}
+                      className="pu-dropdown absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
                       <div className="px-4 py-2 border-b border-slate-100 mb-1">
                         <div className="text-sm font-semibold text-slate-900 truncate">{accountLabel}</div>
                         <div className={`text-[11px] font-bold uppercase tracking-wide ${subExpired ? 'text-rose-600' : 'text-[#2563EB]'}`}>{subscription ? (subExpired ? (lang === 'en' ? 'Expired' : 'Kedaluwarsa') : subscription.planId === 'free_trial' ? t('nav.freeTrial') : 'PRO') : (lang === 'en' ? 'Free account' : 'Akun gratis')}</div>
@@ -1246,28 +1324,28 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                         onClick={() => setShowDropdown(false)}
                         to="/app/dashboard"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
+                        className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-blue-50 focus-visible:text-[#2563EB] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] transition-colors"
                       >
-                        <LayoutDashboard className="w-4 h-4" /> Dashboard
+                        <LayoutDashboard aria-hidden="true" className="w-4 h-4" /> Dashboard
                       </Link>
                       <Link
                         onClick={() => setShowDropdown(false)}
                         to="/app/profile"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
+                        className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-blue-50 focus-visible:text-[#2563EB] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] transition-colors"
                       >
-                        <Settings className="w-4 h-4" /> {t('nav.accountSettings')}
+                        <Settings aria-hidden="true" className="w-4 h-4" /> {t('nav.accountSettings')}
                       </Link>
-                      <div className="h-px bg-slate-100 my-1" />
+                      <div aria-hidden="true" className="h-px bg-slate-100 my-1" />
                       <button
                         type="button"
                         onClick={() => {
                           setShowDropdown(false);
                           handleLogout();
                         }}
-                        role="menuitem" className="w-full flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors text-left"
+                        role="menuitem" className="w-full flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-rose-600 hover:bg-rose-50 focus-visible:outline-none focus-visible:bg-rose-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] transition-colors text-left"
                       >
-                        <LogOut className="w-4 h-4" /> {t('nav.logout')}
+                        <LogOut aria-hidden="true" className="w-4 h-4" /> {t('nav.logout')}
                       </button>
                     </div>
                   )}
@@ -1276,13 +1354,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 <>
                   <Link
                     to="/login"
-                    className="pu-login-link hidden sm:inline-flex min-h-[44px] items-center px-3 py-2 text-slate-600 hover:text-slate-900 transition-colors text-sm font-semibold whitespace-nowrap"
+                    className="pu-login-link hidden sm:inline-flex min-h-[44px] items-center px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 transition-colors text-sm font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {t('nav.login')}
                   </Link>
                   <Link
                     to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                    className="pu-trial-link inline-flex min-h-[44px] items-center bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-[11px] sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
+                    className="pu-trial-link inline-flex min-h-[44px] items-center bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-[11px] sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {t('nav.trial')}
                   </Link>
@@ -1291,20 +1369,20 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
 
               {/* Mobile Menu Toggle */}
               <button
+                ref={mobileToggleRef}
                 type="button"
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                aria-expanded={mobileMenuOpen} aria-controls="mobile-nav-menu" className="pu-nav-toggle lg:hidden inline-flex items-center justify-center w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                onClick={() => { setShowDropdown(false); setMobileMenuOpen((v) => !v); }}
+                aria-expanded={mobileMenuOpen} aria-controls="pu-nav-drawer" className="pu-nav-toggle lg:hidden inline-flex items-center justify-center w-11 h-11 shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                 aria-label={mobileMenuOpen ? (lang === 'en' ? 'Close menu' : 'Tutup menu') : (lang === 'en' ? 'Open menu' : 'Buka menu')}
-                onKeyDown={(e) => { if (e.key === 'Escape') setMobileMenuOpen(false); }}
               >
-                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                {mobileMenuOpen ? <X aria-hidden="true" className="w-5 h-5" /> : <Menu aria-hidden="true" className="w-5 h-5" />}
               </button>
             </div>
           </div>
 
           {/* Mobile Drawer */}
           {mobileMenuOpen && (
-            <div id="mobile-nav-menu" className="pu-nav-drawer pu-drawer lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
+            <div id="pu-nav-drawer" role="group" aria-label={lang === 'en' ? 'Navigation menu' : 'Menu navigasi'} className="pu-nav-drawer pu-drawer lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1 animate-fadeIn max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
               {navLinks.map((item) => {
                 const active = isNavActive(item.to);
                 return (
@@ -1315,7 +1393,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     onClick={() => setMobileMenuOpen(false)}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
-                    className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold ${
+                    className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                       active
                         ? 'bg-blue-50 text-[#2563EB]'
                         : 'text-slate-700 hover:bg-slate-50'
@@ -1327,9 +1405,11 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               })}
               <Link
                 to="/contact"
-                aria-current={isNavActive('/contact') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold ${isNavActive('/contact') ? 'bg-blue-50 text-[#2563EB]' : 'text-slate-700 hover:bg-slate-50'}`}
+                onMouseEnter={() => preloadRoute('/contact')}
+                onFocus={() => preloadRoute('/contact')}
+                aria-current={isNavActive('/contact') ? 'page' : undefined}
+                className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${isNavActive('/contact') ? 'bg-blue-50 text-[#2563EB]' : 'text-slate-700 hover:bg-slate-50'}`}
               >
                 {lang === 'en' ? 'Contact' : 'Kontak'}
               </Link>
@@ -1339,13 +1419,14 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 <div className="pt-2 flex items-center gap-2">
                   <Link
                     to="/login"
-                    className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {t('nav.login')}
                   </Link>
                   <Link
-                    to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                    className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold text-sm"
+                    to="/register?plan=free_trial" onClick={() => { saveSelectedPlan('free_trial'); setMobileMenuOpen(false); }}
+                    className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {lang === 'en' ? 'Start Free Trial' : 'Mulai Uji Coba'}
                   </Link>
@@ -1357,15 +1438,15 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       </nav>
 
       {/* Main Content */}
-      <main id="main-content" tabIndex={-1} className="pu-container flex-1 flex flex-col min-w-0 outline-none">{children}</main>
+      <main id="main-content" tabIndex={-1} className="pu-container flex-1 flex flex-col min-w-0 outline-none scroll-mt-20">{children}</main>
 
       {/* Unified Light Footer — omitted entirely on payment/checkout so the
           page stays focused (no Produk/Perusahaan/Legal columns). */}
       {!hideFooter && (
-      <footer className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:py-8">
+      <footer className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:pt-8 sm:pb-24">
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-4 md:gap-y-6">
           <div className="col-span-2 md:col-span-1">
-            <div className="pu-brand-footer mb-3 min-w-0">
+            <div className="pu-brand-footer mb-3 min-w-0 [&_a]:rounded-xl [&_a]:focus-visible:outline-none [&_a]:focus-visible:ring-2 [&_a]:focus-visible:ring-[#2563EB] [&_a]:focus-visible:ring-offset-2">
               <BrandLogo to="/" appName={brandName} tagline={customTagline} />
             </div>
             <p className="max-w-none line-clamp-none break-words text-slate-500 text-sm leading-relaxed">
@@ -1373,55 +1454,55 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               <span>{lang === 'en' ? 'A personal finance app that helps you manage budgets, bills, investments, and net worth neatly.' : 'Aplikasi keuangan pribadi untuk mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.'}</span>
             </p>
             <div className="mt-3 space-y-0.5 text-sm text-slate-600">
-              {site.contactEmail?.trim() && (
-                <a href={`mailto:${site.contactEmail.trim()}`} className="flex min-h-[44px] items-center gap-2 hover:text-[#2563EB] transition-colors break-all">
-                  <Mail className="w-4 h-4 shrink-0" /> {site.contactEmail.trim()}
+              {contactEmailValid && (
+                <a href={`mailto:${contactEmail}`} className="flex min-h-[44px] items-center gap-2 hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md break-all">
+                  <Mail aria-hidden="true" className="w-4 h-4 shrink-0" /> {contactEmail}
                 </a>
               )}
-              {site.address?.trim() && (
-                <div className="flex min-h-[44px] items-center gap-2">
-                  <MapPin className="w-4 h-4 shrink-0" /> {site.address.trim()}
+              {siteAddress && (
+                <div className="flex min-h-[44px] min-w-0 items-center gap-2">
+                  <MapPin aria-hidden="true" className="w-4 h-4 shrink-0" /> <span className="min-w-0 break-words [overflow-wrap:anywhere]">{siteAddress}</span>
                 </div>
               )}
             </div>
-            <SocialIcons socials={site.socials} className="mt-3" />
+            <SocialIcons socials={socials} className="mt-3" lang={lang} />
           </div>
 
           <div>
-            <h3 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Product' : 'Produk'}</h3>
+            <h2 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Product' : 'Produk'}</h2>
             <ul className="text-sm text-slate-500">
-              <li><Link to="/features" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Features' : 'Fitur'}</Link></li>
-              <li><Link to="/pricing" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Pricing' : 'Harga'}</Link></li>
-              <li><Link to="/landing/pro" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Portal Uang Pro</Link></li>
+              <li><Link to="/features" onMouseEnter={() => preloadRoute('/features')} onFocus={() => preloadRoute('/features')} aria-current={isNavActive('/features') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Features' : 'Fitur'}</Link></li>
+              <li><Link to="/pricing" onMouseEnter={() => preloadRoute('/pricing')} onFocus={() => preloadRoute('/pricing')} aria-current={isNavActive('/pricing') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Pricing' : 'Harga'}</Link></li>
+              <li><Link to="/landing/pro" onMouseEnter={() => preloadRoute('/landing/pro')} onFocus={() => preloadRoute('/landing/pro')} aria-current={isNavActive('/landing/pro') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">Portal Uang Pro</Link></li>
             </ul>
           </div>
 
           <div>
-            <h3 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Company' : 'Perusahaan'}</h3>
+            <h2 className="font-bold text-slate-900 text-sm mb-1">{lang === 'en' ? 'Company' : 'Perusahaan'}</h2>
             <ul className="text-sm text-slate-500">
-              <li><Link to="/about" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'About Us' : 'Tentang Kami'}</Link></li>
-              <li><Link to="/visi-misi" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Vision & Mission' : 'Visi Misi'}</Link></li>
-              <li><Link to="/blog" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">Blog</Link></li>
-              <li><Link to="/program-afiliasi" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Affiliate Program' : 'Program Afiliasi'}</Link></li>
-              <li><Link to="/contact" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Contact' : 'Kontak'}</Link></li>
-              <li><Link to="/faq" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'FAQ' : 'Tanya Jawab'}</Link></li>
+              <li><Link to="/about" onMouseEnter={() => preloadRoute('/about')} onFocus={() => preloadRoute('/about')} aria-current={isNavActive('/about') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'About Us' : 'Tentang Kami'}</Link></li>
+              <li><Link to="/visi-misi" onMouseEnter={() => preloadRoute('/visi-misi')} onFocus={() => preloadRoute('/visi-misi')} aria-current={isNavActive('/visi-misi') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Vision & Mission' : 'Visi Misi'}</Link></li>
+              <li><Link to="/blog" onMouseEnter={() => preloadRoute('/blog')} onFocus={() => preloadRoute('/blog')} aria-current={isNavActive('/blog') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">Blog</Link></li>
+              <li><Link to="/program-afiliasi" onMouseEnter={() => preloadRoute('/program-afiliasi')} onFocus={() => preloadRoute('/program-afiliasi')} aria-current={isNavActive('/program-afiliasi') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Affiliate Program' : 'Program Afiliasi'}</Link></li>
+              <li><Link to="/contact" onMouseEnter={() => preloadRoute('/contact')} onFocus={() => preloadRoute('/contact')} aria-current={isNavActive('/contact') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Contact' : 'Kontak'}</Link></li>
+              <li><Link to="/faq" onMouseEnter={() => preloadRoute('/faq')} onFocus={() => preloadRoute('/faq')} aria-current={isNavActive('/faq') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'FAQ' : 'Tanya Jawab'}</Link></li>
             </ul>
           </div>
 
           <div className="col-span-2 md:col-span-1 border-t border-slate-100 pt-3 md:border-0 md:pt-0">
-            <h3 className="font-bold text-slate-900 text-sm mb-1">Legal</h3>
+            <h2 className="font-bold text-slate-900 text-sm mb-1">Legal</h2>
             <ul className="grid grid-cols-2 gap-x-5 text-sm text-slate-500 md:block">
-              <li><Link to="/legal/privacy" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Privacy Policy' : 'Kebijakan Privasi'}</Link></li>
-              <li><Link to="/legal/terms" className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors">{lang === 'en' ? 'Terms & Conditions' : 'Syarat & Ketentuan'}</Link></li>
+              <li><Link to="/legal/privacy" onMouseEnter={() => preloadRoute('/legal/privacy')} onFocus={() => preloadRoute('/legal/privacy')} aria-current={isNavActive('/legal/privacy') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Privacy Policy' : 'Kebijakan Privasi'}</Link></li>
+              <li><Link to="/legal/terms" onMouseEnter={() => preloadRoute('/legal/terms')} onFocus={() => preloadRoute('/legal/terms')} aria-current={isNavActive('/legal/terms') ? 'page' : undefined} className="flex min-h-[44px] items-center hover:text-[#2563EB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md">{lang === 'en' ? 'Terms & Conditions' : 'Syarat & Ketentuan'}</Link></li>
             </ul>
           </div>
         </div>
 
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] leading-relaxed text-slate-600">
-          <span className="pu-copyright min-w-0" title={`${brandName}. ${lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}`}>&copy; {new Date().getFullYear()} {brandName}. {lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}</span>
+          <span className="pu-copyright min-w-0 break-words [overflow-wrap:anywhere]" title={`${brandName}. ${lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}`}>&copy; {Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric'}).format(new Date()))} {brandName}. {lang === 'en' ? 'All rights reserved.' : 'Seluruh hak cipta dilindungi.'}</span>
 
 
-          {settings.appVersion?.trim() && <span className="font-mono shrink-0 whitespace-nowrap rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-slate-600">v{settings.appVersion.trim().replace(/^v/i, '')}</span>}
+          {appVersion && <span title={`v${appVersion}`} className="font-mono min-w-0 max-w-[45%] truncate whitespace-nowrap rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-slate-600">v{appVersion}</span>}
         </div>
       </footer>
       )}
@@ -1432,10 +1513,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
           href={whatsapp}
           target="_blank"
           rel="noopener noreferrer"
-          className="pu-wa group fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 bg-[#25D366] text-white w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center group"
-          aria-label="WhatsApp Admin"
+          className="pu-wa group fixed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-40 bg-[#25D366] text-white w-12 h-12 rounded-full shadow-lg shadow-[#25D366]/25 hover:scale-105 hover:bg-[#20bd5a] transition-all flex items-center justify-center"
+          aria-label={lang === 'en' ? 'WhatsApp Admin (opens in new tab)' : 'WhatsApp Admin (buka tab baru)'}
         >
-          <FaWhatsapp className="w-6 h-6" />
+          <FaWhatsapp aria-hidden="true" className="w-6 h-6" />
           <span className="absolute right-full mr-3 bg-slate-900 text-white text-xs px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity whitespace-nowrap pointer-events-none shadow-md hidden md:block">
             {lang === 'en' ? 'Contact Admin' : 'Hubungi Admin'}
           </span>

@@ -60,6 +60,7 @@ export default function Affiliate() {
   const [msg, setMsg] = useState('');
   const [jargonPaymentId, setJargonPaymentId] = useState('');
   const [proofImage, setProofImage] = useState('');
+  const [proofName, setProofName] = useState('');
   const [amount, setAmount] = useState('');
   const [confirmCredential, setConfirmCredential] = useState('');
   const [confirm, setConfirm] = useState(false);
@@ -77,6 +78,11 @@ export default function Affiliate() {
   const [hasMemberToken] = useState(() => { try { return Boolean(localStorage.getItem('auraledger_auth_token')); } catch { return false; } });
   const loggedInSameEmail = Boolean(hasMemberToken && memberIdentity.email
     && canonicalEmailKey(memberIdentity.email) === canonicalEmailKey(email));
+  // Penjaga race async (v17): hasil fetch/baca file lama tidak boleh
+  // menimpa keadaan baru (Keluar, ganti email, ganti bukti).
+  const tokenRef = useRef(initialAffiliateSession.token);
+  const validateSeqRef = useRef(0);
+  const proofSeqRef = useRef(0);
 
   const apiJson = async (url: string, init?: RequestInit) => {
     const r = await fetch(url, init);
@@ -87,13 +93,17 @@ export default function Affiliate() {
     if (!t) return;
     try {
       const d = await apiJson('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
+      // Sudah Keluar / masuk akun lain selagi fetch berjalan: hasil lama dibuang.
+      if (tokenRef.current !== t) return;
       if (d.success) setData(d);
-      else if (!silent) { setMsg(d.error || 'Sesi berakhir.'); setToken('');
+      // Sesi kedaluwarsa/ditolak server bukan gangguan jaringan: walau
+      // polling senyap, saldo lama tidak boleh tetap tampil seolah realtime.
+      else { tokenRef.current = ''; setMsg(d.error || (lang === 'en' ? 'Your affiliate session has ended. Sign in again.' : 'Sesi afiliator berakhir. Masuk lagi.')); setToken(''); setData(null); setSimResult(null); setQrUrl('');
         try { const ownerKey = sessionStorage.getItem('affiliate_token_owner') || '';
           if (ownerKey) sessionStorage.removeItem(affiliateTokenKey(ownerKey));
           sessionStorage.removeItem('affiliate_token_owner'); sessionStorage.removeItem('affiliate_token_email');
           sessionStorage.removeItem('affiliate_token'); } catch {} }
-    } catch { if (!silent) setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
+    } catch { if (tokenRef.current !== t) return; if (!silent) setMsg('Koneksi gagal. Periksa internetmu, lalu muat ulang halaman ini.'); }
   };
   useEffect(() => { load(); }, []);
   // Mode login member: email terdaftar Portal Uang langsung divalidasi
@@ -107,17 +117,19 @@ export default function Affiliate() {
     const identity = getCurrentAuthIdentity();
     if (!identity.email) return;
     autoValidatedRef.current = true;
+    const seq = ++validateSeqRef.current;
     setEmail(identity.email);
     (async () => {
       try {
         const d = await apiJson('/api/affiliate/validate-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: identity.email }) });
+        if (validateSeqRef.current !== seq) return;
         setEmailChecked(true); setEmailOk(Boolean(d.registered));
         if (d.registered) setMsg(lang === 'en' ? 'Your Portal Uang email is registered. Complete the affiliate form below — no automatic redirect.' : 'Email Portal Uangmu terdaftar. Lengkapi formulir afiliator di bawah ini, tanpa pengalihan otomatis.');
       } catch {
         // Validasi otomatis gagal (koneksi): sesi member email sama
         // tetap membuktikan email terdaftar, formulir langsung tampil;
         // tombol Periksa juga tetap tersedia manual.
-        if (hasMemberToken) { setEmailChecked(true); setEmailOk(true); }
+        if (validateSeqRef.current === seq && hasMemberToken) { setEmailChecked(true); setEmailOk(true); }
       }
     })();
     // Hanya sekali saat halaman dibuka; mengubah email mereset pemeriksaan.
@@ -139,14 +151,17 @@ export default function Affiliate() {
     if (busy) return;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setMsg('Format email belum benar. Contoh: nama@gmail.com'); return; }
     setBusy('validate'); setMsg('');
+    const seq = ++validateSeqRef.current;
+    const checkedEmail = email.trim();
     try {
     const d = await apiJson('/api/affiliate/validate-email', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email.trim() }) });
+      body: JSON.stringify({ email: checkedEmail }) });
+    if (validateSeqRef.current !== seq) return;
     setEmailChecked(true); setEmailOk(Boolean(d.registered));
     setMsg(d.message || d.error || 'Gagal memeriksa email.');
     // Tidak ada pengalihan otomatis: formulir gabung tetap di halaman ini,
     // tautan daftar JargonPayment hanya klik manual di tab baru.
-    } catch { setMsg('Koneksi gagal saat memeriksa email. Coba lagi sebentar lagi.'); }
+    } catch { if (validateSeqRef.current === seq) setMsg('Koneksi gagal saat memeriksa email. Coba lagi sebentar lagi.'); }
     finally { setBusy(''); }
   };
 
@@ -165,6 +180,9 @@ export default function Affiliate() {
         sessionStorage.setItem('affiliate_token_owner', emailKey);
         sessionStorage.setItem('affiliate_token_email', email.trim().toLowerCase());
         sessionStorage.removeItem('affiliate_token'); } catch {}
+      proofSeqRef.current++; validateSeqRef.current++;
+      setMemberPassword(''); setProofImage(''); setProofName('');
+      tokenRef.current = d.token;
       setToken(d.token); await load(d.token);
     } catch { setMsg('Koneksi gagal saat masuk. Coba lagi sebentar lagi.'); }
     finally { setBusy(''); }
@@ -174,28 +192,38 @@ export default function Affiliate() {
     if (busy) return;
     if (!data?.codeLocked) { setMsg('ID afiliator PUxxxx belum dibuat sistem. Keluar lalu masuk lagi untuk dibuatkan.'); return; }
     if (!data?.payoutLocked || !data?.jargonPaymentId) { setMsg('WD belum bisa diajukan: nomor JargonPayment belum terverifikasi/terkunci. Tunggu approval manual admin atas bukti sejak awal daftar.'); return; }
-    if (!(Number(amount) >= 20000)) { setMsg('Nominal pencairan minimal Rp20.000.'); return; }
+    const nominal = Math.floor(Number(amount));
+    const minimum = Number.isFinite(Number(data?.minPayout)) && Number(data.minPayout) > 0 ? Number(data.minPayout) : 20000;
+    if (!Number.isFinite(nominal) || nominal < minimum) { setMsg(`Nominal pencairan minimal ${rp(minimum, lang)}.`); return; }
+    const tersedia = Number(data?.balance?.available);
+    if (Number.isFinite(tersedia) && nominal > tersedia) { setMsg(`Nominal melebihi saldo komisi tersedia ${rp(tersedia, lang)}. Komisi masa tahan belum bisa dicairkan.`); return; }
     if (!confirmCredential) { setMsg('Isi konfirmasi pencairan: PIN afiliator lama atau password akun member Portal Uang.'); return; }
     if (!confirm) { setMsg('Centang pernyataan bahwa tujuan pencairan dan nominal sudah benar.'); return; }
     setBusy('payout'); setMsg('');
     // Kunci idempotensi per nominal: klik/retry dobel tidak membuat pencairan kedua.
-    if (!payoutKeyRef.current || payoutKeyRef.current.amount !== Number(amount))
-      payoutKeyRef.current = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), amount: Number(amount) };
+    if (!payoutKeyRef.current || payoutKeyRef.current.amount !== nominal)
+      payoutKeyRef.current = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), amount: nominal };
     try {
       const d = await apiJson('/api/affiliate/payout', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': payoutKeyRef.current.key },
-        body: JSON.stringify({ payoutId: data.jargonPaymentId, amount: Number(amount), pin: /^\d{6}$/.test(confirmCredential) ? confirmCredential : '', password: confirmCredential, confirm, website: honeypot }) });
-      setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).` : (d.error || 'Pencairan gagal diajukan.'));
-      if (d.success) { setConfirmCredential(''); setConfirm(false); payoutKeyRef.current = null; await load(); }
-    } catch { setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
+        body: JSON.stringify({ payoutId: data.jargonPaymentId, amount: nominal, pin: /^\d{6}$/.test(confirmCredential) ? confirmCredential : '', password: confirmCredential, confirm, website: honeypot }) });
+      if (tokenRef.current !== token) return;
+      setMsg(d.success ? `Pencairan ${d.payout?.payoutId || data.jargonPaymentId} diajukan, menunggu persetujuan admin. Setelah disetujui, admin akan mentransfer komisi secara manual sebagai saldo JargonPayment. Saldo itu bisa ditarik ke dompet digital atau dipakai membayar tagihan seperti listrik dan pulsa (PPOB).` : (d.error || 'Pencairan gagal diajukan.'));
+      if (d.success) { setConfirmCredential(''); setConfirm(false); setAmount(''); payoutKeyRef.current = null; await load(); }
+    } catch { if (tokenRef.current === token) setMsg('Koneksi gagal saat mengajukan pencairan. Periksa daftar pencairan sebelum mencoba lagi agar tidak dobel.'); }
     finally { setBusy(''); }
   };
 
   const link = data ? `https://portaluang.id/register?ref=${data.code}` : '';
   useEffect(() => {
-    if (!link) { setQrUrl(''); return; }
+    // QR akun/kode sebelumnya tidak boleh tampil/terunduh selagi QR baru dibuat.
+    setQrUrl('');
+    if (!link) return;
+    let cancelled = false;
     QRCode.toDataURL(link, { width: 512, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0F172A', light: '#FFFFFF' } })
-      .then(setQrUrl).catch(() => setQrUrl(''));
+      .then((url) => { if (!cancelled) setQrUrl(url); })
+      .catch(() => { if (!cancelled) setQrUrl(''); });
+    return () => { cancelled = true; };
   }, [link]);
   const downloadQr = () => {
     if (!qrUrl) return;
@@ -225,9 +253,10 @@ export default function Affiliate() {
       const d = await apiJson('/api/affiliate/pin', { method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ currentPin, newPin }) });
+      if (tokenRef.current !== token) return;
       setMsg(d.success ? 'PIN afiliator lama berhasil diganti. Gunakan PIN baru hanya untuk konfirmasi pencairan berikutnya; masuk afiliasi tetap memakai password akun member.' : (d.error || 'Gagal mengganti PIN.'));
       if (d.success) { setCurrentPin(''); setNewPin(''); }
-    } catch { setMsg('Koneksi gagal saat mengganti PIN. Coba lagi sebentar lagi.'); }
+    } catch { if (tokenRef.current === token) setMsg('Koneksi gagal saat mengganti PIN. Coba lagi sebentar lagi.'); }
     finally { setBusy(''); }
   };
 
@@ -244,12 +273,35 @@ export default function Affiliate() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ lang, downlineLevel1: simPeople, planId: simPlan,
           periods: simTimes, payoutAmount: simAmount, payoutId: data.jargonPaymentId }) });
+      if (tokenRef.current !== token) return;
       if (!d.success) { setSimResult(null); setMsg(d.error || 'Simulasi gagal dijalankan.'); return; }
       setSimResult(d);
-    } catch { setMsg('Koneksi gagal saat menjalankan simulasi. Tidak ada pencairan yang diajukan.'); }
+    } catch { if (tokenRef.current === token) setMsg('Koneksi gagal saat menjalankan simulasi. Tidak ada pencairan yang diajukan.'); }
     finally { setBusy(''); }
   };
 
+  // Keluar (v14/v15): token 12 jam tidak menjebak di akun lama; semua
+  // state sensitif + nomor J/status email lama dibersihkan.
+  const logout = () => {
+    tokenRef.current = ''; validateSeqRef.current++; proofSeqRef.current++;
+    try { const ownerKey = sessionStorage.getItem('affiliate_token_owner') || '';
+      if (ownerKey) sessionStorage.removeItem(affiliateTokenKey(ownerKey));
+      sessionStorage.removeItem('affiliate_token_owner'); sessionStorage.removeItem('affiliate_token_email');
+      sessionStorage.removeItem('affiliate_token'); } catch {}
+    setToken(''); setData(null); setSimResult(null); setQrUrl('');
+    setJargonPaymentId(''); setEmailChecked(false); setEmailOk(false);
+    setMemberPassword(''); setProofImage(''); setProofName('');
+    setAmount(''); setConfirmCredential(''); setConfirm(false);
+    setCurrentPin(''); setNewPin(''); payoutKeyRef.current = null;
+    setMsg(lang === 'en' ? 'You have signed out of the affiliate dashboard.' : 'Kamu sudah keluar dari dashboard afiliator.');
+  };
+
+  const balance = data?.balance || {};
+  const holdDays = Number.isFinite(Number(data?.holdDays)) ? Number(data.holdDays) : 14;
+  const minPayout = Number.isFinite(Number(data?.minPayout)) && Number(data.minPayout) > 0 ? Number(data.minPayout) : 20000;
+  const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
+  const commissions = Array.isArray(data?.commissions) ? data.commissions : [];
+  const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
   return (
     <LandingLayout>
     <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="pu-affiliate-shell landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 w-full">
@@ -259,6 +311,7 @@ export default function Affiliate() {
             <a href="/" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">← Kembali ke Beranda</a>
             <a href="/app/dashboard" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Ke Dashboard</a>
             <a href="/program-afiliasi" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Artikel Program Afiliasi</a>
+            {data && <button type="button" onClick={logout} className="inline-flex min-h-[44px] items-center rounded-xl border border-[#2563EB] bg-white px-3 py-2 font-semibold text-[#1D4ED8] hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">{lang === 'en' ? 'Sign out' : 'Keluar'}</button>}
           </nav>
           <h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1>
           <p className="text-sm text-slate-600 mt-1">Komisi 30% dari orang yang langsung kamu ajak, masuk lagi setiap mereka memperpanjang. Saldo komisi terpisah dari saldo dompetmu.</p>
@@ -270,7 +323,7 @@ export default function Affiliate() {
             </ul>
           </div>
         </header>
-        {msg && <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
+        {msg && <div role="status" aria-live="polite" className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
         <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
           <h2 className="font-semibold">Skema komisi afiliasi</h2>
           <ul className="text-sm text-slate-600 space-y-1.5 list-disc pl-5">
@@ -291,33 +344,34 @@ export default function Affiliate() {
               <li>Kalau belum punya, daftar JargonPayment sendiri untuk mendapat nomor akun WD (awalan J diikuti angka, contoh J123). Halaman ini tidak mengalihkanmu otomatis.</li>
               <li>Isi nomor WD itu, password akun member Portal Uangmu (boleh dikosongkan bila masih login member dengan email yang sama), dan upload bukti screenshot profil (nomor J + email sama). ID ajakan PUxxxx dibuat sistem dan hanya tampil di dashboard afiliator; nomor J terkunci sesudah admin menyetujui bukti.</li>
             </ol>
-            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); }} />
+            <input aria-label="Email member Portal Uang" autoComplete="email" className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { validateSeqRef.current++; setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); }} />
             <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
             {emailChecked && !emailOk && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
                 Email ini belum terdaftar di Portal Uang, jadi kamu belum bisa bergabung sebagai afiliator.
-                <a className="block mt-1 font-semibold underline underline-offset-2" href="https://portaluang.id/register">Daftar Portal Uang di sini</a>
+                <a className="mt-1 inline-flex min-h-[44px] items-center font-semibold underline underline-offset-2" href="https://portaluang.id/register">Daftar Portal Uang di sini</a>
               </div>
             )}
             {emailOk && (
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
-                  <p>Emailmu terdaftar. Isi nomor WD JargonPayment, password akun member Portal Uang (boleh dikosongkan bila masih login member dengan email yang sama), dan bukti screenshot di bawah ini. Belum punya nomor J? <a className="font-semibold text-[#1D4ED8] underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">Daftar JargonPayment</a> di tab baru, lalu kembali ke halaman ini.</p>
+                  <p>Emailmu terdaftar. Isi nomor WD JargonPayment, password akun member Portal Uang (boleh dikosongkan bila masih login member dengan email yang sama), dan bukti screenshot di bawah ini. Belum punya nomor J? <a className="inline-flex min-h-[44px] items-center font-semibold text-[#1D4ED8] underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">Daftar JargonPayment</a> di tab baru, lalu kembali ke halaman ini.</p>
                   <p className="text-xs text-emerald-700">ID afiliator PUxxxx dibuat sistem dan hanya tampil di dashboard afiliator. Nomor J hanya tujuan WD, terkunci sesudah admin menyetujui bukti sejak awal daftar.</p>
                 </div>
                 <label className="block text-sm font-semibold">Nomor akun JargonPayment tujuan WD (terkunci sesudah admin approve)
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J123" maxLength={21} value={jargonPaymentId} onChange={(e) => setJargonPaymentId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ''))} />
+                  <input aria-label="Nomor WD JargonPayment awalan J" autoComplete="off" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="Contoh J123" maxLength={21} value={jargonPaymentId} onChange={(e) => { const v = e.target.value.toUpperCase().replace(/[^J0-9]/g, ''); setJargonPaymentId(v ? 'J' + v.replace(/J/g, '').slice(0, 20) : ''); }} />
                 </label>
                 <p className="text-xs text-slate-500">Sekali bergabung, kode terkunci dan tidak bisa diubah olehmu maupun admin. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
                 <label className="block text-sm font-semibold">Password akun member Portal Uang
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" autoComplete="current-password" placeholder={loggedInSameEmail ? 'Sudah login member — boleh dikosongkan' : 'Password yang sama dengan login member'} value={memberPassword} onChange={(e) => setMemberPassword(e.target.value)} />
+                  <input aria-label="Password akun member Portal Uang" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" autoComplete="current-password" placeholder={loggedInSameEmail ? 'Sudah login member — boleh dikosongkan' : 'Password yang sama dengan login member'} value={memberPassword} onChange={(e) => setMemberPassword(e.target.value)} />
                 </label>
                 <p className="text-xs text-slate-500">{loggedInSameEmail
                   ? 'Kamu masih login sebagai member dengan email ini, jadi validasi memakai email terdaftar itu saja dan password tidak perlu diisi lagi. Tidak ada akun atau PIN baru yang dibuat.'
                   : 'Password ini sama persis dengan password login member Portal Uangmu, bukan PIN baru. Belum terdaftar? Daftar member Portal Uang dulu, baru gabung afiliasi.'}</p>
                 <label className="block text-sm font-semibold">Bukti screenshot profil JargonPayment (nomor J + email sama terlihat)
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > 675000) { setMsg('Bukti terlalu besar, maks ~675KB. Kecilkan screenshot dulu.'); return; } const r = new FileReader(); r.onload = () => setProofImage(String(r.result || '')); r.readAsDataURL(f); }} />
+                  <input aria-label="Upload bukti screenshot profil JargonPayment" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const seq = ++proofSeqRef.current; const f = e.target.files?.[0]; const clear = () => { setProofImage(''); setProofName(''); e.target.value = ''; }; if (!f) { clear(); return; } if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type)) { clear(); setMsg('Bukti harus gambar PNG, JPG, atau WebP. Pilih screenshot profil JargonPayment.'); return; } if (f.size > 675000) { clear(); setMsg('Bukti terlalu besar, maks ~675KB. Kecilkan screenshot dulu, lalu pilih ulang.'); return; } const r = new FileReader(); r.onload = () => { if (proofSeqRef.current !== seq) return; setProofImage(String(r.result || '')); setProofName(f.name); setMsg('Bukti siap diperiksa admin manual. Pastikan nomor J dan email yang sama terlihat jelas.'); }; r.onerror = () => { if (proofSeqRef.current !== seq) return; clear(); setMsg('Bukti gagal dibaca. Pilih ulang screenshot profil JargonPayment.'); }; r.readAsDataURL(f); }} />
                 </label>
+                {proofImage && <p role="status" className="text-xs font-semibold text-emerald-700">Bukti terpilih: {proofName || 'screenshot profil'} — siap dikirim untuk approval manual admin.</p>}
                 <p className="text-xs text-slate-500">Portal Uang tidak mengakses database JargonPayment. Bukti ini diperiksa admin manual; akun berstatus menunggu persetujuan, komisi & pencairan aktif sesudah disetujui. Afiliator lama yang sudah aktif boleh kosongkan.</p>
                 <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
                 <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
@@ -327,29 +381,29 @@ export default function Affiliate() {
         ) : (
           <>
             <section className="pu-affiliate-balance grid grid-cols-1 min-[480px]:grid-cols-3 gap-3">
-              {[[t('affiliate.available'), data.balance.available], [t('affiliate.pending'), data.balance.pending], [t('affiliate.paidOut'), data.balance.paid]].map(([label, v]: any) => (
+              {[[t('affiliate.available'), balance.available], [t('affiliate.pending'), balance.pending], [t('affiliate.paidOut'), balance.paid]].map(([label, v]: any) => (
                 <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
                   <div className="text-xs text-slate-500">{t('affiliate.balance')} · {label}</div>
                   <div className="font-bold tabular-nums">{rp(v, lang)}</div>
                 </div>
               ))}
             </section>
-            {(data.balance.awaitingTransfer > 0 || data.balance.deficit > 0) && (
+            {(balance.awaitingTransfer > 0 || balance.deficit > 0) && (
               <section className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-3">
-                {data.balance.awaitingTransfer > 0 && <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4"><div className="text-xs text-amber-800">{lang === 'en' ? 'Approved, waiting for transfer' : 'Disetujui, menunggu transfer'}</div><div className="font-bold tabular-nums">{rp(data.balance.awaitingTransfer, lang)}</div></div>}
-                {data.balance.deficit > 0 && <div className="bg-red-50 border border-red-200 rounded-2xl p-4"><div className="text-xs text-red-800">{lang === 'en' ? 'Cancelled commission to cover before new payout' : 'Komisi dibatalkan yang harus tertutup sebelum pencairan baru'}</div><div className="font-bold tabular-nums">{rp(data.balance.deficit, lang)}</div></div>}
+                {balance.awaitingTransfer > 0 && <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4"><div className="text-xs text-amber-800">{lang === 'en' ? 'Approved, waiting for transfer' : 'Disetujui, menunggu transfer'}</div><div className="font-bold tabular-nums">{rp(balance.awaitingTransfer, lang)}</div></div>}
+                {balance.deficit > 0 && <div className="bg-red-50 border border-red-200 rounded-2xl p-4"><div className="text-xs text-red-800">{lang === 'en' ? 'Cancelled commission to cover before new payout' : 'Komisi dibatalkan yang harus tertutup sebelum pencairan baru'}</div><div className="font-bold tabular-nums">{rp(balance.deficit, lang)}</div></div>}
               </section>
             )}
-            <p className="text-xs text-slate-500">{lang === 'en' ? `Commission is held for ${data.holdDays} days from the verified payment date in case of refunds, then becomes available. Minimum payout ${rp(data.minPayout, lang)}.` : `Komisi ditahan selama ${data.holdDays} hari sejak tanggal pembayaran terverifikasi untuk mengantisipasi pengembalian dana, lalu tersedia. Pencairan minimum ${rp(data.minPayout, lang)}.`}</p>
+            <p className="text-xs text-slate-500">{lang === 'en' ? `Commission is held for ${holdDays} days from the verified payment date in case of refunds, then becomes available. Minimum payout ${rp(minPayout, lang)}.` : `Komisi ditahan selama ${holdDays} hari sejak tanggal pembayaran terverifikasi untuk mengantisipasi pengembalian dana, lalu tersedia. Pencairan minimum ${rp(minPayout, lang)}.`}</p>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
               <div className="text-sm">ID afiliator / kode ajakan Portal Uang: <strong>{data.code}</strong> <span className="ml-1 rounded-full bg-slate-900 text-white text-xs font-bold px-2 py-0.5">🔒 Terkunci</span></div>
               <p className="text-xs text-slate-500">Tautan dan QR memakai ID PUxxxx. Tujuan pencairan terpisah: hanya nomor JargonPayment Jxxxx terverifikasi sejak awal daftar.</p>
-              <div className="flex gap-2"><input readOnly className="flex-1 min-w-0 border rounded-xl p-3 text-sm" value={link} />
+              <div className="flex gap-2"><input readOnly aria-label="Tautan ajakan afiliator" className="flex-1 min-w-0 border rounded-xl p-3 text-sm min-h-[44px]" value={link} />
                 <button type="button" className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
-              <textarea readOnly className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
-              <button className="px-4 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
+              <textarea readOnly aria-label="Teks promosi afiliator" className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
+              <button type="button" className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
               <div className="rounded-2xl border border-slate-200 p-4 flex flex-col items-center gap-3 text-center">
                 <div className="font-semibold text-sm">QR tautan ajakanmu</div>
                 {qrUrl
@@ -357,10 +411,10 @@ export default function Affiliate() {
                   : <div className="w-44 h-44 flex items-center justify-center text-xs text-slate-400">QR sedang dibuat…</div>}
                 <p className="text-xs text-slate-500 max-w-xs">Orang yang memindai QR ini diarahkan ke pendaftaran dengan kode ajakanmu terisi otomatis.</p>
                 <div className="flex flex-wrap justify-center gap-2">
-                  <button className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold" onClick={downloadQr}>Unduh QR (PNG)</button>
+                  <button type="button" disabled={!qrUrl} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={downloadQr}>{qrUrl ? 'Unduh QR (PNG)' : 'QR sedang dibuat…'}</button>
                   </div>
               </div>
-              <div className="rounded-2xl bg-emerald-600 text-white p-5">
+              <div className="rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white p-5">
                 <div className="font-bold text-lg">Portal Uang</div>
                 <div className="text-sm">Uang yang tenang, keputusan yang jelas.</div>
                 <div className="text-xs mt-2 break-all">{link}</div>
@@ -371,17 +425,17 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.payout')}</h2>
               <label className="block text-sm font-semibold">Tujuan pencairan = nomor akun terkunci milikmu
-                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
+                <input readOnly aria-label="Nomor WD J terverifikasi terkunci" aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
               </label>
               <p className="text-xs text-slate-500">🔒 Tujuan pencairan tidak bisa diganti. Setelah disetujui, admin mengirim komisi manual sebagai saldo JargonPayment ke nomor ini.</p>
-              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <input aria-label="Nominal pencairan" className="w-full border rounded-xl p-3 min-h-[48px]" type="number" inputMode="numeric" min={minPayout} step={1000} placeholder={`Nominal pencairan (min. ${rp(minPayout, lang)})`} value={amount} onChange={(e) => setAmount(e.target.value)} />
               <label className="block text-sm font-semibold">Konfirmasi pencairan
-                <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" autoComplete="current-password" placeholder="PIN afiliator lama atau password akun member" value={confirmCredential} onChange={(e) => setConfirmCredential(e.target.value)} />
+                <input aria-label="Konfirmasi pencairan PIN lama atau password member" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="password" autoComplete="current-password" placeholder="PIN afiliator lama atau password akun member" value={confirmCredential} onChange={(e) => setConfirmCredential(e.target.value)} />
               </label>
               <p className="text-xs text-slate-500">{data.hasPin
                 ? 'Isi PIN afiliator lamamu, atau password akun member Portal Uang. Login afiliasi tetap memakai akun member, bukan PIN.'
                 : 'Akun afiliator ini tanpa PIN: isi password akun member Portal Uang yang sama dengan login member.'}</p>
-              <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
+              <label className="flex min-h-[44px] items-center gap-2 text-sm"><input className="h-5 w-5 shrink-0 accent-[#2563EB]" type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                 Saya memastikan nominal pencairan di atas sudah benar dan masuk ke nomor akun JargonPayment terkunci milik saya.</label>
               <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={payout}>{busy === 'payout' ? 'Mengajukan…' : 'Ajukan Pencairan'}</button>
             </section>
@@ -390,8 +444,8 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">Ganti PIN Afiliator Lama</h2>
               <p className="text-xs text-slate-500">PIN lama ini hanya untuk konfirmasi pencairan (WD). Gabung/masuk afiliasi memakai email terdaftar + password akun member Portal Uang, tanpa PIN baru. Ganti berkala dan jangan bagikan ke siapa pun.</p>
-              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN saat ini" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))} />
-              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN baru 6 digit" value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
+              <input aria-label="PIN afiliator saat ini" autoComplete="current-password" className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN saat ini" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))} />
+              <input aria-label="PIN afiliator baru 6 digit" autoComplete="new-password" className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN baru 6 digit" value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
               <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={changePin}>{busy === 'pin' ? 'Mengganti…' : 'Ganti PIN'}</button>
             </section>
             ) : (
@@ -402,13 +456,13 @@ export default function Affiliate() {
             )}
 
             <section className="bg-white rounded-2xl p-5 shadow-sm">
-              <h2 className="font-semibold mb-2">Pengguna yang kamu ajak ({data.referrals.length}) dan komisi</h2>
-              {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi akan muncul setelah pengguna yang kamu ajak membayar langganan dan pembayarannya terverifikasi.</p> :
-                data.commissions.map((c: any) => (
+              <h2 className="font-semibold mb-2">Pengguna yang kamu ajak ({referrals.length}) dan komisi</h2>
+              {commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi akan muncul setelah pengguna yang kamu ajak membayar langganan dan pembayarannya terverifikasi.</p> :
+                commissions.map((c: any) => (
                   <div key={c.id} className="flex justify-between border-b py-2 text-sm">
                     <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {planLabel(c.planId, lang)} <PaymentStatusBadge status={c.status} label={lang === 'en' ? (c.status === 'available' ? 'Available' : c.status === 'flagged' ? 'Under Review' : c.status === 'cancelled' ? 'Cancelled' : c.status === 'pending' ? 'On Hold' : undefined) : (c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined)} />{c.isRenewal ? (lang === 'en' ? ` · renewal #${(c.recurringCount || 2) - 1} (recurring)` : ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (berulang)`) : (lang === 'en' ? ' · first payment' : ' · pembayaran pertama')}{c.status === 'pending' && c.availableAt ? (lang === 'en' ? ` · available ${fmtDate(c.availableAt, lang)}` : ` · tersedia ${fmtDate(c.availableAt, lang)}`) : ''}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
                   </div>))}
-              {data.payouts.map((p: any) => (
+              {payouts.map((p: any) => (
                 <div key={p.id} className="flex justify-between border-b py-2 text-sm">
                   <span className="flex flex-wrap items-center gap-2">Pencairan {p.payoutId} <PaymentStatusBadge status={p.transferStatus === 'transferred' ? 'approved' : p.status} label={p.transferStatus === 'transferred' ? 'Sudah Ditransfer' : p.transferStatus === 'awaiting_transfer' ? 'Disetujui, Menunggu Transfer' : p.transferStatus === 'transfer_failed' ? 'Transfer Gagal, Dicoba Lagi' : p.status === 'rejected' ? 'Ditolak' : p.status === 'pending' ? 'Menunggu Persetujuan' : undefined} /></span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
                 </div>))}
@@ -418,24 +472,24 @@ export default function Affiliate() {
               <p className="text-xs text-slate-500">Hanya hitungan: tidak mengajukan pencairan, tidak mengubah saldo, tidak ada uang bergerak. Komisi 30% hanya dari orang yang langsung kamu ajak.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-sm font-semibold">Jumlah orang yang langsung kamu ajak
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => { setSimDownline(e.target.value); setSimResult(null); }} />
+                  <input aria-label="Jumlah downline simulasi" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} max={100000} inputMode="numeric" value={simDownline} onChange={(e) => { setSimDownline(e.target.value); setSimResult(null); }} />
                 </label>
                 <label className="block text-sm font-semibold">Paket langganan mereka
-                  <select className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => { setSimPlan(e.target.value); setSimResult(null); }}>
+                  <select aria-label="Paket langganan simulasi" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] bg-white" value={simPlan} onChange={(e) => { setSimPlan(e.target.value); setSimResult(null); }}>
                     <option value="monthly">{lang === 'en' ? 'Monthly (30 days)' : 'Bulanan (30 hari)'}</option>
                     <option value="semi_annual">{lang === 'en' ? '6 Months (180 days)' : '6 Bulan (180 hari)'}</option>
                     <option value="annual">{lang === 'en' ? '1 Year (365 days)' : '1 Tahun (365 hari)'}</option>
                   </select>
                 </label>
                 <label className="block text-sm font-semibold">Berapa kali mereka membayar / memperpanjang
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={1} max={120} inputMode="numeric" value={simPeriods} onChange={(e) => { setSimPeriods(e.target.value); setSimResult(null); }} />
+                  <input aria-label="Periode simulasi bulan" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={1} max={120} inputMode="numeric" value={simPeriods} onChange={(e) => { setSimPeriods(e.target.value); setSimResult(null); }} />
                 </label>
                 <label className="block text-sm font-semibold">Nominal pencairan yang disimulasikan
-                  <input className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} inputMode="numeric" value={simPayout} onChange={(e) => { setSimPayout(e.target.value); setSimResult(null); }} />
+                  <input aria-label="Nominal WD simulasi" className="mt-1 w-full border rounded-xl p-3 min-h-[48px]" type="number" min={0} inputMode="numeric" value={simPayout} onChange={(e) => { setSimPayout(e.target.value); setSimResult(null); }} />
                 </label>
               </div>
               <label className="block text-sm font-semibold">Tujuan pencairan simulasi (terkunci)
-                <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
+                <input readOnly aria-label="Nomor WD J terverifikasi terkunci" aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.jargonPaymentId || 'Belum terverifikasi'} />
               </label>
               <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={simulate}>{busy === 'simulate' ? 'Menghitung…' : 'Jalankan Simulasi (tanpa mengajukan pencairan)'}</button>
               {simResult && (

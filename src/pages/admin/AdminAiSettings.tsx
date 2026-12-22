@@ -14,6 +14,7 @@ export const AdminAiSettings: React.FC = () => {
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Sync when hook settings change
@@ -28,7 +29,8 @@ export const AdminAiSettings: React.FC = () => {
   const fetchAiSettings = async () => {
       try {
         const res = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success || !data.data) throw new Error('load');
         if (data.success && data.data) {
           if (data.data.aiName) setAiName(data.data.aiName);
           if (data.data.aiRoleTitle) setAiRoleTitle(data.data.aiRoleTitle);
@@ -36,7 +38,7 @@ export const AdminAiSettings: React.FC = () => {
           if (data.data.aiSystemPrompt) setAiSystemPrompt(data.data.aiSystemPrompt);
         }
       } catch (err) {
-        console.error('Failed to load AI settings', err);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -54,8 +56,9 @@ export const AdminAiSettings: React.FC = () => {
     try {
       // 1. Fetch current settings to preserve them
       const getRes = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
-      const curData = await getRes.json();
-      const existingSettings = curData.success && curData.data ? curData.data : {};
+      const curData = await getRes.json().catch(() => null);
+      if (!getRes.ok || !curData?.success || !curData.data) throw new Error('existing');
+      const existingSettings = curData.data;
 
       const payload = {
         ...existingSettings,
@@ -72,7 +75,8 @@ export const AdminAiSettings: React.FC = () => {
         body: JSON.stringify(payload)
       });
 
-      if (res.ok) {
+      const saveData = await res.json().catch(() => null);
+      if (res.ok && saveData?.success !== false) {
         // 3. Trigger immediate realtime update across all tabs and hooks
         updateSettings({
           aiName: cleanAiName,
@@ -106,18 +110,18 @@ export const AdminAiSettings: React.FC = () => {
     <div className="space-y-6 max-w-4xl">
       <AdminRealtimeBadge lastUpdated={lastUpdated} refreshing={refreshing} onRefresh={refreshNow} />
       <div>
-        <div className="flex items-center gap-2 text-rose-500 font-bold text-xs uppercase tracking-wider mb-1">
+        <div className="flex items-center gap-2 text-[#2563EB] font-bold text-xs uppercase tracking-wider mb-1">
           <Bot className="w-4 h-4" />
           <span>Pengaturan Asisten Cerdas</span>
         </div>
         <h1 className="text-2xl font-bold text-stone-100">Kustomisasi Nama & Karakter AI</h1>
         <p className="text-sm text-stone-400 mt-1">
-          Ubah nama asisten AI, jabatan/peran, dan personalitas respons secara langsung di seluruh aplikasi klien dan server Gemini.
+          Ubah nama asisten AI, jabatan/peran, dan personalitas respons secara langsung di seluruh aplikasi klien dan server.
         </p>
       </div>
 
       {message && (
-        <div
+        <div role={message.type === 'error' ? 'alert' : 'status'}
           className={`p-4 rounded-xl flex items-center gap-3 animate-fadeIn ${
             message.type === 'success'
               ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
@@ -129,14 +133,22 @@ export const AdminAiSettings: React.FC = () => {
         </div>
       )}
 
+      {loadError && (
+        <div role="alert" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex flex-wrap items-center gap-3">
+          <p className="text-sm font-medium flex-1">Pengaturan AI gagal dimuat. Simpan diblokir agar data asli tidak tertimpa.</p>
+          <button type="button" onClick={() => window.location.reload()} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] text-white text-sm font-bold">Coba Lagi</button>
+        </div>
+      )}
+      {loading && <p role="status" className="text-sm text-stone-400">Memuat pengaturan AI…</p>}
+
       {/* Live Preview Card */}
-      <div className="bg-stone-900 border border-amber-500/30 rounded-2xl p-6 shadow-md relative overflow-hidden">
-        <div className="absolute top-0 right-0 px-3.5 py-1 bg-amber-500/15 border-b border-l border-amber-500/30 rounded-bl-xl text-[10px] font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1">
+      <div className="bg-stone-900 border border-[#2563EB]/40 rounded-2xl p-6 shadow-md relative overflow-hidden">
+        <div className="absolute top-0 right-0 px-3.5 py-1 bg-[#2563EB]/15 border-b border-l border-[#2563EB]/40 rounded-bl-xl text-[10px] font-bold text-[#93C5FD] uppercase tracking-wider flex items-center gap-1">
           <Zap className="w-3 h-3" /> Live Preview Realtime
         </div>
 
         <div className="flex items-start gap-4">
-          <div className="p-3 bg-amber-500/20 text-amber-400 rounded-2xl border border-amber-500/40 shrink-0">
+          <div className="p-3 bg-[#2563EB]/20 text-[#93C5FD] rounded-2xl border border-[#2563EB]/40 shrink-0">
             <Bot className="w-7 h-7" />
           </div>
           <div>
@@ -144,12 +156,12 @@ export const AdminAiSettings: React.FC = () => {
               <h3 className="font-extrabold text-lg text-stone-100">
                 {aiName || 'Portal Uang Advisor'}
               </h3>
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-semibold">
+              <span className="px-2 py-0.5 rounded-full bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#93C5FD] text-[11px] font-semibold">
                 {aiRoleTitle || 'AI Wealth Strategist'}
               </span>
             </div>
             <p className="text-xs text-stone-400 mt-1">
-              "Halo! Saya <strong className="text-amber-300">{aiName || 'Portal Uang Advisor'}</strong>, siap membantu menganalisis anggaran berbasis nol, mendeteksi kebocoran pengeluaran, dan menyusun strategi pelunasan hutang Anda."
+              "Halo! Saya <strong className="text-[#93C5FD]">{aiName || 'Portal Uang Advisor'}</strong>, siap membantu menganalisis anggaran berbasis nol, mendeteksi kebocoran pengeluaran, dan menyusun strategi pelunasan hutang Anda."
             </p>
           </div>
         </div>
@@ -158,24 +170,24 @@ export const AdminAiSettings: React.FC = () => {
       <form onSubmit={handleSave} className="space-y-6">
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm space-y-5">
           <h3 className="text-base font-bold text-stone-100 flex items-center gap-2 border-b border-stone-800 pb-3">
-            <Sparkles className="w-4 h-4 text-amber-400" />
+            <Sparkles className="w-4 h-4 text-[#93C5FD]" />
             Identitas Asisten AI
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Input AI Name */}
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
-                Nama Asisten AI <span className="text-rose-500">*</span>
+              <label htmlFor="ai-name" className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
+                Nama Asisten AI <span className="text-[#2563EB]">*</span>
               </label>
               <div className="relative">
                 <input
-                  type="text"
+                  type="text" id="ai-name"
                   required
                   value={aiName}
                   onChange={(e) => setAiName(e.target.value)}
                   placeholder="Contoh: Portal Uang Advisor, Aura AI, FinBot, Artha AI"
-                  className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl text-stone-100 text-sm font-semibold outline-none transition-all"
+                  className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm font-semibold min-h-[44px] outline-none transition-all"
                 />
               </div>
               <p className="text-[11px] text-stone-500 mt-1.5">
@@ -185,15 +197,15 @@ export const AdminAiSettings: React.FC = () => {
 
             {/* Input Role / Subtitle */}
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
+              <label htmlFor="ai-role" className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
                 Gelar / Peran AI
               </label>
               <input
-                type="text"
+                type="text" id="ai-role"
                 value={aiRoleTitle}
                 onChange={(e) => setAiRoleTitle(e.target.value)}
                 placeholder="Contoh: AI Wealth Strategist, Konsultan Keuangan Pribadi"
-                className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl text-stone-100 text-sm outline-none transition-all"
+                className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm outline-none min-h-[44px] transition-all"
               />
               <p className="text-[11px] text-stone-500 mt-1.5">
                 Sub-judul atau titel yang mendampingi nama asisten pada header modal AI.
@@ -203,13 +215,13 @@ export const AdminAiSettings: React.FC = () => {
 
           {/* Tone Selector */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
+            <label htmlFor="ai-tone" className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5">
               Gaya Bahasa & Tone Percakapan
             </label>
-            <select
+            <select id="ai-tone"
               value={aiTone}
               onChange={(e) => setAiTone(e.target.value)}
-              className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl text-stone-100 text-sm outline-none transition-all"
+              className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm outline-none min-h-[44px] transition-all"
             >
               <option value="professional_supportive">Profesional & Ramah Mendukung (Direkomendasikan)</option>
               <option value="strict_cfo">Tegas & Berorientasi Efisiensi Ketat (Strict CFO)</option>
@@ -220,16 +232,16 @@ export const AdminAiSettings: React.FC = () => {
 
           {/* Custom Prompt Override */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5 flex items-center justify-between">
+            <label htmlFor="ai-prompt" className="block text-xs font-bold uppercase tracking-wider text-stone-300 mb-1.5 flex items-center justify-between">
               <span>Instruksi Tambahan (System Prompt Persona)</span>
               <span className="text-[10px] text-stone-500 font-normal lowercase">(opsional)</span>
             </label>
-            <textarea
+            <textarea id="ai-prompt"
               value={aiSystemPrompt}
               onChange={(e) => setAiSystemPrompt(e.target.value)}
               rows={3}
               placeholder="Instruksi khusus tambahan untuk kepribadian AI, misalnya: Selalu beri analogi menabung yang menyenangkan dan prioritaskan dana darurat 6 bulan..."
-              className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-amber-500 rounded-xl text-stone-100 text-xs font-mono outline-none transition-all"
+              className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-xs font-mono outline-none transition-all"
             />
           </div>
         </div>
@@ -241,14 +253,14 @@ export const AdminAiSettings: React.FC = () => {
             <div>
               <p className="text-xs font-bold text-stone-200">Penyimpanan Otomatis Aktif</p>
               <p className="text-[11px] text-stone-400">
-                Setiap perubahan langsung disiarkan ke server Gemini & seluruh sesi pengguna yang aktif.
+                Setiap perubahan langsung disiarkan ke server & seluruh sesi pengguna yang aktif.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleResetDefault}
-            className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5"
+            className="min-h-[44px] px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Reset Default
@@ -259,8 +271,8 @@ export const AdminAiSettings: React.FC = () => {
         <div className="flex justify-end gap-3">
           <button
             type="submit"
-            disabled={saving}
-            className="px-6 py-3 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-all shadow-md shadow-rose-500/20 disabled:opacity-50"
+            disabled={saving || loading || loadError} aria-busy={saving}
+            className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] font-bold rounded-xl flex items-center gap-2 transition-all shadow-md shadow-[#2563EB]/20 disabled:opacity-50"
           >
             {saving ? (
               <>

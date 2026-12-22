@@ -84,11 +84,27 @@ let pricingPollingStarted = false;
 // is synced (not just `price`) so strikethrough/discount copy can never
 // contradict the live price, and derived fields are recomputed from the
 // synced monthly price when the admin row does not carry them.
+let pricingSyncInFlight = false;
 export const syncSubscriptionPlans = async () => {
+  // Polling 10 detik + focus + visibilitychange bisa memicu sync bersamaan;
+  // tanpa guard, respons lama yang datang belakangan menimpa harga baru
+  // admin (pricing/checkout/artikel sesaat beda). Satu sync saja berjalan.
+  if (pricingSyncInFlight) return;
+  pricingSyncInFlight = true;
   try {
     const res = await fetch('/api/pricing', { cache: 'no-store' });
     const data = await safeParseJson(res);
-    if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
+    // Tolak payload rusak/parsial: baris tanpa id/harga/durasi sah tidak
+    // boleh mengganti fallback jadi NaN di pricing/checkout.
+    const rows = res.ok && data?.success && Array.isArray(data.data)
+      ? data.data.filter((p: any) => p && typeof p.id === 'string' && p.id
+          && Number.isFinite(Number(p.price)) && Number(p.price) >= 0
+          && Number(p.durationDays) > 0)
+      : [];
+    // Respons basi (updatedAt lebih lama dari yang sudah tampil) diabaikan.
+    const stale = data?.updatedAt && pricingUpdatedAt && data.updatedAt < pricingUpdatedAt;
+    if (rows.length > 0 && !stale) {
+      data.data = rows;
       pricingSummary = data.summary || null;
       pricingUpdatedAt = data.updatedAt || '';
       // Ganti isi array yang sama: harga/nama/fitur/kuota dari Supabase,
@@ -105,8 +121,15 @@ export const syncSubscriptionPlans = async () => {
           const months = Math.max(1, Math.round(p.durationDays / 30));
           const full = monthly.price * months;
           if (!p.originalPrice && full > p.price) p.originalPrice = full;
-          if (!p.discountText && p.originalPrice && p.originalPrice > p.price) {
+          if (p.originalPrice && p.originalPrice > p.price) {
+            // Always recompute: an admin price edit must not leave a stale
+            // discount label from the previous price (minor-bug target60).
             p.discountText = `Hemat ${Math.round((1 - p.price / p.originalPrice) * 100)}%`;
+            if (/^Hemat \d+%$/.test(p.badge || '')) p.badge = p.discountText;
+          } else if (p.originalPrice && p.originalPrice <= p.price) {
+            delete p.originalPrice;
+            if (/^Hemat \d+%$/.test(p.discountText || '')) delete p.discountText;
+            if (/^Hemat \d+%$/.test(p.badge || '')) p.badge = '';
           }
         });
       }
@@ -116,6 +139,8 @@ export const syncSubscriptionPlans = async () => {
     }
   } catch (err) {
     console.error('Failed to sync plans', err);
+  } finally {
+    pricingSyncInFlight = false;
   }
   // Realtime ringan: polling 10 detik saat tab terlihat + saat fokus.
   if (!pricingPollingStarted && typeof window !== 'undefined') {

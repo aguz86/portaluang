@@ -91,14 +91,14 @@ const toastStyles: Record<ToastType, string> = {
   success: 'border-emerald-500/40 bg-emerald-950 text-emerald-100',
   error: 'border-rose-500/40 bg-rose-950 text-rose-100',
   warning: 'border-amber-500/40 bg-amber-950 text-amber-100',
-  info: 'border-sky-500/40 bg-sky-950 text-sky-100',
+  info: 'border-blue-500/40 bg-blue-950 text-blue-100',
 };
 
 const ToastIcon: React.FC<{ type: ToastType }> = ({ type }) => {
   if (type === 'success') return <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />;
   if (type === 'error') return <XCircle className="h-5 w-5 shrink-0 text-rose-400" />;
   if (type === 'warning') return <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />;
-  return <Info className="h-5 w-5 shrink-0 text-sky-400" />;
+  return <Info className="h-5 w-5 shrink-0 text-blue-400" />;
 };
 
 export const AdminFeedbackHost: React.FC = () => {
@@ -107,6 +107,7 @@ export const AdminFeedbackHost: React.FC = () => {
   const [promptValue, setPromptValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onToast = (event: Event) => {
@@ -141,6 +142,19 @@ export const AdminFeedbackHost: React.FC = () => {
     }, 30);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeDialog(false);
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -168,7 +182,7 @@ export const AdminFeedbackHost: React.FC = () => {
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            role="status"
+            role={toast.type === 'error' ? 'alert' : 'status'}
             className={`pointer-events-auto flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-2xl shadow-black/40 ${toastStyles[toast.type]}`}
           >
             <ToastIcon type={toast.type} />
@@ -177,7 +191,7 @@ export const AdminFeedbackHost: React.FC = () => {
               type="button"
               aria-label="Tutup pemberitahuan"
               onClick={() => setToasts((prev) => prev.filter((item) => item.id !== toast.id))}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-current opacity-70 transition hover:bg-white/10 hover:opacity-100"
+              className="-mr-2 -mt-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-current opacity-70 transition hover:bg-white/10 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -193,16 +207,18 @@ export const AdminFeedbackHost: React.FC = () => {
           }}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="admin-feedback-title"
+            aria-describedby="admin-feedback-message"
             className="w-full max-w-md rounded-3xl border border-stone-700 bg-stone-900 p-5 text-stone-100 shadow-2xl shadow-black/60 sm:p-6"
           >
             <div className="flex items-start gap-3">
               <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
                 dialog.kind === 'confirm' && dialog.danger
                   ? 'bg-rose-500/15 text-rose-400'
-                  : 'bg-sky-500/15 text-sky-400'
+                  : 'bg-blue-500/15 text-blue-400'
               }`}>
                 {dialog.kind === 'confirm' && dialog.danger
                   ? <AlertTriangle className="h-5 w-5" />
@@ -210,13 +226,13 @@ export const AdminFeedbackHost: React.FC = () => {
               </div>
               <div className="min-w-0 flex-1">
                 <h2 id="admin-feedback-title" className="text-base font-extrabold">{dialog.title}</h2>
-                <p className="mt-1 whitespace-pre-line text-sm leading-6 text-stone-300">{dialog.message}</p>
+                <p id="admin-feedback-message" className="mt-1 whitespace-pre-line text-sm leading-6 text-stone-300">{dialog.message}</p>
               </div>
               <button
                 type="button"
                 aria-label="Tutup"
                 onClick={() => closeDialog(false)}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-stone-400 transition hover:bg-stone-800 hover:text-stone-100"
+                className="-mr-2 -mt-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-400 transition hover:bg-stone-800 hover:text-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -231,7 +247,8 @@ export const AdminFeedbackHost: React.FC = () => {
                   if (event.key === 'Enter') closeDialog(true);
                 }}
                 placeholder={dialog.placeholder}
-                className="mt-4 min-h-[48px] w-full rounded-2xl border border-stone-700 bg-stone-950 px-4 text-sm text-stone-100 outline-none placeholder:text-stone-500 focus:border-rose-400"
+                aria-label={dialog.title}
+                className="mt-4 min-h-[48px] w-full rounded-2xl border border-stone-700 bg-stone-950 px-4 text-sm text-stone-100 outline-none placeholder:text-stone-500 focus:border-[#2563EB]"
               />
             )}
 
@@ -250,7 +267,7 @@ export const AdminFeedbackHost: React.FC = () => {
                 className={`min-h-[48px] rounded-2xl px-4 text-sm font-extrabold transition ${
                   dialog.kind === 'confirm' && dialog.danger
                     ? 'bg-rose-500 text-white hover:bg-rose-400'
-                    : 'bg-sky-500 text-white hover:bg-sky-400'
+                    : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
                 }`}
               >
                 {dialog.confirmLabel}

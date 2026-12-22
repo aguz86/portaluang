@@ -20,17 +20,22 @@ export const AdminMarketing: React.FC = () => {
   const [bumpPrice, setBumpPrice] = useState(99000);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const fetchSettings = async () => {
       try {
-        const token = localStorage.getItem('admin_token');
+        const token = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
         const res = await fetch('/api/admin/marketing', {
           headers: {
             'Authorization': `Bearer ${token}`
           }
         });
-        const data = await res.json();
-        if (data.success && data.data) {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success || !data.data) {
+          setLoadError('Pengaturan marketing gagal dimuat. Jangan simpan dulu agar data asli tidak tertimpa nilai bawaan.');
+        } else {
           const d = data.data;
           if (d.headline) setHeadline(d.headline);
           if (d.subHeadline) setSubHeadline(d.subHeadline);
@@ -44,6 +49,7 @@ export const AdminMarketing: React.FC = () => {
         }
       } catch (err) {
         console.error('Failed to fetch marketing settings', err);
+        setLoadError('Pengaturan marketing gagal dimuat. Jangan simpan dulu agar data asli tidak tertimpa nilai bawaan.');
       } finally {
         setLoading(false);
       }
@@ -52,6 +58,8 @@ export const AdminMarketing: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loadError || saving) return;
+    setMessage('');
 
     // Security check against malicious / gambling / phishing text injection
     const fieldsToCheck = [headline, subHeadline, scarcityText, bumpTitle, bumpDescription];
@@ -60,24 +68,26 @@ export const AdminMarketing: React.FC = () => {
         const check = checkMaliciousContent(val);
         if (check.isMalicious) {
           adminToast(`Peringatan keamanan: ${check.reason}`, 'warning');
+          setMessage(`Peringatan Keamanan: ${check.reason}`);
           return;
         }
       }
     }
 
+    setSaving(true);
     try {
       const payload = {
         headline,
         subHeadline,
         scarcityEnabled,
         scarcityText,
-        countdownMinutes,
+        countdownMinutes: Number.isFinite(countdownMinutes) ? Math.max(1, Math.round(countdownMinutes)) : 15,
         bumpEnabled,
         bumpTitle,
         bumpDescription,
-        bumpPrice
+        bumpPrice: Number.isFinite(bumpPrice) ? Math.max(0, Math.round(bumpPrice)) : 0
       };
-      const token = localStorage.getItem('admin_token');
+      const token = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
       const res = await fetch('/api/admin/marketing', {
         method: 'POST',
         headers: { 
@@ -86,13 +96,19 @@ export const AdminMarketing: React.FC = () => {
         },
         body: JSON.stringify(payload)
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success !== false) {
         adminToast('Pengaturan marketing berhasil disimpan dan diverifikasi aman.', 'success');
+        setMessage('Pengaturan marketing berhasil disimpan dan diverifikasi aman!');
       } else {
         adminToast('Gagal menyimpan pengaturan.', 'error');
+        setMessage('Gagal menyimpan pengaturan. Data di server tidak berubah.');
       }
     } catch (err) {
       adminToast('Terjadi kesalahan saat menyimpan pengaturan.', 'error');
+      setMessage('Error menyimpan pengaturan. Data di server tidak berubah.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -104,12 +120,20 @@ export const AdminMarketing: React.FC = () => {
         <p className="text-sm text-stone-400 mt-1">Atur tulisan halaman depan, penawaran terbatas, dan tambahan penawaran.</p>
       </div>
 
+      {loadError && (
+        <div role="alert" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm flex flex-wrap items-center gap-3">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => window.location.reload()} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold">Coba Lagi</button>
+        </div>
+      )}
+      {message && <div role="status" className="p-4 rounded-xl bg-[#2563EB]/10 border border-[#2563EB]/30 text-stone-100 text-sm">{message}</div>}
+
       <form onSubmit={handleSave} className="space-y-6">
         
         {/* Copywriting */}
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
           <h3 className="text-lg font-bold text-stone-100 mb-6 flex items-center gap-2">
-            <Megaphone className="w-5 h-5 text-amber-500" /> Copywriting (Pro Landing)
+            <Megaphone className="w-5 h-5 text-[#2563EB]" /> Copywriting (Pro Landing)
           </h3>
           <div className="space-y-4">
             <div>
@@ -127,10 +151,10 @@ export const AdminMarketing: React.FC = () => {
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-lg font-bold text-stone-100 flex items-center gap-2">
-              <Timer className="w-5 h-5 text-rose-500" /> Scarcity & Urgency
+              <Timer className="w-5 h-5 text-[#2563EB]" /> Scarcity & Urgency
             </h3>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={scarcityEnabled} onChange={e => setScarcityEnabled(e.target.checked)} className="w-4 h-4 text-rose-500 rounded border-stone-700 bg-stone-900" />
+            <label className="flex items-center gap-2 cursor-pointer min-h-[44px] px-2">
+              <input type="checkbox" checked={scarcityEnabled} onChange={e => setScarcityEnabled(e.target.checked)} className="w-5 h-5 accent-[#2563EB] rounded border-stone-700 bg-stone-900" />
               <span className="text-sm text-stone-300 font-medium">Enable</span>
             </label>
           </div>
@@ -143,7 +167,7 @@ export const AdminMarketing: React.FC = () => {
               </div>
               <div>
                 <label className="block text-sm font-medium text-stone-300">Countdown Timer (Minutes)</label>
-                <input type="number" value={countdownMinutes} onChange={e => setCountdownMinutes(parseInt(e.target.value))} className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100" />
+                <input type="number" value={countdownMinutes} onChange={e => setCountdownMinutes(parseInt(e.target.value) || 0)} min={1} inputMode="numeric" className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100" />
               </div>
             </div>
           )}
@@ -153,10 +177,10 @@ export const AdminMarketing: React.FC = () => {
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-lg font-bold text-stone-100 flex items-center gap-2">
-              <PlusCircle className="w-5 h-5 text-emerald-500" /> Order Bump
+              <PlusCircle className="w-5 h-5 text-[#2563EB]" /> Order Bump
             </h3>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={bumpEnabled} onChange={e => setBumpEnabled(e.target.checked)} className="w-4 h-4 text-emerald-500 rounded border-stone-700 bg-stone-900" />
+            <label className="flex items-center gap-2 cursor-pointer min-h-[44px] px-2">
+              <input type="checkbox" checked={bumpEnabled} onChange={e => setBumpEnabled(e.target.checked)} className="w-5 h-5 accent-[#2563EB] rounded border-stone-700 bg-stone-900" />
               <span className="text-sm text-stone-300 font-medium">Enable</span>
             </label>
           </div>
@@ -173,14 +197,14 @@ export const AdminMarketing: React.FC = () => {
               </div>
               <div>
                 <label className="block text-sm font-medium text-stone-300">Price (IDR)</label>
-                <input type="number" value={bumpPrice} onChange={e => setBumpPrice(parseInt(e.target.value))} className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100" />
+                <input type="number" value={bumpPrice} onChange={e => setBumpPrice(parseInt(e.target.value) || 0)} min={0} step={1000} inputMode="numeric" className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100" />
               </div>
             </div>
           )}
         </div>
 
         <div className="flex justify-end">
-          <button type="submit" disabled={loading} className="px-6 py-3 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors">
+          <button type="submit" disabled={loading || saving || !!loadError} aria-busy={saving} className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-bold rounded-xl flex items-center gap-2 transition-colors">
             <Save className="w-5 h-5" /> Save Changes
           </button>
         </div>

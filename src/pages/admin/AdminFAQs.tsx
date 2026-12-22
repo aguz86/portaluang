@@ -30,9 +30,11 @@ export const AdminFAQs: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         setFaqs((data.data || []).sort((a: FAQItem, b: FAQItem) => a.order - b.order));
+      } else {
+        setMessage({ type: 'error', text: data.error || 'FAQ gagal dimuat. Coba lagi.' });
       }
     } catch (err) {
-      console.error(err);
+      setMessage({ type: 'error', text: 'FAQ gagal dimuat. Periksa koneksi lalu coba lagi.' });
     } finally {
       setLoading(false);
     }
@@ -106,6 +108,8 @@ export const AdminFAQs: React.FC = () => {
       if (data.success) {
         setFaqs(updatedFaqs);
         setMessage({ type: 'success', text: 'FAQ berhasil dihapus' });
+      } else {
+        setMessage({ type: 'error', text: data.error || 'Gagal menghapus FAQ' });
       }
     } catch (err) {
       setMessage({ type: 'error', text: 'Gagal menghapus FAQ' });
@@ -135,7 +139,7 @@ export const AdminFAQs: React.FC = () => {
         {!isEditing && (
           <button
             onClick={openNew}
-            className="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-bold px-4 py-2 rounded-xl transition-all"
+            className="flex min-h-[44px] items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold px-4 py-2 rounded-xl transition-all"
           >
             <Plus className="w-5 h-5" />
             Tambah FAQ Baru
@@ -144,7 +148,7 @@ export const AdminFAQs: React.FC = () => {
       </div>
 
       {message && (
-        <div className={`p-4 rounded-xl flex items-center gap-3 ${
+        <div role={message.type === 'error' ? 'alert' : 'status'} className={`p-4 rounded-xl flex items-center gap-3 ${
           message.type === 'success' ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400' : 'bg-rose-500/10 border border-rose-500/20 text-rose-400'
         }`}>
           {message.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
@@ -158,7 +162,7 @@ export const AdminFAQs: React.FC = () => {
             <h2 className="text-lg font-bold text-white">
               {faqs.find(f => f.id === currentFaq.id) ? 'Edit FAQ' : 'Tambah FAQ Baru'}
             </h2>
-            <button onClick={() => setIsEditing(false)} className="p-2 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800">
+            <button aria-label="Tutup editor FAQ" onClick={() => setIsEditing(false)} className="flex min-h-[44px] min-w-[44px] items-center justify-center p-2 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -170,7 +174,7 @@ export const AdminFAQs: React.FC = () => {
                 type="text"
                 value={currentFaq.question}
                 onChange={e => setCurrentFaq({...currentFaq, question: e.target.value})}
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
             <div>
@@ -179,7 +183,7 @@ export const AdminFAQs: React.FC = () => {
                 type="number"
                 value={currentFaq.order}
                 onChange={e => setCurrentFaq({...currentFaq, order: parseInt(e.target.value) || 0})}
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
           </div>
@@ -189,7 +193,7 @@ export const AdminFAQs: React.FC = () => {
             <textarea
               value={currentFaq.answer}
               onChange={e => setCurrentFaq({...currentFaq, answer: e.target.value})}
-              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-rose-500 focus:outline-none font-mono text-sm resize-y h-48"
+              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-[#2563EB] focus:outline-none font-mono text-sm resize-y h-48"
             />
           </div>
           
@@ -208,7 +212,7 @@ export const AdminFAQs: React.FC = () => {
              <button
                 onClick={handleSave}
                 disabled={saving}
-                className="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-bold px-6 py-2.5 rounded-xl transition-all disabled:opacity-50"
+                className="flex min-h-[44px] items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold px-6 py-2.5 rounded-xl transition-all disabled:opacity-50"
               >
                 {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
                 Simpan FAQ
@@ -234,10 +238,10 @@ export const AdminFAQs: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex flex-col gap-2 flex-shrink-0 ml-4">
-                  <button onClick={() => { setCurrentFaq(faq); setIsEditing(true); }} className="p-2 text-stone-400 hover:text-amber-400 hover:bg-amber-400/10 rounded-lg transition-colors">
+                  <button aria-label={`Edit FAQ: ${faq.question}`} onClick={() => { setCurrentFaq(faq); setIsEditing(true); }} className="flex min-h-[44px] min-w-[44px] items-center justify-center p-2 text-stone-400 hover:text-amber-400 hover:bg-amber-400/10 rounded-lg transition-colors">
                     <Edit className="w-4 h-4" />
                   </button>
-                  <button onClick={() => handleDelete(faq.id)} className="p-2 text-stone-400 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-colors">
+                  <button aria-label={`Hapus FAQ: ${faq.question}`} onClick={() => handleDelete(faq.id)} className="flex min-h-[44px] min-w-[44px] items-center justify-center p-2 text-stone-400 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-colors">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>

@@ -65,7 +65,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({ pwa }) => {
 
           <button
             onClick={dismissPrompt}
-            className="absolute top-1 right-1 min-w-[44px] min-h-[44px] grid place-items-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+            className="absolute top-1 right-1 min-w-[44px] min-h-[44px] grid place-items-center text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
             title="Tutup / Ingatkan Nanti"
             aria-label="Tutup Banner"
           >

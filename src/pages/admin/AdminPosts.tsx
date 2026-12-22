@@ -70,6 +70,7 @@ export const AdminPosts: React.FC = () => {
   const [focusMode, setFocusMode] = useState(false);
   const [lastAutosaved, setLastAutosaved] = useState<string | null>(null);
   const [recoverableDraft, setRecoverableDraft] = useState<BlogPost | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
@@ -77,12 +78,14 @@ export const AdminPosts: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/posts');
-      const data = await res.json();
-      if (data.success) {
-        setPosts(data.data || []);
-      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal memuat artikel');
+      setPosts(data.data || []);
+      setLoadError(null);
     } catch (err) {
-      console.error(err);
+      // Jangan kosongkan daftar: simpan/hapus dibangun dari daftar ini,
+      // daftar kosong palsu bisa menimpa semua artikel lokal di database.
+      setLoadError('Daftar artikel gagal dimuat. Jangan simpan atau hapus sebelum Coba Lagi berhasil, agar artikel lain tidak tertimpa.');
     } finally {
       setLoading(false);
     }
@@ -167,6 +170,7 @@ export const AdminPosts: React.FC = () => {
 
   const handleSave = async () => {
     if (!currentPost) return;
+    if (loadError) { setMessage({ type: 'error', text: loadError }); return; }
 
     const checkFields = [currentPost.title, currentPost.content, currentPost.excerpt, currentPost.seoTitle, currentPost.seoDescription];
     for (const field of checkFields) {
@@ -236,6 +240,7 @@ export const AdminPosts: React.FC = () => {
   };
 
   const handleDelete = async (id: string) => {
+    if (loadError) { setMessage({ type: 'error', text: loadError }); return; }
     if (!(await adminConfirm('Apakah kamu yakin ingin menghapus artikel lokal ini?', { title: 'Hapus artikel', confirmLabel: 'Hapus artikel' }))) return;
 
     const updatedLocalPosts = posts.filter((p) => p.source !== 'payload' && p.id !== id);
@@ -252,6 +257,8 @@ export const AdminPosts: React.FC = () => {
       if (data.success) {
         await fetchPosts();
         setMessage({ type: 'success', text: 'Artikel berhasil dihapus.' });
+      } else {
+        setMessage({ type: 'error', text: data.error || 'Gagal menghapus artikel.' });
       }
     } catch {
       setMessage({ type: 'error', text: 'Gagal menghapus artikel.' });
@@ -302,14 +309,16 @@ export const AdminPosts: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <Link
               to="/admin/cms"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-xs font-bold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-xs font-bold transition-colors"
             >
-              <Layers className="w-4 h-4 text-amber-400" />
+              <Layers className="w-4 h-4 text-blue-400" />
               Payload CMS
             </Link>
             <button
               onClick={openNew}
-              className="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-bold px-4 py-2 rounded-xl transition-all text-sm"
+              disabled={!!loadError}
+              title={loadError ? 'Muat ulang daftar artikel dulu' : undefined}
+              className="flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white disabled:opacity-50 font-bold px-4 py-2 min-h-[44px] rounded-xl transition-all text-sm"
             >
               <Plus className="w-4 h-4" />
               Tulis Artikel Baru
@@ -320,6 +329,7 @@ export const AdminPosts: React.FC = () => {
 
       {message && (
         <div
+          role={message.type === 'error' ? 'alert' : 'status'}
           className={`p-4 rounded-xl flex items-center gap-3 ${
             message.type === 'success'
               ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
@@ -339,7 +349,7 @@ export const AdminPosts: React.FC = () => {
                 {posts.find((p) => p.id === currentPost.id) ? 'Edit Artikel' : 'Tulis Artikel Baru'}
               </h2>
               <span className="text-xs text-stone-400 bg-stone-950 border border-stone-800 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-amber-400" />
+                <Clock className="w-3.5 h-3.5 text-blue-400" />
                 {wordCount} kata • ~{estimatedMinutes} mnt baca
               </span>
               {lastAutosaved && (
@@ -353,9 +363,9 @@ export const AdminPosts: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowPreview(!showPreview)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 ${
                   showPreview
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
                     : 'bg-stone-950 border-stone-800 text-stone-400'
                 }`}
               >
@@ -365,7 +375,7 @@ export const AdminPosts: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFocusMode(!focusMode)}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-stone-950 border border-stone-800 text-stone-300 hover:text-white inline-flex items-center gap-1.5"
+                className="px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold bg-stone-950 border border-stone-800 text-stone-300 hover:text-white inline-flex items-center gap-1.5"
               >
                 {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 {focusMode ? 'Keluar Fokus' : 'Mode Fokus'}
@@ -376,7 +386,7 @@ export const AdminPosts: React.FC = () => {
                   setIsEditing(false);
                   setFocusMode(false);
                 }}
-                className="p-2 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white rounded-lg hover:bg-stone-800" aria-label="Tutup editor"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -404,7 +414,7 @@ export const AdminPosts: React.FC = () => {
                     setCurrentPost(recoverableDraft);
                     setRecoverableDraft(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-stone-950 font-bold inline-flex items-center gap-1"
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-cyan-500 text-stone-950 font-bold inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Pulihkan Draft
                 </button>
@@ -414,7 +424,7 @@ export const AdminPosts: React.FC = () => {
                     localStorage.removeItem(`${DRAFT_KEY_PREFIX}${currentPost.id}`);
                     setRecoverableDraft(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-stone-900 text-stone-300"
+                  className="px-2.5 py-1.5 min-h-[44px] rounded-lg bg-stone-900 text-stone-300"
                 >
                   Abaikan
                 </button>
@@ -431,7 +441,7 @@ export const AdminPosts: React.FC = () => {
                 value={currentPost.title}
                 onChange={(e) => setCurrentPost({ ...currentPost, title: e.target.value })}
                 placeholder="Misal: Panduan Lengkap Zero-Based Budgeting Untuk Karyawan"
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
             <div>
@@ -440,7 +450,7 @@ export const AdminPosts: React.FC = () => {
                 type="text"
                 value={currentPost.slug}
                 onChange={(e) => setCurrentPost({ ...currentPost, slug: e.target.value })}
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-[#2563EB] focus:outline-none"
                 placeholder="panduan-zero-based-budgeting"
               />
             </div>
@@ -454,7 +464,7 @@ export const AdminPosts: React.FC = () => {
                 value={currentPost.category || ''}
                 onChange={(e) => setCurrentPost({ ...currentPost, category: e.target.value })}
                 placeholder="Edukasi Finansial / Tips Hemat / Investasi"
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
             <div>
@@ -464,7 +474,7 @@ export const AdminPosts: React.FC = () => {
                 value={currentPost.author || ''}
                 onChange={(e) => setCurrentPost({ ...currentPost, author: e.target.value })}
                 placeholder="Tim Portal Uang"
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
             <div>
@@ -474,7 +484,7 @@ export const AdminPosts: React.FC = () => {
                 value={currentPost.coverImage || ''}
                 onChange={(e) => setCurrentPost({ ...currentPost, coverImage: e.target.value })}
                 placeholder="https://..."
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
           </div>
@@ -485,7 +495,7 @@ export const AdminPosts: React.FC = () => {
               value={currentPost.excerpt}
               onChange={(e) => setCurrentPost({ ...currentPost, excerpt: e.target.value })}
               placeholder="Ringkasan singkat artikel untuk kartu pratinjau dan SEO..."
-              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none resize-none h-20"
+              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none resize-none h-20"
             />
           </div>
 
@@ -496,37 +506,37 @@ export const AdminPosts: React.FC = () => {
                 Konten Artikel Panjang (Markdown & Tabel GFM)
               </label>
               <div className="flex flex-wrap gap-1 bg-stone-950 border border-stone-800 p-1.5 rounded-lg">
-                <button type="button" onClick={() => insertText('\n## ')} title="Heading 2" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading2 className="w-4 h-4" /></button>
-                <button type="button" onClick={() => insertText('\n### ')} title="Heading 3" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading3 className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n## ')} title="Heading 2" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading2 className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n### ')} title="Heading 3" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Heading3 className="w-4 h-4" /></button>
                 <div className="w-px h-6 bg-stone-800 mx-1 self-center" />
-                <button type="button" onClick={() => insertText('**', '**')} title="Bold" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Bold className="w-4 h-4" /></button>
-                <button type="button" onClick={() => insertText('_', '_')} title="Italic" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Italic className="w-4 h-4" /></button>
-                <button type="button" onClick={() => insertText('\n> ')} title="Kutipan / Callout" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Quote className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('**', '**')} title="Bold" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Bold className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('_', '_')} title="Italic" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Italic className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n> ')} title="Kutipan / Callout" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Quote className="w-4 h-4" /></button>
                 <div className="w-px h-6 bg-stone-800 mx-1 self-center" />
-                <button type="button" onClick={() => insertText('[', '](https://)')} title="Tautan" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><LinkIcon className="w-4 h-4" /></button>
-                <button type="button" onClick={insertImagePrompt} title="Sisipkan Gambar" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ImageIcon className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('[', '](https://)')} title="Tautan" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><LinkIcon className="w-4 h-4" /></button>
+                <button type="button" onClick={insertImagePrompt} title="Sisipkan Gambar" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ImageIcon className="w-4 h-4" /></button>
                 <div className="w-px h-6 bg-stone-800 mx-1 self-center" />
-                <button type="button" onClick={() => insertText('\n- ')} title="Daftar Poin" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><List className="w-4 h-4" /></button>
-                <button type="button" onClick={() => insertText('\n1. ')} title="Daftar Bernomor" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ListOrdered className="w-4 h-4" /></button>
-                <button type="button" onClick={() => insertText('\n- [ ] ')} title="Checklist" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><CheckSquare className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n- ')} title="Daftar Poin" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><List className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n1. ')} title="Daftar Bernomor" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><ListOrdered className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('\n- [ ] ')} title="Checklist" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><CheckSquare className="w-4 h-4" /></button>
                 <button
                   type="button"
                   onClick={() =>
                     insertText('\n| Aspek | Keterangan | Target |\n| --- | --- | --- |\n| Dana Darurat | 6x Pengeluaran | Terpenuhi |\n')
                   }
                   title="Sisipkan Tabel"
-                  className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"
                 >
                   <Table className="w-4 h-4" />
                 </button>
-                <button type="button" onClick={() => insertText('`', '`')} title="Inline Code" className="p-1.5 text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Code className="w-4 h-4" /></button>
+                <button type="button" onClick={() => insertText('`', '`')} title="Inline Code" className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-white hover:bg-stone-800 rounded"><Code className="w-4 h-4" /></button>
               </div>
               <textarea
                 id="content-textarea"
                 value={currentPost.content}
                 onChange={(e) => setCurrentPost({ ...currentPost, content: e.target.value })}
                 placeholder="## Pendahuluan&#10;Tulis artikel atau panduan mendalam di sini..."
-                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-rose-500 focus:outline-none font-mono text-sm resize-y h-[480px] custom-scrollbar leading-relaxed"
+                className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-[#2563EB] focus:outline-none font-mono text-sm resize-y h-[480px] custom-scrollbar leading-relaxed"
               />
             </div>
 
@@ -571,7 +581,7 @@ export const AdminPosts: React.FC = () => {
               <select
                 value={currentPost.status}
                 onChange={(e) => setCurrentPost({ ...currentPost, status: e.target.value as 'draft' | 'published' })}
-                className="bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none"
+                className="bg-stone-950 border border-stone-800 rounded-lg px-4 py-2 min-h-[44px] text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none"
               >
                 <option value="draft">Draft (Belum Tayang)</option>
                 <option value="published">Diterbitkan (Live)</option>
@@ -585,14 +595,14 @@ export const AdminPosts: React.FC = () => {
                   setIsEditing(false);
                   setFocusMode(false);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-bold"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-bold"
               >
                 Batal
               </button>
               <button
                 onClick={handleSave}
                 disabled={saving || currentPost.source === 'payload'}
-                className="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-bold px-6 py-2.5 rounded-xl transition-all disabled:opacity-50 text-sm"
+                className="flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white disabled:opacity-50 font-bold px-6 py-2.5 min-h-[44px] rounded-xl transition-all disabled:opacity-50 text-sm"
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Simpan Artikel
@@ -605,6 +615,11 @@ export const AdminPosts: React.FC = () => {
           {loading ? (
             <div className="flex justify-center p-12">
               <Loader2 className="w-8 h-8 text-stone-600 animate-spin" />
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="p-12 text-center space-y-4">
+              <p className="text-rose-400 text-sm font-medium">{loadError}</p>
+              <button type="button" onClick={fetchPosts} className="min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold">Coba Lagi</button>
             </div>
           ) : posts.length === 0 ? (
             <div className="p-12 text-center text-stone-400">Belum ada artikel. Tambahkan sekarang atau hubungkan Payload CMS!</div>
@@ -631,7 +646,7 @@ export const AdminPosts: React.FC = () => {
                       </td>
                       <td className="px-6 py-4">
                         {post.source === 'payload' ? (
-                          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
                             Payload CMS
                           </span>
                         ) : (
@@ -660,7 +675,7 @@ export const AdminPosts: React.FC = () => {
                         <div className="flex justify-end gap-2">
                           <button
                             onClick={() => startEditingPost(post)}
-                            className="p-2 text-stone-400 hover:text-amber-400 hover:bg-amber-400/10 rounded-lg transition-colors"
+                            className="p-2 text-stone-400 hover:text-blue-400 hover:bg-amber-400/10 rounded-lg transition-colors"
                             title="Edit / Lihat"
                           >
                             <Edit className="w-4 h-4" />
@@ -668,7 +683,7 @@ export const AdminPosts: React.FC = () => {
                           {post.source !== 'payload' && (
                             <button
                               onClick={() => handleDelete(post.id)}
-                              className="p-2 text-stone-400 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-colors"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-colors" aria-label={`Hapus artikel ${post.title}`}
                               title="Hapus"
                             >
                               <Trash2 className="w-4 h-4" />

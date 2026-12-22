@@ -116,7 +116,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             Panduan lengkap tentang anggaran bulanan yang terencana, cara melunasi utang, tabungan untuk tujuanmu, dan keamanan data keuangan. Baru mulai? Baca juga visi dan misi kami untuk memahami alasan Portal Uang dibuat.
           </p>
         </div>
-        <button type="button" onClick={() => navigate('/visi-misi')} className="px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">{t('nav.vision')}</button>
+        <button type="button" onClick={() => navigate('/visi-misi')} className="min-h-[44px] px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">{t('nav.vision')}</button>
       </div>
 
       {/* Main Grid */}
@@ -261,7 +261,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             <button
               type="button"
               onClick={() => navigate(getTargetRoute(selectedChapter))}
-              className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm shadow-blue-600/20"
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm shadow-blue-600/20"
             >
               <span>Buka Fitur Ini</span>
               <ArrowRight className="w-4 h-4" />

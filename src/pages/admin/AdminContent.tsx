@@ -130,7 +130,8 @@ export const AdminContent: React.FC = () => {
           headers: { Authorization: `Bearer ${getToken()}` },
         }),
       ]);
-      const data = await contentRes.json();
+      const data = await contentRes.json().catch(() => null);
+      if (!contentRes.ok || !data?.success) throw new Error(data?.error || 'Gagal mengambil konten halaman.');
       const loadedTitle = data.success && data.data ? data.data.title || '' : '';
       const loadedContent = data.success && data.data ? data.data.content || '' : '';
       baselineRef.current = { title: loadedTitle, content: loadedContent };
@@ -195,6 +196,7 @@ export const AdminContent: React.FC = () => {
       }
       setSelectedGuideIdx(0);
     } catch {
+      setMessage({ type: 'error', text: 'Gagal memuat panduan dari server, menampilkan bab bawaan lokal. Jangan simpan sebelum server pulih.' });
       applyGuides(
         GUIDE_CHAPTERS.map((ch) => ({
           ...ch,
@@ -390,7 +392,7 @@ export const AdminContent: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">
-            <FileEdit className="w-6 h-6 text-rose-500" />
+            <FileEdit className="w-6 h-6 text-[#2563EB]" />
             Manajemen Halaman & Panduan Panjang
           </h1>
           <p className="text-stone-400 text-sm mt-1">
@@ -402,8 +404,8 @@ export const AdminContent: React.FC = () => {
           <button
             type="button"
             onClick={() => setSectionTab('pages')}
-            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-              sectionTab === 'pages' ? 'bg-rose-500 text-stone-950' : 'bg-stone-900 border border-stone-800 text-stone-300'
+            className={`px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold transition-colors ${
+              sectionTab === 'pages' ? 'bg-[#2563EB] text-white' : 'bg-stone-900 border border-stone-800 text-stone-300'
             }`}
           >
             Halaman Publik
@@ -430,6 +432,7 @@ export const AdminContent: React.FC = () => {
 
       {message && (
         <div
+          role={message.type === 'error' ? 'alert' : 'status'}
           className={`p-4 rounded-xl flex items-center gap-3 ${
             message.type === 'success'
               ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
@@ -467,7 +470,7 @@ export const AdminContent: React.FC = () => {
                   onClick={() => setActivePage(page.id)}
                   className={`min-h-[44px] px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     activePage === page.id
-                      ? 'bg-rose-500 text-stone-950 shadow-md'
+                      ? 'bg-[#2563EB] text-white shadow-md'
                       : 'bg-stone-900 border border-stone-800 text-stone-300 hover:bg-stone-800'
                   }`}
                 >
@@ -480,7 +483,7 @@ export const AdminContent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowRevisions(!showRevisions)}
-                className="px-3 py-2 rounded-lg bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-300 text-xs font-bold inline-flex items-center gap-1.5"
+                className="px-3 py-2 min-h-[44px] rounded-lg bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-300 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <History className="w-3.5 h-3.5 text-amber-400" />
                 Riwayat Revisi ({revisions.length})
@@ -488,7 +491,7 @@ export const AdminContent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFocusMode(!focusMode)}
-                className="px-3 py-2 rounded-lg bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-300 text-xs font-bold inline-flex items-center gap-1.5"
+                className="px-3 py-2 min-h-[44px] rounded-lg bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-300 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
                 {focusMode ? 'Keluar Fokus' : 'Mode Fokus'}
@@ -518,7 +521,7 @@ export const AdminContent: React.FC = () => {
                     setContent(recoverableDraft.content);
                     setRecoverableDraft(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-stone-950 font-bold inline-flex items-center gap-1"
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-cyan-500 text-stone-950 font-bold inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Pulihkan Draft
                 </button>
@@ -528,7 +531,7 @@ export const AdminContent: React.FC = () => {
                     localStorage.removeItem(`pu_draft_page_${activePage}`);
                     setRecoverableDraft(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-stone-900 text-stone-300"
+                  className="px-2.5 py-1.5 min-h-[44px] rounded-lg bg-stone-900 text-stone-300"
                 >
                   Abaikan
                 </button>
@@ -561,7 +564,7 @@ export const AdminContent: React.FC = () => {
                         setShowRevisions(false);
                         setMessage({ type: 'success', text: 'Revisi dipulihkan ke editor. Klik Simpan Perubahan untuk mempublikasikan.' });
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold shrink-0"
+                      className="px-3 py-1.5 min-h-[44px] rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold shrink-0"
                     >
                       Pulihkan
                     </button>
@@ -594,7 +597,7 @@ export const AdminContent: React.FC = () => {
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Misal: Tentang Portal Uang"
-                    className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:outline-none focus:border-rose-500 transition-colors mb-4"
+                    className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 min-h-[44px] text-stone-200 focus:outline-none focus:border-[#2563EB] transition-colors mb-4"
                   />
 
                   <label className="block text-xs font-medium text-stone-400 uppercase tracking-wider mb-1.5">
@@ -620,14 +623,14 @@ export const AdminContent: React.FC = () => {
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
                     placeholder="## Subjudul&#10;Tulis konten halaman panjang Anda di sini..."
-                    className="w-full h-[500px] bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:outline-none focus:border-rose-500 transition-colors font-mono text-sm resize-y custom-scrollbar leading-relaxed"
+                    className="w-full h-[500px] bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 min-h-[44px] text-stone-200 focus:outline-none focus:border-[#2563EB] transition-colors font-mono text-sm resize-y custom-scrollbar leading-relaxed"
                   />
 
                   <div className="mt-4 flex justify-end">
                     <button
                       onClick={handleSave}
                       disabled={saving}
-                      className="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-stone-950 font-semibold px-6 py-2.5 rounded-xl transition-all disabled:opacity-50"
+                      className="flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold px-6 py-2.5 min-h-[44px] rounded-xl transition-all disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
                       Simpan Perubahan
@@ -642,7 +645,7 @@ export const AdminContent: React.FC = () => {
                   <h3 className="font-medium">Pratinjau Hasil</h3>
                 </div>
 
-                <div className="prose prose-invert prose-rose max-w-none">
+                <div className="prose prose-invert prose-blue max-w-none">
                   {title && <h1>{title}</h1>}
                   <SafeMarkdown>{content || '*Pratinjau akan muncul di sini...*'}</SafeMarkdown>
                 </div>
@@ -677,7 +680,7 @@ export const AdminContent: React.FC = () => {
                   setGuides([...guides, newGuide]);
                   setSelectedGuideIdx(guides.length);
                 }}
-                className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" /> Bab Baru
               </button>
@@ -741,7 +744,7 @@ export const AdminContent: React.FC = () => {
                         next[selectedGuideIdx] = { ...activeGuide, title: e.target.value };
                         setGuides(next);
                       }}
-                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-sm text-stone-100"
+                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-sm text-stone-100"
                     />
                   </div>
                   <div>
@@ -754,7 +757,7 @@ export const AdminContent: React.FC = () => {
                         next[selectedGuideIdx] = { ...activeGuide, category: e.target.value as any };
                         setGuides(next);
                       }}
-                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-sm text-stone-100"
+                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-sm text-stone-100"
                     />
                   </div>
                 </div>
@@ -769,7 +772,7 @@ export const AdminContent: React.FC = () => {
                       next[selectedGuideIdx] = { ...activeGuide, summary: e.target.value };
                       setGuides(next);
                     }}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-sm text-stone-100"
+                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-sm text-stone-100"
                   />
                 </div>
 
@@ -783,7 +786,7 @@ export const AdminContent: React.FC = () => {
                       next[selectedGuideIdx] = { ...activeGuide, markdownContent: e.target.value };
                       setGuides(next);
                     }}
-                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm font-mono text-stone-100 leading-relaxed"
+                    className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 min-h-[44px] text-sm font-mono text-stone-100 leading-relaxed"
                   />
                 </div>
 
@@ -801,7 +804,7 @@ export const AdminContent: React.FC = () => {
                         };
                         setGuides(next);
                       }}
-                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100"
+                      className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-xs text-stone-100"
                     />
                   </div>
                   <div className="space-y-3">
@@ -815,7 +818,7 @@ export const AdminContent: React.FC = () => {
                           next[selectedGuideIdx] = { ...activeGuide, actionableStep: e.target.value };
                           setGuides(next);
                         }}
-                        className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100"
+                        className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-xs text-stone-100"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
@@ -830,7 +833,7 @@ export const AdminContent: React.FC = () => {
                             next[selectedGuideIdx] = { ...activeGuide, chapterNumber: Number(e.target.value) || 1 };
                             setGuides(next);
                           }}
-                          className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100"
+                          className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-xs text-stone-100"
                         />
                       </div>
                       <div>
@@ -844,7 +847,7 @@ export const AdminContent: React.FC = () => {
                             next[selectedGuideIdx] = { ...activeGuide, readTimeMinutes: Number(e.target.value) || 1 };
                             setGuides(next);
                           }}
-                          className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100"
+                          className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 min-h-[44px] text-xs text-stone-100"
                         />
                       </div>
                     </div>
@@ -856,7 +859,7 @@ export const AdminContent: React.FC = () => {
                     type="button"
                     onClick={handleSaveGuides}
                     disabled={savingGuides}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 font-black text-xs rounded-xl"
+                    className="inline-flex items-center gap-2 px-6 py-2.5 min-h-[44px] bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 font-black text-xs rounded-xl"
                   >
                     {savingGuides ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                     Simpan Semua Bab Panduan

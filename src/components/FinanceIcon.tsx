@@ -53,8 +53,9 @@ export function bankBadgeSrc(name?: string): string | null {
 
 export const BankBadge: React.FC<{ name?: string; className?: string }> = ({ name, className = 'h-6 w-auto' }) => {
   const src = bankBadgeSrc(name);
-  if (!src) return null;
-  return <img src={src} alt={name || 'Bank'} className={`${className} rounded-md object-contain bg-white`} loading="lazy" />;
+  const [errorSrc, setErrorSrc] = React.useState<string | null>(null);
+  if (!src || errorSrc === src) return null;
+  return <img src={src} alt={name || 'Bank'} className={`${className} rounded-md object-contain bg-white`} loading="lazy" onError={() => setErrorSrc(src)} />;
 };
 
 /* Icon kategori/subkategori relevan dari kata kunci nama kategori. */
@@ -103,10 +104,11 @@ export const CategoryIcon: React.FC<{ category?: string; group?: string; size?: 
 /* Icon rekening/utang: badge bank bila nama cocok, selain itu icon jenisnya. */
 export const AccountIcon: React.FC<{ name?: string; type?: string; category?: string }> = ({ name, type, category }) => {
   const src = bankBadgeSrc(name);
-  if (src) {
+  const [errorSrc, setErrorSrc] = React.useState<string | null>(null);
+  if (src && errorSrc !== src) {
     return (
       <span className="h-10 min-w-10 px-1.5 rounded-2xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
-        <img src={src} alt={name || 'Bank'} className="h-6 w-auto max-w-[64px] object-contain" loading="lazy" />
+        <img src={src} alt={name || 'Bank'} className="h-6 w-auto max-w-[64px] object-contain" loading="lazy" onError={() => setErrorSrc(src)} />
       </span>
     );
   }
@@ -170,14 +172,14 @@ const TICKER_BRANDS: Record<string, string> = {
   ARCI: 'hartadinata', PSAB: 'hartadinata', MDKA2: 'merdeka',
 };
 export const TickerBadge: React.FC<{ ticker?: string; name?: string; size?: 'sm' | 'md' }> = ({ ticker, name, size = 'md' }) => {
-  const [imgError, setImgError] = React.useState(false);
+  const [errorCode, setErrorCode] = React.useState<string | null>(null);
   const code = String(ticker || '').replace(/\.JK$/i, '').trim().toUpperCase();
   const brand = TICKER_BRANDS[code];
   const box = size === 'sm' ? 'h-8 w-14' : 'h-11 w-[72px]';
-  if (brand && !imgError) {
+  if (brand && errorCode !== code) {
     return (
       <span className={`${box} rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden`} title={code || name}>
-        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" onError={() => setImgError(true)} />
+        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" onError={() => setErrorCode(code)} />
       </span>
     );
   }

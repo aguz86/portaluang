@@ -60,7 +60,7 @@ const TEMPLATE_META: Record<TemplateKey, { label: string; desc: string; vars: st
   },
   checkout_invoice: {
     label: 'Tagihan Checkout & Menunggu Pembayaran',
-    desc: 'Dikirim oleh email Anda sendiri saat tagihan checkout dibuat (bukan dari Duitku).',
+    desc: 'Dikirim oleh email Anda sendiri saat tagihan checkout dibuat.',
     vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{invoiceId}}', '{{paymentMethodName}}', '{{paymentInstruction}}', '{{appName}}']
   },
   renewal: {
@@ -75,7 +75,7 @@ const TEMPLATE_META: Record<TemplateKey, { label: string; desc: string; vars: st
   },
   invoice: {
     label: 'Pengantar Email Invoice PDF Lunas',
-    desc: 'Dikirim oleh email Anda bersama lampiran PDF invoice resmi saat status pembayaran lunas (bukan dari Duitku).',
+    desc: 'Dikirim oleh email Anda bersama lampiran PDF invoice resmi saat status pembayaran lunas.',
     vars: ['{{name}}', '{{planName}}', '{{amount}}', '{{invoiceId}}', '{{appName}}']
   },
   payment_status: {
@@ -123,6 +123,8 @@ export const AdminEmailCenter: React.FC = () => {
   // Broadcast history state
   const [logs, setLogs] = useState<any[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [logsError, setLogsError] = useState('');
 
   const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
 
@@ -137,7 +139,8 @@ export const AdminEmailCenter: React.FC = () => {
         ]);
 
         const usersData = await usersRes.json().catch(() => ({}));
-        if (usersData.success && Array.isArray(usersData.users)) {
+        if (!usersRes.ok || !usersData.success || !Array.isArray(usersData.users)) setLoadError('Gagal memuat data Pusat Email. Coba muat ulang halaman.');
+        if (usersRes.ok && usersData.success && Array.isArray(usersData.users)) {
           const parsed: UserAccountItem[] = usersData.users
             .map((u: any) => {
               const email = String(u.email || u.id || '').trim().toLowerCase();
@@ -148,8 +151,8 @@ export const AdminEmailCenter: React.FC = () => {
               return {
                 id: u.id || email,
                 email,
-                name: u.name || email.split('@')[0] || 'Pengguna',
-                city: u.city || '-',
+                name: typeof u.name==='string'&&u.name.trim()?u.name:(email.split('@')[0]||'Pengguna'),
+                city: typeof u.city==='string'&&u.city.trim()?u.city:'-',
                 planId,
                 planName: u.subscription?.planName || (isPro ? 'Pro' : 'Uji Coba Gratis'),
                 isPro,
@@ -162,17 +165,17 @@ export const AdminEmailCenter: React.FC = () => {
         }
 
         const tplData = await tplRes.json().catch(() => ({}));
-        if (tplData.success && tplData.data) {
+        if (!tplRes.ok || !tplData.success || !tplData.data) setLoadError('Gagal memuat template email. Template tidak ditampilkan agar tidak menimpa data asli.');
+        if (tplRes.ok && tplData.success && tplData.data) {
           setTemplates(tplData.data);
           setDefaultTemplates(tplData.defaults || tplData.data);
         }
 
         const logsData = await logsRes.json().catch(() => ({}));
-        if (logsData.success && Array.isArray(logsData.data)) {
-          setLogs(logsData.data);
-        }
+        if (logsRes.ok && logsData.success && Array.isArray(logsData.data)) setLogs(logsData.data.filter((l:any)=>l&&typeof l==='object'));
+        else setLogsError('Gagal memuat riwayat pengiriman.');
       } catch (err) {
-        console.error('Error loading Email Center data:', err);
+        setLoadError('Gagal terhubung ke server saat memuat Pusat Email.');
       } finally {
         setLoadingUsers(false);
       }
@@ -283,6 +286,7 @@ export const AdminEmailCenter: React.FC = () => {
       setBroadcastFeedback({ type: 'error', text: 'Centang minimal 1 akun penerima pada daftar checklist di samping.' });
       return;
     }
+    if (ctaUrl.trim() && !/^(\/(?!\/)[^\s]*|https:\/\/[^\s]+)$/i.test(ctaUrl.trim())) { setBroadcastFeedback({type:'error',text:'Link tombol harus diawali / atau https:// yang sah.'}); return; }
     const secCheck = checkMaliciousContent(`${subject} ${title} ${body} ${ctaText} ${ctaUrl}`);
     if (secCheck.isMalicious) {
       setBroadcastFeedback({ type: 'error', text: secCheck.reason || 'Konten ditolak sistem keamanan.' });
@@ -316,7 +320,7 @@ export const AdminEmailCenter: React.FC = () => {
           category: presetCategory,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setBroadcastFeedback({
           type: 'success',
@@ -346,8 +350,9 @@ export const AdminEmailCenter: React.FC = () => {
     if (!templates) return;
     setTemplateFeedback(null);
 
-    for (const key of Object.keys(templates) as TemplateKey[]) {
+    for (const key of Object.keys(TEMPLATE_META) as TemplateKey[]) {
       const item = templates[key];
+      if (!item || typeof item.subject !== 'string' || typeof item.title !== 'string' || typeof item.body !== 'string') { setTemplateFeedback({ type: 'error', text: `Template ${TEMPLATE_META[key].label} tidak lengkap, muat ulang halaman.` }); return; }
       const check = checkMaliciousContent(`${item.subject} ${item.title} ${item.body} ${item.subjectEn || ''} ${item.titleEn || ''} ${item.bodyEn || ''}`);
       if (check.isMalicious) {
         setTemplateFeedback({ type: 'error', text: `Template ${TEMPLATE_META[key].label} ditolak: ${check.reason}` });
@@ -365,7 +370,7 @@ export const AdminEmailCenter: React.FC = () => {
         },
         body: JSON.stringify(templates),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setTemplateFeedback({ type: 'success', text: 'Semua template pesan email otomatis berhasil disimpan!' });
       } else {
@@ -392,9 +397,10 @@ export const AdminEmailCenter: React.FC = () => {
       const res = await fetch('/api/admin/email/broadcast-logs', {
         headers: { Authorization: `Bearer ${getToken()}` },
       });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.data)) setLogs(data.data);
-    } finally {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.data)) { setLogs(data.data.filter((l:any)=>l&&typeof l==='object')); setLogsError(''); }
+      else setLogsError('Gagal memuat riwayat pengiriman.');
+    } catch { setLogsError('Gagal terhubung ke server saat memuat riwayat.'); } finally {
       setLoadingLogs(false);
     }
   };
@@ -407,7 +413,7 @@ export const AdminEmailCenter: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
-            <Mail className="w-6 h-6 text-cyan-400" />
+            <Mail className="w-6 h-6 text-blue-400" />
             Notifikasi Email & Kirim Massal
           </h1>
           <p className="text-sm text-stone-400 mt-1">
@@ -418,9 +424,9 @@ export const AdminEmailCenter: React.FC = () => {
         <div className="flex bg-stone-900 border border-stone-800 p-1 rounded-xl self-start">
           <button
             type="button"
-            onClick={() => setActiveTab('broadcast')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
-              activeTab === 'broadcast' ? 'bg-cyan-500 text-stone-950' : 'text-stone-400 hover:text-stone-200'
+            aria-pressed={activeTab==='broadcast'} onClick={() => setActiveTab('broadcast')}
+            className={`px-3.5 min-h-[44px] rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              activeTab === 'broadcast' ? 'bg-[#2563EB] text-white' : 'text-stone-400 hover:text-stone-200'
             }`}
           >
             <Send className="w-3.5 h-3.5" />
@@ -428,9 +434,9 @@ export const AdminEmailCenter: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('templates')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
-              activeTab === 'templates' ? 'bg-cyan-500 text-stone-950' : 'text-stone-400 hover:text-stone-200'
+            aria-pressed={activeTab==='templates'} onClick={() => setActiveTab('templates')}
+            className={`px-3.5 min-h-[44px] rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              activeTab === 'templates' ? 'bg-[#2563EB] text-white' : 'text-stone-400 hover:text-stone-200'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -438,9 +444,9 @@ export const AdminEmailCenter: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => { setActiveTab('logs'); refreshLogs(); }}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
-              activeTab === 'logs' ? 'bg-cyan-500 text-stone-950' : 'text-stone-400 hover:text-stone-200'
+            aria-pressed={activeTab==='logs'} onClick={() => { setActiveTab('logs'); refreshLogs(); }}
+            className={`px-3.5 min-h-[44px] rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              activeTab === 'logs' ? 'bg-[#2563EB] text-white' : 'text-stone-400 hover:text-stone-200'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -449,6 +455,7 @@ export const AdminEmailCenter: React.FC = () => {
         </div>
       </div>
 
+      {loadError && <div role="alert" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-sm">{loadError}</div>}
       {/* TAB 1: BROADCAST & CHECKLIST AKUN */}
       {activeTab === 'broadcast' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -456,10 +463,10 @@ export const AdminEmailCenter: React.FC = () => {
           <div className="lg:col-span-5 bg-stone-900 border border-stone-800 rounded-2xl p-5 flex flex-col">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-sm font-bold text-stone-100 flex items-center gap-2">
-                <Users className="w-4 h-4 text-amber-400" />
+                <Users className="w-4 h-4 text-blue-400" />
                 Checklist Akun Penerima
               </h2>
-              <span className="px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-xs font-bold">
+              <span className="px-2.5 py-1 rounded-full bg-blue-600/15 border border-blue-600/30 text-blue-300 text-xs font-bold">
                 {selectedEmails.size} dipilih
               </span>
             </div>
@@ -472,8 +479,8 @@ export const AdminEmailCenter: React.FC = () => {
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Cari nama, email, atau kota..."
-                  className="w-full pl-9 pr-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-xs text-stone-200 focus:border-cyan-500 outline-none"
+                  aria-label="Cari akun penerima" placeholder="Cari nama, email, atau kota..."
+                  className="w-full pl-9 pr-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-base sm:text-xs text-stone-200 focus:border-blue-600 outline-none"
                 />
               </div>
 
@@ -488,9 +495,9 @@ export const AdminEmailCenter: React.FC = () => {
                     key={seg.id}
                     type="button"
                     onClick={() => setFilterSegment(seg.id as any)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    className={`px-2.5 min-h-[44px] rounded-lg text-[11px] font-semibold border transition-colors ${
                       filterSegment === seg.id
-                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                        ? 'bg-blue-600/20 border-blue-600/50 text-blue-300'
                         : 'bg-stone-950 border-stone-800 text-stone-400 hover:text-stone-200'
                     }`}
                   >
@@ -503,7 +510,7 @@ export const AdminEmailCenter: React.FC = () => {
                 <button
                   type="button"
                   onClick={selectAllFiltered}
-                  className="text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1"
+                  className="text-blue-400 hover:text-blue-300 font-semibold flex items-center gap-1"
                 >
                   <CheckSquare className="w-3.5 h-3.5" />
                   <span>Pilih Semua ({filteredUsers.length})</span>
@@ -523,7 +530,7 @@ export const AdminEmailCenter: React.FC = () => {
             <div className="flex-1 max-h-[460px] overflow-y-auto space-y-2 pr-1">
               {loadingUsers ? (
                 <div className="py-12 text-center text-stone-500 text-xs flex flex-col items-center gap-2">
-                  <Loader2 className="w-5 h-5 animate-spin text-cyan-400" />
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-400" />
                   <span>Memuat daftar akun pengguna...</span>
                 </div>
               ) : filteredUsers.length === 0 ? (
@@ -538,7 +545,7 @@ export const AdminEmailCenter: React.FC = () => {
                       key={user.id}
                       className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                         checked
-                          ? 'bg-cyan-500/10 border-cyan-500/40'
+                          ? 'bg-blue-600/10 border-blue-600/40'
                           : 'bg-stone-950/70 border-stone-800 hover:border-stone-700'
                       }`}
                     >
@@ -546,7 +553,7 @@ export const AdminEmailCenter: React.FC = () => {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleEmail(user.email)}
-                        className="mt-1 w-4 h-4 rounded accent-cyan-500 shrink-0"
+                        className="mt-1 w-4 h-4 rounded accent-blue-600 shrink-0"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
@@ -554,7 +561,7 @@ export const AdminEmailCenter: React.FC = () => {
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                               user.isPro
-                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                ? 'bg-blue-600/15 text-blue-300 border border-blue-600/30'
                                 : 'bg-stone-800 text-stone-400'
                             }`}
                           >
@@ -580,15 +587,15 @@ export const AdminEmailCenter: React.FC = () => {
           <div className="lg:col-span-7 bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-stone-100 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-400" />
+                <Sparkles className="w-4 h-4 text-blue-400" />
                 Editor Pesan Custom
               </h2>
               <button
                 type="button"
                 onClick={() => setShowPreview(!showPreview)}
-                className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 min-h-[44px] rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-semibold flex items-center gap-1.5"
               >
-                <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                <Eye className="w-3.5 h-3.5 text-blue-400" />
                 <span>{showPreview ? 'Tutup Preview' : 'Lihat Preview Email'}</span>
               </button>
             </div>
@@ -598,9 +605,9 @@ export const AdminEmailCenter: React.FC = () => {
               <button
                 type="button"
                 onClick={() => applyPreset('version_update')}
-                className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`p-2.5 min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                   presetCategory === 'version_update'
-                    ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300'
+                    ? 'bg-blue-600/15 border-blue-600/50 text-blue-300'
                     : 'bg-stone-950 border-stone-800 text-stone-400 hover:text-stone-200'
                 }`}
               >
@@ -610,9 +617,9 @@ export const AdminEmailCenter: React.FC = () => {
               <button
                 type="button"
                 onClick={() => applyPreset('promo')}
-                className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`p-2.5 min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                   presetCategory === 'promo'
-                    ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                    ? 'bg-blue-600/15 border-blue-600/50 text-blue-300'
                     : 'bg-stone-950 border-stone-800 text-stone-400 hover:text-stone-200'
                 }`}
               >
@@ -622,7 +629,7 @@ export const AdminEmailCenter: React.FC = () => {
               <button
                 type="button"
                 onClick={() => applyPreset('maintenance')}
-                className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`p-2.5 min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                   presetCategory === 'maintenance'
                     ? 'bg-rose-500/15 border-rose-500/50 text-rose-300'
                     : 'bg-stone-950 border-stone-800 text-stone-400 hover:text-stone-200'
@@ -634,7 +641,7 @@ export const AdminEmailCenter: React.FC = () => {
               <button
                 type="button"
                 onClick={() => applyPreset('custom')}
-                className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`p-2.5 min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                   presetCategory === 'custom'
                     ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
                     : 'bg-stone-950 border-stone-800 text-stone-400 hover:text-stone-200'
@@ -647,7 +654,7 @@ export const AdminEmailCenter: React.FC = () => {
 
             {broadcastFeedback && (
               <div
-                className={`p-4 rounded-xl flex items-center gap-3 text-sm ${
+                role={broadcastFeedback.type==='error'?'alert':'status'} className={`p-4 rounded-xl flex items-center gap-3 text-sm ${
                   broadcastFeedback.type === 'success'
                     ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
                     : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'
@@ -669,14 +676,14 @@ export const AdminEmailCenter: React.FC = () => {
                 </div>
                 <div className="bg-stone-900 border border-stone-800 rounded-xl overflow-hidden">
                   <div className="p-4 border-b border-stone-800">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">{settings.appName}</div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-blue-400">{settings.appName}</div>
                     <div className="text-base font-bold text-white mt-1">{previewSample.title}</div>
                   </div>
                   <div className="p-4 text-xs text-stone-300 whitespace-pre-line leading-relaxed">
                     {previewSample.body}
                     {ctaText.trim() && (
                       <div className="mt-4">
-                        <span className="inline-block px-4 py-2 bg-amber-500 text-stone-950 font-bold rounded-lg">
+                        <span className="inline-block px-4 py-2 bg-[#2563EB] text-white font-bold rounded-lg">
                           {ctaText}
                         </span>
                       </div>
@@ -694,7 +701,7 @@ export const AdminEmailCenter: React.FC = () => {
                     type="text"
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-cyan-500 outline-none"
+                    className="w-full px-4 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-blue-600 outline-none"
                   />
                 </div>
 
@@ -706,7 +713,7 @@ export const AdminEmailCenter: React.FC = () => {
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full px-4 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-cyan-500 outline-none"
+                    className="w-full px-4 py-2.5 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-blue-600 outline-none"
                   />
                 </div>
 
@@ -721,7 +728,7 @@ export const AdminEmailCenter: React.FC = () => {
                           key={v}
                           type="button"
                           onClick={() => insertVariable(v)}
-                          className="px-2 py-0.5 rounded bg-stone-800 hover:bg-stone-700 text-[10px] font-mono text-amber-300"
+                          className="px-2 min-h-[44px] rounded bg-stone-800 hover:bg-stone-700 text-[10px] font-mono text-blue-300"
                         >
                           +{v}
                         </button>
@@ -732,7 +739,7 @@ export const AdminEmailCenter: React.FC = () => {
                     rows={8}
                     value={body}
                     onChange={(e) => setBody(e.target.value)}
-                    className="w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-cyan-500 outline-none leading-relaxed"
+                    className="w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-sm text-stone-100 focus:border-blue-600 outline-none leading-relaxed"
                   />
                 </div>
 
@@ -767,13 +774,13 @@ export const AdminEmailCenter: React.FC = () => {
 
             <div className="pt-4 border-t border-stone-800 flex items-center justify-between gap-4">
               <p className="text-xs text-stone-400">
-                Dikirim via FreeResend / SMTP terintegrasi ke akun yang dicentang.
+                Dikirim ke akun yang dicentang.
               </p>
               <button
                 type="button"
                 disabled={sendingBroadcast || selectedEmails.size === 0}
                 onClick={handleSendBroadcast}
-                className="px-6 py-3 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 transition-colors shrink-0"
+                className="px-6 py-3 bg-blue-600 hover:bg-[#1D4ED8] disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 transition-colors shrink-0"
               >
                 {sendingBroadcast ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 <span>Kirim ke {selectedEmails.size} Akun</span>
@@ -784,11 +791,12 @@ export const AdminEmailCenter: React.FC = () => {
       )}
 
       {/* TAB 2: KUSTOMISASI TEMPLATE OTOMATIS */}
+      {activeTab === 'templates' && !templates && (<div role="alert" className="p-6 rounded-2xl bg-stone-900 border border-stone-800 text-sm text-stone-300">Template belum termuat. Muat ulang halaman sebelum mengubah template agar data asli tidak tertimpa.</div>)}
       {activeTab === 'templates' && templates && (
         <div className="space-y-5">
           {templateFeedback && (
             <div
-              className={`p-4 rounded-xl flex items-center gap-3 text-sm ${
+              role={templateFeedback.type==='error'?'alert':'status'} className={`p-4 rounded-xl flex items-center gap-3 text-sm ${
                 templateFeedback.type === 'success'
                   ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
                   : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'
@@ -807,6 +815,7 @@ export const AdminEmailCenter: React.FC = () => {
             {(Object.keys(TEMPLATE_META) as TemplateKey[]).map((key) => {
               const meta = TEMPLATE_META[key];
               const item = templates[key];
+              if (!item) return (<div key={key} role="alert" className="bg-stone-900 border border-rose-500/30 rounded-2xl p-6 text-sm text-rose-300">Template {meta.label} tidak lengkap dari server. Muat ulang halaman.</div>);
               return (
                 <div key={key} className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-800 pb-4">
@@ -818,7 +827,7 @@ export const AdminEmailCenter: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => resetTemplateToDefault(key)}
-                        className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-semibold flex items-center gap-1.5"
+                        className="px-3 min-h-[44px] rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Reset Default</span>
@@ -833,7 +842,7 @@ export const AdminEmailCenter: React.FC = () => {
                               [key]: { ...item, enabled: e.target.checked },
                             })
                           }
-                          className="w-4 h-4 rounded accent-cyan-500"
+                          className="w-4 h-4 rounded accent-blue-600"
                         />
                         <span>Aktif</span>
                       </label>
@@ -885,7 +894,7 @@ export const AdminEmailCenter: React.FC = () => {
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <label className="text-xs font-medium text-stone-300">Isi Pesan</label>
-                      <span className="text-[11px] font-mono text-amber-400/90">
+                      <span className="text-[11px] font-mono text-blue-400/90">
                         Variabel: {meta.vars.join(', ')}
                       </span>
                     </div>
@@ -917,7 +926,7 @@ export const AdminEmailCenter: React.FC = () => {
               type="button"
               disabled={savingTemplates}
               onClick={handleSaveTemplates}
-              className="px-6 py-3 bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 shadow-xl"
+              className="px-6 py-3 bg-blue-600 hover:bg-[#1D4ED8] text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 shadow-xl"
             >
               {savingTemplates ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>Simpan Semua Contoh Teks Otomatis</span>
@@ -934,11 +943,12 @@ export const AdminEmailCenter: React.FC = () => {
             <button
               type="button"
               onClick={refreshLogs}
-              className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold text-stone-300"
+              className="px-3 min-h-[44px] rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold text-stone-300"
             >
               {loadingLogs ? 'Memuat...' : 'Refresh'}
             </button>
           </div>
+          {logsError && <div role="alert" className="m-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-sm">{logsError}</div>}
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-800">
               <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
@@ -961,10 +971,10 @@ export const AdminEmailCenter: React.FC = () => {
                   logs.map((log) => (
                     <tr key={log.id} className="hover:bg-stone-800/40">
                       <td className="px-5 py-3.5 text-xs text-stone-400 whitespace-nowrap">
-                        {new Date(log.sentAt).toLocaleString('id-ID')}
+                        {(()=>{const d=new Date(log.sentAt);return Number.isNaN(d.getTime())?'-':d.toLocaleString('id-ID',{timeZone:'Asia/Jakarta'});})()}
                       </td>
                       <td className="px-5 py-3.5 text-xs">
-                        <span className="px-2 py-0.5 rounded bg-stone-800 text-stone-300 font-semibold">
+                        <span className="px-2 min-h-[44px] rounded bg-stone-800 text-stone-300 font-semibold">
                           {log.category}
                         </span>
                       </td>

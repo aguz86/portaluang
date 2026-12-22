@@ -168,7 +168,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 type="button"
                 onClick={handleExportGoogleSheets}
                 title="Unduh File data transaksi dalam format CSV"
-                className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 transition-colors whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                 <span>Unduh File CSV</span>
@@ -178,7 +178,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 type="button"
                 onClick={handlePrint}
                 title="Cetak atau Simpan sebagai Laporan PDF"
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 border border-slate-200 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1.5 border border-slate-200 transition-colors whitespace-nowrap"
               >
                 <Printer className="w-4 h-4 text-slate-600" />
                 <span>Cetak PDF</span>
@@ -187,7 +187,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenQuickAdd}
-                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
                 <span>Tambah Transaksi</span>
@@ -346,9 +346,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onDeleteTransaction(tx.id)}
-                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                          className="w-11 h-11 min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
                           title="Hapus Transaksi"
-                          aria-label="Hapus Transaksi"
+                          aria-label={`Hapus transaksi ${tx.notes || tx.category || ""}`.trim()}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -379,7 +379,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                               setSelectedAccount('ALL');
                               setSelectedType('ALL');
                             }}
-                            className="mt-1 px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold transition-colors"
+                            className="mt-1 min-h-[44px] px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold transition-colors"
                           >
                             Reset Filter
                           </button>

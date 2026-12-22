@@ -179,8 +179,9 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteSnapshot(s.id)}
-                      className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                      className="w-11 h-11 min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                       title="Hapus Snapshot"
+                      aria-label={`Hapus snapshot ${s.date}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

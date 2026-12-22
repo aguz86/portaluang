@@ -50,6 +50,8 @@ export default function Register() {
   const otpFocusScrollTimer = useRef<number | undefined>(undefined);
   const otpRefocusTimer = useRef<number | undefined>(undefined);
 
+  const nextParam = searchParams.get("next") || "";
+  const safeNext = /^\/(affiliate|app)(\/|\?|$)/.test(nextParam) && !/[\\\u0000-\u001f]/.test(nextParam) ? nextParam : "";
   const initialPlanParam = searchParams.get("plan") as SubscriptionPlanId;
   const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
   const defaultPlan: SubscriptionPlanId = validPlanIds.includes(initialPlanParam) ? initialPlanParam : (getSavedSelectedPlan() || "free_trial");
@@ -58,12 +60,20 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [city, setCity] = useState("");
-  const [referralCode, setReferralCode] = useState(() =>
-    (searchParams.get("ref") || localStorage.getItem("pu_affiliate_ref") || "").trim().toUpperCase());
+  const [referralCode, setReferralCode] = useState(() => {
+    const v = (searchParams.get("ref") || localStorage.getItem("pu_affiliate_ref") || "").trim().toUpperCase();
+    return /^J\d{5}$/.test(v) ? v : "";
+  });
   const [referralMsg, setReferralMsg] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(defaultPlan);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   // OTP Verification State
   const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -81,7 +91,7 @@ export default function Register() {
   useEffect(() => {
     if (checkIsAuthenticated()) {
       saveSelectedPlan(defaultPlan);
-      navigate(`/checkout?plan=${defaultPlan}`, { replace: true });
+      navigate(safeNext || `/checkout?plan=${defaultPlan}`, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -802,6 +812,11 @@ export default function Register() {
   };
 
   const isPasswordValid = Object.values(criteria).every(Boolean);
+  const missingFields = [
+    !name.trim() ? "nama lengkap" : "",
+    !email.trim() ? "email" : "",
+    !isPasswordValid ? "kata sandi yang memenuhi semua kriteria keamanan" : "",
+  ].filter(Boolean);
   const selectedPlan = SUBSCRIPTION_PLANS.find((p) => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[0];
 
   const completeRegistration = async (claimToken?: string) => {
@@ -830,8 +845,13 @@ export default function Register() {
       } else if (data?.code === "account_exists") {
         setError(data.error || "Email ini sudah terdaftar. Masuk dengan kata sandi kamu.");
         return;
+      } else if (data?.code === "legacy_claim_required") {
+        // Jangan buat sesi lokal palsu tanpa token server: checkout/
+        // affiliate/WD akan menolak 401 padahal header tampil login.
+        setError(data.error || "Akun lama ini perlu diklaim dulu lewat kode OTP email. Masuk lalu ikuti arahan klaimnya.");
+        return;
       }
-      // legacy_claim_required / server belum siap: lanjut alur lama.
+      // Server belum siap (tanpa kode di atas): lanjut alur lama.
     } catch { /* server tidak terjangkau: pendaftaran lokal tetap jalan */ }
     saveUserRegistration(cleanName, cleanEmail, selectedPlanId, city.trim(), serverSubscription);
     // Alur legacy (belum ada token server): trial tetap diklaim ke
@@ -868,7 +888,7 @@ export default function Register() {
     }).catch(() => {});
 
     saveSelectedPlan(selectedPlanId);
-    navigate(`/checkout?plan=${selectedPlanId}`);
+    navigate(safeNext || `/checkout?plan=${selectedPlanId}`);
   };
 
   // v7: sesudah error tampil, form menyusut (error flex-none di
@@ -1006,6 +1026,11 @@ export default function Register() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || otpLoading) return;
+    setSubmitting(true);
+    try { await handleRegisterInner(); } finally { setSubmitting(false); }
+  };
+  const handleRegisterInner = async () => {
 
     if (!name.trim()) {
       setError("Mohon masukkan nama lengkap kamu");
@@ -1060,7 +1085,7 @@ export default function Register() {
       return;
     }
 
-    completeRegistration();
+    await completeRegistration();
   };
 
   return (
@@ -1079,13 +1104,13 @@ export default function Register() {
         </div>
 
         {error && (
-          <div role="alert" className="max-w-3xl mx-auto mb-6 bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-2xl text-sm font-medium flex items-center gap-3">
+          <div ref={errorRef} role="alert" className="max-w-3xl mx-auto mb-6 bg-rose-50 scroll-mt-24 border border-rose-200 text-rose-700 p-4 rounded-2xl text-sm font-medium flex items-center gap-3">
             <X className="w-5 h-5 shrink-0 text-rose-500" />
             <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleRegister} className="space-y-8">
+        <form noValidate onSubmit={handleRegister} className="space-y-8">
           <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
           {/* STEP 1: PILIH PAKET BERLANGGANAN */}
           <div className="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
@@ -1116,7 +1141,7 @@ export default function Register() {
                     aria-label={`${plan.name}, ${plan.durationLabel}${isTrialDisabled ? ", uji coba sudah diklaim" : ""}`}
                     onClick={() => handleSelectPlan(plan.id)}
                     disabled={isTrialDisabled}
-                    className={`relative p-5 rounded-2xl transition-all flex flex-col justify-between text-left border ${
+                    className={`relative p-5 rounded-2xl transition-all flex flex-col justify-between text-left border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${
                       isTrialDisabled
                         ? "bg-slate-50 border-slate-200 opacity-55 cursor-not-allowed"
                         : isSelected
@@ -1228,7 +1253,7 @@ export default function Register() {
               <button
                 type="button"
                 onClick={scrollToForm}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors shadow-sm self-start sm:self-auto"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors shadow-sm self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
               >
                 <span>Isi Nama &amp; Email</span>
                 <ChevronDown className="w-3.5 h-3.5" />
@@ -1263,13 +1288,13 @@ export default function Register() {
                   ref={nameInputRef}
                   id="register-name"
                   name="name"
-                  autoComplete="name"
+                  autoComplete="name" autoCapitalize="words" enterKeyHint="next"
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => { setName(e.target.value); setError(""); }}
                   placeholder="Contoh: Budi Santoso"
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base sm:text-sm outline-none transition-all"
                 />
               </div>
 
@@ -1281,12 +1306,12 @@ export default function Register() {
                   id="register-email"
                   name="email"
                   autoComplete="email"
-                  inputMode="email"
+                  inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint="next"
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
+                  onChange={(e) => { setEmail(e.target.value); setError(""); }}
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base sm:text-sm outline-none transition-all"
                   placeholder="nama.kamu@email.com"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
@@ -1301,12 +1326,12 @@ export default function Register() {
                 <input
                   id="register-city"
                   name="city"
-                  autoComplete="address-level2"
+                  autoComplete="address-level2" autoCapitalize="words" enterKeyHint="next"
                   type="text"
                   required
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
+                  onChange={(e) => { setCity(e.target.value); setError(""); }}
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base sm:text-sm outline-none transition-all"
                   placeholder="Contoh: Jakarta"
                 />
               </div>
@@ -1324,21 +1349,22 @@ export default function Register() {
                   onBlur={async () => {
                     const code = referralCode.trim().toUpperCase();
                     if (!code) return;
+                    if (!/^J\d{5}$/.test(code)) { setReferralMsg("Kode referral adalah ID JargonPayment afiliator, format J diikuti 5 digit, contoh J00002."); return; }
                     try {
                       const r = await fetch(`/api/affiliate/validate?code=${encodeURIComponent(code)}&email=${encodeURIComponent(email.trim().toLowerCase())}`);
                       const d = await safeParseJson(r);
                       setReferralMsg(d?.valid ? "Kode referral valid, terima kasih sudah mendukung afiliator kamu." : (d?.error || "Kode referral tidak ditemukan."));
                     } catch { setReferralMsg(""); }
                   }}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all uppercase"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base sm:text-sm outline-none transition-all uppercase"
                   placeholder="Contoh: J00002 (boleh dikosongkan)"
-                  autoComplete="off"
+                  autoComplete="off" autoCapitalize="characters" spellCheck={false} enterKeyHint="next"
                 />
                 <div className="text-xs text-slate-500 mt-1.5">
                   Punya kode dari afiliator? Kode referral sama dengan ID JargonPayment afiliator itu, contoh J00002. Tidak punya? Kosongkan saja, pendaftaran tetap jalan.
                 </div>
                 {referralMsg && (
-                  <div role="status" className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>
+                  <div role={referralMsg.includes("valid,") ? "status" : "alert"} aria-live="polite" className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>
                 )}
               </div>
 
@@ -1350,7 +1376,7 @@ export default function Register() {
                   <input
                     id="register-password"
                     name="password"
-                    autoComplete="new-password"
+                    autoComplete="new-password" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
                     type={showPassword ? "text" : "password"}
                     required
                     maxLength={64}
@@ -1360,7 +1386,10 @@ export default function Register() {
                       setPassword(e.target.value);
                       setError("");
                     }}
-                    className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-11 text-slate-900 text-sm sm:text-base outline-none transition-all"
+                    onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+                    onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+                    onBlur={() => setCapsLock(false)}
+                    className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-14 text-slate-900 text-base sm:text-sm outline-none transition-all"
                     placeholder="8-64 karakter, huruf besar/kecil, angka, spesial"
                   />
                   <button
@@ -1368,19 +1397,21 @@ export default function Register() {
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                     aria-pressed={showPassword}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] grid place-items-center text-slate-400 hover:text-slate-600 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 </div>
+                {capsLock && <p role="status" aria-live="polite" className="mt-1.5 text-xs font-semibold text-amber-700">Caps Lock menyala — huruf kata sandi jadi besar semua, kata sandi bisa tidak cocok.</p>}
               </div>
 
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={!isPasswordValid || !name.trim() || !email.trim() || otpLoading}
-                  className={`w-full min-h-[48px] py-3.5 px-5 font-bold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-all ${
-                    !isPasswordValid || !name.trim() || !email.trim() || otpLoading
+                  disabled={!isPasswordValid || !name.trim() || !email.trim() || otpLoading || submitting}
+                  aria-describedby={missingFields.length ? "register-submit-hint" : undefined}
+                  className={`w-full min-h-[48px] py-3.5 px-5 font-bold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${
+                    !isPasswordValid || !name.trim() || !email.trim() || otpLoading || submitting
                       ? "bg-slate-200 text-slate-400 cursor-not-allowed"
                       : "bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm shadow-blue-600/20"
                   }`}
@@ -1401,6 +1432,11 @@ export default function Register() {
                     </>
                   )}
                 </button>
+                {missingFields.length > 0 && !otpLoading && !submitting && (
+                  <p id="register-submit-hint" role="status" aria-live="polite" className="mt-2 text-xs leading-relaxed text-slate-500">
+                    Tombol daftar aktif setelah kamu mengisi {missingFields.join(", ")}.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1484,7 +1520,7 @@ export default function Register() {
                 </p>
                 <div className="mt-4 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
                   Sudah punya akun sebelumnya?{" "}
-                  <Link to="/login" className="text-[#2563EB] hover:text-[#1D4ED8] font-bold">
+                  <Link to={safeNext ? `/login?next=${encodeURIComponent(safeNext)}` : "/login"} className="inline-flex min-h-[44px] items-center text-[#2563EB] hover:text-[#1D4ED8] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 rounded-lg">
                     Masuk di sini
                   </Link>
                 </div>
@@ -1527,7 +1563,7 @@ export default function Register() {
                 onClick={() => { if (!otpLoading) setOtpModalOpen(false); }}
                 aria-label="Tutup verifikasi OTP"
                 aria-disabled={otpLoading || undefined}
-                className={`min-w-[44px] min-h-[44px] -mr-2 shrink-0 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 touch-manipulation ${otpLoading ? "opacity-40" : ""}`}
+                className={`min-w-[44px] min-h-[44px] -mr-2 shrink-0 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${otpLoading ? "opacity-40" : ""}`}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1547,7 +1583,7 @@ export default function Register() {
               </div>
             )}
 
-            <form id="otp-verify-form" onSubmit={handleVerifyOtp} className="space-y-3 pb-1">
+            <form noValidate id="otp-verify-form" onSubmit={handleVerifyOtp} className="space-y-3 pb-1">
               <div>
                 <label htmlFor="otp-code" className="block text-[11px] sm:text-xs font-bold uppercase tracking-wide text-slate-600 mb-1.5">
                   Masukkan 6 digit kode OTP
@@ -1590,7 +1626,7 @@ export default function Register() {
                   autoComplete="one-time-code"
                   maxLength={6}
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) => { setOtpCode(e.target.value.replace(/\D/g, "")); setOtpError(""); }}
                   placeholder="••••••"
                   className="w-full min-h-[52px] scroll-mb-28 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-3 py-2.5 text-slate-900 font-mono text-lg sm:text-2xl text-center tracking-[0.3em] [text-indent:0.3em] outline-none tabular-nums"
                 />
@@ -1602,7 +1638,7 @@ export default function Register() {
                     type="button"
                     disabled={resendCooldown > 0 || otpLoading}
                     onClick={requestRegisterOtp}
-                    className="min-h-[44px] px-3 -mr-3 shrink-0 inline-flex items-center whitespace-nowrap text-[13px] text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400 touch-manipulation"
+                    className="min-h-[44px] px-3 -mr-3 shrink-0 inline-flex items-center whitespace-nowrap text-[13px] text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400 touch-manipulation rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {resendCooldown > 0 ? `Kirim Ulang (${resendCooldown}s)` : "Kirim Ulang OTP"}
                 </button>
@@ -1629,7 +1665,7 @@ export default function Register() {
                   type="submit"
                   form="otp-verify-form"
                   aria-disabled={otpLoading || otpCode.length !== 6 || undefined}
-                  className={`w-full min-h-[48px] py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold rounded-2xl text-[13px] sm:text-sm flex items-center justify-center gap-2 transition-colors touch-manipulation ${otpLoading || otpCode.length !== 6 ? "opacity-50" : ""}`}
+                  className={`w-full min-h-[48px] py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold rounded-2xl text-[13px] sm:text-sm flex items-center justify-center gap-2 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${otpLoading || otpCode.length !== 6 ? "opacity-50" : ""}`}
                 >
                   {otpLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   <span>Verifikasi &amp; Lanjutkan</span>

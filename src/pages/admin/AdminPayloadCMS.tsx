@@ -377,7 +377,7 @@ async function prepareCmsImage(file: File): Promise<PreparedCmsImage> {
   }
 }
 
-const inputCls = 'w-full bg-stone-950 border border-stone-800 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500';
+const inputCls = 'w-full bg-stone-950 border border-stone-800 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-[#2563EB]';
 const labelCls = 'block text-xs font-bold uppercase tracking-wide text-stone-400 mb-1.5';
 
 // Pratinjau blok gambar: berkas unggahan draf tidak bisa dibuka publik,
@@ -746,6 +746,7 @@ export const AdminPayloadCMS: React.FC = () => {
   const publish = async () => {
     if (!selected) return;
     const saved = await saveDraft();
+    if (!saved) return; // simpan draf gagal: jangan publish versi lama
     const id = saved?.entry?.id || selected.id;
     if (!id) return;
     await call('publish', `/api/admin/cms/studio/entry/${encodeURIComponent(id)}/publish`, {
@@ -1112,25 +1113,26 @@ export const AdminPayloadCMS: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
-            <Layers className="w-6 h-6 text-amber-400" /> CMS Terintegrasi
+            <Layers className="w-6 h-6 text-[#2563EB]" /> CMS Terintegrasi
           </h1>
           <p className="text-sm text-stone-400 mt-1 max-w-3xl leading-relaxed">
             Kelola artikel, FAQ, halaman, banner, dan media langsung dari dashboard admin. Gambar bisa diunggah biner ke Supabase (PNG/JPEG/WebP/GIF maks 2 MB) dan hanya tampil publik sesudah diterbitkan.
             Semua tersimpan di Supabase dan tampil di domain Portal Uang yang sama, tanpa domain tambahan.
           </p>
         </div>
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200 flex items-start gap-2.5 max-w-md">
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 min-h-[44px] text-sm text-emerald-200 flex items-start gap-2.5 max-w-md">
           <Database className="w-5 h-5 shrink-0 mt-0.5" />
           <span><strong>Aktif dan self-hosted.</strong> Payload asli butuh runtime Next.js terpisah, jadi CMS ini dibangun menyatu agar ringan, Rp0, dan tidak merusak aplikasi.</span>
         </div>
       </div>
 
       {message && (
-        <div className={`p-4 rounded-xl flex items-center gap-3 text-sm ${message.type === 'success'
+        <div role={message.type === 'error' ? 'alert' : 'status'} className={`p-4 rounded-xl flex items-center gap-3 text-sm ${message.type === 'success'
           ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
           : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'}`}>
           {message.type === 'success' ? <CheckCircle2 className="w-5 h-5 shrink-0" /> : <AlertTriangle className="w-5 h-5 shrink-0" />}
           <span>{message.text}</span>
+          {message.type === 'error' && <button type="button" onClick={() => load(selected?.id)} className="ml-auto shrink-0 min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-black">Coba Lagi</button>}
         </div>
       )}
 
@@ -1185,8 +1187,8 @@ export const AdminPayloadCMS: React.FC = () => {
             key={c.id}
             type="button"
             onClick={() => { setCollection(c.id); selectEntry(null); }}
-            className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors ${collection === c.id
-              ? 'bg-amber-500 text-stone-950 border-amber-500'
+            className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border text-sm font-bold transition-colors ${collection === c.id
+              ? 'bg-[#2563EB] text-white border-[#2563EB]'
               : 'bg-stone-900 text-stone-300 border-stone-800 hover:bg-stone-800'}`}
           >
             {c.icon} {c.label}
@@ -1205,7 +1207,7 @@ export const AdminPayloadCMS: React.FC = () => {
             <button
               type="button"
               onClick={() => selectEntry(blankEntry(collection))}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-black"
             >
               <Plus className="w-4 h-4" /> Baru
             </button>
@@ -1231,7 +1233,7 @@ export const AdminPayloadCMS: React.FC = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-bold text-sm text-stone-100 leading-snug">{entry.title || '(Tanpa judul)'}</span>
-                    <span className={`shrink-0 text-[11px] font-black px-2 py-1 rounded-full ${entry.publishedSnapshot
+                    <span className={`shrink-0 text-[11px] font-black px-2 py-1 min-h-[44px] rounded-full ${entry.publishedSnapshot
                       ? 'bg-emerald-500/15 text-emerald-300'
                       : 'bg-yellow-500/15 text-yellow-300'}`}>
                       {entry.publishedSnapshot ? 'TERBIT' : 'DRAF'}
@@ -1264,10 +1266,10 @@ export const AdminPayloadCMS: React.FC = () => {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setShowPreview((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
+                  <button type="button" onClick={() => setShowPreview((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
                     <Eye className="w-4 h-4" /> {showPreview ? 'Sembunyikan Pratinjau' : 'Pratinjau'}
                   </button>
-                  <button type="button" onClick={() => setShowHistory((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
+                  <button type="button" onClick={() => setShowHistory((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
                     <History className="w-4 h-4" /> Versi ({selected.history?.length || 0})
                   </button>
                 </div>
@@ -1687,14 +1689,14 @@ export const AdminPayloadCMS: React.FC = () => {
 
               {showPreview && (
                 <div className="rounded-2xl border border-stone-800 bg-stone-950 p-5">
-                  <div className="text-xs font-black uppercase tracking-wide text-amber-400 mb-3">Pratinjau</div>
+                  <div className="text-xs font-black uppercase tracking-wide text-[#2563EB] mb-3">Pratinjau</div>
                   <h3 className="text-xl font-bold text-stone-100">{selected.title || '(Tanpa judul)'}</h3>
                   {selected.excerpt && <p className="text-sm text-stone-400 mt-2">{selected.excerpt}</p>}
                   {previewSrc && <img src={previewSrc} alt={selected.altText || selected.title || 'Pratinjau media'} className="mt-3 max-h-64 w-auto rounded-xl border border-stone-800 object-contain" />}
                   {selected.mediaUrl && <p className="text-xs text-stone-500 mt-2 break-all">Media: {selected.mediaUrl}{selected.altText ? ` · ${selected.altText}` : ''}</p>}
                   <SafeMarkdown className="prose prose-invert max-w-none mt-4 text-sm leading-relaxed">{selected.content || '_Belum ada isi._'}</SafeMarkdown>
                   {collection === 'banner' && selected.ctaLabel && (
-                    <span className="inline-block mt-4 px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-sm font-black">{selected.ctaLabel}</span>
+                    <span className="inline-block mt-4 px-4 py-2 min-h-[44px] rounded-xl bg-[#2563EB] text-white text-sm font-black">{selected.ctaLabel}</span>
                   )}
                 </div>
               )}
@@ -1715,7 +1717,7 @@ export const AdminPayloadCMS: React.FC = () => {
                         onClick={() => call('restore', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/restore`, {
                           method: 'POST', body: JSON.stringify({ versionId: v.id, expectedVersion: selected.version }),
                         }, selected.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-50"
                       >
                         <RotateCcw className="w-4 h-4" /> Pulihkan
                       </button>
@@ -1725,14 +1727,14 @@ export const AdminPayloadCMS: React.FC = () => {
               )}
 
               <div className="flex flex-wrap gap-2 pt-1">
-                <button type="button" disabled={busy !== ''} onClick={saveDraft} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-700 text-stone-100 text-sm font-bold hover:bg-stone-800 disabled:opacity-50">
+                <button type="button" disabled={busy !== ''} onClick={saveDraft} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-700 text-stone-100 text-sm font-bold hover:bg-stone-800 disabled:opacity-50">
                   {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Simpan Draf
                 </button>
-                <button type="button" disabled={busy !== ''} onClick={publish} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 text-sm font-black disabled:opacity-50">
+                <button type="button" disabled={busy !== ''} onClick={publish} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 text-sm font-black disabled:opacity-50">
                   {busy === 'publish' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Terbitkan
                 </button>
                 {selected.id && selected.publishedSnapshot && (
-                  <button type="button" disabled={busy !== ''} onClick={() => call('unpublish', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST', body: JSON.stringify({ expectedVersion: selected.version }) }, selected.id)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-sm font-bold disabled:opacity-50">
+                  <button type="button" disabled={busy !== ''} onClick={() => call('unpublish', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST', body: JSON.stringify({ expectedVersion: selected.version }) }, selected.id)} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-sm font-bold disabled:opacity-50">
                     <EyeOff className="w-4 h-4" /> Tarik dari Publik
                   </button>
                 )}
@@ -1745,7 +1747,7 @@ export const AdminPayloadCMS: React.FC = () => {
                       call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE', body: JSON.stringify({ expectedVersion: selected.version }) })
                         .then((data) => { if (data) { try { localStorage.removeItem(cmsDraftKey(selected)); } catch { /* abaikan */ } selectEntry(null); } });
                     }}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm font-bold disabled:opacity-50"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm font-bold disabled:opacity-50"
                   >
                     <Trash2 className="w-4 h-4" /> Hapus
                   </button>

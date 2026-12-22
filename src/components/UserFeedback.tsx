@@ -135,7 +135,7 @@ export const UserFeedbackHost: React.FC = () => {
               type="button"
               aria-label="Tutup pemberitahuan"
               onClick={() => setToasts((prev) => prev.filter((item) => item.id !== toast.id))}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-current opacity-70 transition hover:bg-black/5 hover:opacity-100"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-current opacity-70 transition hover:bg-black/5 hover:opacity-100"
             >
               <X className="h-4 w-4" />
             </button>
@@ -174,7 +174,7 @@ export const UserFeedbackHost: React.FC = () => {
                 type="button"
                 aria-label="Tutup"
                 onClick={() => closeDialog(false)}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
               </button>

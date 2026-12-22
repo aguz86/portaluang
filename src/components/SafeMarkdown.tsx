@@ -2,7 +2,8 @@ import React from 'react';
 import Markdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import remarkGfm from 'remark-gfm';
-import { sanitizeHtml, isSafeUrl } from '../utils/security';
+import { sanitizeHtml } from '../utils/security';
+import { useLanguage } from '../i18n';
 import { Link } from 'react-router-dom';
 import { isValidInternalRoute } from '../utils/internalRoutes';
 
@@ -14,10 +15,15 @@ interface SafeMarkdownProps {
 
 const slugifyHeading = (text: string): string =>
   String(text || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
     .trim()
-    .replace(/\s+/g, '-');
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 80)
+    .replace(/^-+|-+$/g, '');
 
 const extractTextFromReactNode = (node: React.ReactNode): string => {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -28,108 +34,175 @@ const extractTextFromReactNode = (node: React.ReactNode): string => {
   return '';
 };
 
+/**
+ * URL konten CMS lebih ketat dari isSafeUrl umum:
+ * - "/\host-lain" dan "//host-lain" ditolak (browser membacanya
+ *   sebagai protocol-relative ke host lain).
+ * - backslash dan karakter kontrol di mana pun ditolak.
+ * - skema hanya http/https/mailto/tel; path relatif/fragment boleh.
+ */
+const parseContentUrl = (raw: unknown): { href: string; external: boolean } | null => {
+  if (typeof raw !== 'string') return null;
+  const href = raw.trim();
+  if (!href || /[\u0000-\u0020\u007f\\]/.test(href)) return null;
+  if (href.startsWith('//')) return null;
+  if (href.startsWith('#') || href.startsWith('?')) return { href, external: false };
+  if (href.startsWith('/')) return { href, external: false };
+
+  const scheme = href.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (scheme) {
+    if (!['http', 'https', 'mailto', 'tel'].includes(scheme)) return null;
+    if (scheme === 'mailto' || scheme === 'tel') return { href, external: false };
+    try {
+      const parsed = new URL(href);
+      const sameHost = ['portaluang.id', 'www.portaluang.id'].includes(parsed.hostname.toLowerCase());
+      return { href, external: !sameHost };
+    } catch {
+      return null;
+    }
+  }
+  // Path relatif tanpa skema (mis. "harga" atau "./harga").
+  return { href, external: false };
+};
+
+const cleanTitle = (title: unknown): string | undefined =>
+  typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : undefined;
+
+const cleanDimension = (value: unknown): number | undefined => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n > 0 && n <= 10000 ? Math.round(n) : undefined;
+};
+
 export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className, theme = 'dark' }) => {
-  const cleanContent = sanitizeHtml(children || '');
+  const { lang } = useLanguage();
+  const isEn = lang === 'en';
+  const cleanContent = sanitizeHtml(typeof children === 'string' ? children : '');
   const isLight = theme === 'light';
 
+  // ID heading unik per render: judul sama berulang tidak lagi
+  // menghasilkan id dobel yang membuat tautan jangkar salah sasaran.
+  const headingCounts = new Map<string, number>();
+  const headingId = (node: React.ReactNode): string | undefined => {
+    const base = slugifyHeading(extractTextFromReactNode(node));
+    if (!base) return undefined;
+    const seen = headingCounts.get(base) || 0;
+    headingCounts.set(base, seen + 1);
+    return seen === 0 ? base : `${base}-${seen + 1}`;
+  };
+  const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
+    ({ children: hChildren }: any) => (
+      <Tag id={headingId(hChildren)} className="scroll-mt-24 break-words">
+        {hChildren}
+      </Tag>
+    );
+
   return (
-    <div className={className}>
+    <div className={typeof className === 'string' ? className : undefined}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw]}
         components={{
-          h1: ({ children: hChildren, ...props }) => {
-            const id = slugifyHeading(extractTextFromReactNode(hChildren));
-            return (
-              <h1 id={id || undefined} className="scroll-mt-24" {...props}>
-                {hChildren}
-              </h1>
-            );
-          },
-          h2: ({ children: hChildren, ...props }) => {
-            const id = slugifyHeading(extractTextFromReactNode(hChildren));
-            return (
-              <h2 id={id || undefined} className="scroll-mt-24" {...props}>
-                {hChildren}
-              </h2>
-            );
-          },
-          h3: ({ children: hChildren, ...props }) => {
-            const id = slugifyHeading(extractTextFromReactNode(hChildren));
-            return (
-              <h3 id={id || undefined} className="scroll-mt-24" {...props}>
-                {hChildren}
-              </h3>
-            );
-          },
-          a: ({ href, children: aChildren, ...props }) => {
-            const safe = isSafeUrl(href);
-            if (!safe || !href) {
-              return <span className={`underline decoration-dotted ${isLight ? 'text-slate-400' : 'text-stone-400'}`}>{aChildren}</span>;
+          h1: heading('h1'),
+          h2: heading('h2'),
+          h3: heading('h3'),
+          h4: heading('h4'),
+          h5: heading('h5'),
+          h6: heading('h6'),
+          a: ({ href, title, children: aChildren }: any) => {
+            const parsed = parseContentUrl(href);
+            if (!parsed) {
+              return <span className={`underline decoration-dotted break-words ${isLight ? 'text-slate-400' : 'text-stone-400'}`}>{aChildren}</span>;
             }
-
-            const isExternal = href.startsWith('http://') || href.startsWith('https://');
+            const linkText = extractTextFromReactNode(aChildren).trim();
             // Tautan internal dari konten CMS: route harus benar-benar
             // ada; yang rusak tampil sebagai teks, bukan link 404.
-            if (!isExternal && href.startsWith('/') && !isValidInternalRoute(href)) {
-              return <span className={`underline decoration-dotted ${isLight ? 'text-slate-400' : 'text-stone-400'}`}>{aChildren}</span>;
-            }
-            if (!isExternal && href.startsWith('/')) {
+            if (parsed.href.startsWith('/')) {
+              if (!isValidInternalRoute(parsed.href)) {
+                return <span className={`underline decoration-dotted break-words ${isLight ? 'text-slate-400' : 'text-stone-400'}`}>{aChildren}</span>;
+              }
               return (
-                <Link to={href} className={`${isLight ? 'text-[#2563EB] hover:text-[#1D4ED8]' : 'text-amber-500 hover:text-amber-400'} hover:underline transition-colors`}>
+                <Link
+                  to={parsed.href}
+                  title={cleanTitle(title)}
+                  className={`${isLight ? 'text-[#2563EB] hover:text-[#1D4ED8]' : 'text-blue-300 hover:text-blue-200'} hover:underline transition-colors break-words rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2`}
+                >
                   {aChildren}
                 </Link>
               );
             }
             return (
               <a
-                href={href}
-                target={isExternal ? '_blank' : undefined}
-                rel={isExternal ? 'noopener noreferrer nofollow' : undefined}
-                className={`${isLight ? 'text-[#2563EB] hover:text-[#1D4ED8]' : 'text-amber-500 hover:text-amber-400'} hover:underline transition-colors`}
-                {...props}
+                href={parsed.href}
+                title={cleanTitle(title)}
+                target={parsed.external ? '_blank' : undefined}
+                rel={parsed.external ? 'noopener noreferrer nofollow' : undefined}
+                aria-label={
+                  parsed.external && linkText
+                    ? `${linkText} (${isEn ? 'opens in new tab' : 'buka tab baru'})`
+                    : undefined
+                }
+                className={`${isLight ? 'text-[#2563EB] hover:text-[#1D4ED8]' : 'text-blue-300 hover:text-blue-200'} hover:underline transition-colors break-words rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2`}
               >
                 {aChildren}
               </a>
             );
           },
-          img: ({ src, alt, ...props }) => {
-            if (!isSafeUrl(src)) {
+          img: ({ src, alt, title, width, height }: any) => {
+            const parsed = parseContentUrl(src);
+            if (!parsed || /^(mailto|tel):/i.test(parsed.href)) {
               return null;
             }
             return (
               <img
-                src={src}
-                alt={alt || 'Image'}
+                src={parsed.href}
+                alt={typeof alt === 'string' && alt.trim() ? alt.trim().slice(0, 300) : isEn ? 'Image' : 'Gambar'}
+                title={cleanTitle(title)}
+                width={cleanDimension(width)}
+                height={cleanDimension(height)}
                 loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className={`rounded-2xl border ${isLight ? 'border-slate-200' : 'border-stone-800'} my-4 max-w-full h-auto`}
-                {...props}
               />
             );
           },
-          table: ({ children: tChildren }) => (
-            <div className={`overflow-x-auto my-5 rounded-2xl border ${isLight ? 'border-slate-200' : 'border-stone-800'}`}>
+          table: ({ children: tChildren }: any) => (
+            <div
+              role="region"
+              tabIndex={0}
+              aria-label={isEn ? 'Table, scroll sideways to see all columns' : 'Tabel, geser ke samping untuk melihat semua kolom'}
+              className={`overflow-x-auto my-5 rounded-2xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${isLight ? 'border-slate-200' : 'border-stone-800'}`}
+            >
               <table className={`min-w-full divide-y text-sm ${isLight ? 'divide-slate-200' : 'divide-stone-800'}`}>{tChildren}</table>
             </div>
           ),
-          th: ({ children: thChildren }) => (
-            <th className={`px-4 py-2.5 text-left text-[13px] font-bold uppercase tracking-wide ${isLight ? 'bg-blue-50 text-[#1E3A8A] border-b-2 border-blue-200' : 'bg-blue-950/60 text-blue-200 border-b-2 border-blue-900/60'}`}>
+          th: ({ children: thChildren }: any) => (
+            <th scope="col" className={`px-4 py-2.5 text-left text-[13px] font-bold uppercase tracking-wide ${isLight ? 'bg-blue-50 text-[#1E3A8A] border-b-2 border-blue-200' : 'bg-blue-950/60 text-blue-200 border-b-2 border-blue-900/60'}`}>
               {thChildren}
             </th>
           ),
-          td: ({ children: tdChildren }) => (
-            <td className={`px-4 py-2.5 border-t ${isLight ? 'border-slate-100 text-slate-700' : 'border-stone-800/70 text-stone-300'}`}>{tdChildren}</td>
+          td: ({ children: tdChildren }: any) => (
+            <td className={`px-4 py-2.5 border-t break-words ${isLight ? 'border-slate-100 text-slate-700' : 'border-stone-800/70 text-stone-300'}`}>{tdChildren}</td>
           ),
-          blockquote: ({ children: bChildren }) => (
-            <blockquote className={`border-l-4 pl-4 pr-3 py-2 rounded-r-xl my-4 italic ${isLight ? 'border-[#2563EB]/70 bg-blue-50/70 text-slate-700' : 'border-amber-500/70 bg-stone-900/70 text-stone-300'}`}>
+          blockquote: ({ children: bChildren }: any) => (
+            <blockquote className={`border-l-4 pl-4 pr-3 py-2 rounded-r-xl my-4 italic break-words ${isLight ? 'border-[#2563EB]/70 bg-blue-50/70 text-slate-700' : 'border-blue-400/70 bg-stone-900/70 text-stone-300'}`}>
               {bChildren}
             </blockquote>
+          ),
+          pre: ({ children: pChildren }: any) => (
+            <pre className={`overflow-x-auto max-w-full rounded-2xl border p-4 my-4 text-sm ${isLight ? 'border-slate-200 bg-slate-50 text-slate-800' : 'border-stone-800 bg-stone-900 text-stone-200'}`}>
+              {pChildren}
+            </pre>
+          ),
+          code: ({ children: cChildren, className: codeClassName }: any) => (
+            <code className={`${typeof codeClassName === 'string' ? codeClassName : ''} break-words`}>
+              {cChildren}
+            </code>
           ),
           // Blok kolom/galeri CMS: class penanda dari editor dipetakan ke
           // layout aman di sini. Class lain dari konten tidak diteruskan,
           // jadi konten tidak bisa menyuntikkan gaya sembarang.
-          div: ({ className, children: dChildren }) => {
+          div: ({ className, children: dChildren }: any) => {
             const cls = String(className || '');
             if (cls.includes('cms-columns-3')) {
               return <div className="grid grid-cols-1 md:grid-cols-3 gap-4 my-5">{dChildren}</div>;

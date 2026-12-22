@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Clock, Gift, Sparkles, TimerOff, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Gift, HelpCircle, RotateCcw, Sparkles, TimerOff, XCircle } from 'lucide-react';
 
 /**
  * Badge status pembayaran bersama: warna sama di checkout/invoice,
@@ -10,7 +10,7 @@ import { CheckCircle2, Clock, Gift, Sparkles, TimerOff, XCircle } from 'lucide-r
  * - Gagal: merah tua (teks putih)
  * Label bahasa Indonesia awam; mode EN diterjemahkan kamus i18n.
  */
-export type PaymentStatusKind = 'paid' | 'pending' | 'expired' | 'failed' | 'free_trial' | 'compensation' | 'unknown';
+export type PaymentStatusKind = 'paid' | 'pending' | 'expired' | 'failed' | 'free_trial' | 'compensation' | 'refunded' | 'unknown';
 
 export function paymentStatusKind(status?: string | null): PaymentStatusKind {
   const s = String(status || '').trim().toUpperCase();
@@ -20,6 +20,7 @@ export function paymentStatusKind(status?: string | null): PaymentStatusKind {
   if (['FAILED', 'FAILURE', 'GAGAL', 'CANCELLED', 'CANCELED', 'DENY', 'REJECTED', 'DITOLAK'].includes(s)) return 'failed';
   if (['FREE_TRIAL', 'TRIAL'].includes(s)) return 'free_trial';
   if (['COMPENSATION', 'KOMPENSASI'].includes(s)) return 'compensation';
+  if (['REFUND', 'REFUNDED', 'PENGEMBALIAN', 'DIKEMBALIKAN', 'VOID', 'VOIDED', 'CHARGEBACK'].includes(s)) return 'refunded';
   return 'unknown';
 }
 
@@ -30,6 +31,7 @@ const LABELS: Record<PaymentStatusKind, string> = {
   failed: 'Gagal',
   free_trial: 'Uji Coba Gratis',
   compensation: 'Kompensasi',
+  refunded: 'Dikembalikan',
   unknown: 'Status belum diketahui',
 };
 
@@ -40,6 +42,7 @@ const LIGHT: Record<PaymentStatusKind, string> = {
   failed: 'bg-red-700 text-white border-red-800',
   free_trial: 'bg-blue-100 text-blue-800 border-blue-300',
   compensation: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+  refunded: 'bg-slate-100 text-slate-800 border-slate-400',
   unknown: 'bg-slate-100 text-slate-700 border-slate-300',
 };
 
@@ -50,17 +53,19 @@ const DARK: Record<PaymentStatusKind, string> = {
   failed: 'bg-red-800 text-red-50 border-red-600',
   free_trial: 'bg-blue-500/20 text-blue-300 border-blue-400/50',
   compensation: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50',
+  refunded: 'bg-slate-400/20 text-slate-200 border-slate-400/50',
   unknown: 'bg-slate-500/20 text-slate-200 border-slate-400/50',
 };
 
-const ICONS: Record<PaymentStatusKind, React.ComponentType<{ className?: string }>> = {
+const ICONS: Record<PaymentStatusKind, React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>> = {
   paid: CheckCircle2,
   pending: Clock,
   expired: TimerOff,
   failed: XCircle,
   free_trial: Sparkles,
   compensation: Gift,
-  unknown: Clock,
+  refunded: RotateCcw,
+  unknown: HelpCircle,
 };
 
 interface PaymentStatusBadgeProps {
@@ -83,10 +88,10 @@ export const PaymentStatusBadge: React.FC<PaymentStatusBadgeProps> = ({
   const colors = variant === 'dark' ? DARK[kind] : LIGHT[kind];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold whitespace-nowrap ${colors} ${className}`}
+      className={`inline-flex max-w-full items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${colors} ${className}`}
     >
-      <Icon className="w-3.5 h-3.5 shrink-0" />
-      <span>{label || LABELS[kind]}</span>
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{label || LABELS[kind]}</span>
     </span>
   );
 };

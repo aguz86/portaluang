@@ -54,16 +54,24 @@ export const AdminCoupons: React.FC = () => {
   };
 
   const token = () => localStorage.getItem('adminToken') || localStorage.getItem('admin_token');
+  // Simpan kupon wajib terbukti (target60 v5): cek res.ok + success,
+  // gagal jaringan/401/500 -> toast jelas dan form edit tidak tertutup
+  // (UI tidak optimistis, jadi tidak ada kupon palsu yang tampil aktif).
   const saveItem = async (coupon: Coupon) => {
-    const res = await fetch('/api/admin/coupons/item', {
-      method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}` },
-      body: JSON.stringify({ coupon }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!data.success) { adminToast(data.error || 'Gagal menyimpan ke server.', 'error'); return false; }
-    await fetchCoupons();
-    return true;
+    try {
+      const res = await fetch('/api/admin/coupons/item', {
+        method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}` },
+        body: JSON.stringify({ coupon }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { adminToast(data.error || `Gagal menyimpan ke server (HTTP ${res.status}). Perubahan dibatalkan, cek sesi admin lalu coba lagi.`, 'error'); return false; }
+      await fetchCoupons();
+      return true;
+    } catch {
+      adminToast('Gagal menghubungi server. Kupon belum tersimpan, cek koneksi/sesi admin lalu coba lagi.', 'error');
+      return false;
+    }
   };
 
   const handleAdd = () => {
@@ -89,10 +97,14 @@ export const AdminCoupons: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (!(await adminConfirm('Hapus kupon ini?', { title: 'Hapus kupon', confirmLabel: 'Hapus kupon' }))) return;
-    const res = await fetch(`/api/admin/coupons/${encodeURIComponent(id)}`, {
-      method: 'DELETE', headers: { 'Authorization': `Bearer ${token()}` } });
-    const data = await res.json().catch(() => ({}));
-    if (!data.success) adminToast(data.error || 'Gagal menghapus kupon.', 'error');
+    try {
+      const res = await fetch(`/api/admin/coupons/${encodeURIComponent(id)}`, {
+        method: 'DELETE', headers: { 'Authorization': `Bearer ${token()}` } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) adminToast(data.error || `Gagal menghapus kupon (HTTP ${res.status}).`, 'error');
+    } catch {
+      adminToast('Gagal menghubungi server. Kupon belum terhapus, coba lagi.', 'error');
+    }
     await fetchCoupons();
   };
 

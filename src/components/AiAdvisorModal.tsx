@@ -120,7 +120,7 @@ export const AiAdvisorModal: React.FC<AiAdvisorModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-11 h-11 shrink-0 text-slate-400 hover:text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-xl transition-colors flex items-center justify-center"
+            className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-xl transition-colors flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>

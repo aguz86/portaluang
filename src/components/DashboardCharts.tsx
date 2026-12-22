@@ -37,8 +37,18 @@ const tooltipStyle = {
   color: 'var(--ut-ink)',
 };
 
-const axisTickFormatter = (val: number) =>
-  val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`;
+const axisTickFormatter = (val: number) => {
+  const n = Number.isFinite(val) ? val : 0;
+  const abs = Math.abs(n);
+  if (abs >= 1000000) {
+    const jt = n / 1000000;
+    return `${Number.isInteger(jt) ? jt.toFixed(0) : jt.toFixed(1).replace('.', ',')}Jt`;
+  }
+  if (abs >= 1000) return `${Math.round(n / 1000)}rb`;
+  return `${Math.round(n)}`;
+};
+
+const tooltipFormatter = (val: number) => formatRupiah(Number.isFinite(val) ? val : 0);
 
 export const CashFlowChart: React.FC<{
   data: CashFlowPoint[];
@@ -52,7 +62,7 @@ export const CashFlowChart: React.FC<{
         <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
         <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
         <YAxis stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
-        <Tooltip contentStyle={tooltipStyle} formatter={(val: number) => formatRupiah(val)} />
+        <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
         <Bar dataKey="income" name={incomeLabel} fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
         <Bar dataKey="expense" name={expenseLabel} fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
       </BarChart>
@@ -60,30 +70,34 @@ export const CashFlowChart: React.FC<{
       <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
         <defs>
           <linearGradient id="cobaltIncomeGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.26} />
-            <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+            <stop offset="5%" stopColor="#2563EB" stopOpacity={0.26} />
+            <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
           </linearGradient>
-          <linearGradient id="emeraldExpGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#10B981" stopOpacity={0.24} />
-            <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+          <linearGradient id="slateExpenseGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="#94A3B8" stopOpacity={0.24} />
+            <stop offset="95%" stopColor="#94A3B8" stopOpacity={0} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--ut-chart-grid)" vertical={false} />
         <XAxis dataKey="month" stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} />
         <YAxis stroke="var(--ut-chart-tick)" fontSize={11} tickLine={false} axisLine={false} tickFormatter={axisTickFormatter} />
-        <Tooltip contentStyle={tooltipStyle} formatter={(val: number) => formatRupiah(val)} />
-        <Area type="monotone" dataKey="income" name={incomeLabel} stroke="#3B82F6" fillOpacity={1} fill="url(#cobaltIncomeGrad)" strokeWidth={2.5} />
-        <Area type="monotone" dataKey="expense" name={expenseLabel} stroke="#10B981" fillOpacity={1} fill="url(#emeraldExpGrad)" strokeWidth={2.5} />
+        <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
+        <Area type="monotone" dataKey="income" name={incomeLabel} stroke="#2563EB" fillOpacity={1} fill="url(#cobaltIncomeGrad)" strokeWidth={2.5} />
+        <Area type="monotone" dataKey="expense" name={expenseLabel} stroke="#64748B" fillOpacity={1} fill="url(#slateExpenseGrad)" strokeWidth={2.5} />
       </AreaChart>
     )}
   </ResponsiveContainer>
 );
 
-export const ExpenseDonutChart: React.FC<{ data: ExpenseSlice[] }> = ({ data }) => (
+export const ExpenseDonutChart: React.FC<{ data: ExpenseSlice[] }> = ({ data }) => {
+  const safeData = (Array.isArray(data) ? data : []).filter(
+    (slice) => slice && Number.isFinite(slice.value) && slice.value > 0
+  );
+  return (
   <ResponsiveContainer width="100%" height="100%">
     <PieChart>
       <Pie
-        data={data}
+        data={safeData}
         cx="50%"
         cy="50%"
         innerRadius={52}
@@ -92,14 +106,15 @@ export const ExpenseDonutChart: React.FC<{ data: ExpenseSlice[] }> = ({ data }) 
         dataKey="value"
         stroke="none"
       >
-        {data.map((_, index) => (
+        {safeData.map((_, index) => (
           <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
         ))}
       </Pie>
       <Tooltip
         contentStyle={{ ...tooltipStyle, borderRadius: '12px' }}
-        formatter={(val: number) => formatRupiah(val)}
+        formatter={tooltipFormatter}
       />
     </PieChart>
   </ResponsiveContainer>
-);
+  );
+};

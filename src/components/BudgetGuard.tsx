@@ -97,8 +97,8 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
     { done: sinkingFunds.length > 0, label: 'Buat target tabungan', tab: 'sinking_funds' as ActiveTab },
   ];
   const showOnboarding = !onboardingDismissed && steps.some((step) => !step.done);
-  const totalSaved = sinkingFunds.reduce((sum, fund) => sum + fund.currentAmount, 0);
-  const totalTarget = sinkingFunds.reduce((sum, fund) => sum + fund.targetAmount, 0);
+  const totalSaved = sinkingFunds.reduce((sum, fund) => sum + (Number.isFinite(fund.currentAmount) ? fund.currentAmount : 0), 0);
+  const totalTarget = sinkingFunds.reduce((sum, fund) => sum + (Number.isFinite(fund.targetAmount) ? fund.targetAmount : 0), 0);
   const savingPercent = totalTarget > 0 ? Math.min(100, Math.round((totalSaved / totalTarget) * 100)) : 0;
 
   return (
@@ -113,7 +113,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
             <button
               type="button"
               aria-label="Tutup onboarding"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-slate-500"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               onClick={() => {
                 if (onboardingKey) window.localStorage.setItem(onboardingKey, '1');
                 setOnboardingDismissed(true);
@@ -129,7 +129,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
                   type="button"
                   disabled={step.done}
                   onClick={() => (step.action ? step.action() : step.tab && setActiveTab(step.tab))}
-                  className="flex min-h-11 w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left text-sm font-semibold text-slate-800 disabled:opacity-70"
+                  className="flex min-h-11 w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left text-sm font-semibold text-slate-800 disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
                   {step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">{index + 1}</span>}
                   <span>{step.label}{step.done ? ' · selesai' : ''}</span>
@@ -137,7 +137,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
               </li>
             ))}
           </ol>
-          <Link to="/visi-misi" className="mt-4 inline-flex min-h-11 items-center text-sm font-bold text-[#2563EB]">
+          <Link to="/visi-misi" className="mt-4 inline-flex min-h-11 items-center rounded-xl px-2 text-sm font-bold text-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
             Baca visi misi Portal Uang
           </Link>
         </div>
@@ -167,7 +167,7 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
               Isi anggaran dulu, nanti sisa aman harianmu muncul di sini.
             </p>
           )}
-          <button type="button" onClick={() => setActiveTab('zero_based')} className="mt-4 min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">
+          <button type="button" onClick={() => setActiveTab('zero_based')} className="mt-4 min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
             Lihat anggaran
           </button>
         </article>
@@ -196,15 +196,15 @@ export const BudgetGuard: React.FC<BudgetGuardProps> = ({
           {sinkingFunds.length > 0 ? (
             <>
               <p className="mt-3 text-2xl font-extrabold tabular-nums text-slate-900">{savingPercent}%</p>
-              <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={savingPercent} aria-valuemin={0} aria-valuemax={100}>
-                <div className="h-full rounded-full bg-emerald-500" style={{ width: `${savingPercent}%` }} />
+              <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Kemajuan target tabungan" aria-valuenow={savingPercent} aria-valuemin={0} aria-valuemax={100}>
+                <div className="h-full rounded-full bg-[#2563EB]" style={{ width: `${savingPercent}%` }} />
               </div>
               <p className="mt-2 text-sm text-slate-600">{formatRupiah(totalSaved)} dari {formatRupiah(totalTarget)} terkumpul.</p>
             </>
           ) : (
             <p className="mt-3 text-sm leading-relaxed text-slate-600">Belum ada target. Satu target kecil pun cukup untuk mulai.</p>
           )}
-          <button type="button" onClick={() => setActiveTab('sinking_funds')} className="mt-4 min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700">
+          <button type="button" onClick={() => setActiveTab('sinking_funds')} className="mt-4 min-h-11 rounded-xl bg-slate-100 px-4 text-sm font-bold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
             Lihat tabungan
           </button>
         </article>

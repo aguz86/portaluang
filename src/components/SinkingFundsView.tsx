@@ -173,7 +173,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 type="button"
                 onClick={closeFundForm}
                 aria-label="Tutup"
-                className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -273,7 +273,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedFundForAction(null)}
-                className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                aria-label="Tutup"
+                className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -370,7 +371,8 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onDeleteSinkingFund(fund.id)}
-                  className="w-9 h-9 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                  className="w-11 h-11 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                  aria-label={`Hapus target tabungan ${fund.name}`}
                   title="Hapus Pos Target"
                 >
                   <Trash2 className="w-4 h-4" />

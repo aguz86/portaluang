@@ -541,7 +541,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsAdding(false)}
-                className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-700 flex items-center justify-center"
+                aria-label="Tutup tambah aset"
+                className="w-11 h-11 min-w-11 min-h-11 rounded-xl bg-slate-100 text-slate-600 hover:text-slate-700 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -603,7 +604,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         setTickerQuery('');
                         setName('');
                       }}
-                      className="text-xs text-slate-500 hover:text-rose-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white"
+                      className="min-h-11 text-xs text-slate-600 hover:text-rose-600 flex items-center gap-1 px-3 py-2 rounded-lg hover:bg-white"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>Ganti</span>
@@ -1053,7 +1054,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsTxOpen(false)}
-                    className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                    aria-label="Tutup transaksi investasi"
+                    className="w-11 h-11 min-w-11 min-h-11 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"
                   >
                     <X className="w-4 h-4" />
                   </button>

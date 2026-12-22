@@ -37,17 +37,23 @@ function dialogRoot(overlay: Element): Element {
   return overlay.querySelector('[role="dialog"]') || overlay;
 }
 
+function isEnabled(button: HTMLButtonElement | null): button is HTMLButtonElement {
+  return !!button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+}
+
 function findCloseButton(overlay: Element): HTMLButtonElement | null {
   const marked = overlay.querySelector<HTMLButtonElement>('[data-modal-close]');
-  if (marked) return marked;
+  if (isEnabled(marked)) return marked;
   const labelled = overlay.querySelector<HTMLButtonElement>(
     'button[aria-label="Tutup"], button[aria-label="Close"]'
   );
-  if (labelled) return labelled;
+  if (isEnabled(labelled)) return labelled;
   const buttons = Array.from(overlay.querySelectorAll<HTMLButtonElement>('button'));
   return (
-    buttons.find((button) => CLOSE_TEXTS.has((button.textContent || '').trim().toLowerCase())) ||
-    null
+    buttons.find(
+      (button) =>
+        isEnabled(button) && CLOSE_TEXTS.has((button.textContent || '').trim().toLowerCase())
+    ) || null
   );
 }
 

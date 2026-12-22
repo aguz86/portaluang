@@ -237,7 +237,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-      <div className="bg-white border border-slate-200/80 rounded-3xl w-full max-w-sm shadow-[0_20px_50px_rgba(15,23,42,0.12)] overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label={mode === 'setup' ? 'Buat PIN Keamanan' : 'Masukkan PIN'} className="bg-white border border-slate-200/80 rounded-3xl w-full max-w-sm shadow-[0_20px_50px_rgba(15,23,42,0.12)] overflow-y-auto max-h-[calc(100dvh-2rem)]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-2xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
@@ -247,7 +247,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
           </h2>
           <button
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] grid place-items-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+            className="min-w-[44px] min-h-[44px] grid place-items-center text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
             aria-label="Tutup"
           >
             <X className="w-5 h-5" />
@@ -258,11 +258,11 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
           <p className="text-sm text-slate-500 leading-relaxed">
             {mode === 'setup'
               ? 'Buat PIN untuk mengenkripsi dan melindungi file cadanganmu.'
-              : 'Masukkan PIN kamu untuk mendekripsi atau mengunduh file file.'}
+              : 'Masukkan PIN kamu untuk mendekripsi atau mengunduh file cadangan.'}
           </p>
 
           {error && (
-            <div className="flex items-start gap-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-sm">
+            <div role="alert" className="flex items-start gap-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-sm">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <p>{error}</p>
             </div>
@@ -278,6 +278,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
                 onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
                 className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                 placeholder="••••"
+                autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
                 autoFocus
                 maxLength={8}
               />
@@ -293,6 +294,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
                   onChange={(e) => setConfirmPin(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 focus:bg-white text-center tracking-[0.5em] text-lg font-mono transition-all"
                   placeholder="••••"
+                  autoComplete="new-password"
                   maxLength={8}
                 />
               </div>
@@ -303,13 +305,13 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, onClose, onSuccess, 
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-3 rounded-2xl text-sm font-semibold text-slate-600 bg-slate-100 hover:text-slate-900 hover:bg-slate-200/80 transition-colors whitespace-nowrap"
+              className="flex-1 min-h-[44px] px-4 py-3 rounded-2xl text-sm font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] bg-slate-100 hover:text-slate-900 hover:bg-slate-200/80 transition-colors whitespace-nowrap"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="flex-1 px-4 py-3 rounded-2xl text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors shadow-sm whitespace-nowrap"
+              className="flex-1 min-h-[44px] px-4 py-3 rounded-2xl text-sm font-semibold text-white bg-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 hover:bg-[#1D4ED8] transition-colors shadow-sm whitespace-nowrap"
             >
               Lanjut
             </button>

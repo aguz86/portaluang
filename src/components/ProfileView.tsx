@@ -685,7 +685,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
-                className="w-9 h-9 text-slate-400 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
+                aria-label="Tutup"
+                className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>

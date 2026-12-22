@@ -1758,7 +1758,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center"
+            className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>

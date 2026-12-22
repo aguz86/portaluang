@@ -42,14 +42,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         aria-modal="true"
         aria-labelledby="confirm-modal-title"
         aria-describedby="confirm-modal-message"
-        className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col"
+        className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
       >
         <div className="p-6 flex flex-col items-center text-center space-y-3">
           <div className={`w-12 h-12 rounded-full border flex items-center justify-center ${primary ? 'bg-blue-50 border-blue-200' : 'bg-rose-50 border-rose-200'}`}>
             <AlertTriangle className={`w-6 h-6 ${primary ? 'text-[#2563EB]' : 'text-rose-600'}`} />
           </div>
           <h3 id="confirm-modal-title" className="text-lg font-bold text-slate-900">{title}</h3>
-          <p id="confirm-modal-message" className="text-sm text-slate-500">{message}</p>
+          <p id="confirm-modal-message" className="text-sm text-slate-600">{message}</p>
         </div>
         <div className="sheet-actions p-4 bg-slate-50 border-t border-slate-100 flex gap-3">
           <button
@@ -57,7 +57,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             type="button"
             data-modal-close
             onClick={onCancel}
-            className="flex-1 min-h-[48px] py-2.5 px-4 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-100 transition-colors"
+            className="flex-1 min-h-[48px] py-2.5 px-4 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
           >
             Batal
           </button>
@@ -69,7 +69,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               onConfirm();
               onCancel();
             }}
-            className={`flex-1 min-h-[48px] py-2.5 px-4 rounded-xl text-white text-sm font-bold transition-colors shadow-sm ${primary ? 'bg-[#2563EB] hover:bg-[#1D4ED8]' : 'bg-rose-600 hover:bg-rose-700'}`}
+            className={`flex-1 min-h-[48px] py-2.5 px-4 rounded-xl text-white text-sm font-bold transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${primary ? 'bg-[#2563EB] hover:bg-[#1D4ED8] focus-visible:ring-[#2563EB]' : 'bg-rose-600 hover:bg-rose-700 focus-visible:ring-rose-600'}`}
           >
             {confirmLabel}
           </button>

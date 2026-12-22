@@ -165,7 +165,7 @@ export const AdminBanners: React.FC = () => {
                   <button type="button" aria-label="Turunkan urutan" disabled={index === banners.length - 1} onClick={() => move(index, 1)} className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-800 text-stone-200 disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
                   <button
                     type="button" onClick={() => update(banner.id, { active: !banner.active })}
-                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold ${banner.active ? 'bg-emerald-600 text-white' : 'bg-stone-800 text-stone-300'}`}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold ${banner.active ? 'bg-emerald-600 text-white' : 'bg-stone-800 text-stone-300'}`}
                   >
                     {banner.active ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                     {banner.active ? 'Aktif' : 'Nonaktif'}
@@ -219,7 +219,7 @@ export const AdminBanners: React.FC = () => {
                       <button
                         key={option.value} type="button" onClick={() => update(banner.id, { color: option.value as BannerColor })}
                         aria-pressed={banner.color === option.value}
-                        className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-3 text-xs font-bold ${banner.color === option.value ? 'border-white bg-stone-800 text-white' : 'border-stone-700 text-stone-300'}`}
+                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-bold ${banner.color === option.value ? 'border-white bg-stone-800 text-white' : 'border-stone-700 text-stone-300'}`}
                       >
                         <span className={`h-3.5 w-3.5 rounded-full ${option.swatch}`} /> {option.label}
                       </button>

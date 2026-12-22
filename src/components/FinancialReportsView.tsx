@@ -209,9 +209,9 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               type="button"
               onClick={handleExportGoogleSheets}
               title="Unduh file CSV kompatibel Google Sheets & Excel"
-              className="px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 transition-colors whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs font-semibold flex items-center gap-1.5 border border-blue-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <FileSpreadsheet className="w-4 h-4 text-[#2563EB]" />
               <span>Unduh File CSV</span>
             </button>
 
@@ -219,7 +219,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               type="button"
               onClick={handlePrint}
               title="Cetak atau Simpan sebagai Laporan PDF"
-              className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
             >
               <Printer className="w-4 h-4" />
               <span>Cetak PDF</span>

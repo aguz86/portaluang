@@ -69,6 +69,7 @@ export const AdminContactTickets: React.FC = () => {
   const [newSubject, setNewSubject] = useState('');
   const [newSubjectEn, setNewSubjectEn] = useState('');
   const [savingSubjects, setSavingSubjects] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,14 +78,16 @@ export const AdminContactTickets: React.FC = () => {
       const res = await fetch('/api/admin/contact-tickets', {
         headers: { Authorization: `Bearer ${token()}` },
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal memuat tiket kontak.');
-      setTickets(data.tickets || []);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal memuat tiket kontak.');
+      setLoadFailed(false);
+      setTickets(Array.isArray(data.tickets) ? data.tickets.filter((t: any) => t && typeof t.id === 'string') : []);
       if (data.counts) setCounts(data.counts);
       if (Array.isArray(data.subjects)) setSubjects(data.subjects.map(toSubjectOption).filter((x: SubjectOption) => x.label));
       if (Array.isArray(data.defaultSubjects)) setDefaultSubjects(data.defaultSubjects.map(toSubjectOption).filter((x: SubjectOption) => x.label));
       setSubjectsCustomized(Boolean(data.subjectsCustomized));
     } catch (e: any) {
+      setLoadFailed(true);
       setError(e.message || 'Gagal memuat tiket kontak.');
     } finally {
       setLoading(false);
@@ -98,7 +101,7 @@ export const AdminContactTickets: React.FC = () => {
     return tickets.filter((t) => {
       if (filter !== 'all' && t.status !== filter) return false;
       if (!q) return true;
-      return [t.ticketNumber, t.name, t.email, t.subject, t.message]
+      return [t.ticketNumber, t.name, t.email, t.subject, t.message].map((x) => String(x || ''))
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -120,8 +123,8 @@ export const AdminContactTickets: React.FC = () => {
           ...(selectedId === ticket.id ? { adminNote: noteDraft } : {}),
         }),
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal memperbarui status tiket.');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data.ticket) throw new Error(data?.error || 'Gagal memperbarui status tiket.');
       setTickets((prev) => prev.map((t) => (t.id === ticket.id ? data.ticket : t)));
       setCounts((prev) => ({
         ...prev,
@@ -192,6 +195,7 @@ export const AdminContactTickets: React.FC = () => {
   };
 
   const saveSubjects = async (next: SubjectOption[]) => {
+    if (loadFailed) { setError('Daftar subjek belum termuat. Muat ulang dulu sebelum menyimpan agar daftar asli di database tidak tertimpa.'); return; }
     const cleaned = next
       .map((x) => ({ label: x.label.trim(), labelEn: x.labelEn.trim() || x.label.trim() }))
       .filter((x) => x.label.length >= 3 && x.label.toLowerCase() !== 'lainnya' && x.label.toLowerCase() !== 'other');
@@ -205,8 +209,8 @@ export const AdminContactTickets: React.FC = () => {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
         body: JSON.stringify({ subjects: cleaned }),
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal menyimpan daftar subjek.');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal menyimpan daftar subjek.');
       setSubjects(Array.isArray(data.subjects) ? data.subjects.map(toSubjectOption) : cleaned);
       setSubjectsCustomized(true);
       setNotice('Daftar subjek kontak (ID & EN) tersimpan di Supabase dan langsung berlaku di halaman kontak. Pilihan Lainnya/Other selalu ada otomatis.');
@@ -246,7 +250,7 @@ export const AdminContactTickets: React.FC = () => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
-            <Ticket className="w-6 h-6 text-rose-400" /> Tiket Kontak
+            <Ticket className="w-6 h-6 text-[#2563EB]" /> Tiket Kontak
           </h1>
           <p className="text-sm text-stone-400 mt-1">
             Monitoring case dari form kontak. Nomor tiket dibuat otomatis berurutan
@@ -268,9 +272,10 @@ export const AdminContactTickets: React.FC = () => {
             key={tab.key}
             type="button"
             onClick={() => setFilter(tab.key)}
+            aria-pressed={filter === tab.key}
             className={`min-h-[52px] rounded-2xl border px-3 py-2 text-left transition-colors ${
               filter === tab.key
-                ? 'border-rose-500 bg-rose-500/10 text-white'
+                ? 'border-[#2563EB] bg-[#2563EB]/10 text-white'
                 : 'border-stone-800 bg-stone-900/60 text-stone-300 hover:border-stone-700'
             }`}
           >
@@ -285,15 +290,16 @@ export const AdminContactTickets: React.FC = () => {
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label="Cari tiket kontak"
           placeholder="Cari nomor tiket, nama, email, atau subjek…"
-          className="w-full bg-transparent outline-none text-sm text-stone-100 placeholder:text-stone-500"
+          className="w-full bg-transparent outline-none text-base sm:text-sm text-stone-100 placeholder:text-stone-500"
         />
       </label>
 
       <section className="p-4 rounded-2xl border border-stone-800 bg-stone-900/60 space-y-3">
         <div>
           <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-            <ListChecks className="w-5 h-5 text-rose-400" /> Daftar Subjek Kontak (Custom Admin)
+            <ListChecks className="w-5 h-5 text-[#2563EB]" /> Daftar Subjek Kontak (Custom Admin)
           </h2>
           <p className="text-xs text-stone-400 mt-1 leading-relaxed">
             Pilihan subjek dwibahasa di halaman kontak: kolom pertama Bahasa Indonesia, kolom kedua English (mode EN).
@@ -312,7 +318,7 @@ export const AdminContactTickets: React.FC = () => {
                 onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? { ...x, label: e.target.value } : x)))}
                 aria-label={`Subjek Indonesia ${index + 1}`}
                 placeholder="Subjek (ID)"
-                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
               />
               <input
                 value={item.labelEn}
@@ -320,18 +326,18 @@ export const AdminContactTickets: React.FC = () => {
                 onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? { ...x, labelEn: e.target.value } : x)))}
                 aria-label={`Subject English ${index + 1}`}
                 placeholder="Subject (EN)"
-                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-sky-500"
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
               />
-              <button type="button" aria-label="Naikkan subjek" onClick={() => moveSubject(index, -1)} disabled={index === 0}
-                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
+              <button type="button" aria-label={`Naikkan subjek ${item.label || index + 1}`} onClick={() => moveSubject(index, -1)} disabled={index === 0}
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
                 <ArrowUp className="w-4 h-4" />
               </button>
-              <button type="button" aria-label="Turunkan subjek" onClick={() => moveSubject(index, 1)} disabled={index === subjects.length - 1}
-                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
+              <button type="button" aria-label={`Turunkan subjek ${item.label || index + 1}`} onClick={() => moveSubject(index, 1)} disabled={index === subjects.length - 1}
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
                 <ArrowDown className="w-4 h-4" />
               </button>
-              <button type="button" aria-label="Hapus subjek" onClick={() => setSubjects((prev) => prev.filter((_, i) => i !== index))}
-                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-rose-600 text-stone-100 inline-flex items-center justify-center">
+              <button type="button" aria-label={`Hapus subjek ${item.label || index + 1}`} onClick={() => setSubjects((prev) => prev.filter((_, i) => i !== index))}
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-stone-800 hover:bg-rose-600 text-stone-100 inline-flex items-center justify-center">
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
@@ -354,8 +360,9 @@ export const AdminContactTickets: React.FC = () => {
                 setNewSubjectEn('');
               }
             }}
+            aria-label="Subjek baru Indonesia"
             placeholder="Subjek baru (ID), contoh: Kemitraan bisnis"
-            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
+            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
           />
           <input
             value={newSubjectEn}
@@ -363,19 +370,19 @@ export const AdminContactTickets: React.FC = () => {
             onChange={(e) => setNewSubjectEn(e.target.value)}
             placeholder="New subject (EN), e.g. Business partnership"
             aria-label="Subjek baru English"
-            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-sky-500"
+            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
           />
           <button type="button" disabled={newSubject.trim().length < 3}
             onClick={() => { setSubjects((prev) => [...prev, { label: newSubject.trim(), labelEn: newSubjectEn.trim() || newSubject.trim() }]); setNewSubject(''); setNewSubjectEn(''); }}
             className="min-h-[44px] px-4 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-100 text-sm font-bold inline-flex items-center gap-1.5">
             <Plus className="w-4 h-4" /> Tambah
           </button>
-          <button type="button" disabled={savingSubjects} onClick={() => saveSubjects(subjects)}
-            className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center gap-1.5">
+          <button type="button" disabled={savingSubjects || loadFailed} onClick={() => saveSubjects(subjects)}
+            className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center gap-1.5">
             {savingSubjects ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Simpan Subjek
           </button>
           {defaultSubjects.length > 0 && (
-            <button type="button" disabled={savingSubjects} onClick={() => saveSubjects(defaultSubjects)}
+            <button type="button" disabled={savingSubjects || loadFailed} onClick={() => saveSubjects(defaultSubjects)}
               className="min-h-[44px] px-4 rounded-xl border border-stone-700 text-stone-200 text-sm font-bold">
               Kembalikan Bawaan
             </button>
@@ -383,11 +390,18 @@ export const AdminContactTickets: React.FC = () => {
         </div>
       </section>
 
-      {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">{error}</div>}
-      {notice && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">{notice}</div>}
+      {error && (
+        <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex flex-wrap items-center gap-3">
+          <span className="flex-1 min-w-[200px]">{error}</span>
+          {loadFailed && (
+            <button type="button" onClick={load} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold">Coba Lagi</button>
+          )}
+        </div>
+      )}
+      {notice && <div role="status" className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">{notice}</div>}
 
       {loading ? (
-        <div className="flex items-center gap-2 text-stone-400 text-sm py-8">
+        <div role="status" className="flex items-center gap-2 text-stone-400 text-sm py-8">
           <Loader2 className="w-5 h-5 animate-spin" /> Memuat tiket kontak…
         </div>
       ) : visible.length === 0 ? (
@@ -419,12 +433,16 @@ export const AdminContactTickets: React.FC = () => {
                 )}
                 <div className="text-sm text-stone-300 mt-0.5 break-words">
                   {t.name} ·{' '}
-                  <a href={`mailto:${t.email}`} className="text-sky-300 hover:underline inline-flex items-center gap-1">
-                    <Mail className="w-3.5 h-3.5" /> {t.email}
-                  </a>
+                  {/^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(String(t.email || '')) ? (
+                    <a href={`mailto:${t.email}`} className="text-blue-300 hover:underline inline-flex items-center gap-1">
+                      <Mail className="w-3.5 h-3.5" /> {t.email}
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1"><Mail className="w-3.5 h-3.5" /> {String(t.email || '-')}</span>
+                  )}
                 </div>
                 <p className="text-sm text-stone-300 leading-relaxed mt-2 whitespace-pre-wrap break-words">
-                  {selectedId === t.id ? t.message : t.message.length > 220 ? `${t.message.slice(0, 220)}…` : t.message}
+                  {selectedId === t.id ? String(t.message || '') : String(t.message || '').length > 220 ? `${String(t.message).slice(0, 220)}…` : String(t.message || '')}
                 </p>
               </div>
 
@@ -515,8 +533,8 @@ export const AdminContactTickets: React.FC = () => {
                       rows={2}
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Contoh: menunggu balasan pengguna…"
-                      className="mt-1.5 w-full rounded-xl border border-stone-800 bg-stone-900 px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-rose-500"
+                      placeholder="Contoh: sudah dibalas lewat email, menunggu balasan pengguna…"
+                      className="mt-1.5 w-full rounded-xl border border-stone-800 bg-stone-900 px-3 py-2.5 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
                     />
                   </label>
                 </div>

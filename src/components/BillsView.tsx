@@ -380,8 +380,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteBill(bill.id)}
-                        className="min-w-[44px] min-h-[44px] text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                        className="min-w-[44px] min-h-[44px] text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                         title="Hapus Tagihan"
+                        aria-label={`Hapus tagihan ${bill.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -424,8 +425,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteBill(bill.id)}
-                      className="min-w-[44px] min-h-[44px] text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
+                      className="min-w-[44px] min-h-[44px] text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                       title="Hapus Tagihan"
+                      aria-label={`Hapus tagihan ${bill.name}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

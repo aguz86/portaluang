@@ -696,7 +696,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsDataModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>Unduh File / Cadangan</span>
@@ -705,7 +705,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               <button
                 type="button"
                 onClick={handleApplyPreset}
-                className="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Wand2 className="w-3.5 h-3.5" />
                 <span>Otomatis 50/30/20</span>
@@ -714,7 +714,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsAdding(!isAdding)}
-                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
                 <span>Tambah Pos</span>

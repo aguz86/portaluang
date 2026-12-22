@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
@@ -14,7 +14,7 @@ export default function Login() {
   const { lang } = useLanguage();
   const en = lang === "en";
   const nextParam = searchParams.get("next") || "";
-  const safeNext = /^\/(checkout|app|affiliate)(\/|\?|$)/.test(nextParam) ? nextParam : "";
+  const safeNext = /^\/(checkout|app|affiliate)(\/|\?|$)/.test(nextParam) && !/[\\\u0000-\u001f]/.test(nextParam) ? nextParam : "";
   const nextPlan = safeNext ? new URLSearchParams(safeNext.split("?")[1] || "").get("plan") : null;
 
   const [email, setEmail] = useState(() => getRememberedEmail() || "");
@@ -25,6 +25,12 @@ export default function Login() {
   const [error, setError] = useState("");
   const [capsLock, setCapsLock] = useState(false);
   const [claimRequired, setClaimRequired] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
+  const registerHref = `/register${nextPlan||safeNext ? `?${[nextPlan?`plan=${encodeURIComponent(nextPlan)}`:"",safeNext?`next=${encodeURIComponent(safeNext)}`:""].filter(Boolean).join("&")}` : ""}`;
+  const forgotHref = `/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ""}`;
 
   useEffect(() => {
     const remembered = getRememberedEmail();
@@ -37,12 +43,17 @@ export default function Login() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError(en ? "Enter a valid email address." : "Masukkan alamat email yang valid.");
+    setError("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      setError(en ? "Enter a valid email address, e.g. name@email.com" : "Masukkan alamat email yang valid, misalnya nama@email.com");
       return;
     }
-    setError("");
+    if (!password) {
+      setError(en ? "Enter your password" : "Masukkan kata sandi kamu");
+      return;
+    }
     setLoading(true);
+    setClaimRequired(false);
 
     try {
       const res = await fetch("/api/auth/login", {
@@ -63,7 +74,7 @@ export default function Login() {
         setError(data?.error || (en ? "This legacy account must be claimed first via email OTP." : "Akun lama ini perlu diklaim dulu lewat kode OTP email."));
         return;
       }
-      setError(data?.error || (en ? "Incorrect email or password." : "Email atau kata sandi salah."));
+      setError(data?.success ? (en ? "Your sign-in session was not created. Try again; if it keeps happening, claim the account via email OTP." : "Sesi login belum terbentuk. Coba masuk lagi; bila berulang, klaim akun lewat OTP email.") : (data?.error || (en ? "Incorrect email or password." : "Email atau kata sandi salah.")));
       return;
     } catch {
       setError(en ? "Could not connect to the server. Check your connection and try again." : "Gagal terhubung ke server. Periksa koneksi lalu coba lagi.");
@@ -89,13 +100,13 @@ export default function Login() {
           </div>
 
           {error && (
-            <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-xl text-xs sm:text-sm mb-5 font-medium">
+            <div ref={errorRef} role="alert" className="scroll-mt-24 bg-rose-50 border border-rose-200 text-rose-700 p-3.5 rounded-xl text-xs sm:text-sm mb-5 font-medium">
               {error}
-              {claimRequired && (<Link to="/forgot-password" className="mt-2 flex min-h-[44px] items-center justify-center rounded-lg bg-[#2563EB] px-4 font-bold text-white hover:bg-[#1D4ED8]">{en ? "Claim account via email OTP" : "Klaim akun lewat OTP email"}</Link>)}
+              {claimRequired && (<Link to={forgotHref} className="mt-2 flex min-h-[44px] items-center justify-center rounded-lg bg-[#2563EB] px-4 font-bold text-white hover:bg-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">{en ? "Claim account via email OTP" : "Klaim akun lewat OTP email"}</Link>)}
             </div>
           )}
 
-          <form className="space-y-4" onSubmit={handleLogin}>
+          <form noValidate className="space-y-4" onSubmit={handleLogin}>
             <div>
               <label htmlFor="login-email" className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400" />
@@ -106,12 +117,12 @@ export default function Login() {
                 name="email"
                 type="email"
                 autoComplete="email"
-                inputMode="email"
+                inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint="next"
                 required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setEmail(e.target.value); setError(""); setClaimRequired(false); }}
                 placeholder={en ? "name@email.com" : "nama@email.com"}
-                className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base sm:text-sm outline-none transition-all"
               />
             </div>
 
@@ -122,32 +133,33 @@ export default function Login() {
                   {en ? "Password" : "Kata Sandi"}
                 </label>
                 <Link
-                  to="/forgot-password"
-                  className="text-xs text-[#2563EB] hover:text-[#1D4ED8] font-semibold"
+                  to={forgotHref}
+                  className="inline-flex min-h-[44px] items-center text-xs text-[#2563EB] hover:text-[#1D4ED8] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 rounded-lg"
                 >
-                  {en ? "Forgot password?" : "Lupa password?"}
+                  {en ? "Forgot password?" : "Lupa kata sandi?"}
                 </Link>
               </div>
               <div className="relative">
                 <input
                   id="login-password"
                   name="password"
-                  autoComplete="current-password"
+                  autoComplete="current-password" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => { setPassword(e.target.value); setError(""); setClaimRequired(false); }}
                   onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
                   onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
                   onBlur={() => setCapsLock(false)}
                   aria-describedby={capsLock ? "login-capslock" : undefined}
                   placeholder={en ? "Enter your password" : "Masukkan kata sandi"}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-11 text-slate-900 text-sm outline-none transition-all"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 pr-14 text-slate-900 text-base sm:text-sm outline-none transition-all"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] grid place-items-center text-slate-400 hover:text-slate-600 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
+                  title={showPassword ? (en ? "Hide password" : "Sembunyikan kata sandi") : (en ? "Show password" : "Tampilkan kata sandi")}
                   aria-label={showPassword ? (en ? "Hide password" : "Sembunyikan kata sandi") : (en ? "Show password" : "Tampilkan kata sandi")}
                   aria-pressed={showPassword}
                 >
@@ -205,7 +217,7 @@ export default function Login() {
               type="submit"
               disabled={loading}
               aria-busy={loading}
-              className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2 mt-2 text-sm"
+              className="w-full min-h-[46px] disabled:opacity-60 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2 mt-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
             >
               <span>{loading ? (en ? "Processing..." : "Memproses...") : (en ? "Go to Dashboard" : "Masuk ke Halaman Utama")}</span>
               <ArrowRight className="w-4 h-4" />
@@ -214,7 +226,7 @@ export default function Login() {
 
           <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
             {en ? "No account yet?" : "Belum punya akun?"}{" "}
-            <Link to={nextPlan ? `/register?plan=${nextPlan}` : "/register"} className="text-[#2563EB] hover:text-[#1D4ED8] font-bold">
+            <Link to={registerHref} className="inline-flex min-h-[44px] items-center text-[#2563EB] hover:text-[#1D4ED8] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 rounded-lg">
               {en ? "Register now" : "Daftar sekarang"}
             </Link>
           </div>

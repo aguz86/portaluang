@@ -12,21 +12,21 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Pengelolaan Data dan Unduh File" className="bg-white border border-slate-200 rounded-3xl w-full max-w-md shadow-2xl overflow-y-auto max-h-[calc(100dvh-2rem)]">
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <h2 className="text-lg font-bold text-slate-900">Pengelolaan Data &amp; Unduh File</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
+            className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <p className="text-xs text-slate-500 leading-relaxed">
+          <p className="text-sm text-slate-600 leading-relaxed">
             Pilih cara unduh file atau membuat cadangan data kamu. File cadangan terenkripsi menggunakan PIN untuk menjaga privasi finansial kamu.
           </p>
 
@@ -34,7 +34,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
             <button
               type="button"
               onClick={() => onAction('print_pdf')}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
+              className="flex min-h-[44px] items-center gap-3.5 p-3.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
             >
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <FileText className="w-5 h-5" />
@@ -48,9 +48,9 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
             <button
               type="button"
               onClick={() => onAction('backup_drive')}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50/50 hover:border-emerald-300 transition-all group text-left"
+              className="flex min-h-[44px] items-center gap-3.5 p-3.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
             >
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <UploadCloud className="w-5 h-5" />
               </div>
               <div>
@@ -62,7 +62,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
             <button
               type="button"
               onClick={() => onAction('backup_local')}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
+              className="flex min-h-[44px] items-center gap-3.5 p-3.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
             >
               <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <Database className="w-5 h-5" />
@@ -76,9 +76,9 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
             <button
               type="button"
               onClick={() => onAction('restore_drive')}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50/50 hover:border-emerald-300 transition-all group text-left"
+              className="flex min-h-[44px] items-center gap-3.5 p-3.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
             >
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <Download className="w-5 h-5" />
               </div>
               <div>
@@ -90,9 +90,9 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
             <button
               type="button"
               onClick={() => onAction('import_local')}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/50 hover:border-indigo-300 transition-all group text-left"
+              className="flex min-h-[44px] items-center gap-3.5 p-3.5 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] border border-slate-200 bg-slate-50/70 hover:bg-blue-50/50 hover:border-blue-300 transition-all group text-left"
             >
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <Download className="w-5 h-5" />
               </div>
               <div>

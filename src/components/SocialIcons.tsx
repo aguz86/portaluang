@@ -31,13 +31,26 @@ const HOVER: Record<SocialPlatform, string> = {
  * /admin/site-settings; di sini hanya sosmed aktif berlink https yang
  * tampil. Icon dari react-icons lokal, tanpa hotlink eksternal.
  */
-export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string }> = ({
+export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string; lang?: string }> = ({
   socials,
   className = '',
+  lang = 'id',
 }) => {
-  const visible = socials.filter(
-    (s) => s.active && s.url && s.url.startsWith('https://') && ICONS[s.platform],
-  );
+  // Data admin bisa berisi spasi, huruf besar pada skema, URL rusak,
+  // atau platform dobel. Normalisasi sekali: hanya https sah dan
+  // satu ikon per platform agar footer tidak dobel/overflow.
+  const seen = new Set<SocialPlatform>();
+  const visible = (Array.isArray(socials) ? socials : []).flatMap((s) => {
+    if (!s?.active || !ICONS[s.platform] || seen.has(s.platform)) return [];
+    try {
+      const url = new URL(String(s.url || '').trim());
+      if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) return [];
+      seen.add(s.platform);
+      return [{ ...s, url: url.toString() }];
+    } catch {
+      return [];
+    }
+  });
   if (visible.length === 0) return null;
   return (
     <div className={`flex flex-wrap items-center gap-2.5 ${className}`}>
@@ -50,11 +63,11 @@ export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string }
             href={social.url}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={label}
+            aria-label={`${label} (${lang === 'en' ? 'opens in new tab' : 'buka tab baru'})`}
             title={label}
-            className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors ${HOVER[social.platform]}`}
+            className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${HOVER[social.platform]}`}
           >
-            <Icon className="h-5 w-5" />
+            <span aria-hidden="true" className="inline-flex"><Icon className="h-5 w-5" /></span>
           </a>
         );
       })}
