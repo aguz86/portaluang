@@ -52,3 +52,7 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
   afiliator, skema komisi 30% recurring, contoh hitungan jujur, aturan anti spam.
 - Komisi dicatat per invoice (idempotent), ditandai `recurringCount` dan
   `isRenewal` untuk pembayaran perpanjangan.
+- Skema lama (15% pembayaran pertama, bonus Rp25.000 per 5 referral) BUKAN
+  skema resmi dan tidak berlaku. Artikel/panduan lama di DB/CMS yang masih
+  menyebutnya dibersihkan server saat `/api/posts` dan `/api/guides` dibaca,
+  diganti skema resmi 30% recurring di atas.

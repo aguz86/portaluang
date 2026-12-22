@@ -1049,6 +1049,41 @@ async function startServer() {
     }
   });
 
+  // Skema afiliasi resmi Sam: komisi 30% RECURRING selama downline memperpanjang,
+  // masa tahan 14 hari, minimal pencairan Rp50.000 ke saldo e-wallet JargonPayment
+  // (ID J00001-J10000). Artikel lama di DB/CMS yang masih menyebut skema lama
+  // (15% pembayaran pertama, bonus Rp25.000 per 5 referral) dibersihkan di sini
+  // agar yang tampil live selalu skema resmi, tanpa mengubah data tersimpan.
+  const AFFILIATE_SCHEME_NOTE =
+    'Skema resmi program afiliasi Portal Uang: komisi 30% recurring dari pembayaran ' +
+    'pertama dan setiap perpanjangan downline selama ia masih berlangganan, masa tahan ' +
+    '14 hari, minimal pencairan Rp50.000 ke saldo e-wallet JargonPayment memakai ID ' +
+    'pencairan J00001 sampai J10000 setelah approval admin.';
+  const sanitizeAffiliateSchemeText = (text: string): string => {
+    if (!/afiliasi|affiliate|referral|downline/i.test(text)) return text;
+    let out = text
+      .replace(/komisi\s+15\s*%\s*(dari\s+)?pembayaran pertama/gi,
+        'komisi 30% recurring dari pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan')
+      .replace(/15\s*%\s*(dari\s+)?pembayaran pertama/gi,
+        '30% recurring dari pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan')
+      .replace(/komisi\s+15\s*%/gi, 'komisi 30% recurring')
+      .replace(/[^.\n]*bonus[^.\n]*Rp\s?25\.000[^.\n]*(\.|$)/gi, '')
+      .replace(/[^.\n]*Rp\s?25\.000[^.\n]*5\s*referral[^.\n]*(\.|$)/gi, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!/30\s*%\s*recurring/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
+    else if (!/masa tahan 14 hari/i.test(out)) out = `${out}\n\n${AFFILIATE_SCHEME_NOTE}`;
+    return out;
+  };
+  const sanitizeAffiliateSchemeItem = (item: any): any => {
+    if (!item || typeof item !== 'object') return item;
+    const next = { ...item };
+    for (const field of ['title', 'excerpt', 'description', 'content', 'body']) {
+      if (typeof next[field] === 'string') next[field] = sanitizeAffiliateSchemeText(next[field]);
+    }
+    return next;
+  };
+
   // CRUD for Blog Posts (Payload CMS Hybrid + Supabase)
   app.get('/api/posts', async (req, res) => {
     try {
@@ -1060,9 +1095,11 @@ async function startServer() {
 
       const localPosts: any[] =
         localRes.rows.length > 0 && Array.isArray(localRes.rows[0].data)
-          ? localRes.rows[0].data.map((p: any) => ({ ...p, source: p.source || 'local' }))
+          ? localRes.rows[0].data.map((p: any) => sanitizeAffiliateSchemeItem({ ...p, source: p.source || 'local' }))
           : [];
-      const payloadPosts: any[] = Array.isArray(payloadCache?.posts) ? payloadCache!.posts : [];
+      const payloadPosts: any[] = Array.isArray(payloadCache?.posts)
+        ? payloadCache!.posts.map(sanitizeAffiliateSchemeItem)
+        : [];
 
       if (cmsSettings.syncMode === 'local') {
         return res.json({ success: true, source: 'local', data: localPosts });
@@ -1120,9 +1157,11 @@ async function startServer() {
 
       const localGuides: any[] =
         localRes.rows.length > 0 && Array.isArray(localRes.rows[0].data)
-          ? localRes.rows[0].data.map((g: any) => ({ ...g, source: g.source || 'local' }))
+          ? localRes.rows[0].data.map((g: any) => sanitizeAffiliateSchemeItem({ ...g, source: g.source || 'local' }))
           : [];
-      const payloadGuides: any[] = Array.isArray(payloadCache?.guides) ? payloadCache!.guides : [];
+      const payloadGuides: any[] = Array.isArray(payloadCache?.guides)
+        ? payloadCache!.guides.map(sanitizeAffiliateSchemeItem)
+        : [];
 
       if (cmsSettings.syncMode !== 'local' && payloadGuides.length > 0) {
         if (cmsSettings.syncMode === 'payload_priority') {
