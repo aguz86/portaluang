@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { adminConfirm } from '../../components/admin/AdminFeedback';
 import {
   Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
-  Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText,
+  Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText, Upload,
   HelpCircle, LayoutTemplate, GalleryHorizontal, Image as ImageIcon,
 } from 'lucide-react';
 import { SafeMarkdown } from '../../components/SafeMarkdown';
@@ -11,7 +11,8 @@ import { SafeMarkdown } from '../../components/SafeMarkdown';
 // Payload CMS asli membutuhkan aplikasi Next.js dan runtime tersendiri,
 // sehingga tidak ditempel sebagai proses kedua di Altare. Menu ini adalah
 // pengganti yang benar-benar berfungsi di domain yang sama: artikel, FAQ,
-// halaman, banner, dan media teks dengan draf, terbit, pratinjau, dan versi.
+// halaman, banner, dan media (unggahan gambar biner tervalidasi atau URL)
+// dengan draf, terbit, pratinjau, versi, dan deteksi konflik antar-admin.
 
 type Collection = 'article' | 'faq' | 'page' | 'banner' | 'media';
 
@@ -53,7 +54,7 @@ const COLLECTIONS: Array<{ id: Collection; label: string; hint: string; icon: Re
   { id: 'faq', label: 'FAQ', hint: 'Tampil di halaman tanya jawab', icon: <HelpCircle className="w-4 h-4" /> },
   { id: 'page', label: 'Halaman', hint: 'Tentang, fitur, privasi, syarat, dan lainnya', icon: <LayoutTemplate className="w-4 h-4" /> },
   { id: 'banner', label: 'Banner', hint: 'Banner geser beranda dan dashboard', icon: <GalleryHorizontal className="w-4 h-4" /> },
-  { id: 'media', label: 'Media Teks', hint: 'Judul, tautan media, teks alternatif, dan keterangan', icon: <ImageIcon className="w-4 h-4" /> },
+  { id: 'media', label: 'Media', hint: 'Unggah gambar PNG/JPEG/WebP/GIF maks 2 MB, atau pakai URL media', icon: <ImageIcon className="w-4 h-4" /> },
 ];
 
 const blankEntry = (collection: Collection): CmsEntry => ({
@@ -78,6 +79,9 @@ export const AdminPayloadCMS: React.FC = () => {
   const [showPreview, setShowPreview] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [mediaUsage, setMediaUsage] = useState<any>(null);
+  const [conflict, setConflict] = useState<CmsEntry | null>(null);
+  const [previewSrc, setPreviewSrc] = useState('');
 
   const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
   const headers = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` });
@@ -90,6 +94,7 @@ export const AdminPayloadCMS: React.FC = () => {
       if (!data.success) throw new Error(data.error || 'Gagal memuat CMS.');
       const list: CmsEntry[] = data.entries || [];
       setEntries(list);
+      setMediaUsage(data.mediaUsage || null);
       if (keepId) {
         const found = list.find((e) => e.id === keepId);
         if (found) setSelected(found);
@@ -122,7 +127,12 @@ export const AdminPayloadCMS: React.FC = () => {
     try {
       const res = await fetch(url, { ...init, headers: headers() });
       const data = await res.json();
+      if (res.status === 409 && data.entry) {
+        setConflict(data.entry);
+        throw new Error(data.error || 'Konten baru saja diubah admin lain.');
+      }
       if (!data.success) throw new Error(data.error || 'Tindakan CMS gagal.');
+      setConflict(null);
       setMessage({ type: 'success', text: data.message || 'Berhasil.' });
       if (data.entry) setSelected(data.entry);
       await load(data.entry?.id || keepId);
@@ -139,7 +149,7 @@ export const AdminPayloadCMS: React.FC = () => {
     if (!selected) return null;
     return call('save', '/api/admin/cms/studio/entry', {
       method: 'POST',
-      body: JSON.stringify(selected),
+      body: JSON.stringify({ ...selected, expectedVersion: selected.id ? selected.version : undefined }),
     });
   };
 
@@ -148,10 +158,75 @@ export const AdminPayloadCMS: React.FC = () => {
     const saved = await saveDraft();
     const id = saved?.entry?.id || selected.id;
     if (!id) return;
-    await call('publish', `/api/admin/cms/studio/entry/${encodeURIComponent(id)}/publish`, { method: 'POST' }, id);
+    await call('publish', `/api/admin/cms/studio/entry/${encodeURIComponent(id)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ expectedVersion: saved?.entry?.version }),
+    }, id);
   };
 
   const update = (patch: Partial<CmsEntry>) => setSelected((prev) => (prev ? { ...prev, ...patch } : prev));
+
+  const uploadImage = async (file: File | undefined) => {
+    if (!file || !selected) return;
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      setMessage({ type: 'error', text: 'Format tidak didukung. Unggah gambar PNG, JPEG, WebP, atau GIF. SVG ditolak demi keamanan.' });
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Gambar maksimal 2 MB agar kuota Supabase gratis aman. Kecilkan/kompres gambar lalu unggah lagi.' });
+      return;
+    }
+    setBusy('upload');
+    setMessage(null);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+        reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/admin/cms/studio/media/upload', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          fileName: file.name, mime: file.type, dataBase64,
+          createEntry: collection === 'media' && !selected.id,
+          title: selected.title, altText: selected.altText, content: selected.content,
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Gagal mengunggah gambar.');
+      setMediaUsage((prev: any) => (prev ? { ...prev, ...(data.usage || {}) } : data.usage || null));
+      if (data.entry) {
+        setSelected(data.entry);
+        await load(data.entry.id);
+      } else {
+        update({
+          mediaUrl: data.media.url,
+          title: selected.title || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+          altText: selected.altText || selected.title || file.name,
+        });
+      }
+      setMessage({ type: 'success', text: data.message || 'Gambar terunggah ke Supabase.' });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal mengunggah gambar.' });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  useEffect(() => {
+    let objectUrl = '';
+    const mediaUrl = selected?.mediaUrl || '';
+    const blobMatch = mediaUrl.match(/^\/api\/cms\/media\/([0-9a-f-]{36})\/file$/i);
+    if (!mediaUrl) { setPreviewSrc(''); return; }
+    if (!blobMatch) { setPreviewSrc(mediaUrl); return; }
+    fetch(`/api/admin/cms/studio/media/${blobMatch[1]}/file`, { headers: { Authorization: `Bearer ${token()}` } })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('pratinjau gagal'))))
+      .then((blob) => { objectUrl = URL.createObjectURL(blob); setPreviewSrc(objectUrl); })
+      .catch(() => setPreviewSrc(''));
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [selected?.mediaUrl]);
 
   return (
     <div className="space-y-6">
@@ -161,7 +236,7 @@ export const AdminPayloadCMS: React.FC = () => {
             <Layers className="w-6 h-6 text-amber-400" /> CMS Terintegrasi
           </h1>
           <p className="text-sm text-stone-400 mt-1 max-w-3xl leading-relaxed">
-            Kelola artikel, FAQ, halaman, banner, dan media teks langsung dari dashboard admin.
+            Kelola artikel, FAQ, halaman, banner, dan media langsung dari dashboard admin. Gambar bisa diunggah biner ke Supabase (PNG/JPEG/WebP/GIF maks 2 MB) dan hanya tampil publik sesudah diterbitkan.
             Semua tersimpan di Supabase dan tampil di domain Portal Uang yang sama, tanpa domain tambahan.
           </p>
         </div>
@@ -177,6 +252,15 @@ export const AdminPayloadCMS: React.FC = () => {
           : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'}`}>
           {message.type === 'success' ? <CheckCircle2 className="w-5 h-5 shrink-0" /> : <AlertTriangle className="w-5 h-5 shrink-0" />}
           <span>{message.text}</span>
+        </div>
+      )}
+
+      {conflict && (
+        <div className="p-4 rounded-xl border border-yellow-500/40 bg-yellow-500/10 text-yellow-200 text-sm space-y-2">
+          <p><strong>Konflik antar-admin:</strong> "{conflict.title}" sudah diubah admin lain menjadi versi {conflict.version}. Perubahanmu di formulir belum tersimpan dan tidak menimpa versi itu. Salin perubahanmu bila perlu, lalu muat versi terbaru.</p>
+          <button type="button" onClick={() => { setSelected(conflict); setConflict(null); setMessage(null); load(conflict.id); }} className="px-3 py-2 rounded-xl bg-yellow-500 text-stone-950 text-xs font-black">
+            Muat versi terbaru admin lain
+          </button>
         </div>
       )}
 
@@ -296,13 +380,23 @@ export const AdminPayloadCMS: React.FC = () => {
                 )}
                 {(collection === 'article' || collection === 'page' || collection === 'media') && (
                   <div>
-                    <label className={labelCls}>{collection === 'media' ? 'URL Media' : 'URL Gambar Sampul'}</label>
+                    <label className={labelCls}>{collection === 'media' ? 'Media (unggahan atau URL)' : 'Gambar Sampul (unggahan atau URL)'}</label>
                     <input value={selected.mediaUrl} onChange={(e) => update({ mediaUrl: e.target.value })} className={inputCls} placeholder="/assets/... atau https://..." />
+                    <label className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 cursor-pointer">
+                      {busy === 'upload' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                      Unggah gambar maks 2 MB
+                      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" disabled={busy !== ''} onChange={(e) => { uploadImage(e.target.files?.[0]); e.target.value = ''; }} />
+                    </label>
+                    <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
+                      PNG/JPEG/WebP/GIF tervalidasi isi berkasnya, metadata EXIF dibuang, tersimpan di Supabase.
+                      {mediaUsage ? ` Terpakai ${mediaUsage.count}/${mediaUsage.maxFiles} berkas, ${(mediaUsage.totalBytes / 1024 / 1024).toFixed(1)}/${mediaUsage.maxTotalBytes / 1024 / 1024} MB.` : ''}
+                    </p>
+                    {previewSrc && <img src={previewSrc} alt={selected.altText || selected.title || 'Pratinjau media'} className="mt-2 max-h-44 w-auto rounded-xl border border-stone-800 object-contain bg-stone-950" />}
                   </div>
                 )}
-                {collection === 'media' && (
+                {(collection === 'media' || collection === 'article' || collection === 'page') && (
                   <div>
-                    <label className={labelCls}>Teks Alternatif</label>
+                    <label className={labelCls}>Teks Alternatif Gambar</label>
                     <input value={selected.altText} onChange={(e) => update({ altText: e.target.value })} className={inputCls} placeholder="Deskripsi singkat media" />
                   </div>
                 )}
@@ -359,6 +453,7 @@ export const AdminPayloadCMS: React.FC = () => {
                   <div className="text-xs font-black uppercase tracking-wide text-amber-400 mb-3">Pratinjau</div>
                   <h3 className="text-xl font-bold text-stone-100">{selected.title || '(Tanpa judul)'}</h3>
                   {selected.excerpt && <p className="text-sm text-stone-400 mt-2">{selected.excerpt}</p>}
+                  {previewSrc && <img src={previewSrc} alt={selected.altText || selected.title || 'Pratinjau media'} className="mt-3 max-h-64 w-auto rounded-xl border border-stone-800 object-contain" />}
                   {selected.mediaUrl && <p className="text-xs text-stone-500 mt-2 break-all">Media: {selected.mediaUrl}{selected.altText ? ` · ${selected.altText}` : ''}</p>}
                   <SafeMarkdown className="prose prose-invert max-w-none mt-4 text-sm leading-relaxed">{selected.content || '_Belum ada isi._'}</SafeMarkdown>
                   {collection === 'banner' && selected.ctaLabel && (
@@ -381,7 +476,7 @@ export const AdminPayloadCMS: React.FC = () => {
                         type="button"
                         disabled={!selected.id || busy !== ''}
                         onClick={() => call('restore', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/restore`, {
-                          method: 'POST', body: JSON.stringify({ versionId: v.id }),
+                          method: 'POST', body: JSON.stringify({ versionId: v.id, expectedVersion: selected.version }),
                         }, selected.id)}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-50"
                       >
@@ -400,7 +495,7 @@ export const AdminPayloadCMS: React.FC = () => {
                   {busy === 'publish' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Terbitkan
                 </button>
                 {selected.id && selected.publishedSnapshot && (
-                  <button type="button" disabled={busy !== ''} onClick={() => call('unpublish', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST' }, selected.id)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-sm font-bold disabled:opacity-50">
+                  <button type="button" disabled={busy !== ''} onClick={() => call('unpublish', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST', body: JSON.stringify({ expectedVersion: selected.version }) }, selected.id)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-sm font-bold disabled:opacity-50">
                     <EyeOff className="w-4 h-4" /> Tarik dari Publik
                   </button>
                 )}
@@ -410,7 +505,7 @@ export const AdminPayloadCMS: React.FC = () => {
                     disabled={busy !== ''}
                     onClick={async () => {
                       if (!(await adminConfirm(`Hapus "${selected.title}" dari CMS? Konten terbit juga ditarik dari situs.`, { title: 'Hapus konten CMS', confirmLabel: 'Hapus konten' }))) return;
-                      call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE' })
+                      call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE', body: JSON.stringify({ expectedVersion: selected.version }) })
                         .then(() => setSelected(null));
                     }}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm font-bold disabled:opacity-50"
@@ -429,8 +524,10 @@ export const AdminPayloadCMS: React.FC = () => {
         Payload CMS adalah aplikasi Next.js tersendiri dengan runtime, login admin, skema database, dan media sendiri.
         Portal Uang berjalan sebagai satu aplikasi Express di Altare, jadi memasang Payload asli berarti proses kedua,
         reverse proxy, atau pindah framework. CMS terintegrasi ini memberi fungsi yang dibutuhkan Portal Uang di domain
-        yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Batasnya: media berupa URL dan teks
-        keterangan, belum unggah berkas biner dan belum editor blok visual seperti Payload.
+        yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Media gambar kini bisa diunggah biner
+        tervalidasi (maks 2 MB per berkas, kuota total terbatas) dan edit bersamaan antar-admin dilindungi kunci
+        serta deteksi konflik versi. Batasnya: belum editor blok visual, pemotongan gambar, atau penyimpanan objek
+        seperti Payload.
       </div>
     </div>
   );

@@ -16,7 +16,8 @@ server persisten ada di sana, antara lain:
   `compensation_logs`: langganan, pembayaran, kupon, kompensasi.
 - `affiliate_system`, `contact_tickets`, `user_reviews`: afiliasi,
   tiket kontak, ulasan.
-- `blog_posts`, `faqs`, `cms_studio`, `cms_guides`, `cms_settings`,
+- `blog_posts`, `faqs`, `cms_studio`, `cms_media_blob_*` (gambar CMS
+  biner, maks 2 MB/berkas dan 24 MB total), `cms_guides`, `cms_settings`,
   `content_*`, `home_banners`, `site_settings`, `global_settings`,
   `marketing_settings`, `email_templates`: konten dan pengaturan.
 - `admin_auth_credentials`, `admin_2fa`, `admin_ip_whitelist`,
@@ -36,8 +37,10 @@ server persisten ada di sana, antara lain:
   sebelumnya masih berjalan, jadi tidak pernah bertumpuk/antre.
 - Backup pertama jalan segera sesudah server naik bila belum pernah ada.
 - Cakupan: seluruh baris `app_state` kecuali `admin_auth_credentials`,
-  `admin_2fa`, `otp_*`, dan backup itu sendiri. Field secret di baris
-  pengaturan dibuang dari salinan.
+  `admin_2fa`, `otp_*`, backup itu sendiri, kunci lease CMS, dan blob
+  gambar CMS `cms_media_blob_*` (agar biner tidak disalin tiap 30 menit
+  sampai kuota gratis habis; restore upsert tidak menghapus blob yang
+  masih ada). Field secret di baris pengaturan dibuang dari salinan.
 - Retensi bawaan 12 backup (6 jam riwayat), maks 14, ukuran maks 25 MB
   per backup agar tetap Rp0 di Supabase free. Backup lama dihapus
   otomatis.

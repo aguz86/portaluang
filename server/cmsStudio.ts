@@ -11,8 +11,9 @@ import { DEFAULT_BANNERS, sanitizeBanners } from './banners';
 // bisa ditempel di path /admin/cms tanpa proses kedua/reverse proxy atau
 // migrasi framework. Modul ini menyediakan kebutuhan yang sama untuk
 // Portal Uang di dalam app dan domain yang sama: koleksi artikel, FAQ,
-// halaman, banner, dan media teks, dengan draft, publish, preview di UI,
-// riwayat versi, dan penyimpanan Supabase (app_state). Publish menyalin
+// halaman, banner, dan media (URL atau unggahan gambar biner), dengan
+// draft, publish, preview di UI, riwayat versi, dan penyimpanan Supabase
+// (app_state). Publish menyalin
 // snapshot ke kunci publik yang sudah dipakai situs (blog_posts, faqs,
 // content_<slug>, home_banners, cms_media_text) sehingga konten langsung
 // tampil tanpa domain tambahan dan tanpa biaya tambahan.
@@ -60,11 +61,43 @@ export interface CmsEntry extends CmsFields {
 interface CmsStore {
   entries: CmsEntry[];
   seededAt: string;
+  // Revisi monoton untuk compare-and-swap: simpan hanya bila revisi di
+  // database masih sama dengan yang dibaca, agar admin yang membuka CMS
+  // bersamaan tidak saling menimpa diam-diam.
+  revision?: number;
 }
 
 const STORE_KEY = 'cms_studio';
+const LOCK_KEY = 'cms_studio_lock';
+const MEDIA_BLOB_PREFIX = 'cms_media_blob_';
 const MAX_ENTRIES = 500;
 const MAX_HISTORY = 20;
+// Unggahan media biner Rp0 di Supabase app_state (baris terpisah per berkas,
+// bukan di baris cms_studio agar daftar entri tetap ringan). Batas tegas
+// menjaga kuota Supabase gratis dan backup 30 menit: blob media dikecualikan
+// dari autobackup (lihat server/dbBackup.ts).
+export const CMS_MEDIA_MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const CMS_MEDIA_MAX_TOTAL_BYTES = 24 * 1024 * 1024;
+export const CMS_MEDIA_MAX_FILES = 100;
+const CMS_MEDIA_MAX_DIMENSION = 6000;
+const CMS_MEDIA_MAX_PIXELS = 25_000_000;
+const LOCK_LEASE_MS = 45_000;
+const LOCK_WAIT_MS = 12_000;
+
+class CmsHttpError extends Error {
+  status: number;
+  payload?: Record<string, unknown>;
+  constructor(status: number, message: string, payload?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.payload = payload;
+  }
+}
+const conflictError = (entry?: CmsEntry) => new CmsHttpError(
+  409,
+  'Konten ini baru saja diubah admin lain. Muat versi terbaru dulu, lalu terapkan kembali perubahanmu agar tidak menimpa pekerjaan admin lain.',
+  entry ? { conflict: true, entry } : { conflict: true },
+);
 const PAGE_IDS = ['about', 'features', 'blog', 'faq', 'privacy', 'terms', 'visi-misi', 'contact'];
 
 const clean = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
@@ -183,19 +216,278 @@ async function seedStore(pool: any): Promise<CmsStore> {
     }
   }
 
-  const store: CmsStore = { entries, seededAt: new Date().toISOString() };
+  const store: CmsStore = { entries, seededAt: new Date().toISOString(), revision: 0 };
   await writeKey(pool, STORE_KEY, store);
   return store;
 }
 
 async function loadStore(pool: any): Promise<CmsStore> {
   const data = await readKey(pool, STORE_KEY);
-  if (data && Array.isArray(data.entries)) return data as CmsStore;
+  if (data && Array.isArray(data.entries)) {
+    if (typeof data.revision !== 'number') data.revision = 0;
+    return data as CmsStore;
+  }
   return seedStore(pool);
 }
 
+// Baca saja tanpa seed: rute publik tidak boleh menulis.
+async function loadStoreReadOnly(pool: any): Promise<CmsStore | null> {
+  const data = await readKey(pool, STORE_KEY);
+  if (data && Array.isArray(data.entries)) return data as CmsStore;
+  return null;
+}
+
+// Simpan compare-and-swap pada revisi. Di bawah kunci CMS ini hampir selalu
+// berhasil; CAS adalah pagar kedua bila lease kunci kedaluwarsa di tengah
+// operasi lambat (Prague-Tokyo) dan admin lain sempat masuk.
 async function saveStore(pool: any, store: CmsStore) {
-  await writeKey(pool, STORE_KEY, store);
+  const expected = typeof store.revision === 'number' ? store.revision : 0;
+  store.revision = expected + 1;
+  const r = await pool.query(
+    `UPDATE app_state SET data = $2, updated_at = NOW()
+     WHERE id = $1 AND COALESCE((data->>'revision')::bigint, 0) = $3
+     RETURNING id`,
+    [STORE_KEY, JSON.stringify(store), expected],
+  );
+  if (!r.rows?.length) {
+    store.revision = expected;
+    throw conflictError();
+  }
+}
+
+// Kunci lease satu baris app_state: serialisasi semua tulis CMS antar-admin
+// dan antar-instance tanpa proses/layanan tambahan. Lease kedaluwarsa
+// otomatis bila pemegang kunci crash, jadi CMS tidak terkunci selamanya.
+async function acquireCmsLock(pool: any): Promise<string> {
+  const owner = crypto.randomUUID();
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    const now = Date.now();
+    const r = await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+       WHERE COALESCE((app_state.data->>'expiresAt')::bigint, 0) < $3
+       RETURNING id`,
+      [LOCK_KEY, JSON.stringify({ owner, expiresAt: now + LOCK_LEASE_MS }), now],
+    );
+    if (r.rows?.length) return owner;
+    if (Date.now() >= deadline) {
+      throw new CmsHttpError(409, 'CMS sedang diubah admin lain. Tunggu beberapa detik lalu coba lagi.', { conflict: true, locked: true });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+async function releaseCmsLock(pool: any, owner: string) {
+  try {
+    await pool.query(
+      `DELETE FROM app_state WHERE id = $1 AND data->>'owner' = $2`,
+      [LOCK_KEY, owner],
+    );
+  } catch { /* lease akan kedaluwarsa sendiri */ }
+}
+
+async function withCmsLock<T>(pool: any, fn: (assertLock: () => Promise<void>) => Promise<T>): Promise<T> {
+  const owner = await acquireCmsLock(pool);
+  const assertLock = async () => {
+    const r = await pool.query(
+      `SELECT id FROM app_state WHERE id = $1 AND data->>'owner' = $2
+       AND COALESCE((data->>'expiresAt')::bigint, 0) > $3`,
+      [LOCK_KEY, owner, Date.now()],
+    );
+    if (!r.rows?.length) throw conflictError();
+  };
+  try {
+    return await fn(assertLock);
+  } finally {
+    await releaseCmsLock(pool, owner);
+  }
+}
+
+function assertExpectedVersion(entry: CmsEntry, raw: unknown) {
+  if (raw === undefined || raw === null || raw === '') return;
+  const expected = Number(raw);
+  if (!Number.isInteger(expected) || expected !== (entry.version || 0)) {
+    throw conflictError(entry);
+  }
+}
+
+const blobIdFromMediaUrl = (url: unknown): string | null => {
+  const m = String(url || '').match(/^\/api\/cms\/media\/([0-9a-f-]{36})\/file$/i);
+  return m ? m[1].toLowerCase() : null;
+};
+export const cmsMediaUrl = (id: string) => `/api/cms/media/${id}/file`;
+
+function referencedBlobIds(store: CmsStore): Set<string> {
+  const ids = new Set<string>();
+  for (const e of store.entries) {
+    const draft = blobIdFromMediaUrl(e.mediaUrl);
+    if (draft) ids.add(draft);
+    const published = blobIdFromMediaUrl(e.publishedSnapshot?.mediaUrl);
+    if (published) ids.add(published);
+    for (const v of e.history || []) {
+      const h = blobIdFromMediaUrl(v.fields?.mediaUrl);
+      if (h) ids.add(h);
+    }
+  }
+  return ids;
+}
+
+// Hapus blob yang tidak lagi dirujuk draf, snapshot terbit, maupun riwayat.
+async function cleanupOrphanBlobs(pool: any, store: CmsStore, candidates: Array<string | null>) {
+  const referenced = referencedBlobIds(store);
+  for (const id of candidates) {
+    if (id && !referenced.has(id)) {
+      await pool.query('DELETE FROM app_state WHERE id = $1', [MEDIA_BLOB_PREFIX + id]);
+    }
+  }
+}
+
+async function mediaUsage(pool: any): Promise<{ count: number; totalBytes: number }> {
+  const r = await pool.query(
+    `SELECT COUNT(*)::int AS n,
+            COALESCE(SUM(COALESCE((data->>'size')::bigint, 0)), 0)::bigint AS total
+     FROM app_state WHERE id LIKE $1`,
+    [MEDIA_BLOB_PREFIX + '%'],
+  );
+  return { count: Number(r.rows?.[0]?.n || 0), totalBytes: Number(r.rows?.[0]?.total || 0) };
+}
+
+// --- Validasi gambar biner -------------------------------------------------
+// Hanya raster PNG/JPEG/WebP/GIF. SVG ditolak (bisa membawa skrip/XSS),
+// begitu juga berkas yang ekstensi/MIME-nya tidak cocok dengan magic byte.
+// Metadata EXIF/XMP/teks dibuang agar lokasi/perangkat admin tidak bocor.
+export interface CmsImageInfo { mime: string; ext: string; width: number; height: number; buffer: Buffer }
+
+
+function checkDimensions(width: number, height: number) {
+  if (!width || !height || width > CMS_MEDIA_MAX_DIMENSION || height > CMS_MEDIA_MAX_DIMENSION
+      || width * height > CMS_MEDIA_MAX_PIXELS) {
+    throw new CmsHttpError(400, `Dimensi gambar tidak aman atau terlalu besar (maks ${CMS_MEDIA_MAX_DIMENSION}x${CMS_MEDIA_MAX_DIMENSION} dan 25 megapiksel). Kecilkan gambar lalu unggah lagi.`);
+  }
+}
+
+function parsePng(buf: Buffer): CmsImageInfo {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (buf.length < 33 || sig.some((b, i) => buf[i] !== b)) throw new CmsHttpError(400, 'Berkas bukan gambar PNG yang sah.');
+  const chunks: Buffer[] = [buf.subarray(0, 8)];
+  let off = 8; let width = 0; let height = 0; let sawIend = false; let first = true;
+  while (off + 12 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    if (len > buf.length || off + 12 + len > buf.length) throw new CmsHttpError(400, 'Struktur PNG rusak.');
+    const chunk = buf.subarray(off, off + 12 + len);
+    // CRC chunk tidak dijadikan penolakan: sebagian PNG sah di browser
+    // punya CRC lama yang tidak cocok; struktur panjang chunk tetap tegas.
+    if (first && type !== 'IHDR') throw new CmsHttpError(400, 'Struktur PNG rusak.');
+    first = false;
+    if (type === 'IHDR') { width = buf.readUInt32BE(off + 8); height = buf.readUInt32BE(off + 12); }
+    if (!['tEXt', 'iTXt', 'zTXt', 'eXIf', 'tIME'].includes(type)) chunks.push(Buffer.from(chunk));
+    off += 12 + len;
+    if (type === 'IEND') { sawIend = true; break; }
+  }
+  if (!sawIend) throw new CmsHttpError(400, 'Struktur PNG rusak (tidak ada penutup IEND).');
+  checkDimensions(width, height);
+  return { mime: 'image/png', ext: 'png', width, height, buffer: Buffer.concat(chunks) };
+}
+
+function parseJpeg(buf: Buffer): CmsImageInfo {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) throw new CmsHttpError(400, 'Berkas bukan gambar JPEG yang sah.');
+  const parts: Buffer[] = [buf.subarray(0, 2)];
+  let off = 2; let width = 0; let height = 0;
+  while (off + 4 <= buf.length) {
+    if (buf[off] !== 0xff) throw new CmsHttpError(400, 'Struktur JPEG rusak.');
+    const marker = buf[off + 1];
+    if (marker === 0xda) { // SOS: sisa data gambar disalin apa adanya
+      parts.push(Buffer.from(buf.subarray(off)));
+      off = buf.length;
+      break;
+    }
+    const len = buf.readUInt16BE(off + 2);
+    if (len < 2 || off + 2 + len > buf.length) throw new CmsHttpError(400, 'Struktur JPEG rusak.');
+    if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+      height = buf.readUInt16BE(off + 5);
+      width = buf.readUInt16BE(off + 7);
+    }
+    // APP1 = EXIF/XMP, COM = komentar: dibuang demi privasi.
+    if (marker !== 0xe1 && marker !== 0xfe) parts.push(Buffer.from(buf.subarray(off, off + 2 + len)));
+    off += 2 + len;
+  }
+  const out = Buffer.concat(parts);
+  if (!width || out.length < 2 || out[out.length - 2] !== 0xff || out[out.length - 1] !== 0xd9) {
+    throw new CmsHttpError(400, 'Struktur JPEG rusak atau terpotong.');
+  }
+  checkDimensions(width, height);
+  return { mime: 'image/jpeg', ext: 'jpg', width, height, buffer: out };
+}
+
+function parseGif(buf: Buffer): CmsImageInfo {
+  const head = buf.toString('ascii', 0, 6);
+  if (buf.length < 14 || (head !== 'GIF87a' && head !== 'GIF89a')) throw new CmsHttpError(400, 'Berkas bukan gambar GIF yang sah.');
+  const width = buf.readUInt16LE(6);
+  const height = buf.readUInt16LE(8);
+  checkDimensions(width, height);
+  if (buf[buf.length - 1] !== 0x3b) throw new CmsHttpError(400, 'Struktur GIF rusak atau terpotong.');
+  return { mime: 'image/gif', ext: 'gif', width, height, buffer: buf };
+}
+
+function parseWebp(buf: Buffer): CmsImageInfo {
+  if (buf.length < 21 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
+    throw new CmsHttpError(400, 'Berkas bukan gambar WebP yang sah.');
+  }
+  const chunks: Buffer[] = [];
+  let off = 12; let width = 0; let height = 0;
+  while (off + 8 <= buf.length) {
+    const type = buf.toString('ascii', off, off + 4);
+    const len = buf.readUInt32LE(off + 4);
+    const total = 8 + len + (len % 2);
+    if (off + total > buf.length) throw new CmsHttpError(400, 'Struktur WebP rusak.');
+    const data = off + 8;
+    if (type === 'VP8X' && len >= 10) {
+      width = 1 + (buf[data + 4] | (buf[data + 5] << 8) | (buf[data + 6] << 16));
+      height = 1 + (buf[data + 7] | (buf[data + 8] << 8) | (buf[data + 9] << 16));
+      const copy = Buffer.from(buf.subarray(off, off + total));
+      copy[8] &= ~0x0c; // matikan flag EXIF/XMP sesudah chunk-nya dibuang
+      chunks.push(copy);
+    } else if (type === 'VP8 ' && len >= 10) {
+      width = buf.readUInt16LE(data + 6) & 0x3fff;
+      height = buf.readUInt16LE(data + 8) & 0x3fff;
+      chunks.push(Buffer.from(buf.subarray(off, off + total)));
+    } else if (type === 'VP8L' && len >= 5) {
+      const bits = buf.readUInt32LE(data + 1);
+      width = (bits & 0x3fff) + 1;
+      height = ((bits >> 14) & 0x3fff) + 1;
+      chunks.push(Buffer.from(buf.subarray(off, off + total)));
+    } else if (type !== 'EXIF' && type !== 'XMP ') {
+      chunks.push(Buffer.from(buf.subarray(off, off + total)));
+    }
+    off += total;
+  }
+  if (!width || !chunks.length) throw new CmsHttpError(400, 'Struktur WebP rusak.');
+  checkDimensions(width, height);
+  const body = Buffer.concat([Buffer.from('WEBP'), ...chunks]);
+  const header = Buffer.alloc(8);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(body.length, 4);
+  return { mime: 'image/webp', ext: 'webp', width, height, buffer: Buffer.concat([header, body]) };
+}
+
+export function validateCmsImage(buf: Buffer, declaredMime?: unknown): CmsImageInfo {
+  if (!buf.length) throw new CmsHttpError(400, 'Berkas gambar kosong.');
+  if (buf.length > CMS_MEDIA_MAX_FILE_BYTES) {
+    throw new CmsHttpError(413, `Gambar maksimal ${CMS_MEDIA_MAX_FILE_BYTES / 1024 / 1024} MB agar kuota Supabase gratis aman. Kecilkan/kompres gambar lalu unggah lagi.`);
+  }
+  let info: CmsImageInfo;
+  if (buf[0] === 0x89) info = parsePng(buf);
+  else if (buf[0] === 0xff) info = parseJpeg(buf);
+  else if (buf.toString('ascii', 0, 3) === 'GIF') info = parseGif(buf);
+  else if (buf.toString('ascii', 0, 4) === 'RIFF') info = parseWebp(buf);
+  else throw new CmsHttpError(400, 'Format tidak didukung. Unggah gambar PNG, JPEG, WebP, atau GIF. SVG dan berkas lain ditolak demi keamanan.');
+  const declared = clean(declaredMime, 80).toLowerCase();
+  if (declared && declared !== info.mime && !(declared === 'image/jpg' && info.mime === 'image/jpeg')) {
+    throw new CmsHttpError(400, 'Jenis berkas tidak cocok dengan isi gambar. Unggah berkas gambar aslinya.');
+  }
+  return info;
 }
 
 function validateFields(collection: CmsCollection, raw: any): { fields: CmsFields } | { error: string } {
@@ -219,7 +511,7 @@ function validateFields(collection: CmsCollection, raw: any): { fields: CmsField
   if (!fields.slug) return { error: 'Slug wajib diisi dan hanya boleh huruf kecil, angka, dan tanda hubung.' };
   if (collection !== 'media' && !fields.content) return { error: 'Isi konten wajib diisi.' };
   if (collection === 'media' && !fields.mediaUrl && !fields.content) {
-    return { error: 'Media teks wajib memiliki URL media atau teks keterangan.' };
+    return { error: 'Media wajib memiliki unggahan gambar, URL media, atau teks keterangan.' };
   }
   for (const url of [fields.link, fields.mediaUrl]) {
     if (!url) continue;
@@ -245,7 +537,8 @@ function pushHistory(entry: CmsEntry, action: CmsVersion['action']) {
 
 // Salin snapshot terbit ke kunci publik yang sudah dibaca situs. Item yang
 // tidak dikelola CMS (dibuat lewat menu lama) dipertahankan.
-async function syncPublished(pool: any, store: CmsStore) {
+async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Promise<void>) {
+  if (assertLock) await assertLock();
   const managedIds = new Set(store.entries.map((e) => e.id));
   const published = store.entries.filter((e) => e.publishedSnapshot);
 
@@ -302,6 +595,7 @@ async function syncPublished(pool: any, store: CmsStore) {
   const cleanBanners = sanitizeBanners([...cmsBanners, ...keptBanners].slice(0, 12));
   if ('banners' in cleanBanners) await writeKey(pool, 'home_banners', cleanBanners.banners);
 
+  if (assertLock) await assertLock();
   const media = published
     .filter((e) => e.collection === 'media')
     .map((e) => ({ id: e.id, ...e.publishedSnapshot }));
@@ -318,6 +612,13 @@ export function registerCmsStudioRoutes(
     const check = inspect(value);
     return check.isMalicious ? check.reason || 'Konten ditolak pemeriksaan keamanan.' : null;
   };
+  const fail = (res: any, err: any, fallback: string) => {
+    if (err instanceof CmsHttpError) {
+      return res.status(err.status).json({ success: false, error: err.message, ...(err.payload || {}) });
+    }
+    console.error('CMS studio error:', err);
+    return res.status(500).json({ success: false, error: fallback });
+  };
 
   app.get('/api/cms/media', async (_req, res) => {
     try {
@@ -329,28 +630,149 @@ export function registerCmsStudioRoutes(
     }
   });
 
+  const sendBlob = async (req: any, res: any, publicOnly: boolean) => {
+    const id = String(req.params.id || '').toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+      return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
+    }
+    if (publicOnly) {
+      // Berkas draf tidak pernah disajikan publik: hanya snapshot terbit
+      // yang merujuk URL ini yang membuatnya bisa dibuka tanpa login.
+      const store = await loadStoreReadOnly(pool);
+      const url = cmsMediaUrl(id);
+      const published = store?.entries.some((e) => e.publishedSnapshot?.mediaUrl === url);
+      if (!published) return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
+    }
+    const blob = await readKey(pool, MEDIA_BLOB_PREFIX + id);
+    if (!blob?.dataBase64 || !blob?.mime) {
+      return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
+    }
+    const etag = `"${clean(blob.sha256, 80)}"`;
+    res.setHeader('Content-Type', clean(blob.mime, 80));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Content-Disposition', `inline; filename="portal-uang-media.${clean(blob.ext, 10) || 'img'}"`);
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', publicOnly ? 'public, max-age=31536000, immutable' : 'private, no-store');
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+    return res.send(Buffer.from(String(blob.dataBase64), 'base64'));
+  };
+
+  app.get('/api/cms/media/:id/file', async (req, res) => {
+    try { await sendBlob(req, res, true); }
+    catch (err) { fail(res, err, 'Gagal memuat berkas media CMS.'); }
+  });
+
+  // Pratinjau draf untuk admin (di belakang autentikasi admin global).
+  app.get('/api/admin/cms/studio/media/:id/file', async (req, res) => {
+    try { await sendBlob(req, res, false); }
+    catch (err) { fail(res, err, 'Gagal memuat berkas media CMS.'); }
+  });
+
   app.get('/api/admin/cms/studio', async (_req, res) => {
     try {
-      const store = await loadStore(pool);
-      const stats = Object.fromEntries(
-        CMS_COLLECTIONS.map((c) => [c, {
-          total: store.entries.filter((e) => e.collection === c).length,
-          published: store.entries.filter((e) => e.collection === c && e.publishedSnapshot).length,
-          draft: store.entries.filter((e) => e.collection === c && !e.publishedSnapshot).length,
-        }]),
-      );
+      const payload = await withCmsLock(pool, async () => {
+        const store = await loadStore(pool);
+        const stats = Object.fromEntries(
+          CMS_COLLECTIONS.map((c) => [c, {
+            total: store.entries.filter((e) => e.collection === c).length,
+            published: store.entries.filter((e) => e.collection === c && e.publishedSnapshot).length,
+            draft: store.entries.filter((e) => e.collection === c && !e.publishedSnapshot).length,
+          }]),
+        );
+        return {
+          success: true,
+          mode: 'integrated-self-hosted',
+          collections: CMS_COLLECTIONS,
+          entries: store.entries,
+          stats,
+          seededAt: store.seededAt,
+          revision: store.revision || 0,
+          mediaUsage: {
+            ...(await mediaUsage(pool)),
+            maxFiles: CMS_MEDIA_MAX_FILES,
+            maxTotalBytes: CMS_MEDIA_MAX_TOTAL_BYTES,
+            maxFileBytes: CMS_MEDIA_MAX_FILE_BYTES,
+          },
+        };
+      });
       res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    } catch (err) {
+      fail(res, err, 'Gagal memuat CMS terintegrasi.');
+    }
+  });
+
+  // Unggah gambar biner: divalidasi magic byte + dimensi, metadata dibuang,
+  // disimpan sebagai baris Supabase terpisah, dedupe berdasarkan SHA-256.
+  app.post('/api/admin/cms/studio/media/upload', async (req, res) => {
+    try {
+      const rawBase64 = String(req.body?.dataBase64 || '');
+      if (!rawBase64 || rawBase64.length > Math.ceil(CMS_MEDIA_MAX_FILE_BYTES * 1.4)) {
+        throw new CmsHttpError(413, `Gambar maksimal ${CMS_MEDIA_MAX_FILE_BYTES / 1024 / 1024} MB agar kuota Supabase gratis aman. Kecilkan/kompres gambar lalu unggah lagi.`);
+      }
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(rawBase64)) {
+        throw new CmsHttpError(400, 'Data gambar tidak sah. Unggah ulang berkas gambarnya.');
+      }
+      const info = validateCmsImage(Buffer.from(rawBase64, 'base64'), req.body?.mime);
+      const sha256 = crypto.createHash('sha256').update(info.buffer).digest('hex');
+      const fileName = clean(req.body?.fileName, 160).replace(/[^\w.\- ]+/g, '').trim() || `media.${info.ext}`;
+      const result = await withCmsLock(pool, async () => {
+        const existing = await pool.query(
+          `SELECT id FROM app_state WHERE id LIKE $1 AND data->>'sha256' = $2 LIMIT 1`,
+          [MEDIA_BLOB_PREFIX + '%', sha256],
+        );
+        let id = existing.rows?.[0] ? String(existing.rows[0].id).slice(MEDIA_BLOB_PREFIX.length) : '';
+        if (!id) {
+          const usage = await mediaUsage(pool);
+          if (usage.count >= CMS_MEDIA_MAX_FILES || usage.totalBytes + info.buffer.length > CMS_MEDIA_MAX_TOTAL_BYTES) {
+            throw new CmsHttpError(413, `Kuota media CMS penuh (maks ${CMS_MEDIA_MAX_FILES} berkas / ${CMS_MEDIA_MAX_TOTAL_BYTES / 1024 / 1024} MB di Supabase gratis). Hapus media lama yang tidak dipakai lalu unggah lagi.`);
+          }
+          id = crypto.randomUUID();
+          await writeKey(pool, MEDIA_BLOB_PREFIX + id, {
+            mime: info.mime, ext: info.ext, size: info.buffer.length,
+            width: info.width, height: info.height, sha256, fileName,
+            createdAt: new Date().toISOString(),
+            dataBase64: info.buffer.toString('base64'),
+          });
+        }
+        const media = {
+          id, url: cmsMediaUrl(id), mime: info.mime, size: info.buffer.length,
+          width: info.width, height: info.height, sha256, fileName,
+        };
+        let entry: CmsEntry | undefined;
+        if (req.body?.createEntry) {
+          const store = await loadStore(pool);
+          if (store.entries.length >= MAX_ENTRIES) {
+            throw new CmsHttpError(400, `Maksimal ${MAX_ENTRIES} entri CMS.`);
+          }
+          const title = clean(req.body?.title, 300) || fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+          const validated = validateFields('media', {
+            title,
+            slug: `${slugify(title) || 'media'}-${id.slice(0, 8)}`,
+            content: clean(req.body?.content, 20000),
+            mediaUrl: media.url,
+            altText: clean(req.body?.altText, 300) || title,
+          });
+          if ('error' in validated) throw new CmsHttpError(400, validated.error);
+          entry = makeEntry('media', `media-${crypto.randomUUID()}`, validated.fields, false);
+          entry.history = [];
+          entry.version = 1;
+          pushHistory(entry, 'draft');
+          store.entries.unshift(entry);
+          await saveStore(pool, store);
+        }
+        return { media, entry, usage: await mediaUsage(pool) };
+      });
       res.json({
         success: true,
-        mode: 'integrated-self-hosted',
-        collections: CMS_COLLECTIONS,
-        entries: store.entries,
-        stats,
-        seededAt: store.seededAt,
+        ...result,
+        message: result.entry
+          ? 'Gambar terunggah ke Supabase dan tersimpan sebagai draf media. Terbitkan agar tampil publik.'
+          : 'Gambar terunggah ke Supabase. Simpan draf lalu terbitkan agar tampil publik.',
       });
     } catch (err) {
-      console.error('CMS studio load error:', err);
-      res.status(500).json({ success: false, error: 'Gagal memuat CMS terintegrasi.' });
+      fail(res, err, 'Gagal mengunggah media CMS.');
     }
   });
 
@@ -365,134 +787,155 @@ export function registerCmsStudioRoutes(
       const blocked = guard(validated.fields);
       if (blocked) return res.status(400).json({ success: false, error: blocked });
 
-      const store = await loadStore(pool);
-      const id = clean(req.body?.id, 100) || `${collection}-${crypto.randomUUID()}`;
-      const duplicate = store.entries.find(
-        (e) => e.id !== id && e.collection === collection && e.slug === validated.fields.slug,
-      );
-      if (duplicate) {
-        return res.status(400).json({ success: false, error: `Slug "${validated.fields.slug}" sudah dipakai di koleksi ini.` });
-      }
-
-      let entry = store.entries.find((e) => e.id === id);
-      const now = new Date().toISOString();
-      if (!entry) {
-        if (store.entries.length >= MAX_ENTRIES) {
-          return res.status(400).json({ success: false, error: `Maksimal ${MAX_ENTRIES} entri CMS.` });
+      const entry = await withCmsLock(pool, async () => {
+        const store = await loadStore(pool);
+        const id = clean(req.body?.id, 100) || `${collection}-${crypto.randomUUID()}`;
+        const duplicate = store.entries.find(
+          (e) => e.id !== id && e.collection === collection && e.slug === validated.fields.slug,
+        );
+        if (duplicate) {
+          throw new CmsHttpError(400, `Slug "${validated.fields.slug}" sudah dipakai di koleksi ini.`);
         }
-        entry = makeEntry(collection, id, validated.fields, false);
-        entry.history = [];
-        store.entries.unshift(entry);
-      } else {
-        if (entry.collection !== collection) {
-          return res.status(400).json({ success: false, error: 'Koleksi entri tidak bisa diubah.' });
+        let current = store.entries.find((e) => e.id === id);
+        const orphanCandidates: Array<string | null> = [];
+        if (!current) {
+          if (store.entries.length >= MAX_ENTRIES) {
+            throw new CmsHttpError(400, `Maksimal ${MAX_ENTRIES} entri CMS.`);
+          }
+          current = makeEntry(collection, id, validated.fields, false);
+          current.history = [];
+          store.entries.unshift(current);
+        } else {
+          if (current.collection !== collection) {
+            throw new CmsHttpError(400, 'Koleksi entri tidak bisa diubah.');
+          }
+          assertExpectedVersion(current, req.body?.expectedVersion);
+          orphanCandidates.push(blobIdFromMediaUrl(current.mediaUrl));
+          Object.assign(current, validated.fields);
         }
-        Object.assign(entry, validated.fields);
-      }
-      entry.updatedAt = now;
-      entry.version = (entry.version || 0) + 1;
-      entry.status = entry.publishedSnapshot ? 'published' : 'draft';
-      entry.hasUnpublishedChanges = entry.publishedSnapshot
-        ? JSON.stringify(fieldsOf(entry)) !== JSON.stringify(entry.publishedSnapshot)
-        : false;
-      pushHistory(entry, 'draft');
-      await saveStore(pool, store);
+        current.updatedAt = new Date().toISOString();
+        current.version = (current.version || 0) + 1;
+        current.status = current.publishedSnapshot ? 'published' : 'draft';
+        current.hasUnpublishedChanges = current.publishedSnapshot
+          ? JSON.stringify(fieldsOf(current)) !== JSON.stringify(current.publishedSnapshot)
+          : false;
+        pushHistory(current, 'draft');
+        await saveStore(pool, store);
+        await cleanupOrphanBlobs(pool, store, orphanCandidates);
+        return current;
+      });
       res.json({ success: true, entry, message: 'Draf tersimpan di Supabase. Konten publik belum berubah sampai diterbitkan.' });
     } catch (err) {
-      console.error('CMS studio save error:', err);
-      res.status(500).json({ success: false, error: 'Gagal menyimpan draf CMS.' });
+      fail(res, err, 'Gagal menyimpan draf CMS.');
     }
   });
 
   app.post('/api/admin/cms/studio/entry/:id/publish', async (req, res) => {
     try {
-      const store = await loadStore(pool);
-      const entry = store.entries.find((e) => e.id === String(req.params.id));
-      if (!entry) return res.status(404).json({ success: false, error: 'Entri CMS tidak ditemukan.' });
-      const validated = validateFields(entry.collection, fieldsOf(entry));
-      if ('error' in validated) return res.status(400).json({ success: false, error: validated.error });
-      const blocked = guard(validated.fields);
-      if (blocked) return res.status(400).json({ success: false, error: blocked });
-      Object.assign(entry, validated.fields);
-      entry.publishedSnapshot = { ...validated.fields };
-      entry.status = 'published';
-      entry.hasUnpublishedChanges = false;
-      entry.publishedAt = new Date().toISOString();
-      entry.updatedAt = entry.publishedAt;
-      entry.version = (entry.version || 0) + 1;
-      pushHistory(entry, 'publish');
-      await saveStore(pool, store);
-      await syncPublished(pool, store);
+      const entry = await withCmsLock(pool, async (assertLock) => {
+        const store = await loadStore(pool);
+        const current = store.entries.find((e) => e.id === String(req.params.id));
+        if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
+        assertExpectedVersion(current, req.body?.expectedVersion);
+        const validated = validateFields(current.collection, fieldsOf(current));
+        if ('error' in validated) throw new CmsHttpError(400, validated.error);
+        const blocked = guard(validated.fields);
+        if (blocked) throw new CmsHttpError(400, blocked);
+        Object.assign(current, validated.fields);
+        current.publishedSnapshot = { ...validated.fields };
+        current.status = 'published';
+        current.hasUnpublishedChanges = false;
+        current.publishedAt = new Date().toISOString();
+        current.updatedAt = current.publishedAt;
+        current.version = (current.version || 0) + 1;
+        pushHistory(current, 'publish');
+        await saveStore(pool, store);
+        await syncPublished(pool, store, assertLock);
+        return current;
+      });
       res.json({ success: true, entry, message: 'Konten diterbitkan dan langsung tampil di situs.' });
     } catch (err) {
-      console.error('CMS studio publish error:', err);
-      res.status(500).json({ success: false, error: 'Gagal menerbitkan konten CMS.' });
+      fail(res, err, 'Gagal menerbitkan konten CMS.');
     }
   });
 
   app.post('/api/admin/cms/studio/entry/:id/unpublish', async (req, res) => {
     try {
-      const store = await loadStore(pool);
-      const entry = store.entries.find((e) => e.id === String(req.params.id));
-      if (!entry) return res.status(404).json({ success: false, error: 'Entri CMS tidak ditemukan.' });
-      const oldSlug = entry.publishedSnapshot?.slug;
-      entry.publishedSnapshot = null;
-      entry.status = 'draft';
-      entry.hasUnpublishedChanges = false;
-      entry.publishedAt = null;
-      entry.updatedAt = new Date().toISOString();
-      entry.version = (entry.version || 0) + 1;
-      pushHistory(entry, 'unpublish');
-      await saveStore(pool, store);
-      await syncPublished(pool, store);
-      if (entry.collection === 'page' && oldSlug) {
-        await pool.query('DELETE FROM app_state WHERE id = $1', [`content_${oldSlug}`]);
-      }
+      const entry = await withCmsLock(pool, async (assertLock) => {
+        const store = await loadStore(pool);
+        const current = store.entries.find((e) => e.id === String(req.params.id));
+        if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
+        assertExpectedVersion(current, req.body?.expectedVersion);
+        const oldSlug = current.publishedSnapshot?.slug;
+        current.publishedSnapshot = null;
+        current.status = 'draft';
+        current.hasUnpublishedChanges = false;
+        current.publishedAt = null;
+        current.updatedAt = new Date().toISOString();
+        current.version = (current.version || 0) + 1;
+        pushHistory(current, 'unpublish');
+        await saveStore(pool, store);
+        await syncPublished(pool, store, assertLock);
+        if (current.collection === 'page' && oldSlug) {
+          await pool.query('DELETE FROM app_state WHERE id = $1', [`content_${oldSlug}`]);
+        }
+        return current;
+      });
       res.json({ success: true, entry, message: 'Konten ditarik dari publik dan kembali menjadi draf.' });
     } catch (err) {
-      console.error('CMS studio unpublish error:', err);
-      res.status(500).json({ success: false, error: 'Gagal menarik konten CMS.' });
+      fail(res, err, 'Gagal menarik konten CMS.');
     }
   });
 
   app.post('/api/admin/cms/studio/entry/:id/restore', async (req, res) => {
     try {
-      const store = await loadStore(pool);
-      const entry = store.entries.find((e) => e.id === String(req.params.id));
-      if (!entry) return res.status(404).json({ success: false, error: 'Entri CMS tidak ditemukan.' });
-      const version = (entry.history || []).find((v) => v.id === String(req.body?.versionId || ''));
-      if (!version) return res.status(404).json({ success: false, error: 'Versi CMS tidak ditemukan.' });
-      Object.assign(entry, version.fields);
-      entry.updatedAt = new Date().toISOString();
-      entry.version = (entry.version || 0) + 1;
-      entry.hasUnpublishedChanges = entry.publishedSnapshot
-        ? JSON.stringify(fieldsOf(entry)) !== JSON.stringify(entry.publishedSnapshot)
-        : false;
-      pushHistory(entry, 'restore');
-      await saveStore(pool, store);
+      const entry = await withCmsLock(pool, async () => {
+        const store = await loadStore(pool);
+        const current = store.entries.find((e) => e.id === String(req.params.id));
+        if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
+        assertExpectedVersion(current, req.body?.expectedVersion);
+        const version = (current.history || []).find((v) => v.id === String(req.body?.versionId || ''));
+        if (!version) throw new CmsHttpError(404, 'Versi CMS tidak ditemukan.');
+        Object.assign(current, version.fields);
+        current.updatedAt = new Date().toISOString();
+        current.version = (current.version || 0) + 1;
+        current.hasUnpublishedChanges = current.publishedSnapshot
+          ? JSON.stringify(fieldsOf(current)) !== JSON.stringify(current.publishedSnapshot)
+          : false;
+        pushHistory(current, 'restore');
+        await saveStore(pool, store);
+        return current;
+      });
       res.json({ success: true, entry, message: 'Versi lama dipulihkan sebagai draf. Terbitkan untuk menampilkannya.' });
     } catch (err) {
-      console.error('CMS studio restore error:', err);
-      res.status(500).json({ success: false, error: 'Gagal memulihkan versi CMS.' });
+      fail(res, err, 'Gagal memulihkan versi CMS.');
     }
   });
 
   app.delete('/api/admin/cms/studio/entry/:id', async (req, res) => {
     try {
-      const store = await loadStore(pool);
-      const entry = store.entries.find((e) => e.id === String(req.params.id));
-      if (!entry) return res.status(404).json({ success: false, error: 'Entri CMS tidak ditemukan.' });
-      const oldSlug = entry.publishedSnapshot?.slug;
-      store.entries = store.entries.filter((e) => e.id !== entry.id);
-      await saveStore(pool, store);
-      await syncPublished(pool, store);
-      if (entry.collection === 'page' && oldSlug) {
-        await pool.query('DELETE FROM app_state WHERE id = $1', [`content_${oldSlug}`]);
-      }
+      await withCmsLock(pool, async (assertLock) => {
+        const store = await loadStore(pool);
+        const current = store.entries.find((e) => e.id === String(req.params.id));
+        if (!current) throw new CmsHttpError(404, 'Entri CMS tidak ditemukan.');
+        assertExpectedVersion(current, req.body?.expectedVersion);
+        const oldSlug = current.publishedSnapshot?.slug;
+        const orphanCandidates = [
+          blobIdFromMediaUrl(current.mediaUrl),
+          blobIdFromMediaUrl(current.publishedSnapshot?.mediaUrl),
+          ...(current.history || []).map((v) => blobIdFromMediaUrl(v.fields?.mediaUrl)),
+        ];
+        store.entries = store.entries.filter((e) => e.id !== current.id);
+        await saveStore(pool, store);
+        await syncPublished(pool, store, assertLock);
+        if (current.collection === 'page' && oldSlug) {
+          await pool.query('DELETE FROM app_state WHERE id = $1', [`content_${oldSlug}`]);
+        }
+        await cleanupOrphanBlobs(pool, store, orphanCandidates);
+      });
       res.json({ success: true, message: 'Entri CMS dihapus.' });
     } catch (err) {
-      console.error('CMS studio delete error:', err);
-      res.status(500).json({ success: false, error: 'Gagal menghapus entri CMS.' });
+      fail(res, err, 'Gagal menghapus entri CMS.');
     }
   });
 }

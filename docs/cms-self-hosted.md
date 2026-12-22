@@ -24,8 +24,14 @@ Koleksi yang tersedia:
   `blog`, `faq`, `privacy`, dan `terms`.
 - Banner: diterbitkan ke `home_banners`, tampil di banner geser beranda dan
   dashboard.
-- Media teks: diterbitkan ke `cms_media_text` dan dibaca publik lewat
-  `GET /api/cms/media`.
+- Media: unggahan gambar biner PNG/JPEG/WebP/GIF (maks 2 MB per berkas,
+  maks 100 berkas/24 MB total) disimpan per berkas di baris Supabase
+  `cms_media_blob_<id>`, atau URL media eksternal/internal. Media terbit
+  diterbitkan ke `cms_media_text` dan dibaca publik lewat
+  `GET /api/cms/media`; berkasnya disajikan di
+  `GET /api/cms/media/<id>/file` hanya bila snapshot terbit merujuknya,
+  jadi gambar draf tidak bisa dibuka publik. Pratinjau draf admin lewat
+  rute admin terautentikasi.
 
 Setiap entri mendukung:
 
@@ -35,7 +41,13 @@ Setiap entri mendukung:
 - Pratinjau Markdown aman di editor.
 - Riwayat versi maksimal 20 dan pemulihan versi lama sebagai draf.
 - Pencarian, slug unik per koleksi, urutan, kategori, SEO, warna dan
-  penempatan banner, URL media, dan teks alternatif.
+  penempatan banner, unggahan/URL media, dan teks alternatif.
+- Konkurensi antar-admin: semua tulis CMS diserialisasi kunci lease
+  `cms_studio_lock` (kedaluwarsa otomatis 45 detik), simpan memakai
+  compare-and-swap revisi `cms_studio`, dan formulir mengirim
+  `expectedVersion`. Bila admin lain mengubah entri yang sama, server
+  membalas 409 berisi versi terbaru dan UI menampilkan banner konflik
+  tanpa menimpa perubahan lokal.
 
 Data CMS tersimpan di Supabase `app_state` kunci `cms_studio`. Saat pertama
 dibuka, CMS mengimpor artikel, FAQ, banner, dan halaman yang sudah ada agar
@@ -46,6 +58,15 @@ tidak dikelola CMS dipertahankan saat publish.
 
 - Semua rute `/api/admin/cms/studio/*` berada di belakang autentikasi admin
   global yang sama dengan dashboard admin.
+- Unggahan gambar divalidasi magic byte dan struktur berkas (bukan hanya
+  ekstensi/MIME), dimensi maks 6000x6000/25 megapiksel, SVG dan format
+  lain ditolak, metadata EXIF/XMP/teks PNG dibuang, dedupe SHA-256, dan
+  berkas disajikan dengan `nosniff` + CSP sandbox. Blob yatim yang tidak
+  lagi dirujuk draf/terbit/riwayat dihapus otomatis.
+- Blob media dikecualikan dari autobackup 30 menit agar biner tidak
+  disalin berulang sampai kuota Supabase gratis habis; restore bersifat
+  upsert sehingga blob yang masih ada tidak terhapus. Artinya blob media
+  tidak ikut terpulihkan bila barisnya sendiri hilang dari database.
 - Konten melewati pemeriksaan konten berbahaya yang sudah dipakai server.
 - Tautan hanya boleh internal `/...` atau `https://` tanpa kredensial.
 - CMS tidak membaca saldo atau data keuangan pengguna.
@@ -54,12 +75,15 @@ tidak dikelola CMS dipertahankan saat publish.
 
 - Ini bukan Payload CMS asli dan tidak kompatibel dengan plugin atau skema
   Payload.
-- Media masih berupa URL, teks alternatif, dan keterangan. Belum ada unggah
-  berkas biner, pemotongan gambar, atau penyimpanan objek.
+- Media biner hanya gambar raster kecil di `app_state` (base64, +33% ukuran),
+  bukan penyimpanan objek/CDN: belum ada pemotongan/resize otomatis, video,
+  PDF, atau berkas besar. GIF tidak dibersihkan metadata komentarnya.
 - Editor memakai Markdown dan pratinjau, belum editor blok visual.
-- Seluruh entri CMS disimpan dalam satu baris JSON `app_state`. Cocok untuk
-  skala konten Portal Uang saat ini, tetapi edit bersamaan oleh banyak admin
-  bisa saling menimpa. Bila tim editor membesar, pindahkan ke tabel relasional
+- Seluruh entri CMS disimpan dalam satu baris JSON `app_state` dengan kunci
+  lease + CAS revisi + konflik versi per entri, jadi edit bersamaan tidak
+  lagi saling menimpa diam-diam; admin yang kalah versi harus memuat ulang
+  dan menerapkan kembali perubahannya (belum ada gabung otomatis/CRDT atau
+  kunci per entri). Bila tim editor membesar, pindahkan ke tabel relasional
   atau jalankan Payload asli sebagai aplikasi terpisah dengan reverse proxy.
 - Integrasi Payload eksternal lama (`PAYLOAD_CMS_URL`, sinkronisasi, dan
   webhook) masih ada di server untuk kompatibilitas, tetapi menu admin tidak

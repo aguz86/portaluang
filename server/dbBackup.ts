@@ -8,7 +8,11 @@ import type express from 'express';
 // afiliasi, tiket kontak, ulasan, kupon, artikel/FAQ/CMS, banner,
 // pengaturan situs/global, log kompensasi/broadcast/error, whitelist IP.
 // Cakupan backup = semua baris app_state KECUALI yang memuat kredensial:
-// admin_auth_credentials, admin_2fa, otp_*, dan kunci backup itu sendiri.
+// admin_auth_credentials, admin_2fa, otp_*, kunci backup itu sendiri, kunci
+// lease CMS, dan blob gambar CMS (cms_media_blob_*). Blob dikecualikan agar
+// autobackup 30 menit tidak menyalin berkas biner berulang kali sampai kuota
+// Supabase gratis habis; restore bersifat upsert sehingga blob yang masih ada
+// di database tidak ikut terhapus.
 // Field secret di baris pengaturan (global_settings/marketing_settings/
 // cms_settings) dibuang dari salinan backup agar tidak pernah tersalin.
 //
@@ -42,7 +46,8 @@ const RESTORE_CONFIRM_TEXT = 'PULIHKAN';
 // kode OTP, dan backup itu sendiri.
 const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa']);
 const isExcludedRowId = (id: string): boolean =>
-  EXCLUDED_KEYS.has(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX);
+  EXCLUDED_KEYS.has(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX)
+  || id === 'cms_studio_lock' || id.startsWith('cms_media_blob_');
 // Baris pengaturan yang mungkin memuat field secret versi lama.
 const SETTINGS_KEYS = new Set(['global_settings', 'marketing_settings', 'cms_settings']);
 const SECRET_FIELD = /(password|passwd|secret|token|api[-_]?key|smtp[-_]?pass|private[-_]?key)/i;
