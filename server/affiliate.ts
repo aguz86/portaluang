@@ -204,7 +204,26 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     } catch { res.status(500).json({ success: false, error: 'Gagal mencatat referral.' }); }
   });
 
+  // Gerbang validasi email sebelum gabung afiliasi: hanya email yang terdaftar
+  // di database Portal Uang yang boleh lanjut. Rate limit ketat anti enumerasi,
+  // jawaban hanya ya/tidak untuk email yang ditanyakan, tanpa daftar email.
+  const validateEmailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''), message: { success: false, error: 'Terlalu banyak percobaan validasi. Coba lagi nanti.' } });
+  app.post('/api/affiliate/validate-email', validateEmailLimiter, async (req, res) => {
+    try {
+      const email = String(req.body?.email || '').toLowerCase().trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+        return res.status(400).json({ success: false, registered: false, error: 'Format email tidak valid.' });
+      const registered = await memberExists(email);
+      res.json({ success: true, registered,
+        message: registered
+          ? 'Email terdaftar di Portal Uang. Kamu bisa gabung afiliasi, lanjutkan dengan PIN afiliator.'
+          : 'Email belum terdaftar di Portal Uang. Daftar Portal Uang dulu, baru bisa gabung afiliasi.' });
+    } catch { res.status(500).json({ success: false, registered: false, error: 'Gagal memeriksa email. Coba lagi.' }); }
+  });
+
   // Login sama (email member) + proteksi tambahan PIN afiliator & sesi terpisah 12 jam.
+  // Server tetap memeriksa email terdaftar di sini, gerbang validasi di UI bukan satu-satunya penjaga.
   app.post('/api/affiliate/session', strict, async (req, res) => {
     try {
       const email = String(req.body?.email || '').toLowerCase().trim();

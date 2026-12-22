@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
+import AffiliateFlowchart from '../components/AffiliateFlowchart';
 
 // Artikel program afiliasi: CTA daftar afiliator + skema komisi 30% recurring.
 // Contoh hitungan jujur, bukan janji penghasilan.
@@ -42,7 +43,7 @@ export default function AffiliateArticle() {
               Syaratnya: daftar JargonPayment dulu untuk mengambil ID pencairan
               (J00001 sampai J10000), karena komisi dicairkan ke JargonPayment sebagai
               saldo e-wallet. Login afiliator memakai email member yang sama ditambah
-              PIN afiliator 6 digit. Tautan pendaftaran JargonPayment menyusul dari admin.
+              PIN afiliator 6 digit. Daftar di jargonpayment.com untuk mengambil ID pencairanmu.
             </p>
           </header>
 
@@ -53,7 +54,7 @@ export default function AffiliateArticle() {
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Satu akun hanya terhubung ke satu afiliator (yang pertama), jadi tidak ada perebutan downline.</li>
               <li>Komisi melewati masa tahan 14 hari untuk antisipasi pengembalian dana, lalu tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(50000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu. Setelah approval admin, komisi masuk ke JargonPayment sebagai saldo e-wallet.</li>
+              <li>Minimal pencairan {rp(50000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu (J00001 sampai J10000). Komisi hanya bisa dicairkan ke JargonPayment sebagai saldo e-wallet setelah approval admin. Saat ini tidak ada tujuan pencairan lain.</li>
               <li>Saldo komisi afiliator terpisah dari saldo dompet member kamu.</li>
             </ul>
             <div className="overflow-x-auto">
@@ -96,8 +97,8 @@ export default function AffiliateArticle() {
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-4">
             <h2 className="text-xl font-extrabold text-slate-900">Cara mulai, 5 langkah</h2>
             <ol className="space-y-2 text-sm text-slate-700 leading-relaxed list-decimal pl-5">
-              <li>Daftar JargonPayment dulu untuk mengambil ID pencairan kamu (format J00001 sampai J10000). Komisi nanti masuk ke sana sebagai saldo e-wallet. Tautan pendaftarannya menyusul dari admin.</li>
-              <li>Daftar atau login sebagai member Portal Uang.</li>
+              <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com</a> untuk mengambil ID pencairan kamu (format J00001 sampai J10000). Komisi nanti masuk ke sana sebagai saldo e-wallet.</li>
+              <li>Daftar Portal Uang dulu. Email kamu harus terdaftar di database Portal Uang, nanti divalidasi sebelum gabung afiliasi.</li>
               <li>Buka dashboard afiliator, buat PIN afiliator 6 digit. Kode dan link referral kamu langsung jadi.</li>
               <li>Ambil materi promosi di dashboard: link unik, QR referral siap unduh, dan teks promosi siap salin.</li>
               <li>Bagikan ke orang yang memang terbantu. Downline bisa juga mengisi kode referral kamu manual di kolom referral saat pendaftaran, kolom itu tidak wajib.</li>
@@ -105,6 +106,10 @@ export default function AffiliateArticle() {
             <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
               Ambil Link dan QR Referral Saya
             </Link>
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8">
+            <AffiliateFlowchart />
           </section>
 
           <section className="bg-amber-50 border border-amber-200 rounded-3xl p-5 sm:p-8 space-y-3">
