@@ -1,7 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
-import AffiliateFlowchart from '../components/AffiliateFlowchart';
 
 // Artikel program afiliasi: CTA daftar afiliator + skema komisi berulang 30%.
 // Contoh hitungan jujur, bukan janji penghasilan.
@@ -97,19 +96,15 @@ export default function AffiliateArticle() {
               <li>Kamu mendapat tautan dan QR ajakan serta materi promosi siap salin. Orang yang kamu ajak juga bisa mengetik kode ajakanmu saat mendaftar, tetapi tidak wajib.</li>
             </ol>
             <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-emerald-600 text-white font-bold">
-              Dapatkan tautan dan QR referral saya
+              Dapatkan tautan dan QR ajakan saya
             </Link>
-          </section>
-
-          <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8">
-            <AffiliateFlowchart />
           </section>
 
           <section className="bg-amber-50 border border-amber-200 rounded-3xl p-5 sm:p-8 space-y-3">
             <h2 className="text-xl font-extrabold text-slate-900">Aturan main yang adil</h2>
             <ul className="space-y-2 text-sm text-slate-700 leading-relaxed list-disc pl-5">
               <li>Dilarang mengirim spam, menjanjikan keuntungan, atau mengaku sebagai Portal Uang.</li>
-              <li>Dilarang menggunakan kode referral sendiri atau membuat akun palsu. Komisi dari tindakan tersebut akan ditahan dan dapat dibatalkan.</li>
+              <li>Dilarang menggunakan kode ajakan sendiri atau membuat akun palsu. Komisi dari tindakan tersebut akan ditahan dan dapat dibatalkan.</li>
               <li>Pengembalian dana atau pembayaran gagal membatalkan komisi yang belum cair.</li>
               <li>Ceritakan manfaatnya apa adanya: pencatatan yang rapi, anggaran yang terjaga, dan tabungan untuk tujuan tertentu. Hal itulah yang membuat pengguna betah memperpanjang langganan, sehingga komisi berulangmu terus berjalan.</li>
             </ul>
