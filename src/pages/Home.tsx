@@ -548,15 +548,15 @@ export default function Home() {
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-8">
-            <table className="w-full text-left border-collapse min-w-[640px]">
+            <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs">
-                  <th className="py-3.5 px-4 font-bold text-slate-500 w-1/4">Aspek</th>
-                  <th className="py-3.5 px-4 font-extrabold text-[#1E3A8A] bg-blue-50/90 border-x border-blue-200/80 w-1/3">
+                <tr className="text-[13px] sm:text-sm">
+                  <th scope="col" className="py-3.5 px-4 font-bold text-slate-700 bg-slate-100 w-1/4">Aspek</th>
+                  <th scope="col" className="py-3.5 px-4 font-extrabold text-white bg-[#2563EB] w-1/3">
                     {settings.appName}
                   </th>
-                  <th className="py-3.5 px-4 font-bold text-slate-600 w-1/4">Google Sheets / Excel</th>
-                  <th className="py-3.5 px-4 font-bold text-slate-600 w-1/4">Aplikasi Lain</th>
+                  <th scope="col" className="py-3.5 px-4 font-extrabold text-white bg-[#15803D] w-1/4">Google Sheets / Excel</th>
+                  <th scope="col" className="py-3.5 px-4 font-extrabold text-white bg-[#DC2626] w-1/4">Aplikasi Lain</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
@@ -569,8 +569,8 @@ export default function Home() {
                         <span>{row.portalUang}</span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-slate-500">{row.sheets}</td>
-                    <td className="py-3.5 px-4 text-slate-500">{row.others}</td>
+                    <td className="py-3.5 px-4 bg-green-50/50 text-slate-600">{row.sheets}</td>
+                    <td className="py-3.5 px-4 bg-red-50/50 text-slate-600">{row.others}</td>
                   </tr>
                 ))}
               </tbody>
