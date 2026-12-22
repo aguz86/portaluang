@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { LandingLayout } from "../components/LandingLayout";
 import { PaymentStatusBadge } from "../components/PaymentStatusBadge";
-import { checkIsAuthenticated } from "../utils/auth";
+import { checkIsAuthenticated, userAuthHeaders } from "../utils/auth";
 import {
   SUBSCRIPTION_PLANS,
   RENEWAL_PLANS,
@@ -37,6 +37,9 @@ import {
   activateUserPlan,
   calculateSubscriptionExpiration,
   hasUserUsedTrial,
+  claimTrialFromServer,
+  applyServerSubscription,
+  syncUserSubscriptionFromServer,
   getSavedSelectedPlan,
   saveSelectedPlan,
 } from "../utils/subscription";
@@ -215,7 +218,11 @@ export default function Checkout() {
 
   const userProfile = getUserProfile();
   const userHasUsedTrial = hasUserUsedTrial(userProfile.email);
-  const isTrialAllowed = !userHasUsedTrial && !isRenewMode;
+  // Trial server yang masih aktif boleh dibuka lagi (klaim idempoten,
+  // masa berlaku sama); trial kedaluwarsa tidak boleh diulang.
+  const trialStillActive = userProfile.subscription?.planId === "free_trial"
+    && new Date(userProfile.subscription.expiresAt).getTime() > Date.now();
+  const isTrialAllowed = (!userHasUsedTrial || trialStillActive) && !isRenewMode;
 
   const savedPlanId = getSavedSelectedPlan();
   const initialPlanId: SubscriptionPlanId = validPlanIds.includes(planParam)
@@ -346,6 +353,9 @@ export default function Checkout() {
         "Duitku Payment Gateway";
       const paidAmount = invData.amount ?? finalTotal;
       activateUserPlan(selectedPlan.id, methodLabel, paidAmount, invData.merchantOrderId);
+      // Samakan salinan lokal dengan masa berlaku otoritatif server
+      // (aktivasi hanya terjadi sesudah callback/status Duitku sah).
+      syncUserSubscriptionFromServer(userProfile.email).catch(() => {});
       setInvoiceStatusState("SUCCESS");
       setIsSuccess(true);
     },
@@ -733,23 +743,27 @@ export default function Checkout() {
     setTimeout(() => setCopiedField(null), 2500);
   };
 
-  const handleActivateFreeTrial = () => {
+  const handleActivateFreeTrial = async () => {
     if (!isTrial || !isTrialAllowed) return;
     setIsProcessing(true);
-    setProcessingStep("Mengaktifkan uji coba gratis 24 jam...");
-    setTimeout(() => {
-      setProcessingStep("Menyiapkan dashboard akunmu...");
-      setTimeout(() => {
-        const now = new Date();
-        const trialInv = `TRIAL-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
-          now.getDate()
-        ).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
-        setDuitkuInvoice({ merchantOrderId: trialInv, paymentMethodName: "Uji Coba Gratis (Rp0)", amount: 0 });
-        activateUserPlan("free_trial", "Uji Coba Gratis (Rp0)", 0, trialInv);
-        setIsProcessing(false);
-        setIsSuccess(true);
-      }, 600);
-    }, 500);
+    setInvoiceError("");
+    setProcessingStep("Mengaktifkan uji coba gratis 24 jam di server...");
+    try {
+      const claim = await claimTrialFromServer(userProfile.email, userProfile.name, userProfile.city);
+      if (!claim.ok || !claim.subscription) {
+        setInvoiceError(claim.error || "Uji coba gratis sudah pernah dipakai untuk email ini.");
+        if (claim.code === "trial_already_used") setSelectedPlanId("annual");
+        return;
+      }
+      setDuitkuInvoice({
+        merchantOrderId: claim.subscription.invoiceId || "TRIAL",
+        paymentMethodName: "Uji Coba Gratis (Rp0)",
+        amount: 0,
+      });
+      setIsSuccess(true);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleActivateFreeCoupon = async () => {
@@ -760,7 +774,7 @@ export default function Checkout() {
     try {
       const res = await fetch("/api/payment/duitku/activate-free-coupon", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...userAuthHeaders() },
         body: JSON.stringify({
           planId: selectedPlan.id,
           planName: selectedPlan.name,
@@ -777,12 +791,15 @@ export default function Checkout() {
           paymentMethodName: data.paymentMethodName || `Kupon Promo (${appliedVoucher.code})`,
           amount: 0,
         });
-        activateUserPlan(
-          selectedPlan.id,
-          data.paymentMethodName || `Kupon ${appliedVoucher.code}`,
-          0,
-          data.merchantOrderId
-        );
+        if (!applyServerSubscription(data.subscription)) {
+          activateUserPlan(
+            selectedPlan.id,
+            data.paymentMethodName || `Kupon ${appliedVoucher.code}`,
+            0,
+            data.merchantOrderId
+          );
+          syncUserSubscriptionFromServer(userProfile.email).catch(() => {});
+        }
         setIsSuccess(true);
       } else if (data.code === "PENDING_INVOICE_EXISTS" && data.pendingInvoice) {
         await hydrateInvoiceFromTx(

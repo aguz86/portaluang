@@ -23,6 +23,7 @@ import {
   SUBSCRIPTION_PLANS,
   SubscriptionPlanId,
   saveUserRegistration,
+  claimTrialFromServer,
   hasUserUsedTrial,
   getSavedSelectedPlan,
   saveSelectedPlan,
@@ -141,17 +142,34 @@ export default function Register() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: cleanEmail, password, name: cleanName, city: city.trim(), claimToken, website: honeypot }),
+        body: JSON.stringify({ email: cleanEmail, password, name: cleanName, city: city.trim(), claimToken, planId: selectedPlanId, website: honeypot }),
       });
       const data = await safeParseJson(res);
       if (data?.success && data.token) {
         await setUserAuthSession(cleanEmail, true, data.token, data.expiresAt);
+        if (data.subscription) serverSubscription = data.subscription;
+        if (data.trialError) {
+          setError(data.trialError + " Silakan pilih paket berbayar.");
+          setSelectedPlanId("annual");
+          saveUserRegistration(cleanName, cleanEmail, "annual", city.trim(), null);
+          return;
+        }
       } else if (data?.code === "account_exists") {
         setError(data.error || "Email ini sudah terdaftar. Masuk dengan kata sandi kamu.");
         return;
       }
     } catch { /* server tidak terjangkau: pendaftaran lokal tetap jalan */ }
-    saveUserRegistration(cleanName, cleanEmail, selectedPlanId, city.trim());
+    saveUserRegistration(cleanName, cleanEmail, selectedPlanId, city.trim(), serverSubscription);
+    // Alur legacy (belum ada token server): trial tetap diklaim ke
+    // server agar sekali per email, bukan dari localStorage.
+    if (selectedPlanId === "free_trial" && !serverSubscription) {
+      const claim = await claimTrialFromServer(cleanEmail, cleanName, city.trim());
+      if (!claim.ok) {
+        setError(claim.error || "Uji coba gratis sudah pernah dipakai untuk email ini.");
+        setSelectedPlanId("annual");
+        return;
+      }
+    }
 
     const cleanRef = referralCode.trim().toUpperCase();
     if (cleanRef) {

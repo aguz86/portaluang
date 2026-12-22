@@ -80,6 +80,7 @@ import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import { parsePagination, paginate } from './server/pagination';
 import { normalizeEmail, isValidEmail, getUserAuth, saveUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, checkUserAccess, publicUser, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
+import { claimTrialOnce, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -3417,7 +3418,16 @@ async function startServer() {
       }
       await recordLoginSuccess('user', req, email);
       const session = await issueSession(rec, true);
-      return res.status(201).json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt, legacyMigrated: legacy });
+      // Trial diklaim di server sekali per email. Paket berbayar TIDAK
+      // aktif dari pendaftaran; hanya callback Duitku terverifikasi.
+      let subscription: any = null;
+      let trialError: string | null = null;
+      if (String(req.body?.planId || '') === 'free_trial') {
+        const claim = await claimTrialOnce(pool, email, { name, city });
+        if (claim.ok) subscription = claim.subscription;
+        else { subscription = claim.subscription; trialError = 'Uji coba gratis sudah pernah dipakai untuk email ini.'; }
+      }
+      return res.status(201).json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt, legacyMigrated: legacy, subscription, trialError });
     } catch (err: any) {
       console.error('Register Error:', err);
       return res.status(500).json({ success: false, error: 'Pendaftaran belum bisa diproses. Coba lagi sebentar.' });
@@ -3519,6 +3529,34 @@ async function startServer() {
     }
   });
 
+  // Klaim trial 24 jam sekali per email (buku trial server, atomik).
+  app.post('/api/user/trial/claim', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      if (!isValidEmail(email)) return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      const claim = await claimTrialOnce(pool, email, {
+        name: String(req.body?.name || '').trim().slice(0, 120),
+        city: String(req.body?.city || '').trim().slice(0, 120),
+      });
+      if (!claim.ok) {
+        return res.status(409).json({
+          success: false,
+          code: claim.code,
+          subscription: claim.subscription,
+          error: claim.code === 'subscription_active'
+            ? 'Langganan kamu masih aktif, uji coba gratis tidak diperlukan.'
+            : 'Uji coba gratis 24 jam sudah pernah dipakai untuk email ini. Silakan pilih paket berbayar.',
+        });
+      }
+      return res.json({ success: true, created: claim.created, subscription: claim.subscription });
+    } catch (err: any) {
+      console.error('Trial Claim Error:', err);
+      return res.status(500).json({ success: false, error: 'Uji coba gratis belum bisa diaktifkan. Coba lagi sebentar.' });
+    }
+  });
+
   // API Route: Cloud Sync Fetch
   const isValidSyncUserId = (id: string) =>
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && id.length <= 254;
@@ -3546,6 +3584,9 @@ async function startServer() {
         if (data && typeof data === 'object') {
           data = { ...data };
           for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete data[f];
+          const authoritative = await getAuthoritativeSubscription(pool, userId);
+          if (authoritative.subscription) data.subscription = authoritative.subscription;
+          else delete data.subscription;
         }
         res.json({ success: true, data, updatedAt });
       } else {
@@ -3580,35 +3621,11 @@ async function startServer() {
         try { existingData = JSON.parse(existingData); } catch { existingData = null; }
       }
 
-      // Langganan otoritatif server: baris sync lama, lalu profil user
-      // (diperbarui callback pembayaran). Client tidak bisa memperpanjang
-      // trial/berbayar dengan mengedit localStorage lalu sync ulang.
-      let authoritativeSub = existingData?.subscription || null;
-      if (!authoritativeSub) {
-        const profRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_profile_' + userId]);
-        let prof: any = profRes.rows.length > 0 ? profRes.rows[0].data : null;
-        if (typeof prof === 'string') { try { prof = JSON.parse(prof); } catch { prof = null; } }
-        if (prof?.subscription) authoritativeSub = prof.subscription;
-      }
-      if (authoritativeSub) {
-        incoming.subscription = authoritativeSub;
-      } else {
-        const sub = incoming.subscription;
-        if (sub && sub.planId && sub.planId !== 'free_trial') {
-          // Tanpa langganan server yang sah, client tidak boleh mengarang
-          // subscription berbayar sendiri lewat sync.
-          delete incoming.subscription;
-        } else if (sub && sub.planId === 'free_trial') {
-          // Trial pertama: jam server yang menentukan, maks 24 jam.
-          const nowMs = Date.now();
-          const startMs = Math.min(Date.parse(String(sub.startDate || '')) || nowMs, nowMs);
-          incoming.subscription = {
-            ...sub, price: 0,
-            startDate: new Date(startMs).toISOString(),
-            expiresAt: new Date(Math.min(Date.parse(String(sub.expiresAt || '')) || startMs + 24 * 3600e3, startMs + 24 * 3600e3)).toISOString(),
-          };
-        }
-      }
+      // Langganan otoritatif server (server/subscriptionEnforcement.ts):
+      // kiriman client selalu diganti versi server; trial pertama
+      // diklaim sekali per email dengan jam server, paket berbayar
+      // kiriman client dibuang.
+      await enforceSyncSubscription(pool, userId, incoming, existingData);
       if (existingData && existingData.lastCompensationNotice) {
         incoming.lastCompensationNotice = existingData.lastCompensationNotice;
       }
@@ -4093,9 +4110,11 @@ async function startServer() {
         userName: tx.customerName || profData?.name || email.split('@')[0],
       }));
 
+      const authoritative = await getAuthoritativeSubscription(pool, email);
       res.json({
         success: true,
-        subscription: profData?.subscription || null,
+        subscription: authoritative.subscription,
+        trialUsed: authoritative.trialUsed,
         compensationNotice: profData?.lastCompensationNotice || null,
         invoices,
       });
@@ -4627,7 +4646,16 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  const activateDuitkuSubscriptionInDb = async (tx: DuitkuTransaction) => {
+  type PaidActivationSource = 'duitku_callback' | 'duitku_status' | 'free_coupon';
+  const activateDuitkuSubscriptionInDb = async (tx: DuitkuTransaction, source: PaidActivationSource) => {
+    // Paket berbayar hanya aktif dari sumber terverifikasi: callback
+    // Duitku (signature+order+nominal), status Duitku server-to-server
+    // bertanda tangan, atau kupon Rp0 sekali per email. Selain itu tolak.
+    if (!['duitku_callback', 'duitku_status', 'free_coupon'].includes(source)) return null;
+    if (tx.status !== 'SUCCESS') return null;
+    if (!(PAID_PLAN_IDS as readonly string[]).includes(String(tx.planId))) return null;
+    if (source !== 'free_coupon' && !(Number(tx.amount) > 0)) return null;
+    if (source === 'free_coupon' && Number(tx.amount) !== 0) return null;
     try {
       const rawIdentifier = String(tx.email || tx.userId || '').trim().toLowerCase();
       const userKey = rawIdentifier.startsWith('user_profile_') ? rawIdentifier : `user_profile_${rawIdentifier}`;
@@ -4667,8 +4695,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         startDate: now.toISOString(),
         expiresAt,
         status: 'active',
-        paymentMethod: `Duitku (${tx.paymentMethodName})`,
+        paymentMethod: source === 'free_coupon' ? tx.paymentMethodName : `Duitku (${tx.paymentMethodName})`,
         invoiceId: tx.merchantOrderId,
+        source,
       };
 
       await pool.query(
@@ -4731,7 +4760,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             normalized.status = 'SUCCESS';
             normalized.paidAt = new Date().toISOString();
             await saveTransaction(pool, normalized);
-            const actResult = await activateDuitkuSubscriptionInDb(normalized);
+            const actResult = await activateDuitkuSubscriptionInDb(normalized, 'duitku_status');
             if (normalized.email) {
               sendInvoiceEmail(normalized.email, normalized, pool).catch(() => {});
               if (actResult?.hadPreviousSubscription) {
@@ -5240,7 +5269,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         const updatedTx = await updateTransactionStatus(pool, merchantOrderId, 'SUCCESS');
 
         if (updatedTx) {
-          const actResult = await activateDuitkuSubscriptionInDb(updatedTx);
+          const actResult = await activateDuitkuSubscriptionInDb(updatedTx, 'duitku_callback');
           if (!wasAlreadyPaid) await recordAffiliateCommission(pool, updatedTx);
           if (!wasAlreadyPaid && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
@@ -5330,7 +5359,24 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
       }
 
-      const existingPending = await findAndSyncActivePendingForUser(email || userId);
+      const cleanEmail = normalizeEmail(email);
+      if (!isValidEmail(cleanEmail)) {
+        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
+      }
+      const access = await checkUserAccess(pool, req, cleanEmail);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      // Kupon Rp0 hanya sekali per email: cek buku klaim + riwayat
+      // transaksi kupon lama sebelum buku klaim ada.
+      const priorTxs = await getAllTransactions(pool).catch(() => []);
+      const priorCoupon = priorTxs.some((t: any) =>
+        t.status === 'SUCCESS' && t.paymentMethod === 'COUPON' &&
+        String(t.reference || '') === `COUPON-${cleanVoucher}` &&
+        normalizeEmail(t.email || t.userId) === cleanEmail);
+      if (priorCoupon || await couponAlreadyClaimed(pool, cleanEmail, cleanVoucher)) {
+        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
+      }
+
+      const existingPending = await findAndSyncActivePendingForUser(cleanEmail || userId);
       if (existingPending) {
         return res.status(409).json({
           success: false,
@@ -5338,6 +5384,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           pendingInvoice: existingPending,
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
         });
+      }
+      if (!(await claimCouponOnce(pool, cleanEmail, cleanVoucher))) {
+        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
       }
 
       const now = new Date();
@@ -5353,8 +5402,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         amount: 0,
         paymentMethod: 'COUPON',
         paymentMethodName: `Kupon Promo (${cleanVoucher} - Rp 0)`,
-        email: String(email).trim(),
-        userId: userId || String(email).trim(),
+        email: cleanEmail,
+        userId: cleanEmail,
         customerName: String(customerName || 'Portal Uang Member').trim(),
         status: 'SUCCESS',
         createdAt: now.toISOString(),
@@ -5363,17 +5412,19 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       };
 
       await saveTransaction(pool, tx);
-      const actResult = await activateDuitkuSubscriptionInDb(tx);
+      const actResult = await activateDuitkuSubscriptionInDb(tx, 'free_coupon');
       if (tx.email) {
         sendInvoiceEmail(tx.email, tx, pool).catch(() => {});
       }
 
+      const authoritative = await getAuthoritativeSubscription(pool, cleanEmail);
       res.json({
         success: true,
         merchantOrderId,
         amount: 0,
         paymentMethodName: tx.paymentMethodName,
         expiresAt: actResult?.expiresAt,
+        subscription: authoritative.subscription,
       });
     } catch (err: any) {
       console.error('Error activating free coupon plan:', err);

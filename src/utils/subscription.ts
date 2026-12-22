@@ -265,30 +265,82 @@ export const markTrialAsUsed = (email: string): void => {
 // Available plans for renewal/upgrade (strictly paid plans, no trial)
 export const RENEWAL_PLANS: SubscriptionPlan[] = SUBSCRIPTION_PLANS.filter(p => p.id !== 'free_trial');
 
+// Terapkan langganan versi server ke salinan lokal. Server yang
+// menentukan plan, harga, dan masa berlaku; client hanya menampilkan.
+export const applyServerSubscription = (serverSub: any): UserSubscription | null => {
+  if (!serverSub || !SUBSCRIPTION_PLANS.some(p => p.id === serverSub.planId)) return null;
+  const subscription: UserSubscription = {
+    planId: serverSub.planId,
+    planName: serverSub.planName || SUBSCRIPTION_PLANS.find(p => p.id === serverSub.planId)!.name,
+    price: Number(serverSub.price || 0),
+    durationDays: Number(serverSub.durationDays || 0),
+    durationHours: serverSub.durationHours,
+    startDate: serverSub.startDate,
+    expiresAt: serverSub.expiresAt,
+    status: new Date(serverSub.expiresAt).getTime() > Date.now() ? 'active' : 'expired',
+    paymentMethod: serverSub.paymentMethod,
+    invoiceId: serverSub.invoiceId,
+  };
+  localStorage.setItem('auraledger_subscription', JSON.stringify(subscription));
+  try {
+    const raw = localStorage.getItem('auraledger_user_profile');
+    if (raw) {
+      const profile = JSON.parse(raw);
+      profile.subscription = subscription;
+      localStorage.setItem('auraledger_user_profile', JSON.stringify(profile));
+    }
+  } catch { /* profil lokal belum ada */ }
+  if (subscription.planId === 'free_trial') {
+    const email = localStorage.getItem('auraledger_user_id') || '';
+    if (email) markTrialAsUsed(email);
+  }
+  return subscription;
+};
+
+// Klaim trial 24 jam ke server: sekali per email, jam server.
+export const claimTrialFromServer = async (
+  email: string,
+  name?: string,
+  city?: string
+): Promise<{ ok: boolean; subscription: UserSubscription | null; error?: string; code?: string }> => {
+  try {
+    const res = await fetch('/api/user/trial/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
+      body: JSON.stringify({ email: email.trim().toLowerCase(), name, city }),
+    });
+    const data = await safeParseJson(res);
+    const subscription = applyServerSubscription(data?.subscription);
+    if (res.ok && data?.success && subscription) return { ok: true, subscription };
+    return { ok: false, subscription, error: data?.error || 'Uji coba gratis belum bisa diaktifkan.', code: data?.code };
+  } catch {
+    return { ok: false, subscription: null, error: 'Gagal terhubung ke server untuk mengaktifkan uji coba gratis.' };
+  }
+};
+
 export const saveUserRegistration = (
   name: string,
   email: string,
   planId: SubscriptionPlanId,
-  city?: string
+  city?: string,
+  serverSubscription?: UserSubscription | null
 ): UserProfile => {
   const plan = SUBSCRIPTION_PLANS.find(p => p.id === planId) || SUBSCRIPTION_PLANS[0];
   const now = new Date();
-  const { expiresAtISO } = calculateSubscriptionExpiration(planId, now);
 
-  // If user selected free trial, mark it as consumed for this email
-  if (planId === 'free_trial') {
-    markTrialAsUsed(email);
-  }
-
-  const subscription: UserSubscription = {
+  // Pendaftaran tidak pernah mengaktifkan paket sendiri: trial aktif
+  // hanya dari klaim server, paket berbayar hanya callback Duitku
+  // terverifikasi. Tanpa langganan server, statusnya kedaluwarsa
+  // sampai checkout/klaim selesai.
+  const subscription: UserSubscription = serverSubscription || {
     planId: plan.id,
     planName: plan.name,
     price: plan.price,
     durationDays: plan.durationDays,
     durationHours: plan.durationHours,
     startDate: now.toISOString(),
-    expiresAt: expiresAtISO,
-    status: 'active'
+    expiresAt: now.toISOString(),
+    status: 'expired'
   };
 
   const userProfile: UserProfile = {
