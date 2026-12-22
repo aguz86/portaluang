@@ -27,7 +27,8 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
 - Sinyal IP/device sama antara afiliator dan pembeli → komisi flagged,
   admin melepas atau membatalkan di Manajemen Afiliasi.
 - Refund/chargeback/gagal → komisi belum cair dibatalkan.
-- Pencairan: form ID `J` + 6 digit (contoh J203900), minimal Rp50.000,
+- Pencairan: form ID `J` + 5 digit, rentang J00001 sampai J10000 (contoh J00002),
+  ID tidak boleh dobel, minimal Rp50.000,
   konfirmasi ulang PIN + centang persetujuan → approval admin → dibayar manual
   oleh admin di luar sistem (tidak ada transfer otomatis).
 - Admin hanya melihat statistik agregat dan saldo komisi afiliator;

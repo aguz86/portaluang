@@ -255,14 +255,16 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     });
   });
 
-  // Pencairan: form ID J + 6 digit (contoh J203900), konfirmasi ulang PIN + persetujuan.
+  // Pencairan: form ID J + 5 digit, rentang J00001 sampai J10000 (contoh J00002),
+  // konfirmasi ulang PIN + persetujuan. ID tidak boleh dobel.
   app.post('/api/affiliate/payout', payoutLimiter, auth, async (req: any, res) => {
     try {
       const payoutId = String(req.body?.payoutId || '').trim().toUpperCase();
       const amount = Math.round(Number(req.body?.amount));
       const pin = String(req.body?.pin || '');
-      if (!/^J\d{6}$/.test(payoutId))
-        return res.status(400).json({ success: false, error: 'ID pencairan harus format J diikuti 6 digit, contoh J203900.' });
+      const payoutNum = /^J\d{5}$/.test(payoutId) ? Number(payoutId.slice(1)) : 0;
+      if (payoutNum < 1 || payoutNum > 10000)
+        return res.status(400).json({ success: false, error: 'ID pencairan harus format J diikuti 5 digit, dari J00001 sampai J10000, contoh J00002.' });
       if (req.body?.confirm !== true)
         return res.status(400).json({ success: false, error: 'Konfirmasi pencairan wajib dicentang.' });
       const store = await loadStore(pool);
