@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { FaWhatsapp } from 'react-icons/fa6';
-import { ChevronDown, User, Settings, LogOut, Menu, X, Palette, Check, Mail, MapPin } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X, Palette, Check, Mail, MapPin } from 'lucide-react';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { isSafeUrl } from '../utils/security';
 import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
@@ -142,7 +142,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                         to="/app/dashboard"
                         className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
                       >
-                        <User className="w-4 h-4" /> Halaman Utama
+                        <LayoutDashboard className="w-4 h-4" /> Dashboard
                       </Link>
                       <Link
                         onClick={() => setShowDropdown(false)}
