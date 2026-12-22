@@ -44,7 +44,8 @@ export default function AffiliateFlowchart() {
           'Setelah masa tahan berakhir, komisi masuk ke saldo yang siap dicairkan.',
           'Ajukan pencairan dengan mengisi ID pencairan JargonPayment dan mengonfirmasi PIN. Pencairan minimum Rp20.000.',
           'Admin memeriksa pengajuan dan memberikan persetujuan.',
-          'Komisi masuk ke JargonPayment sebagai saldo e-wallet.',
+          'Admin mentransfer komisi secara manual sebagai saldo JargonPayment.',
+          'Saldo JargonPayment bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.',
         ]}
       />
     </div>

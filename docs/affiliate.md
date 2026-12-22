@@ -32,12 +32,14 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
   ya/tidak tanpa membocorkan daftar email; login afiliator tetap memeriksa ulang di
   server) → daftar JargonPayment di https://jargonpayment.com/register untuk mengambil ID
   pencairan (format J00001 sampai J10000) → gabung afiliasi → komisi recurring 30%
-  → pencairan saldo e-wallet JargonPayment setelah approval admin.
+  → pencairan ditransfer sebagai saldo JargonPayment setelah approval admin.
 - Pencairan: form ID pencairan JargonPayment `J` + 5 digit, rentang J00001 sampai
   J10000 (contoh J00002), ID tidak boleh dobel, minimal Rp20.000,
-  konfirmasi ulang PIN + centang persetujuan → approval admin → komisi masuk ke
-  JargonPayment sebagai saldo e-wallet (dibayar manual oleh admin, tidak ada
-  transfer otomatis dari sistem ini).
+  konfirmasi ulang PIN + centang persetujuan → approval admin → komisi
+  ditransfer sebagai saldo JargonPayment (ditransfer manual oleh admin, tidak
+  ada transfer otomatis dari sistem ini). Saldo JargonPayment tersebut bisa
+  ditarik tunai (cash) ke e-wallet atau dipakai untuk kebutuhan PPOB lain di
+  JargonPayment.
 - Admin hanya melihat statistik agregat dan saldo komisi afiliator;
   saldo dompet member per user tidak ditampilkan.
 

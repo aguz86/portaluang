@@ -36,7 +36,7 @@ export default function AffiliateArticle() {
               </Link>
             </div>
             <p className="text-xs text-slate-500">
-              Syaratnya, daftar Portal Uang dan verifikasi emailmu terlebih dahulu. Setelah terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah di jargonpayment.com/register untuk mendapatkan ID pencairan (J00001 sampai J10000), karena komisi dicairkan ke JargonPayment sebagai saldo e-wallet. Untuk masuk sebagai afiliator, gunakan email akun Portal Uang yang sama dan PIN afiliator 6 digit.
+              Syaratnya, daftar Portal Uang dan verifikasi emailmu terlebih dahulu. Setelah terverifikasi, tombol Daftar JargonPayment akan muncul. Daftarlah di jargonpayment.com/register untuk mendapatkan ID pencairan (J00001 sampai J10000), karena komisi ditransfer sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment. Untuk masuk sebagai afiliator, gunakan email akun Portal Uang yang sama dan PIN afiliator 6 digit.
             </p>
           </header>
 
@@ -47,7 +47,7 @@ export default function AffiliateArticle() {
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Setiap akun hanya terhubung dengan satu afiliator, yaitu afiliator pertama yang mengajaknya, sehingga tidak ada perebutan pengguna.</li>
               <li>Komisi ditahan selama 14 hari untuk mengantisipasi pengembalian dana, kemudian tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(20000)}, Pencairan diajukan dari dashboard afiliator menggunakan ID pencairan JargonPayment milikmu (J00001 sampai J10000). Komisi hanya dapat dicairkan ke JargonPayment sebagai saldo e-wallet setelah disetujui admin. Saat ini tidak ada tujuan pencairan lain.</li>
+              <li>Minimal pencairan {rp(20000)}, Pencairan diajukan dari dashboard afiliator menggunakan ID pencairan JargonPayment milikmu (J00001 sampai J10000). Setelah disetujui admin, komisi ditransfer secara manual sebagai saldo JargonPayment (bukan transfer otomatis dari Portal Uang). Saldo tersebut bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
               <li>Saldo komisi afiliator terpisah dari saldo dompet akun Portal Uangmu.</li>
             </ul>
             <div className="overflow-x-auto">
@@ -90,7 +90,7 @@ export default function AffiliateArticle() {
               <li>Verifikasi emailmu di halaman afiliator.</li>
               <li>Setelah email terverifikasi, tombol Daftar JargonPayment akan muncul.</li>
               <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com/register</a>.</li>
-              <li>Dapatkan ID pencairanmu dengan format J00001 sampai J10000. Komisi akan masuk ke akun tersebut sebagai saldo e-wallet.</li>
+              <li>Dapatkan ID pencairanmu dengan format J00001 sampai J10000. Komisi akan ditransfer ke akun tersebut sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
               <li>Bergabunglah sebagai afiliator dengan membuat PIN afiliator 6 digit.</li>
               <li>Kamu akan mendapatkan tautan dan QR referral untuk dibagikan, serta materi promosi yang siap disalin. Pengguna yang kamu ajak juga dapat memasukkan kode referralmu secara manual saat mendaftar, tetapi kolom tersebut tidak wajib diisi.</li>
             </ol>
