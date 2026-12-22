@@ -171,7 +171,7 @@ export default function Home() {
                 ))}
               </div>
               <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} review pengguna</span>
-            </>) : <span>Review pengguna asli akan tampil di sini setelah moderasi</span>}
+            </>) : <span>Ulasan pengguna asli akan tampil di sini setelah moderasi</span>}
             <span className="text-slate-300">&bull;</span>
             <span>{userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
           </div>
@@ -190,7 +190,7 @@ export default function Home() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">
-            Hentikan kebocoran anggaran dengan <strong className="text-slate-900 font-semibold">Zero-Based Budgeting</strong>, catat transaksi dari <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, dan pantau kekayaan bersih dalam satu dashboard ringan.
+            Hentikan kebocoran anggaran dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi dari <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, dan pantau kekayaan bersih dalam satu halaman ringan.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
@@ -199,7 +199,7 @@ export default function Home() {
               className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
-              <span>Mulai Trial 24 Jam</span>
+              <span>Mulai Uji Coba 24 Jam</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
             <a
@@ -491,12 +491,12 @@ export default function Home() {
       <section className="py-12 md:py-16 bg-[#F4F7FC] border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-8">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Review Pengguna</div>
+            <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-1.5">Ulasan Pengguna</div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Kata Pengguna Portal Uang</h2>
-            <p className="text-sm text-slate-500 mt-2">Hanya review asli pengguna terdaftar yang sudah dimoderasi admin.</p>
+            <p className="text-sm text-slate-500 mt-2">Hanya ulasan asli pengguna terdaftar yang sudah dimoderasi admin.</p>
           </div>
           {reviews.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada review yang disetujui. Pengguna terdaftar bisa mengirim review dari halaman Profil.</div>
+            <div className="p-6 rounded-2xl bg-white border border-slate-200 text-center text-sm text-slate-500">Belum ada ulasan yang disetujui. Pengguna terdaftar bisa mengirim ulasan dari halaman Profil.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r: any) => (
@@ -529,20 +529,20 @@ export default function Home() {
                 className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap"
               >
                 <Zap className="w-4 h-4 text-[#2563EB]" />
-                <span>Mulai Trial 24 Jam</span>
+                <span>Mulai Uji Coba 24 Jam</span>
                 <ChevronRight className="w-4 h-4" />
               </Link>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-medium text-blue-100">
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Free Trial 24 Jam
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Uji Coba Gratis 24 Jam
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Tanpa Kartu Kredit
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Ekspor Data Kapan Saja
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Unduh File Data Kapan Saja
               </span>
             </div>
           </div>

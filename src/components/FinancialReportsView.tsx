@@ -128,7 +128,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   };
 
   const exportGoogleSheetsInternal = () => {
-    const headers = ['Kelompok', 'Pos Anggaran', 'Direncanakan (IDR)', 'Realisasi (IDR)', 'Selisih (IDR)'];
+    const headers = ['Kelompok', 'Jenis Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Selisih (IDR)'];
     const rows = varianceReport.map((r) => [`"${r.group}"`, `"${r.name}"`, r.planned, r.actual, r.diff].join(','));
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
@@ -212,7 +212,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               className="px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 transition-colors whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Ekspor CSV</span>
+              <span>Unduh File CSV</span>
             </button>
 
             <button
@@ -349,9 +349,9 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
               <thead className="bg-slate-50 text-slate-500 font-semibold uppercase text-[11px] border-b border-slate-200/80">
                 <tr>
                   <th className="py-3 px-4">Kelompok</th>
-                  <th className="py-3 px-4">Pos Anggaran</th>
-                  <th className="py-3 px-4 text-right">Direncanakan</th>
-                  <th className="py-3 px-4 text-right">Realisasi</th>
+                  <th className="py-3 px-4">Jenis Anggaran</th>
+                  <th className="py-3 px-4 text-right">Rencana</th>
+                  <th className="py-3 px-4 text-right">Sudah Terpakai</th>
                   <th className="py-3 px-4 text-right">Selisih</th>
                 </tr>
               </thead>

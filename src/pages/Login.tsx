@@ -147,7 +147,7 @@ export default function Login() {
               type="submit"
               className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2 mt-2 text-sm"
             >
-              <span>Masuk ke Dashboard</span>
+              <span>Masuk ke Halaman Utama</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>

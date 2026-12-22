@@ -92,7 +92,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       const targetEmail = encodeURIComponent((profile.email || '').toLowerCase());
       const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}?email=${targetEmail}`);
       if (!res.ok) {
-        showToast('Invoice PDF belum tersedia di server untuk transaksi ini.');
+        showToast('PDF tagihan belum tersedia di server untuk transaksi ini.');
         return;
       }
       const blob = await res.blob();
@@ -104,7 +104,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      showToast(`Invoice ${invoiceId}.pdf berhasil diunduh.`);
+      showToast(`Tagihan ${invoiceId}.pdf berhasil diunduh.`);
     } catch {
       showToast('Gagal mengunduh file invoice PDF.');
     }
@@ -148,8 +148,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
           {/* Review Pengguna */}
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-3">
-            <h4 className="font-bold text-slate-900 text-sm">Beri Review Portal Uang</h4>
-            <p className="text-xs text-slate-500">Review tampil di landing page setelah moderasi admin.</p>
+            <h4 className="font-bold text-slate-900 text-sm">Beri Ulasan Portal Uang</h4>
+            <p className="text-xs text-slate-500">Ulasan tampil di halaman depan setelah moderasi admin.</p>
             <div className="flex gap-1">{[1,2,3,4,5].map((n) => (
               <button key={n} type="button" aria-label={`${n} bintang`} onClick={() => setReviewRating(n)} className="min-w-[40px] min-h-[40px] flex items-center justify-center">
                 <Star className={`w-6 h-6 ${n <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
@@ -338,7 +338,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           {isComp
                             ? 'Rp 0 (Kompensasi)'
                             : payment.amount === 0
-                            ? 'Rp 0 (Trial)'
+                            ? 'Rp 0 (Uji Coba)'
                             : `Rp ${payment.amount.toLocaleString('id-ID')}`}
                         </td>
                         <td className="py-3 px-3 text-center">
@@ -349,7 +349,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           ) : (
                             <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
                               {payment.status === 'free_trial'
-                                ? 'Free Trial'
+                                ? 'Uji Coba Gratis'
                                 : payment.status === 'pending'
                                 ? 'Menunggu'
                                 : 'Lunas'}
@@ -361,7 +361,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                             type="button"
                             onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[#2563EB] text-[11px] font-bold transition-colors"
-                            title="Unduh PDF Invoice"
+                            title="Unduh PDF Tagihan"
                           >
                             <Download className="w-3 h-3" />
                             <span>PDF</span>

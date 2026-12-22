@@ -84,7 +84,7 @@ export const AdminTransactions: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100">Global Transactions & Invoices</h1>
-          <p className="text-sm text-stone-400 mt-1">Riwayat seluruh pembayaran langganan dan invoice kompensasi resmi.</p>
+          <p className="text-sm text-stone-400 mt-1">Riwayat seluruh pembayaran langganan dan tagihan kompensasi resmi.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -94,7 +94,7 @@ export const AdminTransactions: React.FC = () => {
           >
             <option value="ALL">Semua Jenis</option>
             <option value="DUITKU">Pembayaran Duitku</option>
-            <option value="COMPENSATION">Invoice Kompensasi</option>
+            <option value="COMPENSATION">Tagihan Kompensasi</option>
           </select>
           <button
             type="button"
@@ -111,7 +111,7 @@ export const AdminTransactions: React.FC = () => {
             <input
               type="text"
               className="block w-full pl-10 pr-3 py-2 border border-stone-800 rounded-xl leading-5 bg-stone-900 text-stone-300 placeholder-stone-500 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 sm:text-sm transition-colors"
-              placeholder="Cari Invoice ID atau Email..."
+              placeholder="Cari Tagihan ID atau Email..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -124,11 +124,11 @@ export const AdminTransactions: React.FC = () => {
           <table className="min-w-full divide-y divide-stone-800">
             <thead className="bg-stone-950/50">
               <tr>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Invoice ID / Tanggal</th>
+                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Tagihan ID / Tanggal</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">User</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Kategori / Paket</th>
                 <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Nominal</th>
-                <th scope="col" className="px-6 py-3 text-right text-xs font-semibold text-stone-400 uppercase tracking-wider">Invoice PDF</th>
+                <th scope="col" className="px-6 py-3 text-right text-xs font-semibold text-stone-400 uppercase tracking-wider">Tagihan PDF</th>
               </tr>
             </thead>
             <tbody className="bg-stone-900 divide-y divide-stone-800">

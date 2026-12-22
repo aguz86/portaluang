@@ -35,6 +35,14 @@ export interface Account {
 
 export type BudgetGroup = 'Pemasukan' | 'Tagihan Tetap' | 'Pengeluaran Variabel' | 'Pos Sinking Fund' | 'Pelunasan Hutang' | 'Tabungan & Investasi';
 
+// Label tampil bahasa awam; nilai grup lama tetap disimpan agar data pengguna lama tidak rusak.
+export const budgetGroupLabel = (group: BudgetGroup): string =>
+  group === 'Pengeluaran Variabel'
+    ? 'Pengeluaran Tidak Tetap'
+    : group === 'Pos Sinking Fund'
+      ? 'Tabungan Tujuan'
+      : group;
+
 export interface BudgetCategory {
   id: string;
   group: BudgetGroup;

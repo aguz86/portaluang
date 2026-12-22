@@ -124,7 +124,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({ pwa, onClose }
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-slate-900 text-xs truncate">Auto Sinkron</div>
-                <div className="text-[11px] text-slate-500 truncate">Tanpa download update</div>
+                <div className="text-[11px] text-slate-500 truncate">Tanpa unduh aplikasi</div>
               </div>
             </div>
           </div>

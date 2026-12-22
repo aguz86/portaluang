@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 
 const ADMIN_NAV = [
-  { path: '/admin/dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" /> },
+  { path: '/admin/dashboard', label: 'Halaman Utama', icon: <LayoutDashboard className="w-5 h-5" /> },
   { path: '/admin/connection-monitor', label: 'Monitoring Koneksi', icon: <Activity className="w-5 h-5" /> },
   { path: '/admin/ai-settings', label: 'Nama & Karakter AI', icon: <Bot className="w-5 h-5" /> },
   { path: '/admin/users', label: 'Pengguna', icon: <Users className="w-5 h-5" /> },

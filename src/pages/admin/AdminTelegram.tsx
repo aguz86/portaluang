@@ -215,7 +215,7 @@ export const AdminTelegram: React.FC = () => {
             <span>Telegram Bot & Notifikasi Pengguna</span>
           </h1>
           <p className="text-sm text-stone-400 mt-1">
-            Kelola koneksi Bot Telegram, aktifkan Webhook agar bot membalas chat user otomatis, dan kirim broadcast.
+            Kelola koneksi Bot Telegram, aktifkan Pemberitahuan Otomatis agar bot membalas chat user otomatis, dan kirim pesan massal.
           </p>
         </div>
         <button
@@ -312,7 +312,7 @@ export const AdminTelegram: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
                 <Webhook className="w-5 h-5 text-cyan-400" />
-                <span>Status & Aktivasi Link Webhook Bot</span>
+                <span>Status & Aktivasi Link Pemberitahuan Otomatis Bot</span>
               </h3>
               <PluConnectedBadge
                 connected={Boolean(webhookStatus?.isConfiguredOnTelegram && webhookStatus?.isMatch)}
@@ -327,7 +327,7 @@ export const AdminTelegram: React.FC = () => {
             <div className="p-4 rounded-2xl bg-cyan-500/5 border border-cyan-500/20 flex items-start gap-3 text-xs text-stone-300 leading-relaxed">
               <Info className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
-                <div className="font-bold text-cyan-200">Apa kegunaan Link Webhook ini?</div>
+                <div className="font-bold text-cyan-200">Apa kegunaan Link Pemberitahuan Otomatis ini?</div>
                 <p className="text-stone-400">
                   Link Webhook adalah alamat &ldquo;penerima pesan masuk&rdquo; di server Anda. Setiap kali pengguna
                   menekan <strong>Start</strong>, mengetik <code className="text-cyan-300">/status</code>,{' '}
@@ -338,7 +338,7 @@ export const AdminTelegram: React.FC = () => {
                 <p className="text-stone-400">
                   Tanpa mengaktifkan Webhook (status masih <em>BELUM DIAKTIFKAN</em>), bot bisa mengirim notif keluar,
                   tetapi <strong>tidak akan merespons chat masuk atau pairing user</strong>. Cukup klik tombol{' '}
-                  <strong>Aktifkan Webhook Sekarang</strong> di bawah ini (tidak perlu atur manual).
+                  <strong>Aktifkan Pemberitahuan Otomatis Sekarang</strong> di bawah ini (tidak perlu atur manual).
                 </p>
               </div>
             </div>
@@ -365,7 +365,7 @@ export const AdminTelegram: React.FC = () => {
             {webhookStatus && (
               <div className="p-3.5 rounded-2xl bg-stone-950 border border-stone-800 text-xs space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-stone-500">Webhook terdaftar di Telegram:</span>
+                  <span className="text-stone-500">Pemberitahuan Otomatis terdaftar di Telegram:</span>
                   <span className="font-mono text-stone-200 break-all text-right">
                     {webhookStatus.url || '(Belum ada URL terdaftar)'}
                   </span>
@@ -424,7 +424,7 @@ export const AdminTelegram: React.FC = () => {
               <textarea
                 rows={4}
                 className="w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-2xl text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500 transition-shadow resize-none text-xs"
-                placeholder="Tulis pesan pengumuman broadcast..."
+                placeholder="Tulis pesan pengumuman kirim massal..."
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 required

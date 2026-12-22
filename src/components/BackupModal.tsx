@@ -112,7 +112,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           const parsed = JSON.parse(event.target?.result as string);
           if (Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
             onImportData(parsed);
-            setSuccessMsg('Backup berhasil dipulihkan!');
+            setSuccessMsg('Cadangan berhasil dipulihkan!');
             setTimeout(() => {
               setSuccessMsg(null);
               onClose();
@@ -150,7 +150,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           return;
         }
         const accounts = fullData.accounts || [];
-        if (!accounts.length) { setErrorMsg('Belum ada dompet/rekening. Buat dompet dulu sebelum impor CSV.'); return; }
+        if (!accounts.length) { setErrorMsg('Belum ada dompet/rekening. Buat dompet dulu sebelum memasukkan file tabel.'); return; }
         const existing = fullData.transactions || [];
         const seenIds = new Set(existing.map((t: any) => t.id));
         const seenKeys = new Set(existing.map(txKey));
@@ -170,7 +170,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           const tx: any = {
             id: (idx.id >= 0 && (r[idx.id] || '').trim()) || `tx-csv-${Date.now()}-${i}`,
             date, amount, type, accountId,
-            payee: (idx.payee >= 0 && (r[idx.payee] || '').trim()) || 'Impor CSV',
+            payee: (idx.payee >= 0 && (r[idx.payee] || '').trim()) || 'Masukkan File CSV',
             category: (idx.category >= 0 && (r[idx.category] || '').trim()) || 'Lainnya',
             subcategory: idx.subcategory >= 0 ? (r[idx.subcategory] || '').trim() || undefined : undefined,
             status: ['cleared', 'pending'].includes(rawStatus) ? rawStatus : 'cleared',
@@ -181,10 +181,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         });
         if (added.length) onImportData({ transactions: [...existing, ...added] });
         setErrorMsg(null);
-        setSuccessMsg(`Impor CSV selesai: ${added.length} transaksi ditambahkan, ${skippedDuplicate} dobel dilewati, ${skippedInvalid} baris tidak valid dilewati.`);
+        setSuccessMsg(`Masukkan file tabel selesai: ${added.length} transaksi ditambahkan, ${skippedDuplicate} dobel dilewati, ${skippedInvalid} baris tidak valid dilewati.`);
         setTimeout(() => setSuccessMsg(null), 6000);
       } catch {
-        setErrorMsg('Gagal membaca file CSV. Pastikan formatnya sesuai ekspor Portal Uang.');
+        setErrorMsg('Gagal membaca file CSV. Pastikan formatnya sesuai unduh file Portal Uang.');
       }
     };
   };
@@ -229,7 +229,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
             >
               <Download className="w-4 h-4" />
-              <span>Ekspor Backup Lengkap (.JSON)</span>
+              <span>Unduh Cadangan Lengkap (file cadangan .JSON)</span>
             </button>
 
             <button
@@ -238,7 +238,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               className="w-full py-3 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center justify-center gap-2 border border-emerald-200 transition-colors"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Ekspor Format Google Sheets (.CSV)</span>
+              <span>Unduh File Tabel Google Sheets (.CSV)</span>
             </button>
 
             <button
@@ -256,7 +256,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               className="w-full py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
             >
               <Upload className="w-4 h-4 text-[#2563EB]" />
-              <span>Pulihkan Backup (.JSON)</span>
+              <span>Pulihkan Cadangan (file cadangan .JSON)</span>
             </button>
             <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".json" className="hidden" />
 
@@ -266,7 +266,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               className="w-full py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
             >
               <Upload className="w-4 h-4 text-emerald-600" />
-              <span>Impor Transaksi (.CSV)</span>
+              <span>Masukkan Transaksi (.CSV)</span>
             </button>
             <input type="file" ref={csvInputRef} onChange={handleCSVUpload} accept=".csv,text/csv" className="hidden" />
 

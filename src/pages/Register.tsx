@@ -521,7 +521,7 @@ export default function Register() {
                   {otpLoading ? (
                     <>
                       <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Mengirim Kode OTP ke Email...</span>
+                      <span>Mengirim Kode verifikasi (OTP) ke Email...</span>
                     </>
                   ) : (
                     <>
@@ -655,7 +655,7 @@ export default function Register() {
             <form onSubmit={handleVerifyOtp} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                  Masukkan 6 Digit Kode OTP
+                  Masukkan 6 Digit Kode verifikasi (OTP)
                 </label>
                 <input
                   type="text"

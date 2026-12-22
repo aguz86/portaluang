@@ -49,7 +49,7 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
           <div>
             <div className="flex items-center gap-2 mb-1">
               <DollarSign className="w-5 h-5 text-[#2563EB]" />
-              <h2 className="text-xl font-bold text-slate-900">Perencana Gaji (Payday Protocol)</h2>
+              <h2 className="text-xl font-bold text-slate-900">Perencana Gajian</h2>
             </div>
             <p className="text-xs text-slate-500 max-w-2xl">
               Otomatiskan rutinitas gajian Kamu. Saat gaji cair, eksekusi alokasi untuk membagi dana ke tagihan dan tabungan hanya dalam 1 klik.

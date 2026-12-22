@@ -5,8 +5,8 @@ export const AdminInstall: React.FC = () => {
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-stone-100">Installer & Reseller API</h1>
-        <p className="text-sm text-stone-400 mt-1">Download scripts and documentation for self-hosted resellers.</p>
+        <h1 className="text-2xl font-bold text-stone-100">Pemasang Aplikasi & Reseller API</h1>
+        <p className="text-sm text-stone-400 mt-1">Unduh skrip dan panduan untuk penjual ulang yang memasang sendiri.</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -14,10 +14,10 @@ export const AdminInstall: React.FC = () => {
           <div className="w-16 h-16 rounded-2xl bg-rose-500/10 text-rose-500 flex items-center justify-center mb-4">
             <Terminal className="w-8 h-8" />
           </div>
-          <h3 className="text-xl font-bold text-stone-100">One-Click Installer</h3>
-          <p className="text-sm text-stone-400 mt-2 mb-6">Download the bash script to automatically provision a new VPS with Portal Uang.</p>
+          <h3 className="text-xl font-bold text-stone-100">Pemasang Aplikasi Sekali Klik</h3>
+          <p className="text-sm text-stone-400 mt-2 mb-6">Unduh skrip untuk menyiapkan VPS baru berisi Portal Uang secara otomatis.</p>
           <button className="w-full mt-auto px-4 py-3 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-            <Download className="w-5 h-5" /> Download install.sh
+            <Download className="w-5 h-5" /> Unduh install.sh
           </button>
         </div>
 
@@ -28,7 +28,7 @@ export const AdminInstall: React.FC = () => {
           <h3 className="text-xl font-bold text-stone-100">Reseller API Docs</h3>
           <p className="text-sm text-stone-400 mt-2 mb-6">OpenAPI specification for white-label partners and resellers.</p>
           <button className="w-full mt-auto px-4 py-3 bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors border border-stone-700">
-            <Download className="w-5 h-5" /> Download Swagger.json
+            <Download className="w-5 h-5" /> Unduh Swagger.json
           </button>
         </div>
       </div>

@@ -9,7 +9,7 @@ export default function ProLanding() {
   const { settings } = useGlobalSettings();
   const [headline, setHeadline] = useState("Otomatiskan Keuangan Anda Sepenuhnya");
   const [subHeadline, setSubHeadline] = useState(
-    "Dapatkan akses tak terbatas ke semua fitur premium, sinkronisasi cloud, Bot Telegram lengkap, dan wawasan AI."
+    "Dapatkan akses tak terbatas ke semua fitur premium, penyimpanan otomatis online, Bot Telegram lengkap, dan wawasan AI."
   );
   const [scarcityEnabled, setScarcityEnabled] = useState(false);
   const [scarcityText, setScarcityText] = useState("");
@@ -92,7 +92,7 @@ export default function ProLanding() {
         {/* Value Proposition */}
         <div>
           <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-3">
-            Upgrade ke Paket Pro
+            Naik Paket ke Paket Pro
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-4 leading-tight tracking-tight">
             {headline}

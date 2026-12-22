@@ -380,7 +380,7 @@ export const AdminPosts: React.FC = () => {
           {currentPost.source === 'payload' && (
             <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center justify-between gap-3">
               <span>
-                Artikel ini disinkronkan dari <strong>Payload CMS</strong>. Untuk edit permanen, perbarui langsung di dashboard Payload CMS lalu klik Sync agar tidak tertimpa saat webhook berjalan.
+                Artikel ini disinkronkan dari <strong>Payload CMS</strong>. Untuk edit permanen, perbarui langsung di dashboard Payload CMS lalu klik simpan otomatis agar tidak tertimpa saat pemberitahuan otomatis berjalan.
               </span>
               <Link to="/admin/cms" className="font-bold underline shrink-0">
                 Buka Payload Hub

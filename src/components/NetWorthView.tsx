@@ -159,7 +159,7 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
       {/* Snapshot Table */}
       <div className="bg-white border border-slate-200/80 rounded-3xl overflow-hidden shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
         <div className="p-5 bg-slate-50/70 border-b border-slate-200/70">
-          <h3 className="font-bold text-slate-900 text-sm">Riwayat Catatan Snapshot Kekayaan</h3>
+          <h3 className="font-bold text-slate-900 text-sm">Riwayat Catatan Catatan Kekayaan</h3>
         </div>
 
         <div className="overflow-x-auto">

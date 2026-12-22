@@ -94,7 +94,7 @@ export const AdminSettings: React.FC = () => {
   const [heroTitle2Prefix, setHeroTitle2Prefix] = useState(settings.heroTitle2Prefix || 'Kuasai Uang Anda dengan ');
   const [heroSubtitle, setHeroSubtitle] = useState(
     settings.heroSubtitle ||
-      'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
+      'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Semua Uang Ada Tugasnya</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
   );
   const [heroFont, setHeroFont] = useState(settings.heroFont || 'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
 
@@ -419,7 +419,7 @@ export const AdminSettings: React.FC = () => {
               Status Kredensial Integrasi (Environment Variables)
             </h3>
             <span className="text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-3 py-1 rounded-full w-fit">
-              Zero-Secret Dashboard Policy
+              Kebijakan Halaman Utama Tanpa Rahasia Terbuka
             </span>
           </div>
           <p className="text-xs text-stone-400 mb-5">
@@ -437,7 +437,7 @@ export const AdminSettings: React.FC = () => {
 
             <div className="p-3.5 rounded-xl bg-stone-950 border border-stone-800 flex items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-bold text-stone-200">AI Advisor Engine</div>
+                <div className="text-xs font-bold text-stone-200">Mesin Penasihat AI</div>
                 <div className="text-[11px] font-mono text-stone-500">OPENROUTER_API_KEY / GEMINI_API_KEY</div>
               </div>
               <EnvStatusBadge active={envStatus.aiEngine} />
@@ -687,7 +687,7 @@ export const AdminSettings: React.FC = () => {
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 shadow-sm">
           <div className="flex items-center gap-2 mb-6">
             <Settings className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-xl font-bold text-white tracking-tight">Landing Page Text & Typography</h2>
+            <h2 className="text-xl font-bold text-white tracking-tight">Teks & Tipografi Halaman Depan</h2>
           </div>
 
           <div className="grid grid-cols-1 gap-6">
@@ -769,7 +769,7 @@ export const AdminSettings: React.FC = () => {
               onClick={() => handleSaveSection('hero', 'Teks & Font Landing Page berhasil disimpan!')}
               className="px-5 py-2.5 bg-indigo-500 hover:bg-indigo-400 text-white font-bold rounded-xl flex items-center gap-2 transition-colors text-sm"
             >
-              <Save className="w-4 h-4" /> Simpan Landing Page
+              <Save className="w-4 h-4" /> Simpan Halaman Depan
             </button>
           </div>
         </div>
@@ -1287,15 +1287,15 @@ export const AdminSettings: React.FC = () => {
           </h3>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border border-rose-500/20 bg-rose-500/5 rounded-xl">
             <div>
-              <p className="font-bold text-stone-200">Maintenance Mode</p>
+              <p className="font-bold text-stone-200">Mode Perawatan</p>
               <p className="text-sm text-stone-400 mt-1">
-                Menutup akses non-admin sementara. Atur pesan khusus, notifikasi kompensasi & tambah hari di menu Maintenance & Kompensasi.
+                Menutup akses non-admin sementara. Atur pesan khusus, notifikasi kompensasi & tambah hari di menu Perawatan & Kompensasi.
               </p>
               <a
                 href="/admin/maintenance"
                 className="inline-block text-xs font-bold text-amber-400 hover:underline mt-2"
               >
-                Kelola Maintenance, Kompensasi & Tambah Hari →
+                Kelola Perawatan, Kompensasi & Tambah Hari →
               </a>
             </div>
             <button

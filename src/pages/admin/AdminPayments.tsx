@@ -136,10 +136,10 @@ export const AdminPayments: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2">
             <CreditCard className="w-6 h-6 text-amber-500" />
-            Duitku Payment Gateway & Invoice Logs
+            Gerbang Pembayaran Duitku & Catatan Tagihan
           </h1>
           <p className="text-sm text-stone-400 mt-1">
-            Pantau status transaksi live, verifikasi webhook IPN, serta invoice kompensasi admin.
+            Pantau status transaksi langsung, verifikasi pemberitahuan otomatis IPN, serta tagihan kompensasi admin.
           </p>
         </div>
         <button
@@ -211,7 +211,7 @@ export const AdminPayments: React.FC = () => {
           <option value="ALL">Semua Sumber</option>
           <option value="production">Duitku Live</option>
           <option value="sandbox">Duitku Sandbox</option>
-          <option value="compensation">Invoice Kompensasi</option>
+          <option value="compensation">Tagihan Kompensasi</option>
         </select>
         <select
           value={filterStatus}
@@ -231,7 +231,7 @@ export const AdminPayments: React.FC = () => {
           <table className="min-w-full divide-y divide-stone-800">
             <thead className="bg-stone-950/70">
               <tr>
-                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Invoice / Tanggal</th>
+                <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Tagihan / Tanggal</th>
                 <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">User & Paket</th>
                 <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Nominal & Metode</th>
                 <th scope="col" className="px-6 py-3.5 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Status</th>

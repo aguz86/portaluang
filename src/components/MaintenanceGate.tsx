@@ -79,7 +79,7 @@ export const MaintenanceGate: React.FC<{ children: React.ReactNode }> = ({ child
       <div className="min-h-screen bg-[#F4F7FC] text-slate-900 flex items-center justify-center p-4">
         <div className="max-w-xl w-full bg-white border border-slate-200/80 rounded-3xl p-7 sm:p-10 shadow-[0_8px_30px_rgba(15,23,42,0.06)] space-y-6 text-center">
           <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
-            Maintenance Mode &bull; {appName}
+            Mode Perawatan &bull; {appName}
           </div>
 
           <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
@@ -215,7 +215,7 @@ export const CompensationNoticeBanner: React.FC<{
             onClick={onViewProfile}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
           >
-            Lihat Invoice
+            Lihat Tagihan
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
           <button

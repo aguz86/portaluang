@@ -21,7 +21,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   appName: "Portal Uang",
   supportEmail: "support@portaluang.id",
   appVersion: "1.0.0",
-  aiName: "Portal Uang Advisor",
+  aiName: "Penasihat Portal Uang",
   aiRoleTitle: "AI Wealth Strategist",
   aiTone: "professional_supportive",
   aiSystemPrompt: "",

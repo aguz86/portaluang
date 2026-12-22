@@ -87,7 +87,7 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
               <Calendar className="w-4 h-4" />
             </div>
             <h2 className="text-base font-bold text-slate-900">
-              {exportType === 'pdf' ? 'Cetak Laporan PDF' : 'Ekspor Google Sheets'}
+              {exportType === 'pdf' ? 'Cetak Laporan PDF' : 'Unduh File Google Sheets'}
             </h2>
           </div>
           <button
@@ -101,7 +101,7 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
 
         <div className="p-5 space-y-4">
           <p className="text-sm text-slate-500 leading-relaxed">
-            Pilih rentang tanggal untuk data yang akan diekspor (maksimal 1 tahun atau sejak akun dibuat).
+            Pilih rentang tanggal untuk data yang akan diunduh file (maksimal 1 tahun atau sejak akun dibuat).
           </p>
 
           {error && (
@@ -148,7 +148,7 @@ export const ExportDateRangeModal: React.FC<ExportDateRangeModalProps> = ({
                 : 'bg-emerald-600 hover:bg-emerald-700 text-white'
             }`}
           >
-            <span>{exportType === 'pdf' ? 'Cetak Sekarang' : 'Ekspor CSV'}</span>
+            <span>{exportType === 'pdf' ? 'Cetak Sekarang' : 'Unduh File CSV'}</span>
           </button>
         </div>
       </div>

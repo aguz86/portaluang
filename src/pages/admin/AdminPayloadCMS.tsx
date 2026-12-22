@@ -166,7 +166,7 @@ export const AdminPayloadCMS: React.FC = () => {
             Payload CMS Integration & Studio
           </h1>
           <p className="text-sm text-stone-400 mt-1">
-            Hubungkan Headless Payload CMS untuk penulisan artikel & panduan panjang yang stabil, lengkap dengan sinkronisasi otomatis ke Supabase.
+            Hubungkan Headless Payload CMS untuk penulisan artikel & panduan panjang yang stabil, lengkap dengan penyimpanan otomatis ke Supabase.
           </p>
         </div>
 
@@ -371,7 +371,7 @@ export const AdminPayloadCMS: React.FC = () => {
               onChange={(e) => setAutoSyncOnWebhook(e.target.checked)}
               className="w-4 h-4 accent-amber-500"
             />
-            <span>Otomatis sinkron ke Supabase saat Payload CMS mengirim webhook Publish/Update</span>
+            <span>Tersimpan otomatis ke Supabase saat Payload CMS mengirim pemberitahuan otomatis Publish/Update</span>
           </label>
 
           <div className="flex justify-end pt-2 border-t border-stone-800">
@@ -390,7 +390,7 @@ export const AdminPayloadCMS: React.FC = () => {
         {/* Webhook & Environment Setup */}
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
           <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-            <Webhook className="w-4 h-4 text-cyan-400" /> Endpoint Webhook & Panduan ENV
+            <Webhook className="w-4 h-4 text-cyan-400" /> Endpoint Pemberitahuan Otomatis & Panduan ENV
           </h3>
           <p className="text-xs text-stone-400">
             Semua kredensial Payload CMS disimpan di Environment Variables server agar aman. Tambahkan hook `afterChange` di Payload CMS menuju URL berikut:

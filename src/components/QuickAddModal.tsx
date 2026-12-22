@@ -102,7 +102,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 <option value="expense">Pengeluaran</option>
                 <option value="income">Pemasukan</option>
                 <option value="transfer">Transfer Bank</option>
-                <option value="sinking_fund">Tabungan / Sinking Fund</option>
+                <option value="sinking_fund">Tabungan Tujuan</option>
               </select>
             </div>
 
@@ -122,7 +122,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Pos Anggaran</label>
+              <label className="text-xs font-semibold text-slate-600 block mb-1.5">Jenis Anggaran</label>
               <select
                 value={category}
                 onChange={(e) => {

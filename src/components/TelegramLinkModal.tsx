@@ -289,7 +289,7 @@ export const TelegramLinkModal: React.FC<TelegramLinkModalProps> = ({
             <div>
               <h4 className="text-xl font-bold text-slate-900">Telegram Berhasil Terhubung!</h4>
               <p className="text-sm text-slate-600 mt-1">
-                Akun web Kamu kini tersinkronisasi dengan Telegram <strong className="text-[#2563EB]">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
+                Akun web Kamu kini terhubung dengan Telegram <strong className="text-[#2563EB]">@{linkedData?.telegramUsername || 'Pengguna'}</strong>
               </p>
             </div>
 

@@ -99,8 +99,8 @@ export const AdminMarketing: React.FC = () => {
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-stone-100">Marketing & Landing Page</h1>
-        <p className="text-sm text-stone-400 mt-1">Configure landing page copywriting, scarcity, and order bumps.</p>
+        <h1 className="text-2xl font-bold text-stone-100">Marketing & Halaman Depan</h1>
+        <p className="text-sm text-stone-400 mt-1">Atur tulisan halaman depan, penawaran terbatas, dan tambahan penawaran.</p>
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">

@@ -7,7 +7,7 @@ import { safeParseJson } from "../utils/safeFetch";
 
 export default function About() {
   const { settings } = useGlobalSettings();
-  const defaultContent = `<p><strong>${settings.appName}</strong> lahir dari sebuah kebutuhan sederhana: alat manajemen keuangan pribadi yang benar-benar memahami cara kerja Zero-Based Budgeting, tanpa disesaki fitur yang tidak relevan.</p><p>Misi kami adalah membantu masyarakat mencapai kebebasan finansial melalui literasi pencatatan yang disiplin dan cerdas. Dengan bantuan Artificial Intelligence (AI), kami ingin ${settings.appName} bukan hanya sekadar pencatat, tapi juga asisten cerdas yang menganalisis pola keuangan Anda.</p><h3>Tim Kami</h3><p>Kami adalah tim kecil yang terdiri dari developer dan enthusiast personal finance yang berbasis di Indonesia.</p>`;
+  const defaultContent = `<p><strong>${settings.appName}</strong> lahir dari sebuah kebutuhan sederhana: alat manajemen keuangan pribadi yang benar-benar memahami cara kerja Anggaran Semua Uang Ada Tugasnya, tanpa disesaki fitur yang tidak relevan.</p><p>Misi kami adalah membantu masyarakat mencapai kebebasan finansial melalui pemahaman pencatatan yang disiplin dan cerdas. Dengan bantuan Kecerdasan Buatan (AI), kami ingin ${settings.appName} bukan hanya sekadar pencatat, tapi juga asisten cerdas yang menganalisis pola keuangan Anda.</p><h3>Tim Kami</h3><p>Kami adalah tim kecil yang terdiri dari pengembang dan penggemar keuangan pribadi yang berbasis di Indonesia.</p>`;
   const [content, setContent] = useState<string>("");
   const [title, setTitle] = useState<string>("");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);

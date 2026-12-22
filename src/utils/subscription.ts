@@ -139,7 +139,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
       'Hemat 15% dibanding langganan bulanan',
       'Pelacak Investasi Saham & Logam Mulia',
       'Kalkulator Bebas Hutang (Debt Snowball)',
-      'Ekspor Laporan Keuangan ke Excel & PDF'
+      'Unduh File Laporan Keuangan ke Excel & PDF'
     ]
   },
   {
@@ -429,7 +429,7 @@ export const getUserSubscription = (): UserSubscription => {
   const defaultExp = calculateSubscriptionExpiration('free_trial');
   return {
     planId: 'free_trial',
-    planName: 'Free Trial (24 Jam)',
+    planName: 'Uji Coba Gratis (24 Jam)',
     price: 0,
     durationDays: 1,
     durationHours: 24,

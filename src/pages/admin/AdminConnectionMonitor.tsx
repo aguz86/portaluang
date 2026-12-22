@@ -246,10 +246,10 @@ export const AdminConnectionMonitor: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
             <Activity className="w-6 h-6 text-emerald-400" />
-            Monitoring Koneksi &amp; Log Error Realtime
+            Monitoring Koneksi &amp; Log Error Langsung
           </h1>
           <p className="text-sm text-stone-400 mt-1">
-            Pantau status seluruh koneksi layanan server, ENV, latensi, serta riwayat log error secara realtime.
+            Pantau status seluruh koneksi layanan server, ENV, kecepatan respons, serta riwayat catatan error secara langsung.
           </p>
         </div>
 
@@ -339,7 +339,7 @@ export const AdminConnectionMonitor: React.FC = () => {
           <div>
             <h2 className="text-base font-bold text-stone-100">Status Semua Koneksi Layanan</h2>
             <p className="text-xs text-stone-400 mt-0.5">
-              Pengecekan langsung ke masing-masing layanan eksternal beserta latensi dan alasan jika terputus.
+              Pengecekan langsung ke masing-masing layanan eksternal beserta kecepatan respons dan alasan jika terputus.
             </p>
           </div>
         </div>
@@ -406,7 +406,7 @@ export const AdminConnectionMonitor: React.FC = () => {
           <div>
             <h2 className="text-base font-bold text-stone-100 flex items-center gap-2">
               <Terminal className="w-4 h-4 text-rose-400" />
-              Riwayat Log Error Realtime
+              Riwayat Catatan Error Langsung
             </h2>
             <p className="text-xs text-stone-400 mt-0.5">
               Seluruh error API, pembayaran Duitku, pengiriman email, database, dan runtime server tercatat otomatis.
@@ -493,7 +493,7 @@ export const AdminConnectionMonitor: React.FC = () => {
           filteredLogs.length === 0 ? (
             <div className="p-8 rounded-xl bg-stone-950 border border-stone-800 text-center space-y-2">
               <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-              <div className="text-sm font-bold text-stone-200">Tidak ada log error sesuai filter</div>
+              <div className="text-sm font-bold text-stone-200">Tidak ada catatan error sesuai filter</div>
               <div className="text-xs text-stone-500">
                 Sistem berjalan normal atau belum ada insiden yang tercatat.
               </div>

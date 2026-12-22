@@ -272,10 +272,10 @@ export const AdminMaintenance: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
             <Wrench className="w-6 h-6 text-amber-500" />
-            Maintenance, Kompensasi & Tambah Durasi
+            Perawatan, Kompensasi & Tambah Durasi
           </h1>
           <p className="text-sm text-stone-400 mt-1">
-            Atur Mode Maintenance, banner notifikasi kompensasi user, serta tambah durasi langganan per satuan hari lengkap dengan invoice PDF otomatis.
+            Atur Mode Perawatan, banner notifikasi kompensasi user, serta tambah durasi langganan per satuan hari lengkap dengan tagihan PDF otomatis.
           </p>
         </div>
         <button
@@ -298,7 +298,7 @@ export const AdminMaintenance: React.FC = () => {
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h2 className="text-lg font-bold text-stone-100">Mode Maintenance & Notifikasi Kompensasi</h2>
+                <h2 className="text-lg font-bold text-stone-100">Mode Perawatan & Notifikasi Kompensasi</h2>
                 <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider border ${
                   maintenance
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
@@ -341,7 +341,7 @@ export const AdminMaintenance: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-stone-400 mb-1.5">Judul Layar Maintenance</label>
+              <label className="block text-xs font-bold uppercase tracking-wider text-stone-400 mb-1.5">Judul Layar Perawatan</label>
               <input
                 type="text"
                 value={maintenanceTitle}
@@ -389,7 +389,7 @@ export const AdminMaintenance: React.FC = () => {
               </label>
             </div>
             <p className="text-xs text-stone-400">
-              Ditampilkan di layar Maintenance serta sebagai banner informasi di dalam Dashboard App user setelah sistem kembali normal.
+              Ditampilkan di layar Perawatan serta sebagai banner informasi di dalam Halaman Utama App user setelah sistem kembali normal.
             </p>
             <textarea
               rows={4}
@@ -617,7 +617,7 @@ export const AdminMaintenance: React.FC = () => {
               className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-sm text-stone-100 focus:outline-none focus:border-emerald-500"
             />
             <p className="text-[11px] text-stone-500">
-              Alasan ini akan dicetak resmi di PDF Invoice Kompensasi, riwayat pembayaran user, email, dan notifikasi Telegram.
+              Alasan ini akan dicetak resmi di PDF Tagihan Kompensasi, riwayat pembayaran user, email, dan notifikasi Telegram.
             </p>
           </div>
         </div>
@@ -633,7 +633,7 @@ export const AdminMaintenance: React.FC = () => {
             />
             <div>
               <div className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-amber-400" /> Buat Invoice Resmi
+                <FileText className="w-3.5 h-3.5 text-amber-400" /> Buat Tagihan Resmi
               </div>
               <div className="text-[11px] text-stone-500 mt-0.5">Generate INV-COMP (Rp 0 / Lunas) di riwayat user & Admin</div>
             </div>
@@ -650,7 +650,7 @@ export const AdminMaintenance: React.FC = () => {
               <div className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-cyan-400" /> Kirim Email + PDF
               </div>
-              <div className="text-[11px] text-stone-500 mt-0.5">Kirim notif kompensasi beserta lampiran PDF invoice</div>
+              <div className="text-[11px] text-stone-500 mt-0.5">Kirim notif kompensasi beserta lampiran PDF tagihan</div>
             </div>
           </label>
 
@@ -680,7 +680,7 @@ export const AdminMaintenance: React.FC = () => {
               <div className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Aktifkan Banner App
               </div>
-              <div className="text-[11px] text-stone-500 mt-0.5">Tampilkan banner notif kompensasi di dalam Dashboard User</div>
+              <div className="text-[11px] text-stone-500 mt-0.5">Tampilkan banner notif kompensasi di dalam Halaman Utama User</div>
             </div>
           </label>
         </div>
@@ -707,7 +707,7 @@ export const AdminMaintenance: React.FC = () => {
               <Clock className="w-4 h-4 text-amber-400" />
               Riwayat Kompensasi & Perpanjangan Admin
             </h3>
-            <p className="text-xs text-stone-400 mt-0.5">Log penambahan masa aktif, invoice kompensasi, dan pengiriman notifikasi.</p>
+            <p className="text-xs text-stone-400 mt-0.5">Log penambahan masa aktif, tagihan kompensasi, dan pengiriman notifikasi.</p>
           </div>
           <span className="text-xs font-semibold text-stone-500">{logs.length} Catatan</span>
         </div>
@@ -720,7 +720,7 @@ export const AdminMaintenance: React.FC = () => {
                 <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Tambahan</th>
                 <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Alasan & Target</th>
                 <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Statistik</th>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Sampel Invoice</th>
+                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Sampel Tagihan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-800 bg-stone-900">
@@ -746,7 +746,7 @@ export const AdminMaintenance: React.FC = () => {
                       <div className="text-xs text-stone-500 mt-0.5">Filter: {log.targetMode}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-xs text-stone-300 space-y-0.5">
-                      <div>User: <strong className="text-white">{log.affectedCount}</strong> • Invoice: <strong className="text-amber-300">{log.invoicesCreated}</strong></div>
+                      <div>User: <strong className="text-white">{log.affectedCount}</strong> • Tagihan: <strong className="text-amber-300">{log.invoicesCreated}</strong></div>
                       <div className="text-stone-400">Email: {log.emailsSent} • Telegram: {log.telegramSent}</div>
                     </td>
                     <td className="px-6 py-4 text-xs">

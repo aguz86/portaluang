@@ -7,23 +7,23 @@ import { safeParseJson } from "../utils/safeFetch";
 export default function Terms() {
   const [content, setContent] = useState(`## **1. Penerimaan Syarat & Sifat Layanan**
 
-Dengan mengakses atau menggunakan layanan Portal Uang, Anda memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Zero-Based Budgeting**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
+Dengan mengakses atau menggunakan layanan Portal Uang, Anda memahami bahwa platform ini adalah **perangkat lunak pencatatan keuangan pribadi dan pengelolaan Anggaran Semua Uang Ada Tugasnya**. Portal Uang **bukanlah** bank, manajer investasi, penasihat keuangan bersertifikat, atau lembaga keuangan yang diatur.
 
-## **2. Sanggahan (Disclaimer) Asisten AI Portal Uang Advisor**
+## **2. Sanggahan (Disclaimer) Asisten AI Penasihat Portal Uang**
 
-Layanan kami mencakup asisten kecerdasan buatan (Portal Uang Advisor) yang memberikan saran finansial dan ekstraksi struk otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Anda setuju bahwa keputusan finansial tetap menjadi tanggung jawab Anda sepenuhnya, dan Anda diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
+Layanan kami mencakup asisten kecerdasan buatan (Penasihat Portal Uang) yang memberikan saran finansial dan ekstraksi struk otomatis. Segala rekomendasi yang dihasilkan oleh AI bersifat **informasional dan algoritmik**. Anda setuju bahwa keputusan finansial tetap menjadi tanggung jawab Anda sepenuhnya, dan Anda diwajibkan untuk memverifikasi secara manual setiap hasil analisis sebelum mengambil tindakan keuangan.
 
 ## **3. Akurasi Data Pasar (Live Market)**
 
-Fitur *Investments & Net Worth* dapat menampilkan harga aset (saham, reksa dana, emas) yang ditarik dari penyedia API publik. Kami tidak menjamin bahwa data ini instan (tanpa *delay*) atau akurat 100%. Pengguna sangat dilarang menggunakan data ini sebagai panduan utama untuk aktivitas *trading*.
+Fitur *Investments & Kekayaan Bersih* dapat menampilkan harga aset (saham, reksa dana, emas) yang ditarik dari penyedia API publik. Kami tidak menjamin bahwa data ini instan (tanpa *delay*) atau akurat 100%. Pengguna sangat dilarang menggunakan data ini sebagai panduan utama untuk aktivitas *trading*.
 
 ## **4. Langganan, Pembayaran & Integrasi Pihak Ketiga**
 
-Akses ke beberapa fitur canggih (contoh: Portal Uang Advisor AI level pro, Bot Telegram) ditawarkan melalui paket **Pro**. Semua pembayaran diproses oleh gerbang pembayaran resmi melalui website. Biaya yang ditagihkan bersifat final dan tidak dapat dikembalikan *(non-refundable)*. Perubahan email, kata sandi, dan perpanjangan paket hanya dapat dilakukan melalui website resmi.
+Akses ke beberapa fitur canggih (contoh: Penasihat Portal Uang AI level pro, Bot Telegram) ditawarkan melalui paket **Pro**. Semua pembayaran diproses oleh gerbang pembayaran resmi melalui website. Biaya yang ditagihkan bersifat final dan tidak dapat dikembalikan *(non-refundable)*. Perubahan email, kata sandi, dan perpanjangan paket hanya dapat dilakukan melalui website resmi.
 
 ## **5. Tanggung Jawab Pengguna**
 
-Anda bertanggung jawab penuh untuk menjaga keamanan kata sandi akun Anda serta memasukkan metrik (seperti saldo, hutang, dan tagihan) secara akurat agar proyeksi *budgeting* dan pelunasan (Snowball/Avalanche) Anda berjalan lancar.`);
+Anda bertanggung jawab penuh untuk menjaga keamanan kata sandi akun Anda serta memasukkan metrik (seperti saldo, hutang, dan tagihan) secara akurat agar proyeksi *budgeting* dan pelunasan (Lunasi Terkecil Dulu/Lunasi Bunga Terbesar Dulu) Anda berjalan lancar.`);
   const [title, setTitle] = useState("Syarat & Ketentuan");
   const [loading, setLoading] = useState(true);
 

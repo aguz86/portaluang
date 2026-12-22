@@ -320,7 +320,7 @@ export const AdminUsers: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-stone-400 uppercase mb-1.5">Keterangan Invoice</label>
+              <label className="block text-xs font-bold text-stone-400 uppercase mb-1.5">Keterangan Tagihan</label>
               <input
                 type="text"
                 required
@@ -347,7 +347,7 @@ export const AdminUsers: React.FC = () => {
                   onChange={(e) => setExtendSendEmail(e.target.checked)}
                   className="w-4 h-4 accent-emerald-500"
                 />
-                <span>Kirim notifikasi email + lampiran Invoice PDF</span>
+                <span>Kirim notifikasi email + lampiran Tagihan PDF</span>
               </label>
             </div>
 

@@ -443,7 +443,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       });
     }
 
-    text += `\n💎 <b>Net Worth Bersih:</b> ${formatRp(totalAssets - totalDebt)}`;
+    text += `\n💎 <b>Kekayaan Bersih Bersih:</b> ${formatRp(totalAssets - totalDebt)}`;
 
     return {
       text,
@@ -482,7 +482,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     text += `• Total Dialokasikan: <b>${formatRp(plannedExpense)}</b>\n`;
     text += `• Belum Dialokasikan: <b>${formatRp(unassigned)}</b> ${unassigned === 0 ? '✅ Zero-Based!' : unassigned < 0 ? '⚠️ Over-allocated' : '💡 Siap dibagi'}\n\n`;
 
-    text += `<b>Realisasi Pos Anggaran:</b>\n`;
+    text += `<b>Sudah Terpakai Jenis Anggaran:</b>\n`;
     if (expenseCats.length === 0) {
       text += `• Belum ada kategori pengeluaran.\n`;
     } else {
@@ -686,7 +686,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     text += `• Total Hutang: <b>${formatRp(totalDebt)}</b>\n`;
     text += `• Kekayaan Bersih Saat Ini: <b>${formatRp(netWorth)}</b>\n\n`;
 
-    text += `<b>Riwayat Snapshot Terbaru:</b>\n`;
+    text += `<b>Riwayat Catatan Terbaru:</b>\n`;
     const snaps = [...u.netWorthSnapshots].slice(-6).reverse();
     if (snaps.length === 0) {
       text += `• Belum ada snapshot bulanan.\n`;
@@ -1333,7 +1333,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           awaitingAiQuestionMap.delete(chatId);
           await editOrSendReply(botInfo.token, chatId, messageId, `🤖 <i>Sedang menganalisis data keuangan Anda...</i>`);
           const mode = arg1 === 'debt' ? 'debt_strategy' : 'budget_audit';
-          const answer = await runAiAdvisorForUser(linked.userId, linked.userData, mode, '');
+          const answer = await runAiPenasihatForUser(linked.userId, linked.userData, mode, '');
           await sendReply(
             botInfo.token,
             chatId,
@@ -2058,7 +2058,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         }
         awaitingAiQuestionMap.delete(chatId);
         await sendReply(botInfo.token, chatId, `🤖 <i>Menganalisis pertanyaan Anda...</i>`);
-        const answer = await runAiAdvisorForUser(linked.userId, linked.userData, 'custom', q);
+        const answer = await runAiPenasihatForUser(linked.userId, linked.userData, 'custom', q);
         await sendReply(botInfo.token, chatId, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`, {
           inline_keyboard: [BACK_TO_MENU_ROW],
         });
@@ -2107,7 +2107,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
       );
       return res.status(200).json({ ok: true });
     } catch (err: any) {
-      console.error('Telegram Webhook Handler Error:', err);
+      console.error('Telegram Pemberitahuan Otomatis Handler Error:', err);
       if (!res.headersSent) {
         res.status(200).json({ ok: true });
       }

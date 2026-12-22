@@ -14,7 +14,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
       <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
-          <h2 className="text-lg font-bold text-slate-900">Manajemen Data &amp; Ekspor</h2>
+          <h2 className="text-lg font-bold text-slate-900">Manajemen Data &amp; Unduh File</h2>
           <button
             type="button"
             onClick={onClose}
@@ -26,7 +26,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-500 leading-relaxed">
-            Pilih metode ekspor atau backup data Kamu. File backup terenkripsi menggunakan PIN untuk menjaga privasi finansial Kamu.
+            Pilih cara unduh file atau membuat cadangan data Kamu. File cadangan terenkripsi menggunakan PIN untuk menjaga privasi finansial Kamu.
           </p>
 
           <div className="grid gap-2.5">
@@ -53,8 +53,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
                 <UploadCloud className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">Backup ke Google Drive</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Simpan backup terenkripsi ke GDrive</p>
+                <h3 className="font-bold text-slate-900 text-sm">Cadangan ke Google Drive</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Simpan cadangan terenkripsi ke Google Drive</p>
               </div>
             </button>
 
@@ -67,7 +67,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
                 <Database className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">Download Backup Lokal</h3>
+                <h3 className="font-bold text-slate-900 text-sm">Unduh Cadangan Lokal</h3>
                 <p className="text-xs text-slate-500 mt-0.5">Simpan file terenkripsi (.json) ke perangkat</p>
               </div>
             </button>
@@ -81,8 +81,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
                 <Download className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">Restore dari GDrive</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Pulihkan backup dari Google Drive</p>
+                <h3 className="font-bold text-slate-900 text-sm">Pulihkan dari Google Drive</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Pulihkan cadangan dari Google Drive</p>
               </div>
             </button>
 
@@ -95,7 +95,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({ isOpen
                 <Download className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">Restore Data (Import)</h3>
+                <h3 className="font-bold text-slate-900 text-sm">Pulihkan Data (Masukkan File)</h3>
                 <p className="text-xs text-slate-500 mt-0.5">Pulihkan dari file backup lokal (.json)</p>
               </div>
             </button>

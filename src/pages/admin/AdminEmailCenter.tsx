@@ -147,7 +147,7 @@ export const AdminEmailCenter: React.FC = () => {
                 name: u.name || email.split('@')[0] || 'Pengguna',
                 city: u.city || '-',
                 planId,
-                planName: u.subscription?.planName || (isPro ? 'Pro' : 'Free Trial'),
+                planName: u.subscription?.planName || (isPro ? 'Pro' : 'Uji Coba Gratis'),
                 isPro,
                 status: (isExpired ? 'expired' : 'active') as 'active' | 'expired',
                 expiresAt,
@@ -401,7 +401,7 @@ export const AdminEmailCenter: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
             <Mail className="w-6 h-6 text-cyan-400" />
-            Notifikasi Email & Broadcast
+            Notifikasi Email & Kirim Massal
           </h1>
           <p className="text-sm text-stone-400 mt-1">
             Checklist akun target untuk kirim notif update versi/promo, dan kustomisasi pesan email otomatis (OTP, pendaftaran, perpanjangan, invoice).
@@ -417,7 +417,7 @@ export const AdminEmailCenter: React.FC = () => {
             }`}
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Broadcast & Checklist</span>
+            <span>Kirim Massal & Checklist</span>
           </button>
           <button
             type="button"
@@ -427,7 +427,7 @@ export const AdminEmailCenter: React.FC = () => {
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Template Otomatis</span>
+            <span>Contoh Teks Otomatis</span>
           </button>
           <button
             type="button"
@@ -622,7 +622,7 @@ export const AdminEmailCenter: React.FC = () => {
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5" />
-                <span>Maintenance</span>
+                <span>Perawatan</span>
               </button>
               <button
                 type="button"
@@ -896,7 +896,7 @@ export const AdminEmailCenter: React.FC = () => {
               className="px-6 py-3 bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 shadow-xl"
             >
               {savingTemplates ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              <span>Simpan Semua Template Otomatis</span>
+              <span>Simpan Semua Contoh Teks Otomatis</span>
             </button>
           </div>
         </div>
@@ -906,7 +906,7 @@ export const AdminEmailCenter: React.FC = () => {
       {activeTab === 'logs' && (
         <div className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden">
           <div className="p-5 border-b border-stone-800 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-stone-100">Riwayat Pengiriman Broadcast</h2>
+            <h2 className="text-sm font-bold text-stone-100">Riwayat Pengiriman Pesan Massal</h2>
             <button
               type="button"
               onClick={refreshLogs}
@@ -930,7 +930,7 @@ export const AdminEmailCenter: React.FC = () => {
                 {logs.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-5 py-10 text-center text-xs text-stone-500">
-                      Belum ada riwayat broadcast yang dikirim.
+                      Belum ada riwayat kirim massal yang dikirim.
                     </td>
                   </tr>
                 ) : (

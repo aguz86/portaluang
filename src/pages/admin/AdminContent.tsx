@@ -395,7 +395,7 @@ export const AdminContent: React.FC = () => {
           {pageSource === 'payload' && (
             <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center justify-between gap-3">
               <span>
-                Halaman ini sedang menggunakan konten sinkronisasi dari <strong>Payload CMS</strong>. Edit di Payload CMS lalu jalankan Sync untuk memperbarui versi publik, atau ubah prioritas CMS ke Mode Lokal di menu Payload CMS.
+                Halaman ini sedang menggunakan konten yang tersimpan otomatis dari <strong>Payload CMS</strong>. Edit di Payload CMS lalu jalankan simpan otomatis untuk memperbarui versi publik, atau ubah prioritas CMS ke Mode Lokal di menu Payload CMS.
               </span>
               <Link to="/admin/cms" className="font-bold underline shrink-0">
                 Pengaturan Payload CMS

@@ -22,7 +22,7 @@ export default function Features() {
       num: "01",
       icon: Wallet,
       iconStyle: "bg-blue-50 text-[#2563EB] border-blue-100",
-      title: "Expense Tracker & Zero-Based Budget",
+      title: "Pencatat Pengeluaran & Anggaran Semua Uang Ada Tugasnya",
       desc: "Setiap rupiah punya tugas. Alokasikan pendapatan Anda ke pos pengeluaran, tagihan, tabungan, dan investasi hingga tersisa nol.",
     },
     {
@@ -30,21 +30,21 @@ export default function Features() {
       icon: Camera,
       iconStyle: "bg-emerald-50 text-emerald-600 border-emerald-100",
       title: "Bot Telegram Lengkap + Scan Foto Struk",
-      desc: "Akses ringkasan, anggaran, tagihan, tabungan, hingga AI Advisor dari Telegram. Catat transaksi cukup dengan mengirim foto struk.",
+      desc: "Akses ringkasan, anggaran, tagihan, tabungan, hingga Penasihat AI dari Telegram. Catat transaksi cukup dengan mengirim foto struk.",
     },
     {
       num: "03",
       icon: BrainCircuit,
       iconStyle: "bg-indigo-50 text-indigo-600 border-indigo-100",
-      title: "AI Financial Advisor",
-      desc: "Analisis skor kesehatan keuangan, deteksi kebocoran pos pengeluaran, dan strategi pelunasan hutang Snowball vs Avalanche.",
+      title: "Penasihat Keuangan AI",
+      desc: "Analisis skor kesehatan keuangan, deteksi kebocoran pengeluaran, dan strategi pelunasan hutang Lunasi Terkecil Dulu vs Lunasi Bunga Terbesar Dulu.",
     },
     {
       num: "04",
       icon: PieChart,
       iconStyle: "bg-sky-50 text-sky-600 border-sky-100",
       title: "Laporan Arus Kas & Visualisasi",
-      desc: "Pantau pertumbuhan Net Worth, arus kas bulanan, dan progres Sinking Fund dengan grafik bersih dan ekspor PDF/CSV.",
+      desc: "Pantau pertumbuhan Kekayaan Bersih, arus kas bulanan, dan progres Tabungan Tujuan dengan grafik bersih dan unduh PDF/file tabel.",
     },
     {
       num: "05",
@@ -64,7 +64,7 @@ export default function Features() {
       num: "07",
       icon: Coins,
       iconStyle: "bg-indigo-50 text-indigo-600 border-indigo-100",
-      title: "Otomasi Alokasi Gajian (Payday)",
+      title: "Otomasi Pembagian Gajian",
       desc: "Buat aturan pembagian gaji otomatis berdasarkan persentase atau nominal tetap dan eksekusi hanya dalam satu klik.",
     },
     {

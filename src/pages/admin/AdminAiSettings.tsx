@@ -83,7 +83,7 @@ export const AdminAiSettings: React.FC = () => {
 
         setMessage({
           type: 'success',
-          text: `Nama Asisten AI berhasil diubah menjadi "${cleanAiName}". Perubahan tersinkronisasi secara realtime!`
+          text: `Nama Asisten AI berhasil diubah menjadi "${cleanAiName}". Perubahan tersinkronisasi secara langsung!`
         });
       } else {
         setMessage({ type: 'error', text: 'Gagal menyimpan perubahan pengaturan AI.' });
@@ -111,7 +111,7 @@ export const AdminAiSettings: React.FC = () => {
         </div>
         <h1 className="text-2xl font-bold text-stone-100">Kustomisasi Nama & Karakter AI</h1>
         <p className="text-sm text-stone-400 mt-1">
-          Ubah nama asisten AI, jabatan/peran, dan personalitas respons secara realtime di seluruh aplikasi klien dan server Gemini.
+          Ubah nama asisten AI, jabatan/peran, dan personalitas respons secara langsung di seluruh aplikasi klien dan server Gemini.
         </p>
       </div>
 
@@ -238,7 +238,7 @@ export const AdminAiSettings: React.FC = () => {
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-400" />
             <div>
-              <p className="text-xs font-bold text-stone-200">Sinkronisasi Realtime Otomatis Aktif</p>
+              <p className="text-xs font-bold text-stone-200">Penyimpanan Otomatis Aktif</p>
               <p className="text-[11px] text-stone-400">
                 Setiap perubahan langsung disiarkan ke server Gemini & seluruh sesi pengguna yang aktif.
               </p>

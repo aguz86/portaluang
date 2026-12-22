@@ -145,7 +145,7 @@ export const AdminSubscriptions: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-stone-100">Subscription Plans</h1>
+          <h1 className="text-2xl font-bold text-stone-100">Paket Langganan</h1>
           <p className="text-sm text-stone-400 mt-1">Manage pricing tiers and packages.</p>
         </div>
         {!isEditing && (

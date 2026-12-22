@@ -5,7 +5,7 @@ import { PinModal } from "./PinModal";
 import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
 import React, { useState, useRef } from 'react';
-import { BudgetCategory, BudgetGroup, Transaction, formatRupiah } from '../types';
+import { BudgetCategory, BudgetGroup, Transaction, budgetGroupLabel, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput, formatDateToDDMMYYYY_HHMM , jakartaMonthStr } from '../utils/format';
 import {
   Calculator,
@@ -116,7 +116,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         const token = await getDriveToken();
         const files = await listBackupFiles(token);
         if (files.length === 0) {
-          alert('Tidak ditemukan file backup "PortalUang_Backup" di Google Drive Anda.');
+          alert('Tidak ditemukan file cadangan Portal Uang di Google Drive Anda.');
           return;
         }
 
@@ -197,7 +197,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   };
 
   const exportGoogleSheetsInternal = () => {
-    const headers = ['Kelompok Kategori', 'Nama Pos Anggaran', 'Alokasi Rencana (IDR)', 'Realisasi Saat Ini (IDR)', 'Sisa Anggaran (IDR)'];
+    const headers = ['Kelompok Kategori', 'Nama Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Sisa Anggaran (IDR)'];
     const rows = budgetCategories.map((c) => {
       const actual = getActualForCategory(c.name);
       const remaining = c.planned - actual;
@@ -400,7 +400,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Ekspor / Backup</span>
+                <span>Unduh File / Cadangan</span>
               </button>
 
               <button
@@ -432,7 +432,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-bold text-slate-900 text-lg">Buat Pos Anggaran Baru</h3>
+                <h3 className="font-bold text-slate-900 text-lg">Buat Jenis Anggaran Baru</h3>
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
@@ -443,7 +443,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Grup Kelompok</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
                   <select
                     value={newCatGroup}
                     onChange={(e) => setNewCatGroup(e.target.value as BudgetGroup)}
@@ -451,13 +451,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   >
                     {GROUPS.map((g) => (
                       <option key={g} value={g}>
-                        {g}
+                        {budgetGroupLabel(g)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Pos Anggaran</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Jenis Anggaran</label>
                   <input
                     type="text"
                     value={newCatName}
@@ -507,7 +507,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-bold text-slate-900 text-lg">Edit Pos Anggaran</h3>
+                <h3 className="font-bold text-slate-900 text-lg">Edit Jenis Anggaran</h3>
                 <button
                   type="button"
                   onClick={() => setEditingCat(null)}
@@ -518,7 +518,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               </div>
               <div className="space-y-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Grup Kelompok</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Kelompok Anggaran</label>
                   <select
                     value={editCatGroup}
                     onChange={(e) => setEditCatGroup(e.target.value as BudgetGroup)}
@@ -526,13 +526,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   >
                     {GROUPS.map((g) => (
                       <option key={g} value={g}>
-                        {g}
+                        {budgetGroupLabel(g)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Pos</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1.5">Nama Anggaran</label>
                   <input
                     type="text"
                     value={editCatName}
@@ -597,9 +597,9 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
               >
                 <div className="bg-slate-50/80 border-b border-slate-200/70 px-5 py-4 flex items-center justify-between flex-wrap gap-3">
                   <div className="flex items-center gap-2.5">
-                    <span className="font-bold text-slate-900 text-base">{group}</span>
+                    <span className="font-bold text-slate-900 text-base">{budgetGroupLabel(group)}</span>
                     <span className="text-xs text-[#2563EB] bg-blue-50 px-2.5 py-0.5 rounded-full font-semibold">
-                      {groupCategories.length} pos
+                      {groupCategories.length} jenis
                     </span>
                   </div>
 
@@ -669,7 +669,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                             type="button"
                             onClick={() => openEditModal(cat)}
                             className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
-                            title="Edit Pos Anggaran"
+                            title="Edit Jenis Anggaran"
                           >
                             <PenLine className="w-4 h-4" />
                           </button>

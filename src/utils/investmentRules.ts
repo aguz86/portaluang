@@ -73,8 +73,7 @@ export const CATEGORY_RULES: Record<InvestmentCategory, CategoryRule> = {
     quantityMin: 1,
     minTotalBuy: 0,
     education:
-      'Saham BEI: 1 lot = 100 lembar. Beli minimal 1 lot, kelipatan 1 lot. Harga per lembar harus kelipatan fraksi BEI: di bawah Rp200 kelipatan Rp1, Rp200–<Rp500 kelipatan Rp2, Rp500–<Rp2.000 kelipatan Rp5, Rp2.000–<Rp5.000 kelipatan Rp10, Rp5.000 ke atas kelipatan Rp25.',
-  },
+      'Saham BEI: 1 lot = 100 lembar. Beli minimal 1 lot, kelipatan 1 lot. Harga per lembar harus kelipatan fraksi BEI: di bawah Rp200 kelipatan Rp1, Rp200–<Rp500 kelipatan Rp2, Rp500–<Rp2.000 kelipatan Rp5, Rp2.000–<Rp5.000 kelipatan Rp10, Rp5.000 ke atas kelipatan Rp25.',  },
   reksadana: {
     unitLabel: 'unit',
     quantityStep: '0.0001',

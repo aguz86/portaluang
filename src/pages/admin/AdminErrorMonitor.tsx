@@ -327,7 +327,7 @@ export const AdminErrorMonitor: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
             <ShieldAlert className="w-6 h-6 text-rose-400" />
-            Auto-Detect Log Error & Lapor Developer
+            Deteksi Error Otomatis & Lapor Pengembang
           </h1>
           <p className="text-sm text-stone-400 mt-1">
             Mendeteksi error otomatis di seluruh integrasi (Supabase, SMTP/Email, Duitku, Telegram, AI, Market Data, Auth) dan mengirim laporan tabel rapi ke email developer.

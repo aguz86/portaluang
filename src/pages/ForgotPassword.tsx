@@ -116,7 +116,7 @@ export default function ForgotPassword() {
                 className="w-full min-h-[44px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm shadow-sm shadow-blue-600/20"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Kirim Kode OTP</span>
+                <span>Kirim Kode verifikasi (OTP)</span>
               </button>
             </form>
           )}

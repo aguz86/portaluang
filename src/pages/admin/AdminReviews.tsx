@@ -24,11 +24,11 @@ export const AdminReviews: React.FC = () => {
   };
   return (
     <div className="space-y-4">
-      <div><h1 className="text-xl sm:text-2xl font-extrabold text-white">Review Pengguna</h1>
-      <p className="text-sm text-stone-400">Review asli dari pengguna terdaftar. Hanya yang disetujui tampil realtime di landing page.</p></div>
+      <div><h1 className="text-xl sm:text-2xl font-extrabold text-white">Ulasan Pengguna</h1>
+      <p className="text-sm text-stone-400">Ulasan asli dari pengguna terdaftar. Hanya yang disetujui tampil langsung di halaman depan.</p></div>
       {error && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-300 text-sm">{error}</div>}
       {loading ? <Loader2 className="w-6 h-6 animate-spin text-stone-400" /> : reviews.length === 0 ? (
-        <div className="p-6 rounded-2xl border border-stone-800 text-stone-400 text-sm">Belum ada review masuk.</div>
+        <div className="p-6 rounded-2xl border border-stone-800 text-stone-400 text-sm">Belum ada ulasan masuk.</div>
       ) : reviews.map((r) => (
         <div key={r.id} className="p-4 rounded-2xl border border-stone-800 bg-stone-900/60 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
