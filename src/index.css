@@ -2718,3 +2718,9 @@ td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-de
   .member-portal-shell main{padding-left:12px;padding-right:12px}
   .member-portal-shell table{font-size:13px}
 }
+
+/* Member dashboard P1 (UI/UX Pro): contrast, touch, focus. Blue #2563EB/#1D4ED8 kept, hero untouched. */
+@media (pointer:coarse){.member-portal-shell main button,.member-portal-shell main a[href],.member-portal-shell main [role=button]{min-height:44px}.member-portal-shell main button{min-width:44px}}
+.member-portal-shell main :focus-visible{outline:3px solid #2563EB;outline-offset:2px}
+.member-portal-shell main .text-slate-400,.member-portal-shell main .text-gray-400,.member-portal-shell main .text-zinc-400{color:#475569}
+.member-portal-shell main .text-slate-500,.member-portal-shell main .text-gray-500{color:#334155}

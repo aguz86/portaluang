@@ -55,7 +55,8 @@ interface DashboardViewProps {
 
 const CHART_COLORS = ['#2563EB', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#06B6D4', '#EF4444'];
 
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const SHORT_MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const SHORT_MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   accounts,
@@ -71,7 +72,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAiAdvisor,
 }) => {
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const en = lang === 'en';
   const { settings } = useGlobalSettings();
   const aiName = settings.aiName || 'Portal Uang Advisor';
   const userProfile = getUserProfile();
@@ -150,7 +152,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const mm = String(d.getMonth() + 1).padStart(2, '0');
       buckets.push({
         key: `${yyyy}-${mm}`,
-        month: SHORT_MONTHS[d.getMonth()],
+        month: (en ? SHORT_MONTHS_EN : SHORT_MONTHS_ID)[d.getMonth()],
         income: 0,
         expense: 0,
       });
@@ -258,10 +260,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Top Bar */}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-100/90 text-sm font-medium">
-                  <span>Kekayaan Bersih kamu</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-50 text-sm font-medium">
+                  <span>{en ? 'Your net worth' : 'Kekayaan Bersih kamu'}</span>
                   <span className="opacity-50">·</span>
-                  <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
+                  <span>{new Date().toLocaleDateString(en ? 'en-US' : 'id-ID', { month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' })}</span>
                 </div>
                 <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap">
                   <button type="button" onClick={() => handleTabNavigate('net_worth', '/app/net-worth')} aria-label="Buka Kekayaan Bersih" className="min-w-0 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"><span className="block text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-words">{maskVal(netWorth)}</span></button>
@@ -269,7 +271,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     type="button"
                     onClick={() => setHideBalances(!hideBalances)}
                     aria-pressed={hideBalances}
-                    aria-label={hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
+                    aria-label={hideBalances ? (en ? 'Show balances' : 'Tampilkan saldo') : (en ? 'Hide balances' : 'Sembunyikan saldo')}
                     className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors shrink-0"
                   >
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -284,7 +286,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="block truncate text-base font-semibold leading-tight text-white">
                       {displayName}
                     </span>
-                    <span className="block truncate text-sm leading-tight text-blue-100/90">
+                    <span className="block truncate text-sm leading-tight text-blue-50">
                       {userProfile.email}
                     </span>
                   </Link>
@@ -294,15 +296,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('zero_based', '/app/budget')}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <Calculator className="w-3.5 h-3.5" />
                 <span>
                   {Math.abs(unassignedCash) < 1
-                    ? 'Semua Dana Terbagi'
+                    ? en ? 'All funds allocated' : 'Semua Dana Terbagi'
                     : unassignedCash > 0
-                    ? `Belum Dialokasi: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
-                    : 'Overbudget'}
+                    ? `${en ? 'Unallocated' : 'Belum Dialokasi'}: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
+                    : en ? 'Over budget' : 'Melebihi anggaran'}
                 </span>
               </button>
             </div>
@@ -310,19 +312,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Assets & Monthly Cashflow Summary */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2.5 sm:gap-3 py-3 px-3.5 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
               <button type="button" onClick={() => handleTabNavigate('accounts_debt', '/app/accounts')} aria-label="Buka Dompet untuk total aset" className="col-span-2 min-w-0 rounded-xl text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:col-span-1">
-                <p className="text-xs text-blue-100/85 font-medium">{t('dash.totalAssets')}</p>
+                <p className="text-xs text-blue-50 font-medium">{t('dash.totalAssets')}</p>
                 <p className="text-base font-bold text-white tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(totalAssets)}
                 </p>
               </button>
               <button type="button" onClick={() => handleTabNavigate('transactions', '/app/transactions')} aria-label="Buka Riwayat untuk pemasukan bulan ini" className="min-w-0 rounded-xl border-t border-white/15 pt-2.5 text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-3">
-                <p className="text-xs text-blue-100/85 font-medium">{t('common.income')}</p>
+                <p className="text-xs text-blue-50 font-medium">{t('common.income')}</p>
                 <p className="text-base font-bold text-emerald-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyIncome, '+')}
                 </p>
               </button>
               <button type="button" onClick={() => handleTabNavigate('transactions', '/app/transactions')} aria-label="Buka Riwayat untuk pengeluaran bulan ini" className="min-w-0 rounded-xl border-t border-l border-white/15 pt-2.5 pl-3 text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:border-t-0 sm:pt-0">
-                <p className="text-xs text-blue-100/85 font-medium">{t('common.expense')}</p>
+                <p className="text-xs text-blue-50 font-medium">{t('common.expense')}</p>
                 <p className="text-base font-bold text-rose-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyExpenses, '-')}
                 </p>
@@ -337,10 +339,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Calculator className="w-4 h-4 shrink-0" />
               <span className="min-w-0 break-words text-center">
                 {Math.abs(unassignedCash) < 1
-                  ? 'Semua Dana Terbagi'
+                  ? en ? 'All funds allocated' : 'Semua Dana Terbagi'
                   : unassignedCash > 0
-                  ? `Belum Dialokasi: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
-                  : 'Overbudget'}
+                  ? `${en ? 'Unallocated' : 'Belum Dialokasi'}: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
+                  : en ? 'Over budget' : 'Melebihi anggaran'}
               </span>
             </button>
 
@@ -354,7 +356,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white text-[#1D4ED8] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
                   <Plus className="w-5 h-5 stroke-[2.5]" />
                 </span>
-                <span className="text-sm font-semibold text-blue-50">Catat</span>
+                <span className="text-sm font-semibold text-blue-50">{en ? 'Record' : 'Catat'}</span>
               </button>
 
               <button
@@ -365,7 +367,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Wallet className="w-5 h-5" />
                 </span>
-                <span className="text-sm font-semibold text-blue-50">Dompet</span>
+                <span className="text-sm font-semibold text-blue-50">{en ? 'Wallet' : 'Dompet'}</span>
               </button>
 
               <button
@@ -376,7 +378,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <Calculator className="w-5 h-5" />
                 </span>
-                <span className="text-sm font-semibold text-blue-50">Anggaran</span>
+                <span className="text-sm font-semibold text-blue-50">{en ? 'Budget' : 'Anggaran'}</span>
               </button>
 
               <button
@@ -387,7 +389,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center backdrop-blur-sm group-hover:scale-105 transition-transform">
                   <BarChart3 className="w-5 h-5" />
                 </span>
-                <span className="text-sm font-semibold text-blue-50">Statistik</span>
+                <span className="text-sm font-semibold text-blue-50">{en ? 'Stats' : 'Statistik'}</span>
               </button>
             </div>
           </div>
@@ -398,13 +400,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Menu & Layanan</h3>
-                <p className="text-xs text-slate-500">Akses cepat ke semua fitur keuangan</p>
+                <h3 className="text-sm font-bold text-slate-900">{en ? 'Menu & Services' : 'Menu & Layanan'}</h3>
+                <p className="text-xs text-slate-500">{en ? 'Quick access to all finance features' : 'Akses cepat ke semua fitur keuangan'}</p>
               </div>
               <button
                 type="button"
                 onClick={onOpenAiAdvisor}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{aiName.split(' ')[0]} AI</span>
