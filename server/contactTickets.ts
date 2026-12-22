@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import type express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import {
+  notifyTicketCreated,
+  notifyTicketStatusChanged,
+  type TicketNotificationLog,
+} from './contactTicketNotifications';
 
 // Tiket kontak Portal Uang.
 // Form kontak (/contact) membuat case yang tersimpan di database Supabase
@@ -54,6 +59,8 @@ export type ContactTicket = {
   subjectOptionEn?: string;
   customSubject?: string;
   message: string;
+  lang?: 'id' | 'en';
+  notifications?: TicketNotificationLog[];
   status: ContactTicketStatus;
   adminNote: string;
   createdAt: string;
@@ -225,7 +232,7 @@ async function reserveTicket(pool: any) {
 
 async function createTicket(
   pool: any,
-  input: { name: string; email: string; subject: string; subjectEn?: string; subjectOption?: string; subjectOptionEn?: string; customSubject?: string; message: string },
+  input: { name: string; email: string; subject: string; subjectEn?: string; subjectOption?: string; subjectOptionEn?: string; customSubject?: string; message: string; lang?: 'id' | 'en' },
   reserved?: TicketReservation,
 ): Promise<ContactTicket> {
   const now = new Date().toISOString();
@@ -239,6 +246,8 @@ async function createTicket(
     subjectOptionEn: input.subjectOptionEn || input.subjectEn || input.subject,
     customSubject: input.customSubject || '',
     message: input.message,
+    lang: input.lang === 'en' ? 'en' as const : 'id' as const,
+    notifications: [] as TicketNotificationLog[],
     status: 'pending' as ContactTicketStatus,
     adminNote: '',
     createdAt: now,
@@ -357,6 +366,59 @@ async function updateTicketStatus(
       adminNote: adminNote !== undefined ? adminNote : prev.adminNote || '',
       updatedAt: now,
       history: [...(Array.isArray(prev.history) ? prev.history : []), { status, at: now }],
+    };
+    store.tickets[idx] = updated;
+    await saveStore(pool, store);
+    return updated;
+  });
+}
+
+
+// Catat hasil pengiriman notifikasi email ke tiket (maks 20 entri terakhir)
+// agar admin bisa melihat apakah email user/admin benar terkirim, dilewati
+// karena layanan email belum dikonfigurasi, atau gagal. Atomik di SQL.
+async function appendNotificationLogs(
+  pool: any,
+  ticketId: string,
+  logs: TicketNotificationLog[],
+): Promise<ContactTicket | null> {
+  if (!logs.length) return null;
+  if (hasRealDb()) {
+    const r = await pool.query(
+      `UPDATE app_state SET
+         data = jsonb_set(data, '{tickets}', (
+           SELECT COALESCE(jsonb_agg(
+             CASE WHEN t->>'id' = $2
+               THEN jsonb_set(t, '{notifications}', (
+                 SELECT COALESCE(jsonb_agg(x ORDER BY (x->>'at')), '[]'::jsonb)
+                 FROM (
+                   SELECT x FROM (
+                     SELECT value AS x FROM jsonb_array_elements(COALESCE(t->'notifications', '[]'::jsonb))
+                     UNION ALL
+                     SELECT value AS x FROM jsonb_array_elements($3::jsonb)
+                   ) merged ORDER BY (x->>'at') DESC LIMIT 20
+                 ) kept
+               ))
+               ELSE t END
+             ORDER BY (t->>'seq')::int), '[]'::jsonb)
+           FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
+         )),
+         updated_at = NOW()
+       WHERE id = $1
+       RETURNING data`,
+      [STORE_KEY, ticketId, JSON.stringify(logs)],
+    );
+    if (!r.rows.length) return null;
+    return parseStore(r.rows[0]?.data).tickets.find((t) => t.id === ticketId) || null;
+  }
+  return withLock(async () => {
+    const store = await loadStore(pool);
+    const idx = store.tickets.findIndex((t) => t.id === ticketId);
+    if (idx < 0) return null;
+    const prev = store.tickets[idx];
+    const updated: ContactTicket = {
+      ...prev,
+      notifications: [...(Array.isArray(prev.notifications) ? prev.notifications : []), ...logs].slice(-20),
     };
     store.tickets[idx] = updated;
     await saveStore(pool, store);
@@ -538,11 +600,22 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         }
         reserved = found;
       }
+      const lang = String(req.body?.language || '').toLowerCase().startsWith('en') ? 'en' as const : 'id' as const;
       const ticket = await createTicket(
         pool,
-        { name, email, subject, subjectEn, subjectOption, subjectOptionEn, customSubject: isOther ? customSubject : '', message },
+        { name, email, subject, subjectEn, subjectOption, subjectOptionEn, customSubject: isOther ? customSubject : '', message, lang },
         reserved,
       );
+      // Notifikasi email user + admin. Kegagalan email tidak menggagalkan
+      // tiket; hasilnya dicatat di tiket dan dilaporkan jujur ke user.
+      const notification = await notifyTicketCreated(pool, ticket).catch((err) => {
+        console.error('Notify contact ticket created error:', err);
+        return null;
+      });
+      if (notification) {
+        await appendNotificationLogs(pool, ticket.id, notification.logs).catch((err) =>
+          console.error('Append ticket notification log error:', err));
+      }
       res.status(201).json({
         success: true,
         ticket: {
@@ -550,6 +623,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
           status: ticket.status,
           createdAt: ticket.createdAt,
         },
+        notifications: notification?.summary || { userEmail: 'failed', adminEmail: 'failed' },
         message: `Pesan diterima. Nomor tiket Anda ${ticket.ticketNumber}, status Menunggu.`,
       });
     } catch (err) {
@@ -590,11 +664,34 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const adminNote =
         req.body?.adminNote === undefined ? undefined : cleanText(req.body.adminNote, 500);
-      const updated = await updateTicketStatus(pool, String(req.params.id || ''), status, adminNote);
+      const ticketId = String(req.params.id || '');
+      const before = (await loadStore(pool)).tickets.find(
+        (t) => t.id === ticketId || t.ticketNumber === ticketId,
+      );
+      const updated = await updateTicketStatus(pool, ticketId, status, adminNote);
       if (!updated) {
         return res.status(404).json({ success: false, error: 'Tiket kontak tidak ditemukan.' });
       }
-      res.json({ success: true, ticket: updated, message: 'Status tiket diperbarui.' });
+      // Email update status ke user hanya bila status benar berubah;
+      // catatan admin internal tidak ikut dikirim.
+      let ticket = updated;
+      let notifications: { userEmail: string } | undefined;
+      if (before && before.status !== status) {
+        const notification = await notifyTicketStatusChanged(pool, updated).catch((err) => {
+          console.error('Notify contact ticket status error:', err);
+          return null;
+        });
+        if (notification) {
+          notifications = notification.summary;
+          ticket = (await appendNotificationLogs(pool, updated.id, notification.logs).catch((err) => {
+            console.error('Append ticket notification log error:', err);
+            return null;
+          })) || updated;
+        } else {
+          notifications = { userEmail: 'failed' };
+        }
+      }
+      res.json({ success: true, ticket, notifications, message: 'Status tiket diperbarui.' });
     } catch (err) {
       console.error('Admin update contact ticket error:', err);
       res.status(500).json({ success: false, error: 'Gagal memperbarui status tiket.' });

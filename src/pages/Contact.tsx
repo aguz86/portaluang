@@ -43,6 +43,7 @@ export default function Contact() {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [ticketNumber, setTicketNumber] = useState("");
+  const [userEmailNotice, setUserEmailNotice] = useState<"sent" | "skipped" | "failed" | "">("");
   const [copied, setCopied] = useState(false);
   const [checkTicket, setCheckTicket] = useState("");
   const [checkEmail, setCheckEmail] = useState("");
@@ -159,6 +160,7 @@ export default function Contact() {
           reservationId: reservation.reservationId,
           reservationToken: reservation.token,
           message: cleanMessage,
+          language: lang,
           website,
         }),
       });
@@ -176,6 +178,7 @@ export default function Contact() {
         throw new Error(data.error || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
       }
       setTicketNumber(data.ticket.ticketNumber);
+      setUserEmailNotice(["sent", "skipped", "failed"].includes(data.notifications?.userEmail) ? data.notifications.userEmail : "");
       setCheckTicket(data.ticket.ticketNumber);
       setCheckEmail(cleanEmail);
       try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
@@ -395,9 +398,19 @@ export default function Contact() {
               <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
                 Terima kasih telah menghubungi {settings.appName}. Tim bantuan kami akan meninjau pesanmu dan membalasnya melalui email sesegera mungkin.
               </p>
+              {userEmailNotice === "sent" && (
+                <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 max-w-sm mx-auto">
+                  {en ? "A confirmation email with your ticket number has been sent to your email." : "Email konfirmasi berisi nomor tiket sudah dikirim ke email kamu."}
+                </p>
+              )}
+              {(userEmailNotice === "skipped" || userEmailNotice === "failed") && (
+                <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 max-w-sm mx-auto">
+                  {en ? "The confirmation email could not be sent yet. Keep your ticket number above to check the status on this page." : "Email konfirmasi belum bisa dikirim. Simpan nomor tiket di atas untuk cek status di halaman ini."}
+                </p>
+              )}
               <button
                 type="button"
-                onClick={() => { setTicketNumber(""); reserveTicketNumber(true); }}
+                onClick={() => { setTicketNumber(""); setUserEmailNotice(""); reserveTicketNumber(true); }}
                 className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
               >
                 Kirim Pesan Lainnya

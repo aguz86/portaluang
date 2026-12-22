@@ -20,6 +20,8 @@ type ContactTicket = {
   createdAt: string;
   updatedAt: string;
   history: { status: TicketStatus; at: string }[];
+  lang?: 'id' | 'en';
+  notifications?: { kind: string; channel: string; success: boolean; notConfigured?: boolean; status?: TicketStatus; at: string }[];
 };
 
 const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
@@ -121,7 +123,14 @@ export const AdminContactTickets: React.FC = () => {
         [ticket.status]: Math.max(0, (prev as any)[ticket.status] - 1),
         [status]: (prev as any)[status] + 1,
       }));
-      setNotice(`Tiket ${ticket.ticketNumber} sekarang ${STATUS_LABEL[status]}.`);
+      const mail = data.notifications?.userEmail;
+      setNotice(
+        `Tiket ${ticket.ticketNumber} sekarang ${STATUS_LABEL[status]}.` +
+        (mail === 'sent' ? ' Email update status terkirim ke pengguna.'
+          : mail === 'skipped' ? ' Email update belum terkirim: layanan email belum dikonfigurasi.'
+          : mail === 'failed' ? ' Email update status gagal terkirim, periksa konfigurasi email.'
+          : ''),
+      );
     } catch (e: any) {
       setError(e.message || 'Gagal memperbarui status tiket.');
     } finally {
@@ -371,6 +380,18 @@ export const AdminContactTickets: React.FC = () => {
                       <div>
                         Riwayat status:{' '}
                         {t.history.map((h) => `${STATUS_LABEL[h.status] || h.status} (${formatTime(h.at)})`).join(' → ')}
+                      </div>
+                    )}
+                    {Array.isArray(t.notifications) && t.notifications.length > 0 && (
+                      <div>
+                        Notifikasi email:{' '}
+                        {t.notifications.map((n) => {
+                          const kind = n.kind === 'created_user' ? 'konfirmasi pengguna'
+                            : n.kind === 'created_admin' ? 'pemberitahuan admin'
+                            : 'update status pengguna';
+                          const result = n.success ? 'terkirim' : n.notConfigured ? 'belum dikonfigurasi' : 'gagal';
+                          return `${kind}: ${result} (${formatTime(n.at)})`;
+                        }).join(' · ')}
                       </div>
                     )}
                   </div>
