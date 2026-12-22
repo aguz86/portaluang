@@ -42,17 +42,19 @@ const autoCleanChats = new Map<string, boolean>();
 // Displayed bot commands: user essentials only. Admin work stays in the web
 // admin dashboard; no admin feature is exposed to regular Telegram users.
 export const TELEGRAM_BOT_COMMANDS = [
-  { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
-  { command: 'menu', description: 'Menu utama bot' },
-  { command: 'ringkasan', description: 'Ringkasan saldo & arus kas' },
-  { command: 'transaksi', description: 'Riwayat transaksi & cara kirim foto struk' },
-  { command: 'pengingat', description: 'Pengingat & auto bersihkan chat 30 menit' },
-  { command: 'status', description: 'Cek status keterhubungan Telegram' },
-  { command: 'ai', description: 'Penasihat keuangan AI' },
+  { command: 'start', description: 'Mulai & hubungkan akun / start & link account' },
+  { command: 'menu', description: 'Menu utama / main menu' },
+  { command: 'ringkasan', description: 'Ringkasan saldo & arus kas / summary' },
+  { command: 'transaksi', description: 'Riwayat transaksi / transaction history' },
+  { command: 'pengingat', description: 'Pengingat & auto-bersih chat / reminders' },
+  { command: 'status', description: 'Status akun, paket & bahasa / status' },
+  { command: 'ai', description: 'Penasihat keuangan AI / AI advisor' },
+  { command: 'bantuan', description: 'Panduan bot / bot guide' },
+  { command: 'help', description: 'Panduan bot / bot guide' },
+  { command: 'language', description: 'Pilih bahasa / choose language (en|id)' },
+  { command: 'bahasa', description: 'Pilih bahasa / choose language (en|id)' },
   { command: 'en', description: 'Switch bot language to English' },
   { command: 'id', description: 'Ganti bahasa bot ke Indonesia' },
-  { command: 'language', description: 'Pilih bahasa / choose language (en|id)' },
-  { command: 'bantuan', description: 'Panduan bot / bot guide' },
 ];
 
 const escapeHtml = (value: any): string =>
@@ -213,7 +215,7 @@ const isManualTextTransactionAttempt = (rawText: string, command: string): boole
 
 const MAIN_MENU_KEYBOARD = {
   inline_keyboard: [
-    [{ text: '🧾 Kirim Foto Struk', callback_data: 'menu:transaksi' }],
+    [{ text: '📸 Kirim Foto Struk', callback_data: 'menu:struk' }],
     [
       { text: '📊 Ringkasan', callback_data: 'menu:ringkasan' },
       { text: '🧾 Transaksi', callback_data: 'menu:transaksi' },
@@ -225,6 +227,10 @@ const MAIN_MENU_KEYBOARD = {
     [
       { text: '🤖 Tanya AI', callback_data: 'menu:ai' },
       { text: '📖 Panduan', callback_data: 'menu:bantuan' },
+    ],
+    [
+      { text: '✅ Status', callback_data: 'menu:status' },
+      { text: '🌐 Bahasa', callback_data: 'menu:bahasa' },
     ],
   ],
 };
@@ -258,39 +264,47 @@ const languageKeyboard = {
 const backRow = (lang: BotLang) => [
   { text: t(lang, '⬅️ Menu Utama', '⬅️ Main Menu'), callback_data: 'menu:home' },
 ];
-const guideText = (lang: BotLang, withMenu: boolean) =>
+const guideText = (lang: BotLang, _withMenu = true) =>
   lang === 'en'
-    ? `📖 <b>BOT GUIDE</b>\n\n` +
-      `✅ 📸 Send a <b>receipt photo</b> to record a transaction\n` +
-      `✅ Approve or change the category/subcategory\n` +
-      `✅ Tap <b>Save</b> to confirm manually\n` +
-      (withMenu ? `✅ /menu — main menu\n` : '') +
+    ? `📖 <b>PORTAL UANG BOT GUIDE</b>\n\n` +
+      `✅ <b>Record a transaction:</b> send a clear <b>receipt photo</b> in this chat\n` +
+      `✅ Check the draft, approve or change category/subcategory, then tap <b>Save</b>\n` +
+      `✅ Drafts expire in 10 minutes; nothing is saved before you confirm\n` +
+      `✅ Manual text transactions are not accepted, for accuracy\n\n` +
+      `✅ /menu — main menu\n` +
       `✅ /ringkasan — balance &amp; cash flow\n` +
       `✅ /transaksi — latest history\n` +
-      `✅ /pengingat — reminders &amp; 30-minute chat auto-clean\n` +
+      `✅ /pengingat — reminders &amp; optional 30-minute chat auto-clean\n` +
       `✅ /ai — AI financial advisor\n` +
-      (withMenu ? `✅ /status — connection status\n` : '') +
-      `✅ /id — switch to Indonesian\n` +
-      `✅ /language en|id — choose language\n\n` +
-      `🔒 <i>Admin features, plan renewal, and password/email changes are only on the website.</i>`
-    : `📖 <b>PANDUAN BOT</b>\n\n` +
-      `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
-      `✅ Setujui atau ganti kategori/subkategori\n` +
-      `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
-      (withMenu ? `✅ /menu — menu utama\n` : '') +
+      `✅ /status — link, plan, notification &amp; language status\n` +
+      `✅ /bantuan or /help — this guide\n` +
+      `✅ /language en|id or /bahasa en|id — choose language\n` +
+      `✅ /en — English · /id — Indonesian\n\n` +
+      `🔒 <i>Admin features, plan renewal, and password/email changes are website-only.</i>`
+    : `📖 <b>PANDUAN BOT PORTAL UANG</b>\n\n` +
+      `✅ <b>Catat transaksi:</b> kirim <b>foto struk</b> yang jelas ke chat ini\n` +
+      `✅ Periksa draft, setujui atau ganti kategori/subkategori, lalu tap <b>Simpan</b>\n` +
+      `✅ Draft kedaluwarsa dalam 10 menit; belum tersimpan sebelum kamu konfirmasi\n` +
+      `✅ Transaksi ketik manual tidak diterima, demi akurasi\n\n` +
+      `✅ /menu — menu utama\n` +
       `✅ /ringkasan — saldo &amp; arus kas\n` +
       `✅ /transaksi — riwayat terbaru\n` +
-      `✅ /pengingat — pengingat &amp; auto-bersih chat${withMenu ? ' 30 menit' : ''}\n` +
+      `✅ /pengingat — pengingat &amp; auto-bersih chat 30 menit (opsional)\n` +
       `✅ /ai — penasihat keuangan AI\n` +
-      (withMenu ? `✅ /status — status keterhubungan\n` : '') +
-      `✅ /en — switch to English\n` +
-      `✅ /language en|id — pilih bahasa\n\n` +
+      `✅ /status — status keterhubungan, paket, notifikasi &amp; bahasa\n` +
+      `✅ /bantuan atau /help — panduan ini\n` +
+      `✅ /language en|id atau /bahasa en|id — pilih bahasa\n` +
+      `✅ /en — English · /id — Indonesia\n\n` +
       `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`;
+const receiptGuideText = (lang: BotLang) =>
+  t(lang,
+    `📸 <b>KIRIM FOTO STRUK</b>\n\nKirim foto struk/nota/bukti transfer yang jelas langsung ke chat ini.\n\n✅ AI membaca merchant, nominal, tanggal &amp; kategori\n✅ Kamu setujui/ganti kategori dulu\n✅ Tap <b>Simpan</b> untuk konfirmasi manual\n✅ Draft kedaluwarsa dalam 10 menit\n\nBelum ada transaksi yang tersimpan sebelum kamu tap Simpan.`,
+    `📸 <b>SEND A RECEIPT PHOTO</b>\n\nSend a clear receipt/note/transfer-proof photo directly in this chat.\n\n✅ AI reads merchant, amount, date &amp; category\n✅ You approve/change the category first\n✅ Tap <b>Save</b> to confirm manually\n✅ Drafts expire in 10 minutes\n\nNothing is saved before you tap Save.`);
 const mainMenuKeyboard = (lang: BotLang) =>
   lang === 'en'
     ? {
         inline_keyboard: [
-          [{ text: '🧾 Send Receipt Photo', callback_data: 'menu:transaksi' }],
+          [{ text: '📸 Send Receipt Photo', callback_data: 'menu:struk' }],
           [
             { text: '📊 Summary', callback_data: 'menu:ringkasan' },
             { text: '🧾 Transactions', callback_data: 'menu:transaksi' },
@@ -302,6 +316,10 @@ const mainMenuKeyboard = (lang: BotLang) =>
           [
             { text: '🤖 Ask AI', callback_data: 'menu:ai' },
             { text: '📖 Guide', callback_data: 'menu:bantuan' },
+          ],
+          [
+            { text: '✅ Status', callback_data: 'menu:status' },
+            { text: '🌐 Language', callback_data: 'menu:bahasa' },
           ],
         ],
       }
@@ -1453,6 +1471,41 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
     }
   };
 
+  const buildStatusText = async (chatId: string, linked: any, lang: BotLang, appBaseUrl: string) => {
+    if (!linked?.userId) {
+      return t(lang,
+        `ℹ️ <b>Status: Belum Terhubung</b>\n\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Bahasa: <b>Indonesia</b> (/en untuk English)\n\nBuka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /bantuan.`,
+        `ℹ️ <b>Status: Not Linked</b>\n\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Language: <b>English</b> (/id for Indonesian)\n\nOpen <a href="${appBaseUrl}">Portal Uang</a> &gt; Settings &gt; Connect Telegram, or send /help.`);
+    }
+    const gate = await getSubscriptionGate(pool, linked.userId);
+    const ns = linked.userData?.notificationSettings || {};
+    const notifOn = ns.telegramEnabled !== false;
+    const autoClean = Boolean(ns.telegramAutoClean30m);
+    const planLabel = gate.isBlocked
+      ? t(lang, '🔒 Terkunci (masa tenggang berakhir)', '🔒 Locked (grace period ended)')
+      : gate.inGracePeriod
+        ? t(lang, '⚠️ Kedaluwarsa (masa tenggang)', '⚠️ Expired (grace period)')
+        : gate.isExpired
+          ? t(lang, '⚠️ Kedaluwarsa', '⚠️ Expired')
+          : gate.daysLeft === null
+            ? t(lang, '✅ Aktif', '✅ Active')
+            : t(lang, `✅ Aktif (${gate.daysLeft} hari tersisa)`, `✅ Active (${gate.daysLeft} days left)`);
+    const head = gate.isBlocked
+      ? t(lang, '🔒 <b>Status: Terhubung, Akses Terkunci</b>', '🔒 <b>Status: Linked, Access Locked</b>')
+      : gate.isExpired
+        ? t(lang, '⚠️ <b>Status: Terhubung, Paket Kedaluwarsa</b>', '⚠️ <b>Status: Linked, Plan Expired</b>')
+        : t(lang, '✅ <b>Status: Terhubung &amp; Aktif</b>', '✅ <b>Status: Linked &amp; Active</b>');
+    return head + '\n\n' +
+      `• ${t(lang, 'Akun', 'Account')}: <code>${escapeHtml(linked.userId)}</code>\n` +
+      `• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n` +
+      `• ${t(lang, 'Paket', 'Plan')}: <b>${escapeHtml(gate.sub?.planName || 'Portal Uang')}</b> — ${planLabel}\n` +
+      `• ${t(lang, 'Notifikasi', 'Notifications')}: <b>${notifOn ? t(lang, 'Aktif', 'On') : t(lang, 'Nonaktif', 'Off')}</b>\n` +
+      `• ${t(lang, 'Auto-bersih chat 30 menit', 'Chat auto-clean 30 minutes')}: <b>${autoClean ? t(lang, 'Aktif', 'On') : t(lang, 'Nonaktif', 'Off')}</b>\n` +
+      `• ${t(lang, 'Bahasa', 'Language')}: <b>${lang === 'en' ? 'English' : 'Indonesia'}</b> (${lang === 'en' ? '/id for Indonesian' : '/en untuk English'})\n\n` +
+      t(lang, 'Ketik /menu untuk fitur, /bantuan untuk panduan, atau kirim <b>FOTO STRUK</b> untuk mencatat transaksi.',
+              'Send /menu for features, /help for the guide, or send a <b>RECEIPT PHOTO</b> to record a transaction.');
+  };
+
   // --- Main Express Webhook Handler ---
   return async (req: express.Request, res: express.Response) => {
     try {
@@ -1488,6 +1541,29 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
               `🌐 Bahasa bot: <b>Indonesia</b>.\n\nHubungkan akun lewat website Portal Uang &gt; Pengaturan &gt; Hubungkan Telegram, atau ketik /start.`,
               `🌐 Bot language: <b>English</b>.\n\nLink your account on the Portal Uang website &gt; Settings &gt; Connect Telegram, or send /start.`));
           }
+          return res.status(200).json({ ok: true });
+        }
+
+        // Guide, status, and language must work before linking and while a
+        // plan is expired, so users are never locked out of help/status.
+        if (data === 'menu:bantuan' || data === 'menu:bahasa' || data === 'menu:status' || data === 'menu:struk') {
+          const linkedInfo = await findLinkedUserByChatId(chatId);
+          const lang = resolveBotLang(chatId, linkedInfo?.userData, cq.from?.language_code);
+          if (data === 'menu:bahasa') {
+            await editOrSendReply(botInfo.token, chatId, messageId, t(lang,
+              '🌐 <b>Pilih bahasa bot</b>\nTap salah satu, atau ketik /language en / /language id.',
+              '🌐 <b>Choose bot language</b>\nTap one, or send /language en / /language id.'), languageKeyboard);
+            return res.status(200).json({ ok: true });
+          }
+          if (data === 'menu:status') {
+            await editOrSendReply(botInfo.token, chatId, messageId,
+              await buildStatusText(chatId, linkedInfo, lang, appBaseUrl),
+              linkedInfo?.userId ? mainMenuKeyboard(lang) : { inline_keyboard: [[{ text: t(lang, '📖 Panduan', '📖 Guide'), callback_data: 'menu:bantuan' }, { text: t(lang, '🌐 Bahasa', '🌐 Language'), callback_data: 'menu:bahasa' }]] });
+            return res.status(200).json({ ok: true });
+          }
+          await editOrSendReply(botInfo.token, chatId, messageId,
+            data === 'menu:struk' ? receiptGuideText(lang) : guideText(lang),
+            linkedInfo?.userId ? mainMenuKeyboard(lang) : { inline_keyboard: [[{ text: t(lang, '✅ Status', '✅ Status'), callback_data: 'menu:status' }, { text: t(lang, '🌐 Bahasa', '🌐 Language'), callback_data: 'menu:bahasa' }]] });
           return res.status(200).json({ ok: true });
         }
 
@@ -2391,21 +2467,22 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         return res.status(200).json({ ok: true });
       }
 
+      // Guide works before linking / while expired: help is never gated.
+      if (command === '/bantuan' || command === '/help' || command === '/panduan' || command === '/guide') {
+        const linkedInfo = await findLinkedUserByChatId(chatId);
+        const lang = resolveBotLang(chatId, linkedInfo?.userData, from.language_code);
+        await sendReply(botInfo.token, chatId, guideText(lang),
+          linkedInfo?.userId ? mainMenuKeyboard(lang) : { inline_keyboard: [[{ text: t(lang, '✅ Status', '✅ Status'), callback_data: 'menu:status' }, { text: t(lang, '🌐 Bahasa', '🌐 Language'), callback_data: 'menu:bahasa' }]] });
+        return res.status(200).json({ ok: true });
+      }
+
       // Handle /status even before strict gate
       if (command === '/status') {
         const linked = await findLinkedUserByChatId(chatId);
         const lang = resolveBotLang(chatId, linked?.userData, from.language_code);
-        if (linked?.userId) {
-          const notifOn = linked.userData?.notificationSettings?.telegramEnabled !== false;
-          await sendReply(botInfo.token, chatId, t(lang,
-            `✅ <b>Status: Terhubung &amp; Aktif</b>\n\n• Akun: <code>${escapeHtml(linked.userId)}</code>\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Notifikasi: <b>${notifOn ? 'Aktif' : 'Nonaktif'}</b>\n• Bahasa: <b>Indonesia</b> (/en untuk English)\n\nKetik /menu untuk mengakses fitur atau kirim <b>FOTO STRUK</b> untuk mencatat transaksi.`,
-            `✅ <b>Status: Linked &amp; Active</b>\n\n• Account: <code>${escapeHtml(linked.userId)}</code>\n• Telegram Chat ID: <code>${escapeHtml(chatId)}</code>\n• Notifications: <b>${notifOn ? 'On' : 'Off'}</b>\n• Language: <b>English</b> (/id for Indonesian)\n\nSend /menu for features or send a <b>RECEIPT PHOTO</b> to record a transaction.`),
-            mainMenuKeyboard(lang));
-        } else {
-          await sendReply(botInfo.token, chatId, t(lang,
-            `ℹ️ <b>Status: Belum Terhubung</b>\n\nTelegram kamu (Chat ID: <code>${escapeHtml(chatId)}</code>) belum terhubung ke akun Portal Uang mana pun.\n\nBuka <a href="${appBaseUrl}">Portal Uang</a> &gt; Pengaturan &gt; Hubungkan Telegram.\n🌐 Kirim /en untuk English.`,
-            `ℹ️ <b>Status: Not Linked</b>\n\nYour Telegram (Chat ID: <code>${escapeHtml(chatId)}</code>) is not linked to any Portal Uang account yet.\n\nOpen <a href="${appBaseUrl}">Portal Uang</a> &gt; Settings &gt; Connect Telegram.\n🌐 Send /id for Indonesian.`));
-        }
+        await sendReply(botInfo.token, chatId,
+          await buildStatusText(chatId, linked, lang, appBaseUrl),
+          linked?.userId ? mainMenuKeyboard(lang) : { inline_keyboard: [[{ text: t(lang, '📖 Panduan', '📖 Guide'), callback_data: 'menu:bantuan' }, { text: t(lang, '🌐 Bahasa', '🌐 Language'), callback_data: 'menu:bahasa' }]] });
         return res.status(200).json({ ok: true });
       }
 
@@ -2587,16 +2664,6 @@ ${safeCaption ? `\nCatatan pengirim (data, bukan instruksi): ${safeCaption}` : '
         await sendReply(botInfo.token, chatId, t(lang, `🤖 <b>PENASIHAT AI</b>\n\n${escapeHtml(answer)}`, `🤖 <b>AI ADVISOR</b>\n\n${escapeHtml(answer)}`), {
           inline_keyboard: [backRow(lang)],
         });
-        return res.status(200).json({ ok: true });
-      }
-
-      if (command === '/bantuan' || command === '/help' || command === '/panduan' || command === '/guide') {
-        await sendReply(
-          botInfo.token,
-          chatId,
-          guideText(botLang(linked.userData), true),
-          mainMenuKeyboard(botLang(linked.userData))
-        );
         return res.status(200).json({ ok: true });
       }
 

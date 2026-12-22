@@ -1,4 +1,5 @@
-// Generate modern Telegram bot avatar PNG (512x512) for @portaluang_bot.
+// Generate Telegram bot avatar PNG (512x512) for @portaluang_bot.
+// Matches the final Portal Uang logo: blue gradient, white portal arch, gold coin.
 // Node stdlib only. Runs in prebuild; binary PNG is not committed to Git.
 // Install via BotFather by the bot owner (see docs/telegram-bot-avatar.md).
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -19,32 +20,32 @@ const set = (x, y, r, g, b, a = 255) => {
   px[i] = r * t + px[i] * (1 - t); px[i+1] = g * t + px[i+1] * (1 - t);
   px[i+2] = b * t + px[i+2] * (1 - t); px[i+3] = 255;
 };
-// diagonal gradient deep teal -> emerald -> mint
+// Blue gradient matching the final logo (deep blue -> bright blue).
 for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
   const t = (x + y) / (2 * W);
-  set(x, y, 4 + 10 * t, 47 + 120 * t, 46 + 90 * t);
+  set(x, y, 29 + 8 * t, 78 + 21 * t, 216 + 39 * t);
 }
 const circle = (cx, cy, r, col) => {
   for (let y = Math.floor(cy-r); y < cy+r; y++) for (let x = Math.floor(cx-r); x < cx+r; x++)
     if ((x-cx)**2 + (y-cy)**2 <= r*r) set(x, y, ...col);
 };
-const rrect = (x0, y0, x1, y1, rad, col) => {
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const dx = Math.max(x0+rad-x, 0, x-(x1-rad-1)), dy = Math.max(y0+rad-y, 0, y-(y1-rad-1));
-    if (dx*dx + dy*dy <= rad*rad) set(x, y, ...col);
-  }
-};
 const u = SS; // unit scale
-circle(256*u, 256*u, 205*u, [255,255,255]);            // white disc
-circle(256*u, 256*u, 188*u, [236,253,245]);            // mint inner
-rrect(126*u, 196*u, 386*u, 356*u, 44*u, [6,78,59]);   // wallet body
-rrect(126*u, 196*u, 386*u, 244*u, 44*u, [16,185,129]); // wallet flap
-rrect(286*u, 256*u, 386*u, 316*u, 30*u, [4,47,46]);   // card slot
-circle(336*u, 286*u, 17*u, [250,204,21]);              // gold clasp
-circle(356*u, 150*u, 52*u, [250,204,21]);              // coin
-circle(356*u, 150*u, 40*u, [253,224,71]);
-// coin shine
-circle(340*u, 134*u, 12*u, [254,249,195]);
+// White portal arch: thick arc + two legs, centered for circular crop.
+const archCx = 246*u, archCy = 252*u, archR = 132*u, archThick = 46*u;
+for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+  const dx = x - archCx, dy = y - archCy;
+  const dist = Math.hypot(dx, dy);
+  const onArc = dy <= 10*u && Math.abs(dist - archR) <= archThick/2;
+  const onLeftLeg = Math.abs(x - (archCx - archR)) <= archThick/2 && y >= archCy && y <= 392*u;
+  const onRightLeg = Math.abs(x - (archCx + archR)) <= archThick/2 && y >= archCy && y <= 392*u;
+  if (onArc || onLeftLeg || onRightLeg) set(x, y, 255, 255, 255);
+}
+// Gold coin overlapping the arch's lower right, with inner ring and shine.
+circle(356*u, 356*u, 78*u, [217, 164, 32]);
+circle(356*u, 356*u, 66*u, [250, 204, 21]);
+circle(356*u, 356*u, 50*u, [253, 224, 71]);
+circle(356*u, 356*u, 38*u, [250, 204, 21]);
+circle(330*u, 328*u, 13*u, [254, 249, 195]);
 
 // downsample SSx
 const out = Buffer.alloc(S * S * 4);
