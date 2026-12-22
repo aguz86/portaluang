@@ -480,24 +480,25 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildAkunView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const assets = u.accounts.filter((a: any) => a.category === 'asset');
     const debts = u.accounts.filter((a: any) => a.category === 'liability');
     const totalAssets = assets.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
     const totalDebt = debts.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
 
-    let text = `💳 <b>REKENING, DOMPET &amp; HUTANG</b>\n\n`;
-    text += `<b>Aset &amp; Dompet (${assets.length}):</b> Total ${formatRp(totalAssets)}\n`;
+    let text = t(lang, `💳 <b>REKENING, DOMPET &amp; HUTANG</b>\n\n`, `💳 <b>ACCOUNTS, WALLETS &amp; DEBT</b>\n\n`);
+    text += `<b>${t(lang, 'Aset &amp; Dompet', 'Assets &amp; Wallets')} (${assets.length}):</b> ${t(lang, 'Total', 'Total')} ${formatRp(totalAssets)}\n`;
     if (assets.length === 0) {
-      text += `• Belum ada rekening aset.\n`;
+      text += t(lang, `• Belum ada rekening aset.\n`, `• No asset accounts yet.\n`);
     } else {
       assets.slice(0, 15).forEach((a: any, idx: number) => {
         text += `${idx + 1}. <b>${escapeHtml(a.name)}</b> (${escapeHtml(a.type)}): ${formatRp(a.balance)}\n`;
       });
     }
 
-    text += `\n<b>Kewajiban &amp; Cicilan (${debts.length}):</b> Total ${formatRp(totalDebt)}\n`;
+    text += `\n<b>${t(lang, 'Kewajiban &amp; Cicilan', 'Liabilities &amp; Installments')} (${debts.length}):</b> ${t(lang, 'Total', 'Total')} ${formatRp(totalDebt)}\n`;
     if (debts.length === 0) {
-      text += `• Bebas utang! 🎉\n`;
+      text += t(lang, `• Bebas utang! 🎉\n`, `• Debt-free! 🎉\n`);
     } else {
       debts.slice(0, 10).forEach((d: any, idx: number) => {
         const aprInfo = d.apr ? ` • APR ${d.apr}%` : '';
@@ -505,17 +506,17 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       });
     }
 
-    text += `\n💎 <b>Kekayaan Bersih Bersih:</b> ${formatRp(totalAssets - totalDebt)}`;
+    text += `\n💎 <b>${t(lang, 'Kekayaan Bersih', 'Net Worth')}:</b> ${formatRp(totalAssets - totalDebt)}`;
 
     return {
       text,
       markup: {
         inline_keyboard: [
           [
-            { text: '💎 Snapshot Kekayaan', callback_data: 'menu:kekayaan' },
-            { text: '🤖 Strategi utang dengan AI', callback_data: 'ai:debt' },
+            { text: t(lang, '💎 Snapshot Kekayaan', '💎 Net Worth Snapshot'), callback_data: 'menu:kekayaan' },
+            { text: t(lang, '🤖 Strategi utang dengan AI', '🤖 AI Debt Strategy'), callback_data: 'ai:debt' },
           ],
-          BACK_TO_MENU_ROW,
+          backRow(lang),
         ],
       },
     };
@@ -523,6 +524,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildAnggaranView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const ym = getCurrentYmWib();
     const monthExpenses = u.transactions.filter(
       (t: any) => t.type === 'expense' && String(t.date || '').startsWith(ym)
@@ -540,13 +542,13 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const unassigned = plannedIncome - plannedExpense;
 
     let text = `🎯 <b>ZERO-BASED BUDGETING (${ym})</b>\n\n`;
-    text += `• Rencana Pemasukan: <b>${formatRp(plannedIncome)}</b>\n`;
-    text += `• Total Dialokasikan: <b>${formatRp(plannedExpense)}</b>\n`;
-    text += `• Belum Dialokasikan: <b>${formatRp(unassigned)}</b> ${unassigned === 0 ? '✅ Zero-Based!' : unassigned < 0 ? '⚠️ Over-allocated' : '💡 Siap dibagi'}\n\n`;
+    text += `• ${t(lang, 'Rencana Pemasukan', 'Planned Income')}: <b>${formatRp(plannedIncome)}</b>\n`;
+    text += `• ${t(lang, 'Total Dialokasikan', 'Total Allocated')}: <b>${formatRp(plannedExpense)}</b>\n`;
+    text += `• ${t(lang, 'Belum Dialokasikan', 'Unallocated')}: <b>${formatRp(unassigned)}</b> ${unassigned === 0 ? '✅ Zero-Based!' : unassigned < 0 ? '⚠️ Over-allocated' : t(lang, '💡 Siap dibagi', '💡 Ready to assign')}\n\n`;
 
-    text += `<b>Sudah Terpakai Jenis Anggaran:</b>\n`;
+    text += `<b>${t(lang, 'Sudah Terpakai Jenis Anggaran', 'Budget Categories Used')}:</b>\n`;
     if (expenseCats.length === 0) {
-      text += `• Belum ada kategori pengeluaran.\n`;
+      text += t(lang, `• Belum ada kategori pengeluaran.\n`, `• No expense categories yet.\n`);
     } else {
       expenseCats.slice(0, 14).forEach((c: any) => {
         const spent = spentByCategory.get(String(c.name || '').toLowerCase()) || 0;
@@ -561,10 +563,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       markup: {
         inline_keyboard: [
           [
-            { text: '🤖 Audit Anggaran AI', callback_data: 'ai:audit' },
-            { text: '📑 Laporan Bulanan', callback_data: 'menu:laporan' },
+            { text: t(lang, '🤖 Audit Anggaran AI', '🤖 AI Budget Audit'), callback_data: 'ai:audit' },
+            { text: t(lang, '📑 Laporan Bulanan', '📑 Monthly Report'), callback_data: 'menu:laporan' },
           ],
-          BACK_TO_MENU_ROW,
+          backRow(lang),
         ],
       },
     };
@@ -609,24 +611,25 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildTagihanView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const unpaid = u.bills.filter((b: any) => !b.isPaid);
     const paid = u.bills.filter((b: any) => b.isPaid);
 
-    let text = `📅 <b>KALENDER &amp; DAFTAR TAGIHAN</b>\n\n`;
+    let text = t(lang, `📅 <b>KALENDER &amp; DAFTAR TAGIHAN</b>\n\n`, `📅 <b>BILL CALENDAR &amp; LIST</b>\n\n`);
     if (u.bills.length === 0) {
-      text += `Belum ada tagihan rutin yang tersimpan.\n`;
+      text += t(lang, `Belum ada tagihan rutin yang tersimpan.\n`, `No recurring bills saved yet.\n`);
     } else {
-      text += `<b>Belum Lunas (${unpaid.length}):</b>\n`;
+      text += `<b>${t(lang, 'Belum Lunas', 'Unpaid')} (${unpaid.length}):</b>\n`;
       if (unpaid.length === 0) {
-        text += `🎉 Semua tagihan bulan ini sudah lunas!\n`;
+        text += t(lang, `🎉 Semua tagihan bulan ini sudah lunas!\n`, `🎉 All bills this month are paid!\n`);
       } else {
         unpaid.forEach((b: any, i: number) => {
-          text += `${i + 1}. ⏳ <b>${escapeHtml(b.name)}</b>: ${formatRp(b.amount)} (Tgl ${b.dueDate})\n`;
+          text += `${i + 1}. ⏳ <b>${escapeHtml(b.name)}</b>: ${formatRp(b.amount)} (${t(lang, 'Tgl', 'Due')} ${b.dueDate})\n`;
         });
       }
 
       if (paid.length > 0) {
-        text += `\n<b>Sudah Lunas (${paid.length}):</b>\n`;
+        text += `\n<b>${t(lang, 'Sudah Lunas', 'Paid')} (${paid.length}):</b>\n`;
         paid.slice(0, 6).forEach((b: any) => {
           text += `• ✅ ${escapeHtml(b.name)} — ${formatRp(b.amount)}\n`;
         });
@@ -635,12 +638,12 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
     const rows: any[] = [];
     unpaid.slice(0, 5).forEach((b: any) => {
-      rows.push([{ text: `✅ Bayar & Tandai Lunas: ${b.name} (${formatRp(b.amount)})`, callback_data: `billpay:${b.id}` }]);
+      rows.push([{ text: `✅ ${t(lang, 'Bayar & Tandai Lunas', 'Pay & Mark Paid')}: ${b.name} (${formatRp(b.amount)})`, callback_data: `billpay:${b.id}` }]);
     });
     paid.slice(0, 2).forEach((b: any) => {
-      rows.push([{ text: `↩️ Batalkan Lunas: ${b.name}`, callback_data: `billunpay:${b.id}` }]);
+      rows.push([{ text: `↩️ ${t(lang, 'Batalkan Lunas', 'Undo Paid')}: ${b.name}`, callback_data: `billunpay:${b.id}` }]);
     });
-    rows.push(BACK_TO_MENU_ROW);
+    rows.push(backRow(lang));
 
     return {
       text,
@@ -650,24 +653,25 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildTabunganView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
-    let text = `🐷 <b>POS TARGET TABUNGAN (SINKING FUNDS)</b>\n\n`;
+    const lang = botLang(rawUser);
+    let text = t(lang, `🐷 <b>POS TARGET TABUNGAN (SINKING FUNDS)</b>\n\n`, `🐷 <b>SAVINGS GOALS (SINKING FUNDS)</b>\n\n`);
     const rows: any[] = [];
 
     if (u.sinkingFunds.length === 0) {
-      text += `Belum ada pos tabungan target yang dibuat.\n`;
+      text += t(lang, `Belum ada pos tabungan target yang dibuat.\n`, `No savings goals created yet.\n`);
     } else {
       u.sinkingFunds.forEach((f: any, i: number) => {
         const cur = Number(f.currentAmount || 0);
         const target = Math.max(1, Number(f.targetAmount || 1));
         const pct = Math.min(100, Math.round((cur / target) * 100));
         text += `${i + 1}. <b>${escapeHtml(f.name)}</b> (${pct}%)\n`;
-        text += `    ${formatRp(cur)} / ${formatRp(f.targetAmount)} • Target: ${escapeHtml(f.targetDate || '-')}\n`;
+        text += `    ${formatRp(cur)} / ${formatRp(f.targetAmount)} • ${t(lang, 'Target', 'Target date')}: ${escapeHtml(f.targetDate || '-')}\n`;
       });
       u.sinkingFunds.slice(0, 6).forEach((f: any) => {
         rows.push([{ text: `➕ Top-Up: ${f.name}`, callback_data: `sf:${f.id}` }]);
       });
     }
-    rows.push(BACK_TO_MENU_ROW);
+    rows.push(backRow(lang));
 
     return {
       text,
@@ -677,9 +681,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildInvestasiView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
-    let text = `📈 <b>PORTOFOLIO INVESTASI</b>\n\n`;
+    const lang = botLang(rawUser);
+    let text = t(lang, `📈 <b>PORTOFOLIO INVESTASI</b>\n\n`, `📈 <b>INVESTMENT PORTFOLIO</b>\n\n`);
     if (u.investments.length === 0) {
-      text += `Belum ada aset investasi yang dicatat.\n`;
+      text += t(lang, `Belum ada aset investasi yang dicatat.\n`, `No investment assets recorded yet.\n`);
     } else {
       let totalCost = 0;
       let totalEstValue = 0;
@@ -693,29 +698,30 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
         totalEstValue += val;
         const unitLabel = inv.category === 'logam_mulia' ? 'gr' : inv.category === 'saham' ? 'lot/unit' : 'unit';
         text += `${i + 1}. <b>${escapeHtml(inv.name)}</b>${inv.ticker ? ` (<code>${escapeHtml(inv.ticker)}</code>)` : ''}\n`;
-        text += `    ${qty} ${unitLabel} • Avg ${formatRp(avg)} • Nilai: <b>${formatRp(val)}</b>\n`;
+        text += `    ${qty} ${unitLabel} • Avg ${formatRp(avg)} • ${t(lang, 'Nilai', 'Value')}: <b>${formatRp(val)}</b>\n`;
       });
       const pl = totalEstValue - totalCost;
-      text += `\n💰 Total Modal: ${formatRp(totalCost)}\n`;
-      text += `📊 Estimasi Nilai: <b>${formatRp(totalEstValue)}</b> (${pl >= 0 ? '+' : ''}${formatRp(pl)})`;
+      text += `\n💰 ${t(lang, 'Total Modal', 'Total Cost')}: ${formatRp(totalCost)}\n`;
+      text += `📊 ${t(lang, 'Estimasi Nilai', 'Estimated Value')}: <b>${formatRp(totalEstValue)}</b> (${pl >= 0 ? '+' : ''}${formatRp(pl)})`;
     }
     return {
       text,
-      markup: { inline_keyboard: [BACK_TO_MENU_ROW] },
+      markup: { inline_keyboard: [backRow(lang)] },
     };
   };
 
   const buildGajianView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const pc = u.paydayConfig;
-    let text = `💰 <b>OTOMASI ALOKASI GAJIAN (PAYDAY)</b>\n\n`;
-    text += `• Frekuensi: <b>${escapeHtml(pc.frequency)}</b>\n`;
-    text += `• Jadwal Berikutnya: <b>${escapeHtml(pc.nextDate)}</b>\n`;
-    text += `• Estimasi Pemasukan: <b>${formatRp(pc.expectedIncome)}</b>\n\n`;
+    let text = t(lang, `💰 <b>OTOMASI ALOKASI GAJIAN (PAYDAY)</b>\n\n`, `💰 <b>PAYDAY ALLOCATION AUTOMATION</b>\n\n`);
+    text += `• ${t(lang, 'Frekuensi', 'Frequency')}: <b>${escapeHtml(pc.frequency)}</b>\n`;
+    text += `• ${t(lang, 'Jadwal Berikutnya', 'Next Schedule')}: <b>${escapeHtml(pc.nextDate)}</b>\n`;
+    text += `• ${t(lang, 'Estimasi Pemasukan', 'Expected Income')}: <b>${formatRp(pc.expectedIncome)}</b>\n\n`;
 
-    text += `<b>Aturan Pembagian Otomatis (${pc.rules.length}):</b>\n`;
+    text += `<b>${t(lang, 'Aturan Pembagian Otomatis', 'Automatic Allocation Rules')} (${pc.rules.length}):</b>\n`;
     if (pc.rules.length === 0) {
-      text += `• Belum ada aturan pembagian gaji.\n`;
+      text += t(lang, `• Belum ada aturan pembagian gaji.\n`, `• No payday allocation rules yet.\n`);
     } else {
       pc.rules.forEach((r: any, i: number) => {
         const amt = r.type === 'fixed' ? Number(r.value || 0) : Math.round(pc.expectedIncome * (Number(r.value || 0) / 100));
@@ -726,9 +732,9 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
     const buttons: any[] = [];
     if (pc.expectedIncome > 0) {
-      buttons.push([{ text: `⚡ Eksekusi Gajian (${formatRp(pc.expectedIncome)})`, callback_data: 'payday:confirm' }]);
+      buttons.push([{ text: `⚡ ${t(lang, 'Eksekusi Gajian', 'Run Payday')} (${formatRp(pc.expectedIncome)})`, callback_data: 'payday:confirm' }]);
     }
-    buttons.push(BACK_TO_MENU_ROW);
+    buttons.push(backRow(lang));
 
     return {
       text,
@@ -738,6 +744,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildKekayaanView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const totalAssets = u.accounts
       .filter((a: any) => a.category === 'asset')
       .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
@@ -746,18 +753,18 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       .reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
     const netWorth = totalAssets - totalDebt;
 
-    let text = `💎 <b>PELACAK KEKAYAAN BERSIH (NET WORTH)</b>\n\n`;
-    text += `• Total Aset: <b>${formatRp(totalAssets)}</b>\n`;
-    text += `• Total utang: <b>${formatRp(totalDebt)}</b>\n`;
-    text += `• Kekayaan Bersih Saat Ini: <b>${formatRp(netWorth)}</b>\n\n`;
+    let text = t(lang, `💎 <b>PELACAK KEKAYAAN BERSIH (NET WORTH)</b>\n\n`, `💎 <b>NET WORTH TRACKER</b>\n\n`);
+    text += `• ${t(lang, 'Total Aset', 'Total Assets')}: <b>${formatRp(totalAssets)}</b>\n`;
+    text += `• ${t(lang, 'Total utang', 'Total debt')}: <b>${formatRp(totalDebt)}</b>\n`;
+    text += `• ${t(lang, 'Kekayaan Bersih Saat Ini', 'Current Net Worth')}: <b>${formatRp(netWorth)}</b>\n\n`;
 
-    text += `<b>Riwayat Catatan Terbaru:</b>\n`;
+    text += `<b>${t(lang, 'Riwayat Catatan Terbaru', 'Latest Records')}:</b>\n`;
     const snaps = [...u.netWorthSnapshots].slice(-6).reverse();
     if (snaps.length === 0) {
-      text += `• Belum ada snapshot bulanan.\n`;
+      text += t(lang, `• Belum ada snapshot bulanan.\n`, `• No monthly snapshots yet.\n`);
     } else {
       snaps.forEach((s: any) => {
-        text += `• <code>${escapeHtml(s.date)}</code>: <b>${formatRp(s.netWorth)}</b> (Aset ${formatRp(s.totalAssets)} dikurangi utang ${formatRp(s.totalLiabilities)})\n`;
+        text += `• <code>${escapeHtml(s.date)}</code>: <b>${formatRp(s.netWorth)}</b> (${t(lang, 'Aset', 'Assets')} ${formatRp(s.totalAssets)} ${t(lang, 'dikurangi utang', 'minus debt')} ${formatRp(s.totalLiabilities)})\n`;
       });
     }
 
@@ -765,8 +772,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       text,
       markup: {
         inline_keyboard: [
-          [{ text: '📸 Simpan Snapshot Bulan Ini', callback_data: 'nw:snap' }],
-          BACK_TO_MENU_ROW,
+          [{ text: t(lang, '📸 Simpan Snapshot Bulan Ini', '📸 Save This Month Snapshot'), callback_data: 'nw:snap' }],
+          backRow(lang),
         ],
       },
     };
@@ -774,6 +781,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildLaporanView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const ym = getCurrentYmWib();
     const monthTxs = u.transactions.filter((t: any) => String(t.date || '').startsWith(ym));
     const income = monthTxs.filter((t: any) => t.type === 'income').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
@@ -785,21 +793,21 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     monthTxs
       .filter((t: any) => t.type === 'expense')
       .forEach((t: any) => {
-        const k = t.category || 'Lainnya';
+        const k = t.category || (lang === 'en' ? 'Other' : 'Lainnya');
         catTotals.set(k, (catTotals.get(k) || 0) + Number(t.amount || 0));
       });
     const topCats = Array.from(catTotals.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6);
 
-    let text = `📑 <b>LAPORAN KEUANGAN (${ym})</b>\n\n`;
-    text += `• Pemasukan: <b>${formatRp(income)}</b>\n`;
-    text += `• Pengeluaran: <b>${formatRp(expense)}</b>\n`;
-    text += `• Arus Kas Bersih: <b>${net >= 0 ? '+' : ''}${formatRp(net)}</b>\n`;
-    text += `• Rasio Tabungan: <b>${savingsRate}%</b>\n\n`;
-    text += `<b>Top Kategori Pengeluaran:</b>\n`;
+    let text = `📑 <b>${t(lang, 'LAPORAN KEUANGAN', 'FINANCIAL REPORT')} (${ym})</b>\n\n`;
+    text += `• ${t(lang, 'Pemasukan', 'Income')}: <b>${formatRp(income)}</b>\n`;
+    text += `• ${t(lang, 'Pengeluaran', 'Expenses')}: <b>${formatRp(expense)}</b>\n`;
+    text += `• ${t(lang, 'Arus Kas Bersih', 'Net Cash Flow')}: <b>${net >= 0 ? '+' : ''}${formatRp(net)}</b>\n`;
+    text += `• ${t(lang, 'Rasio Tabungan', 'Savings Rate')}: <b>${savingsRate}%</b>\n\n`;
+    text += `<b>${t(lang, 'Top Kategori Pengeluaran', 'Top Expense Categories')}:</b>\n`;
     if (topCats.length === 0) {
-      text += `• Belum ada pengeluaran tercatat bulan ini.\n`;
+      text += t(lang, `• Belum ada pengeluaran tercatat bulan ini.\n`, `• No expenses recorded this month yet.\n`);
     } else {
       topCats.forEach(([cat, amt], idx) => {
         const share = expense > 0 ? Math.round((amt / expense) * 100) : 0;
@@ -811,8 +819,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       text,
       markup: {
         inline_keyboard: [
-          [{ text: '🤖 Analisis AI Lengkap', callback_data: 'ai:audit' }],
-          BACK_TO_MENU_ROW,
+          [{ text: t(lang, '🤖 Analisis AI Lengkap', '🤖 Full AI Analysis'), callback_data: 'ai:audit' }],
+          backRow(lang),
         ],
       },
     };
@@ -820,28 +828,30 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildPengingatView = (rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const ns = u.notificationSettings;
     const enabled = Boolean(ns.dailyReminderEnabled);
     const autoClean = Boolean(ns.telegramAutoClean30m);
     const timeStr = ns.dailyReminderTime || '08:00';
-    const note = ns.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
+    const note = ns.dailyReminderNote || t(lang, 'Jangan impulsif buying, jangan lapar mata, ingat goals', 'No impulse buying, no overbudgeting, remember your goals');
 
+    const onOff = (v: boolean) => (v ? t(lang, '✅ AKTIF', '✅ ON') : t(lang, '⏸️ NONAKTIF', '⏸️ OFF'));
     const text =
-      `🔔 <b>PENGINGAT HARIAN TELEGRAM</b>\n\n` +
-      `• Status Pengingat Harian: <b>${enabled ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n` +
-      `• Jadwal Kirim: <b>${escapeHtml(timeStr)} WIB</b>\n` +
-      `• Pengingat Jatuh Tempo Tagihan: <b>H-${ns.dueReminderDays || 3}</b>\n` +
-      `• Catatan Checklist:\n<i>"${escapeHtml(note)}"</i>\n` +
-      `• Auto Bersihkan Chat 30 Menit: <b>${autoClean ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n\n` +
-      `<i>Untuk mengubah jam kirim atau teks catatan, kamu dapat mengaturnya melalui halaman Pengaturan di web.</i>`;
+      t(lang, `🔔 <b>PENGINGAT HARIAN TELEGRAM</b>\n\n`, `🔔 <b>TELEGRAM DAILY REMINDER</b>\n\n`) +
+      `• ${t(lang, 'Status Pengingat Harian', 'Daily Reminder Status')}: <b>${onOff(enabled)}</b>\n` +
+      `• ${t(lang, 'Jadwal Kirim', 'Send Schedule')}: <b>${escapeHtml(timeStr)} WIB</b>\n` +
+      `• ${t(lang, 'Pengingat Jatuh Tempo Tagihan', 'Bill Due Reminder')}: <b>${t(lang, 'H-', 'D-')}${ns.dueReminderDays || 3}</b>\n` +
+      `• ${t(lang, 'Catatan Checklist', 'Checklist Note')}:\n<i>"${escapeHtml(note)}"</i>\n` +
+      `• ${t(lang, 'Auto Bersihkan Chat 30 Menit', 'Auto-Clean Chat 30 Minutes')}: <b>${onOff(autoClean)}</b>\n\n` +
+      t(lang, `<i>Untuk mengubah jam kirim atau teks catatan, kamu dapat mengaturnya melalui halaman Pengaturan di web.</i>`, `<i>To change the send time or note text, use the Settings page on the web.</i>`);
 
     return {
       text,
       markup: {
         inline_keyboard: [
-          [{ text: enabled ? '⏸️ Nonaktifkan Pengingat Harian' : '✅ Aktifkan Pengingat Harian', callback_data: 'notif:toggle' }],
-          [{ text: autoClean ? '🧹 Matikan Auto Bersihkan Chat' : '🧹 Nyalakan Auto Bersihkan Chat 30 Menit', callback_data: 'notif:autoclean' }],
-          BACK_TO_MENU_ROW,
+          [{ text: enabled ? t(lang, '⏸️ Nonaktifkan Pengingat Harian', '⏸️ Turn Off Daily Reminder') : t(lang, '✅ Aktifkan Pengingat Harian', '✅ Turn On Daily Reminder'), callback_data: 'notif:toggle' }],
+          [{ text: autoClean ? t(lang, '🧹 Matikan Auto Bersihkan Chat', '🧹 Turn Off Auto-Clean Chat') : t(lang, '🧹 Nyalakan Auto Bersihkan Chat 30 Menit', '🧹 Turn On Auto-Clean Chat 30 Minutes'), callback_data: 'notif:autoclean' }],
+          backRow(lang),
         ],
       },
     };
@@ -849,24 +859,25 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
 
   const buildProfilView = async (userId: string, rawUser: any) => {
     const u = ensureUserDataShape(rawUser);
+    const lang = botLang(rawUser);
     const gate = await getSubscriptionGate(pool, userId);
     const sub = gate.sub;
     const expStr = sub?.expiresAt
-      ? new Date(sub.expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+      ? new Date(sub.expiresAt).toLocaleDateString(lang === 'en' ? 'en-GB' : 'id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
       : '-';
 
     const text =
-      `👤 <b>INFO PROFIL &amp; PAKET</b>\n\n` +
-      `• Nama: <b>${escapeHtml(gate.profile?.name || u.notificationSettings?.telegramFirstName || userId)}</b>\n` +
-      `• Email Akun: <code>${escapeHtml(userId)}</code>\n` +
-      `• Paket Aktif: <b>${escapeHtml(sub?.planName || 'Portal Uang')}</b>\n` +
-      `• Status: <b>${gate.isExpired ? '⚠️ Kedaluwarsa' : `✅ Aktif (${gate.daysLeft ?? '-'} hari tersisa)`}</b>\n` +
-      `• Berlaku Hingga: <b>${escapeHtml(expStr)}</b>\n\n` +
-      `🔒 <i>Catatan Kebijakan Keamanan: Perpanjang paket, ganti password, dan ganti email hanya dapat dilakukan melalui Website Portal Uang.</i>`;
+      t(lang, `👤 <b>INFO PROFIL &amp; PAKET</b>\n\n`, `👤 <b>PROFILE &amp; PLAN INFO</b>\n\n`) +
+      `• ${t(lang, 'Nama', 'Name')}: <b>${escapeHtml(gate.profile?.name || u.notificationSettings?.telegramFirstName || userId)}</b>\n` +
+      `• ${t(lang, 'Email Akun', 'Account Email')}: <code>${escapeHtml(userId)}</code>\n` +
+      `• ${t(lang, 'Paket Aktif', 'Active Plan')}: <b>${escapeHtml(sub?.planName || 'Portal Uang')}</b>\n` +
+      `• ${t(lang, 'Status', 'Status')}: <b>${gate.isExpired ? t(lang, '⚠️ Kedaluwarsa', '⚠️ Expired') : `✅ ${t(lang, 'Aktif', 'Active')} (${gate.daysLeft ?? '-'} ${t(lang, 'hari tersisa', 'days left')})`}</b>\n` +
+      `• ${t(lang, 'Berlaku Hingga', 'Valid Until')}: <b>${escapeHtml(expStr)}</b>\n\n` +
+      t(lang, `🔒 <i>Catatan Kebijakan Keamanan: Perpanjang paket, ganti password, dan ganti email hanya dapat dilakukan melalui Website Portal Uang.</i>`, `🔒 <i>Security Policy Note: Renewing your plan, changing your password, and changing your email can only be done on the Portal Uang website.</i>`);
 
     return {
       text,
-      markup: { inline_keyboard: [BACK_TO_MENU_ROW] },
+      markup: { inline_keyboard: [backRow(lang)] },
     };
   };
 
