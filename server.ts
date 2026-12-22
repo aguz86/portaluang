@@ -503,6 +503,8 @@ async function startServer() {
   });
   app.use('/api/notify', abuseLimiter);
   app.use('/api/telegram/send', abuseLimiter);
+  app.use('/api/telegram/generate-link', abuseLimiter);
+  app.use('/api/telegram/disconnect', abuseLimiter);
   app.use('/api/telegram/test-push', abuseLimiter);
   app.use('/api/track-event', abuseLimiter);
 
@@ -627,8 +629,15 @@ async function startServer() {
   app.get('/api/public-marketing', async (req, res) => {
     try {
       const result = await pool.query('SELECT data FROM app_state WHERE id = $1', ['marketing_settings']);
-      if (result.rows.length > 0 && result.rows[0].data) {
-        res.json({ success: true, data: result.rows[0].data });
+      const raw = result.rows.length > 0 && result.rows[0].data ? result.rows[0].data : null;
+      if (raw && typeof raw === 'object') {
+        // Allowlist publik: baris marketing_settings tidak boleh bocor utuh
+        // (field secret lama seperti capiToken/apiKey tidak ikut terkirim).
+        const data: any = {};
+        for (const f of ['headline','subHeadline','scarcityEnabled','scarcityText','countdownMinutes','bumpEnabled','bumpTitle','bumpDescription','bumpPrice']) {
+          if (raw[f] !== undefined) data[f] = raw[f];
+        }
+        res.json({ success: true, data });
       } else {
         res.json({ success: true, data: null });
       }
@@ -1395,8 +1404,20 @@ async function startServer() {
       // Allowlist: endpoint ini tanpa token admin (dipanggil user login),
       // jadi field otoritatif tidak boleh ditulis dari sini.
       const profile: any = { email };
-      for (const f of ['name','city','phone','avatarUrl','planId','createdAt','lastLoginAt','authProvider']) {
-        if (raw[f] !== undefined) profile[f] = typeof raw[f] === 'string' ? raw[f].slice(0, 300) : raw[f];
+      // Hanya string pendek yang diterima; objek/array dari client ditolak
+      // agar baris profil tidak bisa diisi payload sembarang.
+      for (const f of ['name','city','phone','authProvider']) {
+        if (typeof raw[f] === 'string' && raw[f].trim()) profile[f] = raw[f].trim().slice(0, 300);
+      }
+      if (typeof raw.avatarUrl === 'string' && /^https:\/\/[^\s]+$/i.test(raw.avatarUrl.trim())) {
+        profile.avatarUrl = raw.avatarUrl.trim().slice(0, 500);
+      }
+      if (['free_trial','monthly','semi_annual','annual'].includes(String(raw.planId || ''))) {
+        profile.planId = String(raw.planId);
+      }
+      for (const f of ['createdAt','lastLoginAt']) {
+        const t = Date.parse(String(raw[f] || ''));
+        if (Number.isFinite(t) && t <= Date.now() + 5 * 60e3) profile[f] = new Date(t).toISOString();
       }
       const key = 'user_profile_' + email;
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
@@ -1430,7 +1451,7 @@ async function startServer() {
       const result = await pool.query("SELECT data FROM app_state WHERE id = $1", [key]);
       if (result.rows.length > 0) {
         const profile = result.rows[0].data;
-        profile.lastLoginAt = lastLoginAt || new Date().toISOString();
+        profile.lastLoginAt = new Date().toISOString(); // waktu server, bukan klaim client
         await pool.query(
           `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
           [key, JSON.stringify(profile)]
@@ -3276,7 +3297,13 @@ async function startServer() {
       }
       const result = await pool.query('SELECT data, updated_at FROM app_state WHERE id = $1', [userId]);
       if (result.rows.length > 0) {
-        res.json({ success: true, data: result.rows[0].data, updatedAt: (result.rows[0] as any).updated_at });
+        let data: any = result.rows[0].data;
+        if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+        if (data && typeof data === 'object') {
+          data = { ...data };
+          for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete data[f];
+        }
+        res.json({ success: true, data, updatedAt: (result.rows[0] as any).updated_at });
       } else {
         res.json({ success: true, data: null });
       }
@@ -3299,8 +3326,7 @@ async function startServer() {
       if (JSON.stringify(incoming).length > 2 * 1024 * 1024) {
         return res.status(413).json({ success: false, error: 'Data terlalu besar.' });
       }
-      delete incoming.passwordHash;
-      delete incoming.adminAuthToken;
+      for (const f of ['passwordHash','adminAuthToken','telegramBotToken','apiKey','secret']) delete incoming[f];
 
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
       let existingData: any = existingRes.rows.length > 0 ? existingRes.rows[0].data : null;
@@ -3308,13 +3334,34 @@ async function startServer() {
         try { existingData = JSON.parse(existingData); } catch { existingData = null; }
       }
 
-      if (existingData && existingData.subscription) {
-        incoming.subscription = existingData.subscription;
+      // Langganan otoritatif server: baris sync lama, lalu profil user
+      // (diperbarui callback pembayaran). Client tidak bisa memperpanjang
+      // trial/berbayar dengan mengedit localStorage lalu sync ulang.
+      let authoritativeSub = existingData?.subscription || null;
+      if (!authoritativeSub) {
+        const profRes = await pool.query('SELECT data FROM app_state WHERE id = $1', ['user_profile_' + userId]);
+        let prof: any = profRes.rows.length > 0 ? profRes.rows[0].data : null;
+        if (typeof prof === 'string') { try { prof = JSON.parse(prof); } catch { prof = null; } }
+        if (prof?.subscription) authoritativeSub = prof.subscription;
+      }
+      if (authoritativeSub) {
+        incoming.subscription = authoritativeSub;
       } else {
-        // Tanpa langganan server yang sah, client tidak boleh mengarang
-        // subscription berbayar sendiri lewat sync.
         const sub = incoming.subscription;
-        if (sub && sub.planId && sub.planId !== 'free_trial') delete incoming.subscription;
+        if (sub && sub.planId && sub.planId !== 'free_trial') {
+          // Tanpa langganan server yang sah, client tidak boleh mengarang
+          // subscription berbayar sendiri lewat sync.
+          delete incoming.subscription;
+        } else if (sub && sub.planId === 'free_trial') {
+          // Trial pertama: jam server yang menentukan, maks 24 jam.
+          const nowMs = Date.now();
+          const startMs = Math.min(Date.parse(String(sub.startDate || '')) || nowMs, nowMs);
+          incoming.subscription = {
+            ...sub, price: 0,
+            startDate: new Date(startMs).toISOString(),
+            expiresAt: new Date(Math.min(Date.parse(String(sub.expiresAt || '')) || startMs + 24 * 3600e3, startMs + 24 * 3600e3)).toISOString(),
+          };
+        }
       }
       if (existingData && existingData.lastCompensationNotice) {
         incoming.lastCompensationNotice = existingData.lastCompensationNotice;
@@ -5404,9 +5451,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   // 1. Generate unique verification token & bot link
   app.post('/api/telegram/generate-link', async (req, res) => {
     try {
-      const { userId } = req.body;
-      if (!userId) {
-        return res.status(400).json({ success: false, error: 'User ID is required' });
+      const userId = String(req.body?.userId || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userId)) {
+        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
 
       const botInfo = await getTelegramBotInfo();
@@ -5503,15 +5550,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (userId) {
         const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
         if (userRes.rows.length > 0 && userRes.rows[0].data?.notificationSettings?.telegramChatId) {
-          const notif = userRes.rows[0].data.notificationSettings;
-          return res.json({
-            success: true,
-            status: 'linked',
-            telegramChatId: notif.telegramChatId,
-            telegramUsername: notif.telegramUsername,
-            telegramFirstName: notif.telegramFirstName,
-            linkedAt: notif.telegramLinkedAt
-          });
+          // Tanpa token tautan yang sah, cukup status: chatId/username
+          // Telegram orang lain tidak dibuka hanya bermodal email.
+          return res.json({ success: true, status: 'linked' });
         }
       }
 
@@ -5525,9 +5566,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
   // 3. Disconnect Telegram Account
   app.post('/api/telegram/disconnect', async (req, res) => {
     try {
-      const { userId } = req.body;
-      if (!userId) {
-        return res.status(400).json({ success: false, error: 'User ID is required' });
+      const userId = String(req.body?.userId || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userId)) {
+        return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
 
       const userRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
