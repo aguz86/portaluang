@@ -433,6 +433,7 @@ export default function Checkout() {
         try {
           const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(returnOrderId)}`, {
             cache: "no-store",
+            headers: { ...userAuthHeaders() },
           });
           const data = await safeParseJson(res);
           if (!isMounted) return;
@@ -461,7 +462,7 @@ export default function Checkout() {
       try {
         const res = await fetch(
           `/api/payment/duitku/active-pending?email=${encodeURIComponent(userEmail)}&_t=${Date.now()}`,
-          { cache: "no-store" }
+          { cache: "no-store", headers: { ...userAuthHeaders() } }
         );
         const data = await safeParseJson(res);
         if (!isMounted) return;
@@ -545,8 +546,8 @@ export default function Checkout() {
     if (isTrial || finalTotal <= 0 || invoiceLoading) return;
 
     const normalizedPhone = normalizePhoneClient(ewalletPhone);
-    if (methodCode === "OV" && !normalizedPhone) {
-      setPaymentMethod("OV");
+    if ((methodCode === "OV" || methodCode === "OL") && !normalizedPhone) {
+      setPaymentMethod(methodCode);
       setPhoneError("Masukkan nomor ponsel Indonesia yang terdaftar di akun OVO milikmu. Nomor contoh atau dummy tidak dapat digunakan.");
       setTimeout(() => {
         phoneBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -651,7 +652,7 @@ export default function Checkout() {
 
     const pollStatus = async () => {
       try {
-        const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(orderId)}`);
+        const res = await fetch(`/api/payment/duitku/check-status/${encodeURIComponent(orderId)}`, { headers: { ...userAuthHeaders() } });
         const data = await safeParseJson(res);
         if (!isMounted) return;
         setLastCheckedAt(
@@ -704,6 +705,7 @@ export default function Checkout() {
     ) {
       fetch(`/api/payment/duitku/check-status/${encodeURIComponent(duitkuInvoice.merchantOrderId)}`, {
         cache: "no-store",
+        headers: { ...userAuthHeaders() },
       })
         .then((res) => safeParseJson(res))
         .then((data) => {
@@ -1443,7 +1445,7 @@ export default function Checkout() {
                   </div>
                 </div>
 
-                {paymentMethod === "OV" && (
+                {(paymentMethod === "OV" || paymentMethod === "OL") && (
                   <div ref={phoneBoxRef} className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-3">
                     <div>
                       <label className="text-xs font-bold text-[#1D4ED8] block mb-1.5">
@@ -1462,7 +1464,7 @@ export default function Checkout() {
                         />
                         <button
                           type="button"
-                          onClick={() => createInvoiceForMethod("OV")}
+                          onClick={() => createInvoiceForMethod(paymentMethod === "OL" ? "OL" : "OV")}
                           disabled={invoiceLoading}
                           className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                         >
@@ -2094,7 +2096,7 @@ export default function Checkout() {
                                       {isPrimaryRedirect ? (
                                         <>
                                           <div className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                                            {duitkuInvoice.paymentMethod === "OV"
+                                            {(duitkuInvoice.paymentMethod === "OV" || duitkuInvoice.paymentMethod === "OL")
                                               ? `Silakan cek notifikasi push di aplikasi OVO kamu (${
                                                   normalizePhoneClient(ewalletPhone) || ewalletPhone
                                                 }) atau klik tombol di bawah ini untuk menyelesaikan pembayaran tagihan.`

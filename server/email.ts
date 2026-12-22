@@ -500,7 +500,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
   }
 
   if (!useFreeResend && !useSmtp) {
-    console.warn(`[Email] Provider not configured. Skipping email "${payload.subject}" to ${payload.to}`);
+    console.warn(`[Email] Provider not configured. Skipping email "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
     return {
       success: false,
       notConfigured: true,
@@ -512,7 +512,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
     if (useFreeResend) {
       const result = await sendViaFreeResendApi(cfg, payload);
       if (result.success) {
-        console.log(`[Email FreeResend] Sent "${payload.subject}" to ${payload.to}`);
+        console.log(`[Email FreeResend] Sent "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
         if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
         return result;
       }
@@ -533,7 +533,7 @@ export async function sendEmail(pool: any, payload: SendEmailPayload): Promise<S
     }
 
     const smtpResult = await sendViaSmtp(cfg, payload);
-    console.log(`[Email SMTP] Sent "${payload.subject}" to ${payload.to}`);
+    console.log(`[Email SMTP] Sent "${payload.subject}" to ${String(payload.to || '').replace(/^(.{1})[^@]*(@.*)$/, '$1***$2')}`);
     if (!payload.skipErrorMonitor) emailTelemetry.onSuccess?.(pool);
     return smtpResult;
   } catch (err: any) {

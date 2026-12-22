@@ -5088,6 +5088,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     return null;
   };
 
+  const maskEmailForLog = (value?: string) => {
+    const email = String(value || '').trim().toLowerCase();
+    const at = email.indexOf('@');
+    if (at < 1) return '[email]';
+    return `${email[0]}***@${email.slice(at + 1)}`;
+  };
+  // Respons invoice ke pemilik: jangan bocorkan respons mentah gateway,
+  // nomor ponsel, kode afiliasi, atau snapshot harga internal.
+  const publicInvoice = (tx: any) => {
+    if (!tx) return null;
+    const { duitkuResponse, phoneNumber, affiliateCode, planPriceSnapshot, couponDiscountSnapshot, prorateDiscountSnapshot, ...safe } = tx;
+    return safe;
+  };
+
   // Get User's Active Non-Expired Pending Invoice (blocks new orders until paid or expired)
   app.get('/api/payment/duitku/active-pending', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -5095,15 +5109,17 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     res.setHeader('Expires', '0');
 
     try {
-      const email = String(req.query.email || req.query.userId || '').trim();
-      if (!email) {
-        return res.json({ success: true, hasPending: false, pendingInvoice: null });
+      const email = normalizeEmail(String(req.query.email || req.query.userId || ''));
+      if (!isValidEmail(email)) {
+        return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Masuk lagi untuk memeriksa tagihan aktif.' });
       }
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
       const pending = await findAndSyncActivePendingForUser(email);
       return res.json({
         success: true,
         hasPending: Boolean(pending),
-        pendingInvoice: pending,
+        pendingInvoice: publicInvoice(pending),
       });
     } catch (err: any) {
       console.error('Error checking active pending invoice:', err);
@@ -5195,7 +5211,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(409).json({
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
-          pendingInvoice: existingPending,
+          pendingInvoice: publicInvoice(existingPending),
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId} • ${existingPending.paymentMethodName}). Selesaikan pembayaran tersebut atau tunggu hingga masa berlakunya berakhir sebelum membuat tagihan baru.`,
         });
       }
@@ -5285,11 +5301,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         returnUrl: returnUrl,
         signature: signature,
       };
-      // Channel-safe expiryPeriod (VA/Retail 24h = 1440m, QRIS 60m; E-Wallet/CC uses Duitku channel default)
+      // Expiry lokal dan gateway wajib sama untuk semua kanal
+      // (VA/Retail 24 jam, lainnya 60 menit), termasuk e-wallet/CC.
       const expiryMinutes = (channelInfo.type === 'va' || channelInfo.type === 'retail') ? 1440 : 60;
-      if (channelInfo.type === 'va' || channelInfo.type === 'retail' || channelInfo.type === 'qris') {
-        inquiryPayload.expiryPeriod = expiryMinutes;
-      }
+      inquiryPayload.expiryPeriod = expiryMinutes;
 
       let duitkuResponseData: any = null;
       const baseUrl = config.env === 'production' 
@@ -5333,7 +5348,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
               integration: 'duitku',
               action: 'POST /api/payment/duitku/create-invoice',
               message: `Duitku Production API HTTP ${apiRes.status}: ${errMsg}`,
-              details: `Order: ${merchantOrderId} | Channel: ${channelCode} | Email: ${email}`,
+              details: `Order: ${merchantOrderId} | Channel: ${channelCode} | Email: ${maskEmailForLog(email)}`,
               severity: 'critical',
             }).catch(() => {});
           }
@@ -5350,7 +5365,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
             integration: 'duitku',
             action: 'POST /api/payment/duitku/create-invoice',
             message: callErr?.message || 'Duitku Production API tidak dapat dijangkau',
-            details: `Order: ${merchantOrderId} | Email: ${email}`,
+            details: `Order: ${merchantOrderId} | Email: ${maskEmailForLog(email)}`,
             stack: callErr?.stack,
             severity: 'critical',
           }).catch(() => {});
@@ -5371,7 +5386,14 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (channelInfo.type === 'retail' && !paymentCode && vaNumber) paymentCode = vaNumber;
       const paymentUrl = duitkuResponseData?.paymentUrl || undefined;
       const gatewayReturnedAmount = Number(duitkuResponseData?.amount);
-      const payableAmount = Number.isFinite(gatewayReturnedAmount) && gatewayReturnedAmount >= 1000 ? gatewayReturnedAmount : paymentAmount;
+      if (duitkuResponseData?.amount != null && (!Number.isFinite(gatewayReturnedAmount) || Math.round(gatewayReturnedAmount) !== paymentAmount)) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
+        return res.status(502).json({
+          success: false, code: 'gateway_amount_mismatch',
+          error: 'Nominal tagihan dari penyedia pembayaran tidak sama dengan harga paket. Tagihan tidak dibuat, silakan coba lagi.',
+        });
+      }
+      const payableAmount = paymentAmount;
       const expiresAt = new Date(now.getTime() + expiryMinutes * 60 * 1000).toISOString();
 
       // Fail-closed: never invent VA/QRIS/retail codes when Duitku is unreachable.
@@ -5382,45 +5404,19 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           error: 'Pembayaran aman Portal Uang tidak dapat dijangkau. Tagihan tidak dibuat, silakan coba lagi.',
         });
       }
-      if (false) {
-        if (channelInfo.type === 'ewallet' || channelInfo.type === 'cc') {
-          return res.status(502).json({
-            success: false,
-            error: `Pembayaran aman Portal Uang sedang tidak dapat dijangkau untuk membuat halaman pembayaran ${cleanPaymentName(channelInfo.name)}. Silakan coba lagi atau gunakan QRIS / Virtual Account.`,
-          });
-        }
 
-        if (!vaNumber && channelInfo.type === 'va') {
-          const bankPrefixes: Record<string, string> = {
-            BC: '82710812',
-            M2: '88708',
-            M1: '88708',
-            BR: '12800',
-            B1: '98800',
-            I1: '98800',
-            NC: '8090',
-            B4: '8090',
-            VA: '7020',
-            BT: '7020',
-            va_bca: '82710812',
-            va_mandiri: '88708',
-            va_bri: '12800',
-            va_bni: '98800',
-            va_cimb: '8090',
-            va_permata: '7020'
-          };
-          const prefix = bankPrefixes[channelCode] || bankPrefixes[paymentMethod] || '88800';
-          vaNumber = `${prefix}${String(randomPart).padStart(6, '0')}`;
-        }
-
-        if (!paymentCode && !vaNumber && channelInfo.type === 'retail') {
-          paymentCode = `88308${String(randomPart).padStart(7, '0')}`;
-          vaNumber = paymentCode;
-        }
-
-        if (!qrString && channelInfo.type === 'qris') {
-          qrString = `00020101021226590014ID.LINKAJA.WWW01189360091800000000000215ID${reference}520458125303360540${payableAmount}.005802ID5910PORTALUANG6007JAKARTA61051219062070703A016304`;
-        }
+      // Invoice kosong tidak boleh tersimpan: tagihan pending tanpa kode/
+      // QR/tautan hanya mengunci user dari membuat tagihan baru.
+      const hasPayableInstruction = Boolean(
+        vaNumber || paymentCode || qrString || paymentUrl ||
+        (channelInfo.type === 'ewallet' && duitkuResponseData?.reference)
+      );
+      if (!duitkuResponseData?.reference || !hasPayableInstruction) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
+        return res.status(502).json({
+          success: false, code: 'empty_invoice',
+          error: 'Penyedia pembayaran tidak mengembalikan kode atau tautan pembayaran. Tagihan tidak dibuat, silakan coba lagi atau pilih metode lain.',
+        });
       }
 
       const tx: DuitkuTransaction = {
@@ -5458,7 +5454,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       // Send Checkout / Pending Invoice email from our own email gateway (never Duitku)
       if (tx.email) {
         sendCheckoutInvoiceEmail(tx.email, tx, pool).catch((err) => {
-          console.error(`[Email Service] Async checkout invoice email failed for ${tx.email}:`, err);
+          console.error(`[Email Service] Async checkout invoice email failed for ${tx.email ? maskEmailForLog(tx.email) : '[email]'}:`, err);
         });
       }
 
@@ -5496,8 +5492,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         resultCode,
       } = payload;
 
-      console.log('--- DUITKU WEBHOOK RECEIVED ---');
-      console.log('Payload:', payload);
+      console.log('[Payment Webhook] received', {
+        merchantOrderId: String(merchantOrderId || ''),
+        resultCode: String(resultCode || ''),
+        amount: Number(amount) || 0,
+      });
 
       if (!merchantOrderId || !amount) {
         return res.status(400).json({ success: false, error: 'Missing required webhook fields' });
@@ -5552,7 +5551,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           if (!wasAlreadyPaid) { await finalizeCheckoutReservation(pool, merchantOrderId).catch(() => {}); await recordAffiliateCommission(pool, updatedTx); }
           if (!wasAlreadyPaid && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
-              console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
+              console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email ? maskEmailForLog(updatedTx.email) : '[email]'}:`, err);
             });
             if (actResult?.hadPreviousSubscription) {
               sendNotificationEmail('renewal', updatedTx.email, {
@@ -5562,7 +5561,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
                 expiresAt: actResult.expiresAt,
                 invoiceId: updatedTx.merchantOrderId
               }, pool).catch(err => {
-                console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email}:`, err);
+                console.error(`[Email Service] Async renewal email sending failed for ${updatedTx.email ? maskEmailForLog(updatedTx.email) : '[email]'}:`, err);
               });
             }
           }
@@ -5608,6 +5607,12 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!tx) {
         return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan' });
       }
+      const ownerEmail = normalizeEmail(tx.email || tx.userId || '');
+      if (!isValidEmail(ownerEmail)) {
+        return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan' });
+      }
+      const access = await checkUserAccess(pool, req, ownerEmail);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
 
       const syncedTx = await syncTransactionWithDuitkuAndExpiry(tx);
       if (syncedTx.status === 'SUCCESS') await finalizeCheckoutReservation(pool, merchantOrderId).catch(() => {});
@@ -5615,7 +5620,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
       res.json({
         success: true,
-        transaction: syncedTx,
+        transaction: publicInvoice(syncedTx),
         isPaid: syncedTx.status === 'SUCCESS'
       });
     } catch (err: any) {
@@ -5663,7 +5668,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(409).json({
           success: false,
           code: 'PENDING_INVOICE_EXISTS',
-          pendingInvoice: existingPending,
+          pendingInvoice: publicInvoice(existingPending),
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
         });
       }
