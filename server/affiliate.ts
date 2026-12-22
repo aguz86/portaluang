@@ -169,6 +169,23 @@ const commissionState = (c: any) =>
 export const payoutTransferStatus = (p: any) =>
   p.status === 'approved' ? (p.transferStatus || 'transferred') : p.status;
 
+// Privasi admin: respons admin hanya field yang perlu untuk approval/transfer.
+// idempotencyKey dan field internal lain tidak pernah ikut terkirim.
+const publicPayout = (p: any) => ({
+  id: p.id, payoutId: p.payoutId, affiliateEmail: maskEmail(p.affiliateEmail),
+  amount: p.amount, status: p.status, transferStatus: payoutTransferStatus(p),
+  createdAt: p.createdAt, decidedAt: p.decidedAt, note: p.note || '',
+  transferReference: p.transferReference || '', transferNote: p.transferNote || '',
+  transferUpdatedAt: p.transferUpdatedAt, transferredAt: p.transferredAt,
+});
+const publicCommission = (c: any) => ({
+  id: c.id, merchantOrderId: c.merchantOrderId,
+  affiliateEmail: maskEmail(c.affiliateEmail), buyerEmail: maskEmail(c.buyerEmail),
+  planId: c.planId, amount: c.amount, rate: c.rate, commission: c.commission,
+  status: commissionState(c), level: c.level || 1, isRenewal: Boolean(c.isRenewal),
+  createdAt: c.createdAt, availableAt: c.availableAt,
+});
+
 export function affiliateBalances(store: Store, email: string) {
   let pending = 0, available = 0, paid = 0, awaitingTransfer = 0;
   for (const c of store.commissions.filter((x) => x.affiliateEmail === email)) {
@@ -726,9 +743,9 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         commissionOutboxPending: (store.commissionOutbox || []).length,
       },
       affiliates,
-      commissions: store.commissions.map((c) => ({ ...c, affiliateEmail: maskEmail(c.affiliateEmail), buyerEmail: maskEmail(c.buyerEmail), status: commissionState(c) })).reverse(),
-      payouts: store.payouts.map((p) => ({ ...p, affiliateEmail: maskEmail(p.affiliateEmail), transferStatus: payoutTransferStatus(p) })).reverse(),
-      audit: store.audit.slice(-100).reverse(),
+      commissions: store.commissions.map(publicCommission).reverse(),
+      payouts: store.payouts.map(publicPayout).reverse(),
+      audit: store.audit.slice(-50).reverse(),
     });
   });
 
@@ -750,7 +767,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         p.decidedAt = new Date().toISOString();
         p.note = String(req.body?.note || '').slice(0, 200);
         audit(store, 'payout_' + decision, 'admin', `${p.payoutId}:${p.amount}`);
-        return { save: true, value: { ...p, affiliateEmail: maskEmail(p.affiliateEmail) } };
+        return { save: true, value: publicPayout(p) };
       });
       res.json({ success: true, payout });
     } catch (e: any) {
@@ -777,14 +794,14 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         if (!p || p.status !== 'approved')
           throw httpError(404, { success: false, error: 'Pencairan yang disetujui tidak ditemukan.' });
         if (payoutTransferStatus(p) === 'transferred')
-          return { save: false, value: { ...p, affiliateEmail: maskEmail(p.affiliateEmail), transferStatus: 'transferred', duplicate: true } };
+          return { save: false, value: { ...publicPayout(p), duplicate: true } };
         p.transferStatus = decision;
         p.transferUpdatedAt = new Date().toISOString();
         if (decision === 'transferred') p.transferredAt = p.transferUpdatedAt;
         p.transferNote = transferReference;
         if (decision === 'transferred') p.transferReference = transferReference;
         audit(store, 'payout_' + decision, 'admin', `${p.payoutId}:${p.amount}`);
-        return { save: true, value: { ...p, affiliateEmail: maskEmail(p.affiliateEmail) } };
+        return { save: true, value: publicPayout(p) };
       });
       res.json({ success: true, payout });
     } catch (e: any) {
