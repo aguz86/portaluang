@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { domainToASCII } from 'url';
 
 // Auth user server-side bertahap Portal Uang.
 // - Kredensial disimpan di Supabase app_state kunci user_auth_<email>:
@@ -28,9 +29,64 @@ export interface UserAuthRecord {
 const authKey = (email: string) => `user_auth_${email}`;
 const profileKey = (email: string) => `user_profile_${email}`;
 
-export const normalizeEmail = (v: any) => String(v || '').trim().toLowerCase();
-export const isValidEmail = (email: string) =>
-  email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+// Normalisasi identitas email: NFC (é gabungan vs terpisah = akun sama),
+// domain IDNA ke punycode (unicode vs xn-- = domain sama), dan titik
+// akhir domain dibuang (user@gmail.com. terkirim ke inbox yang sama
+// dengan user@gmail.com, dulu jadi akun/bucket OTP terpisah).
+export const normalizeEmail = (v: any) => {
+  // NFKC + buang zero-width: ejaan fullwidth (ｕｓｅｒ@) dan sisipan
+  // U+200B..U+200D/U+FEFF terkirim ke inbox yang sama di provider
+  // besar, dulu jadi akun/bucket OTP/limiter terpisah dari ejaan ASCII.
+  const clean = String(v || '').trim().toLowerCase().normalize('NFKC')
+    .replace(/[\u200b-\u200d\ufeff]/g, '');
+  const at = clean.lastIndexOf('@');
+  if (at < 1) return clean;
+  const local = clean.slice(0, at);
+  let domain = clean.slice(at + 1).replace(/\.+$/, '');
+  try { domain = domainToASCII(domain) || domain; } catch { /* biarkan apa adanya, validasi menolak */ }
+  return `${local}@${domain}`;
+};
+// Ketat secukupnya: local tanpa titik awal/akhir/beruntun dan tidak
+// kosong sesudah +tag dibuang (+tag@x.com / .@gmail.com dulu berbagi
+// bucket kanonis '@gmail.com' dengan orang lain), label domain sah.
+export const isValidEmail = (email: string) => {
+  if (!email || email.length > 254) return false;
+  const at = email.lastIndexOf('@');
+  if (at < 1 || at !== email.indexOf('@')) return false;
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  if (local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!local.split('+')[0].replace(/\./g, '')) return false;
+  // Charset local ketat: spasi/kontrol/quote/backslash/kurung dulu
+  // lolos (a b@x.com) dan membuat akun yang tidak bisa dikirimi OTP.
+  if (!/^[\p{L}\p{N}!#$%&'*+\-/=?^_`{|}~.]+$/u.test(local)) return false;
+  if (domain.length > 253) return false;
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain)) return false;
+  if (domain.split('.').some((label) => label.length > 63)) return false;
+  const tld = domain.split('.').pop()!;
+  return /^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9-]+$/.test(tld);
+};
+
+// Email kanonis untuk bucket bersama (OTP/cooldown/cap/firewall/trial/
+// kupon/indeks akun): buang +tag semua domain, titik local Gmail +
+// googlemail=gmail. Satu-satunya definisi; subscriptionEnforcement
+// mengimpor dari sini agar tidak drift.
+export function canonicalEmail(email: string): string {
+  const clean = normalizeEmail(email);
+  const at = clean.lastIndexOf('@');
+  if (at < 1) return clean;
+  let local = clean.slice(0, at).split('+')[0];
+  let domain = clean.slice(at + 1);
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    local = local.replace(/\./g, '');
+    domain = 'gmail.com';
+  }
+  return `${local}@${domain}`;
+}
+// Indeks akun kanonis: satu baris per inbox kanonis, insert-once.
+// Tanpa ini dua register alias bersamaan (user@ vs u.ser+tag@) sama-
+// sama lolos cek canonicalAuthExists lalu membuat dua akun.
+export const authCanonKey = (email: string) => `user_auth_canon_${canonicalEmail(email)}`;
 
 function parseData(raw: any): any {
   if (!raw) return null;
@@ -108,16 +164,42 @@ export async function casUserAuth(
   return Array.isArray(r.rows) && r.rows.length > 0 ? nextTv : null;
 }
 
-// Buat record hanya bila belum ada (anti balapan daftar bersamaan).
+// Buat record hanya bila belum ada (anti balapan daftar bersamaan),
+// sekaligus reservasi indeks kanonis atomik: register/reset/migrasi
+// alias bersamaan hanya satu yang menang, yang kalah dapat false
+// (pemanggil membalas generik + memulihkan claim/OTP-nya).
 export async function createUserAuth(pool: any, rec: UserAuthRecord): Promise<boolean> {
-  const r = await pool.query(
+  const canonKey = authCanonKey(rec.email);
+  const canon = await pool.query(
     `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [authKey(rec.email), JSON.stringify(rec)],
+    [canonKey, JSON.stringify({ email: rec.email, createdAt: new Date().toISOString() })],
   );
-  // Shim memori lokal tidak mengembalikan RETURNING; pre-check pemanggil
-  // sudah memastikan belum ada, jadi rowCount cukup di sana.
-  return Array.isArray(r.rows) && r.rows.length > 0 ? true : Number(r.rowCount || 0) > 0;
+  const createdCanon = (Array.isArray(canon.rows) && canon.rows.length > 0) || Number(canon.rowCount || 0) > 0;
+  if (!createdCanon) {
+    const existing = await readRow(pool, canonKey);
+    // Indeks menunjuk ejaan lain = akun alias sudah ada/baru menang race.
+    if (existing?.email && existing.email !== rec.email) return false;
+    // Ejaan sama: akun persis mungkin sudah ada (insert di bawah yang
+    // memutuskan) atau indeks backfill akun lama ini sendiri.
+  }
+  try {
+    const r = await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+       ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [authKey(rec.email), JSON.stringify(rec)],
+    );
+    // Shim memori lokal tidak mengembalikan RETURNING; pre-check pemanggil
+    // sudah memastikan belum ada, jadi rowCount cukup di sana.
+    return Array.isArray(r.rows) && r.rows.length > 0 ? true : Number(r.rowCount || 0) > 0;
+  } catch (err) {
+    // Gagal DB sesudah reservasi: jangan tinggalkan indeks yatim yang
+    // memblokir pendaftaran inbox ini selamanya padahal akun tidak ada.
+    if (createdCanon && !(await getUserAuth(pool, rec.email).catch(() => null))) {
+      await pool.query(`DELETE FROM app_state WHERE id = $1`, [canonKey]).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 export async function getLegacyProfile(pool: any, email: string): Promise<any> {
@@ -151,7 +233,13 @@ export function verifyPassword(password: string, stored: string): boolean {
     } else {
       // Format lama reset-password: salt:hash
       const legacy = String(stored || '').split(':');
-      if (legacy.length !== 2) return false;
+      if (legacy.length !== 2) {
+        // Hash rusak/format asing tetap bayar satu scrypt: pulang
+        // instan membocorkan lewat timing bahwa record ini beda dari
+        // akun normal/email tak dikenal (oracle enumerasi).
+        crypto.scryptSync(password, 'portaluang-dummy-salt', 64);
+        return false;
+      }
       [salt, expected] = legacy;
     }
     const candidate = crypto.scryptSync(password, salt, 64);

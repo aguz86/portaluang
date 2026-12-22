@@ -15,24 +15,16 @@
 //   server-to-server bertanda tangan, kupon Rp0 sekali per email, atau
 //   kompensasi admin terautentikasi. Lihat docs/subscription-enforcement.md.
 
+import { canonicalEmail } from './userAuth';
+
+// Definisi kanonis tunggal di userAuth (NFKC/zero-width/+tag/Gmail);
+// nama lama dipertahankan untuk pemanggil existing.
+export const canonicalClaimEmail = canonicalEmail;
+
 export const PAID_PLAN_IDS = ['monthly', 'semi_annual', 'annual'] as const;
 export const TRIAL_HOURS = 24;
 
 const profileKey = (email: string) => `user_profile_${email}`;
-// Alias email tidak boleh menggandakan trial/kupon gratis: buang +tag,
-// dan untuk Gmail abaikan titik di local-part + samakan googlemail.
-export function canonicalClaimEmail(email: string): string {
-  const clean = String(email || '').trim().toLowerCase();
-  const at = clean.lastIndexOf('@');
-  if (at < 1) return clean;
-  let local = clean.slice(0, at).split('+')[0];
-  let domain = clean.slice(at + 1);
-  if (domain === 'gmail.com' || domain === 'googlemail.com') {
-    local = local.replace(/\./g, '');
-    domain = 'gmail.com';
-  }
-  return `${local}@${domain}`;
-}
 const trialKey = (email: string) => `trial_claim_${canonicalClaimEmail(email)}`;
 const legacyTrialKey = (email: string) => `trial_claim_${String(email || '').trim().toLowerCase()}`;
 const couponKey = (email: string, code: string) => `coupon_claim_${canonicalClaimEmail(email)}_${code}`;

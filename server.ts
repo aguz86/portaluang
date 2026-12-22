@@ -62,7 +62,7 @@ import {
   sendCompensationEmail
 } from './server/emailService';
 import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
-import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, couponReservedCount, planReservedCount } from './server/pricing';
+import { loadPricing, withPricing, abortPricing, quotePricing, reserveCheckout, finalizeCheckoutReservation, releaseCheckoutReservation, publicPlan, adminCoupon, pricingSummary, normalizePlan, normalizeCoupon, normalizeCouponCode, normalizePlanId, couponDateMs, couponReservedCount, planReservedCount } from './server/pricing';
 import { registerBannerRoutes } from './server/banners';
 import { registerSiteSettingsRoutes, loadSiteSettings, socialUsernames } from './server/siteSettings';
 import { registerContactTicketRoutes } from './server/contactTickets';
@@ -84,7 +84,7 @@ import {
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import { parsePagination, paginate } from './server/pagination';
-import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, UserAuthRecord } from './server/userAuth';
+import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
@@ -624,7 +624,7 @@ async function startServer() {
   const otpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 15,
-    keyGenerator: (req: any) => `otp:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`, 
+    keyGenerator: (req: any) => `otp:${ipKeyGenerator(req.ip || '')}:${canonicalClaimEmail(String(req.body?.email || ''))}`, 
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Terlalu banyak permintaan OTP. Silakan coba lagi dalam beberapa menit.' },
@@ -2251,20 +2251,34 @@ async function startServer() {
         if (!incoming.code) return abortPricing({ status: 400, error: 'Kode kupon wajib diisi.' });
         if (incoming.discountType === 'percentage' && (incoming.discountValue < 1 || incoming.discountValue > 100))
           return abortPricing({ status: 400, error: 'Diskon persen harus 1 sampai 100.' });
-        if (incoming.discountValue < 1) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
+        const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
+          && (c.usedCount > 0 || (c.redemptions || []).length > 0);
+        const tombstoneSave = !incoming.isActive && coupons.some((c) => c.code === incoming.code && isCouponTombstone(c));
+        if (incoming.discountValue < 1 && !tombstoneSave) return abortPricing({ status: 400, error: 'Nilai kupon wajib lebih dari 0.' });
         if (incoming.discountType === 'duration' && incoming.discountValue > 3650)
           return abortPricing({ status: 400, error: 'Bonus hari kupon maksimal 3650 hari.' });
         const validUntilMs = new Date(String(incoming.validUntil).length <= 10 ? `${incoming.validUntil}T23:59:59.999+07:00` : incoming.validUntil).getTime();
         if (!Number.isFinite(validUntilMs)) return abortPricing({ status: 400, error: 'Tanggal akhir kupon tidak valid.' });
         if (incoming.validFrom) {
-          const validFromMs = new Date(incoming.validFrom).getTime();
+          const validFromMs = couponDateMs(incoming.validFrom);
           if (!Number.isFinite(validFromMs) || validFromMs > validUntilMs)
             return abortPricing({ status: 400, error: 'Tanggal mulai kupon harus sebelum tanggal akhir.' });
         }
-        const dup = coupons.find((c) => c.code === incoming.code && c.id !== incoming.id);
+        let dup = coupons.find((c) => c.code === incoming.code && c.id !== incoming.id);
+        // Recreating a code whose tombstone holds late-finalize accounting
+        // adopts that row (used/redemptions pinned below) instead of a dead
+        // 409; a live duplicate still conflicts.
+        const isTombstone = isCouponTombstone;
+        if (dup && isTombstone(dup) && !coupons.some((c) => c.id === incoming.id)) { incoming.id = dup.id; dup = null; }
         if (dup) return abortPricing({ status: 409, error: 'Kode kupon ini sudah ada.' });
         const idx = coupons.findIndex((c) => c.id === incoming.id);
         const prev = idx >= 0 ? coupons[idx] : null;
+        // Renaming a coupon with stock history frees the old code for a
+        // fresh recreate (stock + per-email limit reset) and a late
+        // finalize snapshot naming the old code would miss this row.
+        if (prev && prev.code !== incoming.code
+          && (prev.usedCount > 0 || (prev.redemptions || []).length > 0 || couponReservedCount(prev) > 0))
+          return abortPricing({ status: 409, error: 'Kode kupon yang sudah terpakai/tereservasi tidak bisa diganti. Nonaktifkan saja, lalu buat kupon baru.' });
         const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
         if (incoming.maxUses > 0 && incoming.maxUses < committed)
           return abortPricing({ status: 409, error: `Stok kupon minimal ${committed} karena sudah terpakai/tereservasi.` });
@@ -2283,7 +2297,7 @@ async function startServer() {
   app.delete('/api/admin/coupons/:id', async (req, res) => {
     try {
       const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const idx = coupons.findIndex((c) => c.id === req.params.id);
+        const idx = coupons.findIndex((c) => c.id === String(req.params.id || '').trim());
         if (idx < 0) return abortPricing({ status: 404, error: 'Kupon tidak ditemukan.' });
         // A coupon with stock history is accounting, not a draft:
         // deleting it loses used/reserved/per-email records, a late
@@ -2310,24 +2324,35 @@ async function startServer() {
         // Merge per item, never replace the whole list: a stale admin screen
         // must not wipe coupons/reservations created after it loaded.
         const codes = new Set<string>();
+        const couponIds = new Set<string>();
         for (const r of rows) {
           const n = normalizeCoupon(r);
           if (!n.code) continue;
           if (codes.has(n.code)) return abortPricing({ status: 409, error: `Kode kupon ${n.code} duplikat.` });
+          if (couponIds.has(n.id)) return abortPricing({ status: 409, error: `Kupon ${n.code} duplikat dalam satu simpan.` });
           codes.add(n.code);
+          couponIds.add(n.id);
           if (n.discountType === 'percentage' && (n.discountValue < 1 || n.discountValue > 100))
             return abortPricing({ status: 400, error: `Diskon persen kupon ${n.code} harus 1 sampai 100.` });
-          if (n.discountValue < 1) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
+          const isCouponTombstone = (c: any) => c && !c.isActive && !(c.discountValue > 0)
+            && (c.usedCount > 0 || (c.redemptions || []).length > 0);
+          const tombSave = !n.isActive && ctx.coupons.some((c) => c.code === n.code && isCouponTombstone(c));
+          if (n.discountValue < 1 && !tombSave) return abortPricing({ status: 400, error: `Nilai kupon ${n.code} wajib lebih dari 0.` });
           if (n.discountType === 'duration' && n.discountValue > 3650)
             return abortPricing({ status: 400, error: `Bonus hari kupon ${n.code} maksimal 3650 hari.` });
           const untilMs = new Date(String(n.validUntil).length <= 10 ? `${n.validUntil}T23:59:59.999+07:00` : n.validUntil).getTime();
           if (!Number.isFinite(untilMs)) return abortPricing({ status: 400, error: `Tanggal akhir kupon ${n.code} tidak valid.` });
-          if (n.validFrom && (!Number.isFinite(new Date(n.validFrom).getTime()) || new Date(n.validFrom).getTime() > untilMs))
+          if (n.validFrom && (!Number.isFinite(couponDateMs(n.validFrom)) || couponDateMs(n.validFrom) > untilMs))
             return abortPricing({ status: 400, error: `Tanggal mulai kupon ${n.code} harus sebelum tanggal akhir.` });
-          const dup = ctx.coupons.find((c) => c.code === n.code && c.id !== n.id);
+          let dup = ctx.coupons.find((c) => c.code === n.code && c.id !== n.id);
+          if (dup && isCouponTombstone(dup)
+            && !ctx.coupons.some((c) => c.id === n.id)) { n.id = dup.id; dup = null; }
           if (dup) return abortPricing({ status: 409, error: `Kode kupon ${n.code} sudah ada.` });
           const idx = ctx.coupons.findIndex((c) => c.id === n.id);
           const prev = idx >= 0 ? ctx.coupons[idx] : null;
+          if (prev && prev.code !== n.code
+            && (prev.usedCount > 0 || (prev.redemptions || []).length > 0 || couponReservedCount(prev) > 0))
+            return abortPricing({ status: 409, error: `Kode kupon ${prev.code} yang sudah terpakai/tereservasi tidak bisa diganti.` });
           const committed = (prev ? prev.usedCount : 0) + (prev ? couponReservedCount(prev) : 0);
           if (n.maxUses > 0 && n.maxUses < committed)
             return abortPricing({ status: 409, error: `Stok kupon ${n.code} minimal ${committed} karena sudah terpakai/tereservasi.` });
@@ -2356,11 +2381,12 @@ async function startServer() {
       const check = inspectPayloadForMaliciousContent(raw);
       if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
       const result: any = await withPricing(pool, ({ plans, coupons }) => {
-        const idx = plans.findIndex((p) => p.id === String(raw?.id || '').trim().toLowerCase());
+        const idx = plans.findIndex((p) => p.id === normalizePlanId(raw?.id));
         const prev = idx >= 0 ? plans[idx] : null;
         const incoming = normalizePlan(raw, prev || undefined);
         if (!incoming.id || !incoming.name) return abortPricing({ status: 400, error: 'ID dan nama paket wajib diisi.' });
-        if (incoming.id !== 'free_trial' && !(incoming.price > 0))
+        const planTombstoneSave = prev && !incoming.isActive && prev.soldCount > 0 && !(prev.price > 0);
+        if (incoming.id !== 'free_trial' && !(incoming.price > 0) && !planTombstoneSave)
           return abortPricing({ status: 400, error: 'Harga paket berbayar wajib lebih dari Rp0. Nonaktifkan paket bila tidak dijual.' });
         const rawDuration = Math.floor(Number(raw?.durationDays));
         if (raw?.durationDays !== undefined && (!Number.isFinite(rawDuration) || rawDuration < 1 || rawDuration > 3650))
@@ -2387,10 +2413,10 @@ async function startServer() {
   app.put('/api/admin/subscriptions/item', savePlanItem);
   app.delete('/api/admin/subscriptions/:id', async (req, res) => {
     try {
-      if (['free_trial', 'monthly', 'semi_annual', 'annual'].includes(req.params.id))
+      if (['free_trial', 'monthly', 'semi_annual', 'annual'].includes(normalizePlanId(req.params.id)))
         return res.status(409).json({ success: false, error: 'Paket inti tidak bisa dihapus. Nonaktifkan saja lewat status aktif.' });
       const result: any = await withPricing(pool, (ctx) => {
-        const idx = ctx.plans.findIndex((p) => p.id === req.params.id);
+        const idx = ctx.plans.findIndex((p) => p.id === normalizePlanId(req.params.id));
         if (idx < 0) return abortPricing({ status: 404, error: 'Paket tidak ditemukan.' });
         // Same accounting rule as coupons: a custom plan that already
         // sold or holds reservations must stay so late finalize can
@@ -2413,10 +2439,15 @@ async function startServer() {
       if (check.isMalicious) return res.status(400).json({ success: false, error: check.reason });
       const result: any = await withPricing(pool, (ctx) => {
         const prevById = new Map(ctx.plans.map((p) => [p.id, p]));
+        const planIds = new Set<string>();
         for (const row of rows) {
-          const n = normalizePlan(row, prevById.get(String(row?.id || '').toLowerCase()));
+          const n = normalizePlan(row, prevById.get(normalizePlanId(row?.id)));
           if (!n.id) continue;
-          if (n.id !== 'free_trial' && !(n.price > 0))
+          if (planIds.has(n.id)) return abortPricing({ status: 409, error: `Paket ${n.id} duplikat dalam satu simpan.` });
+          planIds.add(n.id);
+          const prevTomb = prevById.get(n.id);
+          const planTombSave = prevTomb && !n.isActive && prevTomb.soldCount > 0 && !(prevTomb.price > 0);
+          if (n.id !== 'free_trial' && !(n.price > 0) && !planTombSave)
             return abortPricing({ status: 400, error: `Harga paket ${n.id} wajib lebih dari Rp0.` });
           const rowDuration = Math.floor(Number(row?.durationDays));
           if (row?.durationDays !== undefined && (!Number.isFinite(rowDuration) || rowDuration < 1 || rowDuration > 3650))
@@ -2427,13 +2458,14 @@ async function startServer() {
           if (n.quota !== null && n.quota < committedQuota)
             return abortPricing({ status: 409, error: `Kuota paket ${n.id} minimal ${committedQuota} karena sudah terjual/tereservasi.` });
           const prev = prevById.get(n.id);
-          const saved = { ...n, soldCount: prev ? prev.soldCount : n.soldCount,
+          const saved = { ...n, soldCount: prev ? prev.soldCount : 0,
             soldOrderIds: prev?.soldOrderIds || [], reservations: prev?.reservations || [] };
           const idx = ctx.plans.findIndex((p) => p.id === n.id);
           if (idx >= 0) ctx.plans[idx] = saved; else ctx.plans.push(saved);
         }
         return { data: ctx.plans.map(publicPlan), summary: pricingSummary(ctx.plans, ctx.coupons) };
       });
+      if (result?.error) return res.status(result.status || 400).json({ success: false, error: result.error });
       res.json({ success: true, ...result, updatedAt: new Date().toISOString() });
     } catch (err) { console.error('Error saving plans:', err); res.status(500).json({ success: false, error: 'Gagal menyimpan paket.' }); }
   });
@@ -3576,37 +3608,103 @@ async function startServer() {
   // paralel tidak bisa mengevaluasi >5 tebakan sebelum attempts naik.
   // Semua kegagalan (tidak ada/kedaluwarsa/terpakai/salah/limit) sama.
   const OTP_GENERIC_ERROR = 'Kode OTP tidak valid atau sudah kadaluarsa. Silakan minta kode baru.';
-  const reserveOtpAttempt = async (otpKey: string): Promise<any | null> => {
+  // Reservasi terikat email+purpose PERSIS record: tebakan lintas
+  // purpose (verify-otp register ke OTP reset korban) atau ejaan alias
+  // dulu ikut menaikkan attempts record bersama, jadi 5 panggilan bisa
+  // membakar OTP sah korban tanpa tahu kodenya. Tebakan ejaan/purpose
+  // lain memang tidak akan pernah cocok digest, jadi tidak mengurangi
+  // jatah tebakan yang sah.
+  const reserveOtpAttempt = async (otpKey: string, email: string, purpose: string): Promise<any | null> => {
     const r = await pool.query(
       `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
          to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
        WHERE id = $1 AND COALESCE((data->>'used')::boolean, false) = false
          AND COALESCE((data->>'expiresAt')::bigint, 0) > $2
          AND COALESCE((data->>'attempts')::int, 0) < 5
+         AND data->>'email' = $3 AND data->>'purpose' = $4
        RETURNING data`,
-      [otpKey, Date.now()],
+      [otpKey, Date.now(), email, purpose],
     );
     return r.rows?.[0]?.data || null;
   };
 
   // Honeypot form auth: field tersembunyi 'website' hanya diisi bot.
   const honeypotTripped = (req: any) => Boolean(String(req.body?.website || '').trim());
+  // Satu record OTP aktif per email KANONIS, lintas alias (+tag/titik
+  // Gmail) dan lintas purpose: kunci lama per email-persis+purpose
+  // memberi cooldown/attempts terpisah untuk tiap alias dan untuk
+  // register vs reset (akun legacy memenuhi syarat keduanya), jadi
+  // tebakan ke satu inbox berlipat. Digest tetap email persis+purpose,
+  // jadi kode hanya bisa diverifikasi dengan ejaan email+purpose yang
+  // sama seperti saat dikirim; record bersama hanya menyatukan
+  // cooldown, attempts, dan masa berlaku. Kunci lama yatim kedaluwarsa
+  // sendiri <=10 menit.
+  const otpRecordKey = (email: string) => `otp_active_${canonicalClaimEmail(email)}`;
+  // Akun alias (+tag/titik Gmail/googlemail) dari akun yang sudah ada
+  // tidak boleh daftar lagi / menerima OTP register: cek persis saja
+  // dulu meloloskan duplikat alias (trial/kupon memang kanonis, tetapi
+  // akun + OTP register ke inbox korban tetap jalan). Pindai id auth
+  // sedomain saja (auth sudah kena limiter+firewall), banding kanonis.
+  const canonicalAuthExists = async (email: string): Promise<boolean> => {
+    // Indeks kanonis O(1) untuk akun sejak v6 / yang sudah ter-backfill.
+    const canonRow = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]);
+    const canonData = typeof canonRow.rows?.[0]?.data === 'string'
+      ? JSON.parse(canonRow.rows[0].data) : canonRow.rows?.[0]?.data;
+    if (canonData?.email) return true;
+    if (await getUserAuth(pool, email)) {
+      // Backfill indeks akun lama ejaan persis ini.
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
+        [authCanonKey(email), JSON.stringify({ email, createdAt: new Date().toISOString(), backfill: true })],
+      ).catch(() => {});
+      return true;
+    }
+    const canon = canonicalClaimEmail(email);
+    // Tetap pindai walau ejaan ini sudah kanonis: akun yang terdaftar
+    // duluan bisa memakai ejaan alias, ejaan dasar tidak boleh duplikat.
+    const domain = canon.slice(canon.lastIndexOf('@') + 1);
+    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
+    for (const d of domains) {
+      const like = `user_auth_%@${d.replace(/[%_\\]/g, '\\$&')}`;
+      // Tanpa catch fail-open: error pindai dulu diam-diam meloloskan
+      // duplikat alias. LIMIT 5000 tetap batas akun pra-v6 yang belum
+      // ter-backfill; indeks kanonis + backfill login menutupnya bertahap.
+      const r = await pool.query(
+        `SELECT id FROM app_state WHERE id LIKE $1 ESCAPE '\\' LIMIT 5000`, [like],
+      );
+      for (const row of r.rows || []) {
+        const other = String(row.id || '').slice('user_auth_'.length);
+        if (other && canonicalClaimEmail(other) === canon) {
+          await pool.query(
+            `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
+            [authCanonKey(email), JSON.stringify({ email: other, createdAt: new Date().toISOString(), backfill: true })],
+          ).catch(() => {});
+          return true;
+        }
+      }
+    }
+    return false;
+  };
 
   // API Routes: Auth OTP & Account Verification (FreeResend / SMTP Integrated)
   app.post('/api/auth/send-otp', async (req, res) => {
     try {
       const { email, purpose = 'register', name = '' } = req.body || {};
-      const cleanEmail = String(email || '').trim().toLowerCase();
-      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const cleanEmail = normalizeEmail(email);
+      if (!isValidEmail(cleanEmail)) {
         return res.status(400).json({ success: false, error: 'Alamat email tidak valid.' });
       }
 
-      const fwSend = await checkLoginAttempt('user', req, cleanEmail);
+      const fwSend = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
       if (fwSend.blocked) {
         if (fwSend.retryAfterSec) res.setHeader('Retry-After', String(fwSend.retryAfterSec));
         return res.status(fwSend.status).json({ success: false, error: fwSend.error, retryAfterSec: fwSend.retryAfterSec });
       }
-      const validPurpose = purpose === 'reset_password' ? 'reset_password' : 'register';
+      // Purpose dinormalkan (trim/kecil) agar klien 'Register' tidak
+      // diam-diam generik tanpa email terkirim; non-string tetap invalid.
+      const purposeNorm = typeof purpose === 'string' ? purpose.trim().toLowerCase() : purpose;
+      const validPurpose = purposeNorm === 'reset_password' ? 'reset_password' : 'register';
+      const purposeValid = purposeNorm === undefined || purposeNorm === 'register' || purposeNorm === 'reset_password';
       if (honeypotTripped(req)) {
         return res.json({ success: true, message: 'Jika email memenuhi syarat, kode OTP 6 digit telah dikirim.' });
       }
@@ -3625,12 +3723,12 @@ async function startServer() {
       const hasAuth = Boolean(await getUserAuth(pool, cleanEmail));
       const eligible = validPurpose === 'reset_password'
         ? hasAuth || await legacyAccountExists(pool, cleanEmail)
-        : !hasAuth;
+        : !(await canonicalAuthExists(cleanEmail));
       const genericOtpOk = () => res.json({
         success: true,
         message: 'Jika email memenuhi syarat, kode OTP 6 digit telah dikirim.',
       });
-      if (!eligible) return genericOtpOk();
+      if (!purposeValid || !eligible) return genericOtpOk();
 
       // Cap total 5 OTP/email/jam (semua purpose, IP berganti pun kena).
       // Intip dulu TANPA menaikkan: burst request cooldown bersamaan
@@ -3646,21 +3744,30 @@ async function startServer() {
       const peekWindow = Number(capPeek.rows?.[0]?.windowStart || 0);
       const peekCount = peekWindow > capNow - 3600_000 ? Number(capPeek.rows?.[0]?.count || 0) : 0;
       if (peekCount >= 5) return genericOtpOk();
-      const otpKey = `otp_${validPurpose}_${cleanEmail}`;
+      const otpKey = otpRecordKey(cleanEmail);
       const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
       const otpHash = otpDigest(cleanEmail, validPurpose, otp);
       const now = Date.now();
       // Cooldown atomik: upsert hanya menang bila lastSentAt sudah lewat
       // 30 detik; request bersamaan tidak bisa bypass / saling menimpa.
+      // Ejaan alias lain tidak boleh menimpa kode yang masih hidup
+      // (belum terpakai/kedaluwarsa/attempts habis): dulu siapa pun bisa
+      // membunuh OTP korban tiap 30 detik dengan minta kode ke ejaan
+      // +tag/titik Gmail inbox yang sama. Ejaan persis sama (termasuk
+      // ganti purpose register<->reset) tetap boleh kirim ulang 30 detik.
       const reserved = await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
          ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()
          WHERE COALESCE((app_state.data->>'lastSentAt')::bigint, 0) <= $3
+           AND (app_state.data->>'email' = $4
+             OR COALESCE((app_state.data->>'used')::boolean, false) = true
+             OR COALESCE((app_state.data->>'expiresAt')::bigint, 0) <= $5
+             OR COALESCE((app_state.data->>'attempts')::int, 0) >= 5)
          RETURNING id`,
         [otpKey, JSON.stringify({
           hash: otpHash, email: cleanEmail, purpose: validPurpose,
           expiresAt: now + 10 * 60 * 1000, lastSentAt: now, attempts: 0, used: false,
-        }), now - 30 * 1000],
+        }), now - 30 * 1000, cleanEmail, now],
       );
       if (!reserved.rows?.length) {
         // Cooldown = respons generik sama seperti email tak memenuhi
@@ -3720,24 +3827,32 @@ async function startServer() {
   app.post('/api/auth/verify-otp', async (req, res) => {
     try {
       const { email, otp, purpose = 'register' } = req.body || {};
-      const cleanEmail = String(email || '').trim().toLowerCase();
+      const cleanEmail = normalizeEmail(email);
       const cleanOtp = String(otp || '').trim();
-      const validPurpose = purpose === 'reset_password' ? 'reset_password' : 'register';
+      const purposeNorm = typeof purpose === 'string' ? purpose.trim().toLowerCase() : purpose;
+      // verify-otp hanya untuk register: purpose reset di sini dulu
+      // mengonsumsi OTP reset lalu menerbitkan claim reset yang tidak
+      // dipakai alur mana pun, membakar kode sah untuk reset-password.
+      const validPurpose = 'register';
 
-      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || honeypotTripped(req)) {
+      if (!isValidEmail(cleanEmail) || !/^\d{6}$/.test(cleanOtp) || honeypotTripped(req)
+        || !(purposeNorm === undefined || purposeNorm === 'register')) {
         return res.status(400).json({ success: false, error: 'Kode OTP tidak valid atau sudah kadaluarsa. Silakan minta kode baru.' });
       }
-      const fwVerify = await checkLoginAttempt('user', req, cleanEmail);
+      const fwVerify = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
       if (fwVerify.blocked) {
         if (fwVerify.retryAfterSec) res.setHeader('Retry-After', String(fwVerify.retryAfterSec));
         return res.status(fwVerify.status).json({ success: false, error: fwVerify.error, retryAfterSec: fwVerify.retryAfterSec });
       }
 
-      const otpKey = `otp_${validPurpose}_${cleanEmail}`;
-      const record = await reserveOtpAttempt(otpKey);
-      if (!record) {
-        const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
-        await firewallSleep(fOtp.delayMs);
+      const otpKey = otpRecordKey(cleanEmail);
+      const record = await reserveOtpAttempt(otpKey, cleanEmail, validPurpose);
+      if (!record || record.purpose !== validPurpose) {
+        // Tebakan tidak terevaluasi (ejaan alias/purpose lain/tidak ada
+        // kode/kedaluwarsa/attempts habis) tidak membakar firewall
+        // IP+kanonis: di IP bersama (CGNAT/kantor) 5 tebakan alias dulu
+        // mengunci korban walau attempts OTP-nya utuh. Rate limit
+        // otpLimiter IP+kanonis tetap membatasi probing ini.
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
       const candidateHash = otpDigest(cleanEmail, validPurpose, cleanOtp);
@@ -3745,7 +3860,7 @@ async function startServer() {
       const isMatch = storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
       if (!isMatch) {
-        const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
+        const fOtp = await recordLoginFailure('user', req, canonicalClaimEmail(cleanEmail), 'bad_otp');
         await firewallSleep(fOtp.delayMs);
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
@@ -3753,7 +3868,7 @@ async function startServer() {
       if (!(await consumeOtp(otpKey, storedHash))) {
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
-      await recordLoginSuccess('user', req, cleanEmail);
+      await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
 
       return res.json({ success: true, verified: true, claimToken: issueClaimToken(cleanEmail, validPurpose) });
     } catch (err: any) {
@@ -3765,35 +3880,46 @@ async function startServer() {
   app.post('/api/auth/reset-password', async (req, res) => {
     try {
       const { email, otp, newPassword } = req.body || {};
-      const cleanEmail = String(email || '').trim().toLowerCase();
+      const cleanEmail = normalizeEmail(email);
       const cleanOtp = String(otp || '').trim();
       const password = String(newPassword || '');
 
       const strongPassword = password.length >= 8 && password.length <= 64
         && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password) && /[^A-Za-z0-9]/.test(password);
-      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || !strongPassword) {
+      if (!isValidEmail(cleanEmail) || !/^\d{6}$/.test(cleanOtp) || !strongPassword) {
         return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial wajib diisi.' });
       }
 
-      const fwReset = await checkLoginAttempt('user', req, cleanEmail);
+      const fwReset = await checkLoginAttempt('user', req, canonicalClaimEmail(cleanEmail));
       if (fwReset.blocked) {
         if (fwReset.retryAfterSec) res.setHeader('Retry-After', String(fwReset.retryAfterSec));
         return res.status(fwReset.status).json({ success: false, error: fwReset.error, retryAfterSec: fwReset.retryAfterSec });
       }
-      const otpKey = `otp_reset_password_${cleanEmail}`;
-      const record = await reserveOtpAttempt(otpKey);
+      const otpKey = otpRecordKey(cleanEmail);
+      const record = await reserveOtpAttempt(otpKey, cleanEmail, 'reset_password');
       const candidateHash = otpDigest(cleanEmail, 'reset_password', cleanOtp);
       const storedHash = String(record?.hash || '');
-      const isMatch = Boolean(record) && storedHash.length === candidateHash.length
+      const isMatch = Boolean(record) && record.purpose === 'reset_password' && storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
       if (!isMatch) {
-        const fReset = await recordLoginFailure('user', req, cleanEmail, 'bad_otp_reset');
-        await firewallSleep(fReset.delayMs);
+        // Hanya tebakan yang benar-benar terevaluasi (record ejaan+
+        // purpose persis ter-reservasi) membakar firewall; tebakan
+        // alias/purpose lain tidak (lihat verify-otp).
+        if (record) {
+          const fReset = await recordLoginFailure('user', req, canonicalClaimEmail(cleanEmail), 'bad_otp_reset');
+          await firewallSleep(fReset.delayMs);
+        }
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
       const userProfile = await getLegacyProfile(pool, cleanEmail);
       const existingAuth = await getUserAuth(pool, cleanEmail);
       if (!existingAuth && !userProfile) {
+        return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
+      }
+      // Profil legacy ejaan alias + akun ejaan dasar sudah ada: reset
+      // alias dulu membuat akun kedua. Tolak generik SEBELUM konsumsi
+      // agar OTP tidak terbakar untuk jalur yang tidak akan pernah bisa.
+      if (!existingAuth && await canonicalAuthExists(cleanEmail)) {
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
       if (!(await consumeOtp(otpKey, storedHash))) {
@@ -3805,7 +3931,7 @@ async function startServer() {
          WHERE id = $1 AND data->>'hash' = $2 AND COALESCE((data->>'used')::boolean, false) = true`,
         [otpKey, storedHash],
       ).catch(() => {});
-      await recordLoginSuccess('user', req, cleanEmail);
+      await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
       const profileOrEmpty = userProfile || { email: cleanEmail };
       const nowIso = new Date().toISOString();
       const authRecord: UserAuthRecord = existingAuth || {
@@ -3844,8 +3970,8 @@ async function startServer() {
         ).catch(() => {});
       }
       // Kata sandi baru membatalkan OTP reset/register yang masih pending.
-      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2)`,
-        [`otp_reset_password_${cleanEmail}`, `otp_register_${cleanEmail}`]).catch(() => {});
+      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
+        [otpRecordKey(cleanEmail), `otp_reset_password_${cleanEmail}`, `otp_register_${cleanEmail}`]).catch(() => {});
 
       sendNotificationEmail('change_pin', cleanEmail, { name: profileOrEmpty.name }, pool).catch(() => {});
 
@@ -3883,7 +4009,7 @@ async function startServer() {
       if (!passwordOk(password)) {
         return res.status(400).json({ success: false, error: 'Kata sandi minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial.' });
       }
-      const fw = await checkLoginAttempt('user', req, email);
+      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
@@ -3897,7 +4023,7 @@ async function startServer() {
       if (!claimed && isEmailConfigured(await getEmailConfig(pool))) {
         return res.status(403).json({ success: false, code: 'email_verification_required', error: 'Verifikasi email lewat kode OTP dulu untuk menyelesaikan pendaftaran.' });
       }
-      if (await getUserAuth(pool, email)) {
+      if (await canonicalAuthExists(email)) {
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
       const legacy = await legacyAccountExists(pool, email);
@@ -3944,7 +4070,7 @@ async function startServer() {
         }
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
-      await recordLoginSuccess('user', req, email);
+      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
       if (!rec.emailVerified) sendVerifyEmailLink(email, name).catch(() => {});
       const session = await issueSession(rec, true);
       // Trial diklaim di server sekali per email. Paket berbayar TIDAK
@@ -3971,7 +4097,7 @@ async function startServer() {
       if (!isValidEmail(email) || !password) {
         return res.status(400).json({ success: false, error: 'Email dan kata sandi wajib diisi.' });
       }
-      const fw = await checkLoginAttempt('user', req, email);
+      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
@@ -3980,7 +4106,12 @@ async function startServer() {
       if (!rec) {
         // Migrasi otomatis hanya bila reset lama pernah menyimpan hash.
         const profile = await getLegacyProfile(pool, email);
-        if (profile?.passwordHash && verifyPassword(password, String(profile.passwordHash))) {
+        // Profil legacy ejaan alias tidak boleh migrasi jadi akun kedua
+        // bila akun ejaan dasar/alias lain sudah ada (kanonis sama).
+        // Cek kanonis sesudah kata sandi terbukti agar pindai DB tidak
+        // jadi oracle timing keberadaan hash legacy.
+        if (profile?.passwordHash && verifyPassword(password, String(profile.passwordHash))
+          && !(await canonicalAuthExists(email))) {
           const nowIso = new Date().toISOString();
           rec = {
             email,
@@ -3993,28 +4124,49 @@ async function startServer() {
             updatedAt: nowIso,
             legacyMigratedAt: nowIso,
           };
-          await createUserAuth(pool, rec);
-          await pool.query(
-            `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
-            [`user_profile_${email}`],
-          ).catch(() => {});
+          const created = await createUserAuth(pool, rec);
+          if (!created) {
+            // Kalah race: baca akun persis yang menang dan verifikasi
+            // kata sandi terhadapnya di bawah; jangan terbitkan sesi
+            // dari record lokal yang tidak tersimpan, jangan hapus
+            // hash legacy.
+            rec = await getUserAuth(pool, email);
+            if (!rec) {
+              const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'unknown_user');
+              await firewallSleep(fail.delayMs);
+              return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
+            }
+          } else {
+            await pool.query(
+              `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
+              [`user_profile_${email}`],
+            ).catch(() => {});
+          }
         } else {
           // Samakan respons + waktu scrypt untuk email tak dikenal,
-          // akun legacy, dan kata sandi salah (anti-enumerasi).
-          verifyPassword(password, DUMMY_PASSWORD_HASH);
-          const fail = await recordLoginFailure('user', req, email, 'unknown_user');
+          // akun legacy, dan kata sandi salah (anti-enumerasi). Hash
+          // legacy yang sudah dicek di atas = satu scrypt; dummy hanya
+          // bila belum ada scrypt sama sekali, kalau tidak akun legacy
+          // berhash terdeteksi dari waktu 2x scrypt.
+          if (!profile?.passwordHash) verifyPassword(password, DUMMY_PASSWORD_HASH);
+          const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'unknown_user');
           await firewallSleep(fail.delayMs);
           return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
         }
       }
       if (!verifyPassword(password, rec.passwordHash)) {
-        const fail = await recordLoginFailure('user', req, email, 'bad_password');
+        const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'bad_password');
         await firewallSleep(fail.delayMs);
         return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
       }
       rec.lastLoginAt = new Date().toISOString();
       await patchUserAuth(pool, email, { lastLoginAt: rec.lastLoginAt });
-      await recordLoginSuccess('user', req, email);
+      // Backfill indeks kanonis akun pra-v6 saat login sah.
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
+        [authCanonKey(email), JSON.stringify({ email, createdAt: new Date().toISOString(), backfill: true })],
+      ).catch(() => {});
+      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
       const session = await issueSession(rec, rememberMe);
       return res.json({ success: true, user: publicUser(rec), token: session.token, expiresAt: session.expiresAt });
     } catch (err: any) {
@@ -4140,12 +4292,14 @@ async function startServer() {
       access.record.name = name;
       access.record.city = city;
       await patchUserAuth(pool, email, { name, city });
-      const profile = (await getLegacyProfile(pool, email)) || {};
-      const nextProfile = { ...profile, name, city, email };
-      delete nextProfile.passwordHash;
+      // Merge jsonb atomik: upsert seluruh profil hasil baca lama bisa
+      // menimpa sync bersamaan (lost-update) dan menghidupkan lagi
+      // passwordHash legacy yang baru dihapus migrasi/reset.
       await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-        [`user_profile_${email}`, JSON.stringify(nextProfile)],
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           data = (app_state.data - 'passwordHash') || $2::jsonb, updated_at = NOW()`,
+        [`user_profile_${email}`, JSON.stringify({ name, city, email })],
       );
       return res.json({ success: true, user: publicUser(access.record) });
     } catch {
@@ -4169,7 +4323,7 @@ async function startServer() {
       if (newPassword === currentPassword) {
         return res.status(400).json({ success: false, error: 'Kata sandi baru harus berbeda dari kata sandi lama.' });
       }
-      const fw = await checkLoginAttempt('user', req, email);
+      const fw = await checkLoginAttempt('user', req, canonicalClaimEmail(email));
       if (fw.blocked) {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
@@ -4179,7 +4333,7 @@ async function startServer() {
         return res.status(401).json({ success: false, code: 'user_auth_required', error: 'Sesi login diperlukan.' });
       }
       if (!verifyPassword(currentPassword, access.record.passwordHash)) {
-        const fail = await recordLoginFailure('user', req, email, 'bad_password_change');
+        const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'bad_password_change');
         await firewallSleep(fail.delayMs);
         return res.status(401).json({ success: false, error: 'Kata sandi lama salah.' });
       }
@@ -4190,9 +4344,9 @@ async function startServer() {
         return res.status(409).json({ success: false, error: 'Sesi berubah di perangkat lain. Masuk lagi lalu coba kembali.' });
       }
       access.record.tokenVersion = nextTv;
-      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2)`,
-        [`otp_reset_password_${email}`, `otp_register_${email}`]).catch(() => {});
-      await recordLoginSuccess('user', req, email);
+      await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
+        [otpRecordKey(email), `otp_reset_password_${email}`, `otp_register_${email}`]).catch(() => {});
+      await recordLoginSuccess('user', req, canonicalClaimEmail(email));
       const session = await issueSession(access.record, req.body?.rememberMe !== false);
       return res.json({ success: true, token: session.token, expiresAt: session.expiresAt });
     } catch {
@@ -5522,7 +5676,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const baseDate = isExistingPaidActive && existingExpiry && !hadProrateDiscount ? existingExpiry : now;
       const expiresAt = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
-      userData.activatedInvoiceIds = [...activatedIds, tx.merchantOrderId].slice(-100);
+      userData.activatedInvoiceIds = [...activatedIds, tx.merchantOrderId].slice(-1000); // cap besar: replay invoice sangat lama tetap ditolak
       userData.email = userData.email || tx.email;
       userData.name = userData.name || tx.customerName || 'Portal Uang Member';
       userData.subscription = {
@@ -5590,6 +5744,13 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       // email: pemulihan ini yang mengaktifkan, jadi email invoice
       // dikirim di sini. Polling biasa sesudah aktivasi normal
       // (alreadyActivated) tidak mengirim ulang.
+      if (!recovered) {
+        // Lunas tetapi aktivasi pemulihan gagal: jangan diam. Polling
+        // berikutnya mencoba lagi; check-status menandai activationPending
+        // agar klien tidak menganggap paket sudah aktif.
+        console.error('[Payment Status] aktivasi pemulihan gagal untuk order lunas', normalized.merchantOrderId);
+        (normalized as any).activationPending = true;
+      }
       if (recovered && !recovered.alreadyActivated && normalized.email) {
         sendInvoiceEmail(normalized.email, normalized, pool).catch(() => {});
       }
@@ -5629,13 +5790,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           const gatewayAmount = Number(statusData.amount);
           const amountMismatch = Number.isFinite(gatewayAmount) && gatewayAmount > 0
             && Math.round(gatewayAmount) !== Math.round(Number(normalized.amount));
-          if (statusData.statusCode === '00' && amountMismatch) {
+          if (['00','0','SUCCESS','PAID'].includes(String(statusData.statusCode ?? '').trim().toUpperCase()) && amountMismatch) {
             console.error('[Payment Status] amount mismatch, SUCCESS ditolak', normalized.merchantOrderId);
-          } else if (statusData.statusCode === '00') {
+          } else if (['00','0','SUCCESS','PAID'].includes(String(statusData.statusCode ?? '').trim().toUpperCase())) {
             const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'SUCCESS');
             if (!transition) return normalized; // DB tidak mengenal order: jangan fabrikasi SUCCESS lokal
             Object.assign(normalized, transition.tx);
             const actResult = await activateDuitkuSubscriptionInDb(normalized, 'duitku_status');
+            if (!actResult) {
+              // Lunas ditemukan polling tetapi aktivasi gagal: tandai
+              // seperti jalur pemulihan SUCCESS agar check-status tidak
+              // mengklaim paket aktif; polling berikutnya memulihkan.
+              console.error('[Payment Status] aktivasi polling gagal untuk order lunas', normalized.merchantOrderId);
+              (normalized as any).activationPending = true;
+            }
             // Polling yang menemukan lunas (callback tidak datang) wajib
             // finalisasi reservasi + komisi juga, bukan hanya callback.
             await finalizeCheckoutReservation(pool, normalized.merchantOrderId, normalized).catch(() => {});
@@ -5653,10 +5821,17 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
               }
             }
             return normalized;
-          } else if (statusData.statusCode === '02') {
+          } else if (['02','2','EXPIRED','FAILED'].includes(String(statusData.statusCode ?? '').trim().toUpperCase())) {
             const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'EXPIRED');
             if (!transition) return normalized;
             Object.assign(normalized, transition.tx);
+            if (transition.changed) {
+              // Sama seperti callback FAILED: lepas reservasi + batalkan
+              // komisi/outbox. Dulu hanya check-status yang melepas,
+              // jalur findAndSyncActivePending mengunci stok sampai yatim.
+              await releaseCheckoutReservation(pool, normalized.merchantOrderId).catch(() => {});
+              await cancelAffiliateCommission(pool, normalized.merchantOrderId, 'payment_failed').catch(() => {});
+            }
             if (transition.changed && normalized.email) {
               sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
             }
@@ -5672,6 +5847,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     if (normalized.status === 'PENDING' && isTransactionExpired(normalized)) {
       const transition = await transitionTransactionStatus(pool, normalized.merchantOrderId, 'EXPIRED');
       if (transition) Object.assign(normalized, transition.tx);
+      if (transition?.changed) {
+        await releaseCheckoutReservation(pool, normalized.merchantOrderId).catch(() => {});
+        await cancelAffiliateCommission(pool, normalized.merchantOrderId, 'payment_failed').catch(() => {});
+      }
       if (transition?.changed && normalized.email) {
         sendPaymentStatusEmail(normalized.email, normalized, 'EXPIRED', pool).catch(() => {});
       }
@@ -6207,7 +6386,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      if (resultCode === '00' || resultCode === 'SUCCESS') {
+      // resultCode bisa datang numerik (0/1/2), huruf kecil, atau ber-spasi:
+      // normalkan sebelum cabang, jangan sampai lunas jatuh ke unknown.
+      const rcRaw = String(resultCode ?? '').trim().toUpperCase();
+      const rc = /^\d$/.test(rcRaw) ? rcRaw.padStart(2, '0') : rcRaw;
+      if (rc === '00' || rc === 'SUCCESS' || rc === 'PAID') {
         console.log(`[DUITKU SUCCESS] Order ${merchantOrderId} marked as LUNAS / PAID. Amount: ${amount}`);
         const transition = await transitionTransactionStatus(pool, merchantOrderId, 'SUCCESS');
         const updatedTx = transition?.tx || null;
@@ -6220,18 +6403,10 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         {
 
           const actResult = await activateDuitkuSubscriptionInDb(updatedTx, 'duitku_callback');
-          // Finalisasi + komisi idempoten: callback ulangan (retry
-          // gateway) wajib memulihkan yang gagal di percobaan pertama,
-          // bukan dilewati karena status sudah SUCCESS.
-          await finalizeCheckoutReservation(pool, merchantOrderId, updatedTx)
-            .catch((finErr) => console.error('[pricing] finalize on callback failed, will retry on next callback/poll:', finErr?.message || finErr));
-          await recordAffiliateCommission(pool, updatedTx);
-          if (!actResult && Number(updatedTx.amount) > 0) {
-            // Lunas tetapi belum aktif: 500 agar gateway retry callback;
-            // polling check-status juga memulihkan aktivasi.
-            console.error('[Payment Webhook] aktivasi gagal untuk order lunas', merchantOrderId);
-            return res.status(500).json({ success: false, error: 'Activation pending, retry callback' });
-          }
+          // Email dikirim SEBELUM finalisasi/komisi: bila salah satunya
+          // melempar, callback dibalas 500 dan gateway retry, tetapi
+          // retry melihat alreadyActivated sehingga email yang ditaruh
+          // sesudahnya tidak akan pernah terkirim.
           if (actResult && !actResult.alreadyActivated && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
               console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email ? maskEmailForLog(updatedTx.email) : '[email]'}:`, err);
@@ -6248,16 +6423,36 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
               });
             }
           }
+          // Finalisasi + komisi idempoten: callback ulangan (retry
+          // gateway) wajib memulihkan yang gagal di percobaan pertama,
+          // bukan dilewati karena status sudah SUCCESS.
+          await finalizeCheckoutReservation(pool, merchantOrderId, updatedTx)
+            .catch((finErr) => console.error('[pricing] finalize on callback failed, will retry on next callback/poll:', finErr?.message || finErr));
+          await recordAffiliateCommission(pool, updatedTx);
+          if (!actResult && Number(updatedTx.amount) > 0) {
+            // Lunas tetapi belum aktif: 500 agar gateway retry callback;
+            // polling check-status juga memulihkan aktivasi.
+            console.error('[Payment Webhook] aktivasi gagal untuk order lunas', merchantOrderId);
+            return res.status(500).json({ success: false, error: 'Activation pending, retry callback' });
+          }
         }
 
         return res.status(200).json({ success: true, status: 'OK', message: 'Payment successfully processed' });
-      } else if (resultCode === '01') {
+      } else if (rc === '01' || rc === 'PENDING') {
         // Pending notification from Duitku - acknowledge without marking FAILED
         console.log(`[DUITKU PENDING] Order ${merchantOrderId} still pending (resultCode=01)`);
         return res.status(200).json({ success: true, status: 'PENDING_ACKNOWLEDGED' });
+      } else if (!['02', 'FAILED', 'EXPIRED', 'CANCELED', 'CANCELLED', 'FAIL', 'ERROR'].includes(rc)) {
+        // resultCode hilang/tidak dikenal BUKAN kegagalan pembayaran:
+        // dulu jatuh ke cabang FAILED (invoice gagal, reservasi lepas,
+        // komisi batal) hanya karena payload aneh. Tolak tanpa transisi;
+        // status asli tetap bisa dipulihkan polling check-status.
+        console.error('[Payment Webhook] resultCode tidak dikenal, tanpa transisi', merchantOrderId, String(resultCode || ''));
+        return res.status(400).json({ success: false, error: 'Unknown resultCode' });
       } else {
         console.log(`[DUITKU FAILED] Order ${merchantOrderId} resulted in status: ${resultCode}`);
-        const transition = await transitionTransactionStatus(pool, merchantOrderId, 'FAILED');
+        const failStatus = ['02', 'EXPIRED'].includes(rc) ? 'EXPIRED' : 'FAILED';
+        const transition = await transitionTransactionStatus(pool, merchantOrderId, failStatus);
         const failedTx = transition?.tx || null;
         if (!failedTx) {
           console.error('[Payment Webhook] transisi FAILED gagal', merchantOrderId);
@@ -6270,7 +6465,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           await cancelAffiliateCommission(pool, merchantOrderId, 'payment_failed');
         }
         if (failedTx && transition?.changed && failedTx.email) {
-          sendPaymentStatusEmail(failedTx.email, failedTx, 'FAILED', pool).catch((err) => {
+          sendPaymentStatusEmail(failedTx.email, failedTx, failStatus, pool).catch((err) => {
             console.error(`[Email Service] Async failed status email error for ${failedTx.email}:`, err);
           });
         }
@@ -6310,7 +6505,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       res.json({
         success: true,
         transaction: publicInvoice(syncedTx),
-        isPaid: syncedTx.status === 'SUCCESS'
+        isPaid: syncedTx.status === 'SUCCESS',
+        activationPending: Boolean((syncedTx as any).activationPending)
       });
     } catch (err: any) {
       console.error('Error checking transaction status:', err);
@@ -6409,6 +6605,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       if (!actResult) {
         // Activation failed: do not consume stock, burn the claim, or tell
         // the buyer it worked. Mark the tx failed and roll everything back.
+        // (Supersedes checkout v6 500 activation_pending: claim released,
+        // buyer can retry; no polling recovery needed for a FAILED tx.)
         await updateTransactionStatus(pool, merchantOrderId, 'FAILED').catch(() => {});
         await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
         await releaseCouponClaim(pool, cleanEmail, cleanVoucher).catch(() => {});
@@ -6419,7 +6617,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         await finalizeCheckoutReservation(pool, merchantOrderId, tx).catch((finErr) =>
           console.error('Free coupon finalize reservation failed:', finErr));
       });
-      if (tx.email) {
+      if (!actResult.alreadyActivated && tx.email) {
         sendInvoiceEmail(tx.email, tx, pool).catch(() => {});
       }
 

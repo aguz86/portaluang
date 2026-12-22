@@ -28,13 +28,14 @@ type Store = {
   attributions: Record<string, any>; // buyerEmail -> attribution (first-touch, immutable)
   commissions: any[];
   commissionOutbox?: any[]; // antrean komisi callback yang belum berhasil diproses (retry)
+  cancelledCommissionOrders?: any[]; // tombstone {merchantOrderId, reason, at}; format lama string = payment_failed
   payouts: any[];
   audit: any[];
   version?: number; // naik tiap mutasi tersimpan, untuk polling realtime klien
   updatedAt?: string;
 };
 
-const emptyStore = (): Store => ({ affiliates: {}, attributions: {}, commissions: [], commissionOutbox: [], payouts: [], audit: [], version: 0 });
+const emptyStore = (): Store => ({ affiliates: {}, attributions: {}, commissions: [], commissionOutbox: [], cancelledCommissionOrders: [], payouts: [], audit: [], version: 0 });
 
 function parseStore(data: any): Store {
   let d = data;
@@ -107,6 +108,114 @@ async function mutateStore<T>(
 }
 const audit = (store: Store, action: string, actor: string, detail: string) =>
   store.audit.push({ at: new Date().toISOString(), action, actor: maskEmail(actor), detail });
+
+// Tombstone pembatalan WAJIB membawa alasan. Format lama hanya string ID
+// (satu-satunya pemanggil saat itu payment_failed), jadi string lama dibaca
+// sebagai payment_failed agar SUCCESS telat yang sah tetap bisa revival.
+// Alasan lain (refund/chargeback/admin_cancelled/dll) TIDAK PERNAH revival:
+// dulu tombstone refund tanpa baris komisi ikut terhapus oleh SUCCESS telat
+// lalu komisi tercipta lagi, padahal uangnya sudah dikembalikan.
+// Objek tombstone tanpa alasan BUKAN format lama: fail-closed sebagai
+// unknown_cancelled, jangan ditebak payment_failed. Duplikat tombstone
+// untuk order yang sama (data lama/merge) wajib dibaca semuanya: satu
+// refund di antara payment_failed tetap mengunci, urutan array tidak
+// boleh menentukan komisi hidup lagi.
+const normalizeCancelReason = (reason: any): string => {
+  const r = String(reason || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['payment_failed', 'failed', 'failure', 'expired', 'payment_expired'].includes(r)) return 'payment_failed';
+  if (['charge_back', 'chargeback'].includes(r)) return 'chargeback';
+  if (['refund', 'refunded'].includes(r)) return 'refund';
+  if (['admin', 'admin_cancel', 'admin_canceled', 'admin_cancelled'].includes(r)) return 'admin_cancelled';
+  return r || 'unknown_cancelled';
+};
+const sameOrderId = (a: any, b: any) => String(a || '').trim() === String(b || '').trim() && Boolean(String(a || '').trim());
+const tombstoneOrderId = (entry: any) =>
+  (typeof entry === 'string' ? entry : String(entry?.merchantOrderId || '')).trim();
+const tombstoneReason = (entry: any) =>
+  typeof entry === 'string' ? 'payment_failed' : normalizeCancelReason(entry?.reason);
+const findTombstone = (store: Store, merchantOrderId: string) =>
+  (store.cancelledCommissionOrders || []).find((e: any) => sameOrderId(tombstoneOrderId(e), merchantOrderId));
+const hasTombstone = (store: Store, merchantOrderId: string) => Boolean(findTombstone(store, merchantOrderId));
+const hasNonRevivableTombstone = (store: Store, merchantOrderId: string) =>
+  (store.cancelledCommissionOrders || []).some((e: any) =>
+    sameOrderId(tombstoneOrderId(e), merchantOrderId) && tombstoneReason(e) !== 'payment_failed');
+// Satukan duplikat per order dengan alasan terkuat: non-revivable menang
+// atas payment_failed, alasan non-revivable tidak pernah diturunkan.
+const dedupeTombstones = (store: Store): boolean => {
+  const byId = new Map<string, any>();
+  let changed = false;
+  for (const entry of store.cancelledCommissionOrders || []) {
+    const id = tombstoneOrderId(entry);
+    if (!id) { changed = true; continue; }
+    const normalized = { merchantOrderId: id, reason: tombstoneReason(entry), at: entry?.at || new Date().toISOString() };
+    const existing = byId.get(id);
+    if (!existing) { byId.set(id, normalized); if (entry !== normalized && (typeof entry === 'string' || entry.merchantOrderId !== id || entry.reason !== normalized.reason)) changed = true; continue; }
+    changed = true;
+    if (existing.reason === 'payment_failed' && normalized.reason !== 'payment_failed') byId.set(id, normalized);
+  }
+  const deduped = [...byId.values()];
+  if (deduped.length !== (store.cancelledCommissionOrders || []).length) changed = true;
+  store.cancelledCommissionOrders = deduped;
+  return changed;
+};
+const pruneTombstones = (store: Store) => {
+  dedupeTombstones(store);
+  // Cap 1000 hanya membuang tombstone payment_failed tertua. Tombstone
+  // refund/chargeback/admin tidak boleh kedaluwarsa oleh cap: order-nya
+  // masih SUCCESS di transaksi, polling berikutnya memanggil record lagi
+  // dan komisi tanpa baris akan tercipta ulang bila tombstone hilang.
+  while (store.cancelledCommissionOrders.length > 1000) {
+    const idx = store.cancelledCommissionOrders.findIndex((e: any) => tombstoneReason(e) === 'payment_failed');
+    if (idx < 0) break;
+    store.cancelledCommissionOrders.splice(idx, 1);
+  }
+};
+const upsertTombstone = (store: Store, merchantOrderId: string, reason: string): boolean => {
+  const id = String(merchantOrderId || '').trim();
+  if (!id) return false;
+  const normalizedReason = normalizeCancelReason(reason);
+  store.cancelledCommissionOrders = store.cancelledCommissionOrders || [];
+  let changed = dedupeTombstones(store);
+  const idx = store.cancelledCommissionOrders.findIndex((e: any) => sameOrderId(tombstoneOrderId(e), id));
+  if (idx < 0) {
+    store.cancelledCommissionOrders.push({ merchantOrderId: id, reason: normalizedReason, at: new Date().toISOString() });
+    pruneTombstones(store);
+    return true;
+  }
+  const existingReason = tombstoneReason(store.cancelledCommissionOrders[idx]);
+  // Upgrade alasan: FAILED dulu lalu refund/chargeback/admin sebelum
+  // SUCCESS telat tiba harus mengunci revival. Sebaliknya alasan
+  // non-revivable tidak pernah diturunkan jadi payment_failed.
+  if (existingReason === 'payment_failed' && normalizedReason !== 'payment_failed') {
+    store.cancelledCommissionOrders[idx] = { merchantOrderId: id, reason: normalizedReason, at: new Date().toISOString() };
+    return true;
+  }
+  return changed;
+};
+// Revival SUCCESS telat: hanya bila SEMUA tombstone order ini
+// payment_failed dan tidak ada baris cancelled beralasan lain/tanpa
+// alasan (batal admin format lama). Mengembalikan true bila tombstone
+// dicabut (pemanggil wajib save:true agar tidak dibuang mutateStore).
+const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
+  if (String(tx?.status || '').trim().toUpperCase() !== 'SUCCESS') return false;
+  const id = String(tx?.merchantOrderId || '').trim();
+  if (!id) return false;
+  const tombstones = (store.cancelledCommissionOrders || [])
+    .filter((e: any) => sameOrderId(tombstoneOrderId(e), id));
+  if (!tombstones.length || tombstones.some((e: any) => tombstoneReason(e) !== 'payment_failed')) return false;
+  if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, id)
+      && c.status === 'cancelled' && normalizeCancelReason(c.cancelReason) !== 'payment_failed')) return false;
+  store.cancelledCommissionOrders = (store.cancelledCommissionOrders || [])
+    .filter((e: any) => !sameOrderId(tombstoneOrderId(e), id));
+  for (const c of store.commissions) {
+    if (sameOrderId(c.merchantOrderId, id) && c.status === 'cancelled' && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
+      c.status = c.cancelledFrom === 'flagged' ? 'flagged' : 'pending';
+      delete c.cancelReason; delete c.cancelledFrom;
+    }
+  }
+  audit(store, 'commission_revived_late_success', 'system', id);
+  return true;
+};
 
 export const maskEmail = (email: string) => {
   const [u, d] = String(email || '').split('@');
@@ -261,13 +370,42 @@ export function simulateAffiliateLevel1(input: {
 async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
   const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
   await mutateStore(pool, (store) => {
+    const prevEntry = (store.commissionOutbox || []).find((o: any) => o.merchantOrderId === tx.merchantOrderId);
+    const prevAttempts = Number(prevEntry?.attempts) || 0;
     store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => o.merchantOrderId !== tx.merchantOrderId);
+    // SUCCESS telat yang masuk lewat retry outbox (bukan record baru):
+    // hidupkan komisi cancelled payment_failed + cabut tombstone di
+    // mutasi yang sama. Tombstone refund/chargeback/admin tetap mengunci
+    // (helper memeriksa alasan, bukan sekadar keberadaan tombstone).
+    reviveLateSuccessCommission(store, tx);
+    if (hasTombstone(store, tx.merchantOrderId))
+      return { save: true, value: null }; // pembayaran dibatalkan/gagal: komisi tidak boleh hidup lagi dari retry
     if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId))
-      return { save: true, value: null }; // idempotent, antrean dibersihkan
+      return { save: true, value: null }; // idempotent, antrean dibersihkan (revival di atas ikut tersimpan: save:true)
     const attr = store.attributions[buyer];
     const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
     const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code);
-    if (!affiliate || affiliate.status !== 'active') return { save: true, value: null };
+    if (!code) return { save: true, value: null }; // tanpa kode ajakan: permanen, antrean dibersihkan
+    // Atribusi first-touch yang baru dicatat SESUDAH pembayaran lunas
+    // tidak berhak komisi pembayaran itu (retry outbox afiliator
+    // suspended bisa berhari-hari: jendela backdating). Kode yang
+    // memang tersimpan di transaksi saat checkout tetap sah.
+    const paidAtCheck = new Date(tx.paidAt || tx.createdAt || 0).getTime();
+    const attrFirstAt = new Date(attr?.firstAt || 0).getTime();
+    if (attr && attr.code === code && String(tx.affiliateCode || '').toUpperCase() !== code
+        && Number.isFinite(paidAtCheck) && paidAtCheck > 0
+        && Number.isFinite(attrFirstAt) && attrFirstAt > paidAtCheck + 5 * 60000) {
+      audit(store, 'commission_rejected_late_attribution', buyer, tx.merchantOrderId);
+      return { save: true, value: null };
+    }
+    if (!affiliate || affiliate.status !== 'active') {
+      // Afiliator ditangguhkan/belum terdaftar saat callback: jangan buang
+      // komisi permanen, kembalikan ke outbox untuk retry berkala.
+      store.commissionOutbox = store.commissionOutbox || [];
+      if (!store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId))
+        store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: { merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId, paidAt: tx.paidAt || tx.createdAt || undefined, amount: Math.round(Number(tx.amount)), affiliateCode: code, status: tx.status || undefined }, attempts: prevAttempts + 1, queuedAt: prevEntry?.queuedAt || new Date().toISOString() });
+      return { save: true, value: null };
+    }
     if (affiliate.email === buyer) {
       audit(store, 'commission_rejected_self', buyer, tx.merchantOrderId);
       return { save: true, value: null };
@@ -336,12 +474,22 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
     if (!buyer || !tx.merchantOrderId) return;
     // 1) Masuk outbox dulu (idempoten): jejak persisten sebelum diproses.
     await mutateStore(pool, (store) => {
+      // SUCCESS telat sesudah callback FAILED/EXPIRED: tombstone lama
+      // tidak boleh membunuh komisi pembayaran yang terbukti lunas.
+      // KRITIS: revival wajib save:true — versi sebelumnya return
+      // save:false di cabang komisi-sudah-ada, sehingga pencabutan
+      // tombstone + penghidupan komisi dibuang mutateStore dan
+      // komisi tetap cancelled selamanya (kasus utama revival).
+      // Helper hanya mencabut tombstone payment_failed; tombstone
+      // refund/chargeback/admin tetap ada dan cabang di bawah menolak.
+      const revived = reviveLateSuccessCommission(store, tx);
+      if (hasTombstone(store, tx.merchantOrderId)) return { save: revived, value: null };
       store.commissionOutbox = store.commissionOutbox || [];
-      if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
-      if (store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
+      if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return { save: revived, value: null };
+      if (store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId)) return { save: revived, value: null };
       store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: {
         merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId, paidAt: tx.paidAt || tx.createdAt || undefined,
-        amount: Math.round(Number(tx.amount)), affiliateCode: tx.affiliateCode || undefined,
+        amount: Math.round(Number(tx.amount)), affiliateCode: tx.affiliateCode || undefined, status: tx.status || undefined,
       }, attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
     });
@@ -354,14 +502,37 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
 // Atomik agar tidak menimpa mutasi bersamaan (pencairan/keputusan admin).
 export async function cancelAffiliateCommission(pool: any, merchantOrderId: string, reason: string) {
   try {
+    const id = String(merchantOrderId || '').trim();
+    if (!id) return;
+    // Alasan kosong/asing fail-closed non-revivable, bukan ditebak
+    // payment_failed; alias refund/chargeback dinormalkan.
+    const cancelReason = normalizeCancelReason(reason);
     await mutateStore(pool, (store) => {
       let changed = false;
       for (const c of store.commissions) {
-        if (c.merchantOrderId === merchantOrderId && ['pending', 'flagged'].includes(c.status)) {
-          c.status = 'cancelled'; c.cancelReason = reason; changed = true;
+        if (!sameOrderId(c.merchantOrderId, id)) continue;
+        if (['pending', 'flagged'].includes(c.status)) {
+          c.cancelledFrom = c.status; // revival SUCCESS telat mengembalikan flagged, bukan lolos jadi pending
+          c.status = 'cancelled'; c.cancelReason = cancelReason; changed = true;
+        } else if (c.status === 'cancelled' && cancelReason !== 'payment_failed'
+            && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
+          // FAILED dulu, refund/chargeback menyusul sebelum SUCCESS telat:
+          // upgrade alasan agar revival tidak menghidupkan komisi refund.
+          // Alasan non-revivable lama tidak pernah diturunkan. Baris
+          // cancelled tanpa alasan (batal admin lama) tidak ditimpa:
+          // sudah non-revivable dan audit asalnya dipertahankan.
+          c.cancelReason = cancelReason; changed = true;
         }
       }
-      if (changed) audit(store, 'commission_cancelled', 'system', `${merchantOrderId}:${reason}`);
+      // Komisi yang masih di outbox (belum sempat diproses) dulu tidak
+      // ikut batal: retry berkala membuatnya sesudah pembayaran gagal.
+      // Buang antreannya + pasang tombstone agar record/retry berikutnya
+      // tidak menghidupkannya lagi.
+      const beforeOutbox = (store.commissionOutbox || []).length;
+      store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !sameOrderId(o.merchantOrderId, id));
+      if (store.commissionOutbox.length !== beforeOutbox) changed = true;
+      if (upsertTombstone(store, id, cancelReason)) changed = true;
+      if (changed) audit(store, 'commission_cancelled', 'system', `${id}:${cancelReason}`);
       return { save: changed, value: null };
     });
   } catch (e) { console.error('[affiliate] cancel commission failed', e); }
@@ -867,7 +1038,37 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         const c = store.commissions.find((x) => x.id === req.params.id);
         if (!c || !['flagged', 'pending'].includes(c.status))
           throw httpError(404, { success: false, error: 'Komisi tidak ditemukan.' });
-        c.status = decision === 'release' ? 'pending' : 'cancelled';
+        if (decision === 'release') {
+          // Baris pending/flagged yang masih ada di order bertombstone
+          // refund/chargeback/admin (duplikat lama/data tidak konsisten)
+          // tidak boleh dilepas jadi bisa dicairkan: uangnya sudah
+          // dikembalikan atau keputusan admin sudah final.
+          if (hasNonRevivableTombstone(store, c.merchantOrderId))
+            throw httpError(409, { success: false, error: 'Komisi order ini sudah dibatalkan final (refund/chargeback/admin) dan tidak bisa dilepas.' });
+          c.status = 'pending';
+          delete c.cancelReason; delete c.cancelledFrom;
+        } else {
+          // Batal admin bersifat final: catat alasan + tombstone + buang
+          // outbox, sama seperti refund. Dulu hanya status cancelled tanpa
+          // alasan/tombstone, jadi jalur SUCCESS telat berikutnya bisa
+          // mencabut tombstone payment_failed dan mengaburkan keputusan
+          // admin di audit (barisnya sendiri memang tidak revival).
+          // Semua duplikat baris order yang sama ikut dibatalkan/di-upgrade:
+          // membatalkan satu baris saja menyisakan duplikat pending yang
+          // tetap bisa dicairkan untuk order yang sama.
+          for (const row of store.commissions) {
+            if (!sameOrderId(row.merchantOrderId, c.merchantOrderId)) continue;
+            if (['pending', 'flagged'].includes(row.status)) {
+              row.cancelledFrom = row.status;
+              row.status = 'cancelled'; row.cancelReason = 'admin_cancelled';
+            } else if (row.status === 'cancelled' && normalizeCancelReason(row.cancelReason) === 'payment_failed') {
+              row.cancelReason = 'admin_cancelled';
+            }
+          }
+          store.commissionOutbox = (store.commissionOutbox || [])
+            .filter((o: any) => !sameOrderId(o.merchantOrderId, c.merchantOrderId));
+          upsertTombstone(store, c.merchantOrderId, 'admin_cancelled');
+        }
         audit(store, 'commission_' + decision, 'admin', c.id);
         return { save: true, value: null };
       });

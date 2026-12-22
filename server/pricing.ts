@@ -205,8 +205,10 @@ export function normalizePlans(raw: any): PricingPlan[] {
       // Duplicate plan rows (legacy array saves) must not lose the first
       // row's sold/reserved accounting or resurrect quota: merge holds,
       // keep the tightest quota, never undercharge or over-deliver days.
-      next.soldCount = Math.max(int(prev.soldCount), int(next.soldCount));
       next.soldOrderIds = capSoldOrderIds([...(prev.soldOrderIds || []), ...(next.soldOrderIds || [])]);
+      // Union of markers can exceed either row's soldCount (each row sold
+      // different orders): heal from the union or quota resurrects.
+      next.soldCount = Math.max(int(prev.soldCount), int(next.soldCount), next.soldOrderIds.length);
       next.reservations = capReservations([...(prev.reservations || []), ...(next.reservations || [])]);
       if (int(prev.quota) > 0) next.quota = int(next.quota) > 0 ? Math.min(int(prev.quota), int(next.quota)) : int(prev.quota);
       next.isActive = prev.isActive && next.isActive;
@@ -231,16 +233,36 @@ export function normalizeCoupons(raw: any): PricingCoupon[] {
     if (!prev) { byCode.set(c.code, c); continue; }
     prev.redemptions = dedupeRedemptions([...(prev.redemptions || []), ...(c.redemptions || [])]);
     prev.usedCount = Math.max(int(prev.usedCount), int(c.usedCount), prev.redemptions.length);
+    // A tombstone row (inactive, value 0, accounting history) merged with a
+    // live duplicate must keep its identity/shape: otherwise the merged
+    // row looks like an ordinary inactive coupon, admin re-saving it
+    // as-is fails value>0 validation, and recreating the code dead-ends
+    // on 409 instead of adopting the accounting.
+    const tombShape = (x: any) => !x.isActive && int(x.discountValue) < 1
+      && (int(x.usedCount) > 0 || (x.redemptions || []).length > 0);
+    if (tombShape(c) && !tombShape(prev)) { prev.id = c.id; prev.discountType = c.discountType; prev.discountValue = 0; }
+    else if (tombShape(prev)) prev.discountValue = 0;
     prev.reservations = capReservations([...(prev.reservations || []), ...(c.reservations || [])]);
     if (int(c.maxUses) > 0) prev.maxUses = int(prev.maxUses) > 0 ? Math.min(int(prev.maxUses), int(c.maxUses)) : int(c.maxUses);
     if (int(c.maxUsesPerEmail) > 0) prev.maxUsesPerEmail = int(prev.maxUsesPerEmail) > 0
       ? Math.min(int(prev.maxUsesPerEmail), int(c.maxUsesPerEmail)) : int(c.maxUsesPerEmail);
     prev.isActive = prev.isActive && c.isActive && prev.discountType === c.discountType;
     if (prev.discountType === c.discountType) prev.discountValue = Math.min(int(prev.discountValue), int(c.discountValue));
+    // Broken dates fail closed in a merge too: NaN comparisons are false,
+    // so a duplicate row with an unparseable window was silently ignored
+    // and the merged coupon stayed live.
+    if ((c.validFrom && !Number.isFinite(couponDateMs(c.validFrom)))
+      || (prev.validFrom && !Number.isFinite(couponDateMs(prev.validFrom)))
+      || !Number.isFinite(couponDateMs(c.validUntil, true))
+      || !Number.isFinite(couponDateMs(prev.validUntil, true))) prev.isActive = false;
     if (c.validFrom && (!prev.validFrom || couponDateMs(c.validFrom) > couponDateMs(prev.validFrom))) prev.validFrom = c.validFrom;
     if (couponDateMs(c.validUntil, true) < couponDateMs(prev.validUntil, true)) prev.validUntil = c.validUntil;
-    if ((prev.planIds || []).length && (c.planIds || []).length)
+    if ((prev.planIds || []).length && (c.planIds || []).length) {
       prev.planIds = prev.planIds.filter((id: string) => c.planIds.includes(id));
+      // Empty intersection must not read as "all plans" (empty = unrestricted):
+      // two restricted duplicates with no common plan merge to unusable.
+      if (!prev.planIds.length) prev.isActive = false;
+    }
     else prev.planIds = [...new Set([...(prev.planIds || []), ...(c.planIds || [])])];
   }
   return [...byCode.values()];
@@ -479,7 +501,42 @@ export type ReservationSnapshot = { planId?: any; couponCode?: any; email?: any;
 async function settleReservation(pool: any, merchantOrderId: string, outcome: 'consumed' | 'released', snapshot?: ReservationSnapshot) {
   if (!merchantOrderId) return false;
   return withPricing(pool, ({ plans, coupons }) => {
-    let changed = false, countedPlan = false, countedCoupon = false;
+    let changed = false, countedPlan = false, countedCoupon = false, movedRedemption: any = null;
+    if (outcome === 'consumed') {
+      // Legacy double-settle could count this order on the WRONG plan/coupon
+      // row. Snapshot/reservation names the real target: move the accounting
+      // there instead of counting a second sale/redemption on top.
+      const resPlan = plans.find((x: any) => (x.reservations || []).some((r: any) => r.merchantOrderId === merchantOrderId && r.status === 'reserved'));
+      const targetPlanId = slug(snapshot?.planId) || resPlan?.id || '';
+      if (targetPlanId) for (const plan of plans) {
+        if (plan.id === targetPlanId) continue;
+        const markers = capSoldOrderIds(plan.soldOrderIds);
+        if (!markers.includes(merchantOrderId)) continue;
+        plan.soldOrderIds = markers.filter((x: string) => x !== merchantOrderId);
+        plan.soldCount = Math.max(plan.soldOrderIds.length, int(plan.soldCount) - 1);
+        changed = true;
+      }
+      const resCoupon = coupons.find((x: any) => (x.reservations || []).some((r: any) => r.merchantOrderId === merchantOrderId && r.status === 'reserved'));
+      const targetCouponCode = normalizeCouponCode(snapshot?.couponCode) || resCoupon?.code || '';
+      if (targetCouponCode) for (const coupon of coupons) {
+        if (coupon.code === targetCouponCode) continue;
+        const reds = dedupeRedemptions(coupon.redemptions);
+        const moved = reds.find((x: any) => x.merchantOrderId === merchantOrderId);
+        if (!moved) continue;
+        // Keep the moved redemption's buyer/time: recreating it from a
+        // snapshot without email would erase the per-email limit record.
+        if (!movedRedemption) movedRedemption = moved;
+        coupon.redemptions = reds.filter((x: any) => x.merchantOrderId !== merchantOrderId);
+        coupon.usedCount = Math.max(coupon.redemptions.length, int(coupon.usedCount) - 1);
+        changed = true;
+      }
+    }
+    // A verified-payment snapshot names the plan/coupon that was actually
+    // bought: it outranks a stray duplicate reservation row left on a
+    // different plan/coupon by a legacy save, which must only be removed,
+    // never counted. Without a snapshot the live reservation decides.
+    const snapshotPlanId = slug(snapshot?.planId);
+    const snapshotCouponCode = normalizeCouponCode(snapshot?.couponCode);
     for (const plan of plans) {
       const r = (plan.reservations || []).find((x: any) => x.merchantOrderId === merchantOrderId && x.status === 'reserved');
       if (r) changed = true;
@@ -489,26 +546,42 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
         // after the hold was released/pruned — from the transaction
         // snapshot. Without the snapshot path that paid sale never
         // consumed quota/stock and the freed slot sold again (oversell).
-        const isSnapshotPlan = !r && slug(snapshot?.planId) === plan.id;
-        if (!alreadyCounted && (r || isSnapshotPlan)) {
+        const isTargetPlan = snapshotPlanId ? plan.id === snapshotPlanId : Boolean(r);
+        if (!alreadyCounted && isTargetPlan && (r || snapshotPlanId)) {
           plan.soldCount = int(plan.soldCount) + 1;
           changed = true;
         }
         // Even when already counted, this order is settled: a duplicate
         // reservation row on another plan must not count it again.
-        if (r || isSnapshotPlan) countedPlan = true;
-        if (r || isSnapshotPlan) {
-          plan.soldOrderIds = capSoldOrderIds([...capSoldOrderIds(plan.soldOrderIds), merchantOrderId]);
+        if (isTargetPlan && (r || snapshotPlanId)) countedPlan = true;
+        if (isTargetPlan && (r || snapshotPlanId)) {
+          // Refresh the marker's age on every finalize: re-adding an
+          // existing id through a Set keeps its old position, so an
+          // actively polled order aged out of the 5000 cap and the next
+          // poll recounted its sale.
+          plan.soldOrderIds = capSoldOrderIds([...capSoldOrderIds(plan.soldOrderIds)
+            .filter((x: string) => x !== merchantOrderId), merchantOrderId]);
         }
       }
       plan.reservations = (plan.reservations || []).filter((x: any) => x.merchantOrderId !== merchantOrderId);
+    }
+    // Late SUCCESS for a custom plan admin deleted while its hold was
+    // released (delete guard only sees sold/reserved = 0 then): keep a
+    // tombstone row so the sale stays counted and recreating the same id
+    // cannot resurrect fresh quota. Inactive, never sellable again.
+    if (outcome === 'consumed' && snapshotPlanId && !countedPlan
+      && !plans.some((p) => capSoldOrderIds(p.soldOrderIds).includes(merchantOrderId))) {
+      plans.push(normalizePlan({ id: snapshotPlanId, name: snapshotPlanId, price: 0,
+        isActive: false, quota: null, soldCount: 1, soldOrderIds: [merchantOrderId],
+        reservations: [], sortOrder: 99 }));
+      changed = true;
     }
     for (const coupon of coupons) {
       const r = (coupon.reservations || []).find((x: any) => x.merchantOrderId === merchantOrderId && x.status === 'reserved');
       if (r) changed = true;
       if (outcome === 'consumed' && !countedCoupon) {
-        const isSnapshotCoupon = !r && normalizeCouponCode(snapshot?.couponCode) === coupon.code && coupon.code;
-        if (r || isSnapshotCoupon) {
+        const isTargetCoupon = snapshotCouponCode ? coupon.code === snapshotCouponCode : Boolean(r);
+        if (isTargetCoupon && (r || snapshotCouponCode)) {
           countedCoupon = true;
           // A redemption already recorded for this order (legacy double
           // settle / repeated check-status finalize) must not consume
@@ -517,12 +590,31 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
           if (!already) {
             coupon.usedCount = int(coupon.usedCount) + 1;
             coupon.redemptions = [...dedupeRedemptions(coupon.redemptions),
-              { email: canonicalEmail(r?.email || snapshot?.email || snapshot?.userId), planId: r?.planId || slug(snapshot?.planId), merchantOrderId, at: nowIso() }];
+              { email: canonicalEmail(r?.email || snapshot?.email || snapshot?.userId || movedRedemption?.email),
+                planId: r?.planId || slug(snapshot?.planId) || movedRedemption?.planId || '',
+                merchantOrderId, at: movedRedemption?.at || nowIso() }];
             changed = true;
           }
         }
       }
       coupon.reservations = (coupon.reservations || []).filter((x: any) => x.merchantOrderId !== merchantOrderId);
+    }
+    // Same tombstone rule for a coupon deleted after its hold was
+    // released: the late paid redemption stays counted, so recreating
+    // the code cannot reset stock or the per-email limit.
+    if (outcome === 'consumed' && snapshotCouponCode && !countedCoupon
+      && !coupons.some((c) => dedupeRedemptions(c.redemptions).some((x: any) => x.merchantOrderId === merchantOrderId))) {
+      // Hash suffix: a 64-char code made the plain tombstone id exceed
+      // normalizeCoupon's 80-char id cap and truncate, so two long codes
+      // differing only at the end shared one id and admin save/delete by
+      // id hit the wrong row.
+      coupons.push(normalizeCoupon({ id: `coupon-tombstone-${snapshotCouponCode.toLowerCase().slice(0, 40)}-${crypto.createHash('sha256').update(snapshotCouponCode).digest('hex').slice(0, 8)}`,
+        code: snapshotCouponCode, discountType: 'percentage', discountValue: 0,
+        isActive: false, maxUses: 0, maxUsesPerEmail: 0, usedCount: 1, reservations: [],
+        redemptions: [{ email: canonicalEmail(snapshot?.email || snapshot?.userId || movedRedemption?.email),
+          planId: snapshotPlanId || movedRedemption?.planId || '', merchantOrderId,
+          at: movedRedemption?.at || nowIso() }] }));
+      changed = true;
     }
     return changed;
   });

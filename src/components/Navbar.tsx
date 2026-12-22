@@ -40,6 +40,84 @@ import {
   Home,
 } from 'lucide-react';
 
+// Pola radio standar untuk grup pilihan tunggal (tema): satu Tab-stop
+// (pilihan terpilih), panah/Home/End berpindah melingkar. Grup dengan
+// data-manual-activation (popover tema yang menutup saat klik) hanya
+// memindahkan fokus; Enter/Space yang memilih + menutup.
+const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+  // Type-ahead huruf: lompat ke opsi berikutnya yang namanya diawali
+  // huruf itu (mis. "m" -> Midnight/Merah Muda), melingkar. Space tetap
+  // aktivasi tombol native, modifier tetap pintasan browser/OS.
+  const typeAhead = e.key.length === 1 && e.key !== ' ' && !e.altKey && !e.ctrlKey && !e.metaKey;
+  if (!keys.includes(e.key) && !typeAhead) return;
+  // Jangan bajak pintasan browser/OS: Ctrl/Alt/Meta+panah bukan navigasi radio.
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  if (!group) return;
+  // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
+  // tombol yang tidak terlihat (mis. varian responsif yang disembunyikan).
+  const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    .filter((item) => !item.disabled && item.getClientRects().length > 0);
+  const idx = items.indexOf(e.currentTarget);
+  if (idx < 0 || items.length === 0) return;
+  e.preventDefault();
+  // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
+  // atas/bawah pada kolom yang pusat X-nya paling dekat (aksen
+  // flex-wrap lebarnya beda-beda, indeks kolom saja bisa miring),
+  // Kiri/Kanan urutan melingkar, Home/End ujung.
+  const rectOf = new Map(items.map((item) => [item, item.getBoundingClientRect()]));
+  const rows: HTMLButtonElement[][] = [];
+  for (const item of items) {
+    const r = rectOf.get(item)!;
+    // Satu baris visual = rentang vertikal bertumpang-tindih >50% tinggi
+    // terkecil (toleransi top saja pecah bila tinggi/align antar opsi beda).
+    const row = rows.find((rw) => {
+      const a = rectOf.get(rw[0])!;
+      const overlap = Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top);
+      return overlap > Math.min(a.height, r.height) / 2;
+    });
+    if (row) row.push(item); else rows.push([item]);
+  }
+  rows.sort((a, b) => rectOf.get(a[0])!.top - rectOf.get(b[0])!.top);
+  let target: number;
+  if (typeAhead) {
+    const needle = e.key.toLowerCase();
+    const nameOf = (item: HTMLButtonElement) => (item.getAttribute('aria-label') || item.textContent || '')
+      .replace(/^[^:]*:\s*/, '').replace(/^(Tema|Warna aksen)\s+/i, '').trim().toLowerCase();
+    target = -1;
+    for (let step = 1; step <= items.length; step++) {
+      const cand = (idx + step) % items.length;
+      if (nameOf(items[cand]).startsWith(needle)) { target = cand; break; }
+    }
+    if (target < 0) return;
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+    const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
+    const src = rectOf.get(e.currentTarget)!;
+    const centerX = src.left + src.width / 2;
+    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    // Target paling lurus di bawah/atas: celah horizontal antar rentang
+    // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
+    // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
+    const score = (item: HTMLButtonElement) => {
+      const r = rectOf.get(item)!;
+      const gap = Math.max(0, Math.max(src.left, r.left) - Math.min(src.right, r.right));
+      return gap * 10000 + Math.abs(r.left + r.width / 2 - centerX);
+    };
+    const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
+    target = items.indexOf(nearest);
+  } else {
+    target = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+        ? (idx + 1) % items.length
+        : (idx - 1 + items.length) % items.length;
+  }
+  items[target].focus({ preventScroll: true });
+  items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+  if (!(group as HTMLElement).dataset.manualActivation) items[target].click();
+};
+
 interface NavbarProps {
   isStandalone?: boolean;
   themeMode: ThemeMode;
@@ -94,6 +172,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   const normalizedTheme = normalizeThemeMode(themeMode);
+  const currentTheme = CURATED_THEMES.find((theme) => theme.id === normalizedTheme) || CURATED_THEMES[0];
   const { t } = useLanguage();
 
   const [sub, setSub] = useState(() => getUserSubscription());
@@ -372,8 +451,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>{t('menu.themeMode')}</span>
             </span>
-            <div role="group" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-1.5 w-full justify-items-center">
-              {CURATED_THEMES.map((theme) => {
+            <div role="radiogroup" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-1.5 w-full justify-items-center">
+              {CURATED_THEMES.map((theme, themeIdx) => {
                 const selected = normalizedTheme === theme.id;
                 return (
                   <button
@@ -381,8 +460,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     onClick={() => setThemeMode(theme.id)}
                     title={`${theme.name} — ${theme.description}`}
-                    aria-label={`${t('menu.themeMode')}: ${theme.name}`}
-                    aria-pressed={selected}
+                    aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
+                    role="radio"
+                    aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={handleRadioGroupKeyDown}
                     className={`w-11 h-11 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
                     }`}
@@ -488,27 +570,34 @@ export const Navbar: React.FC<NavbarProps> = ({
                 ref={themeButtonRef}
                 type="button"
                 onClick={() => setIsThemeMenuOpen((prev) => !prev)}
-                aria-haspopup="true"
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  e.preventDefault();
+                  setIsThemeMenuOpen(true);
+                  const selector = e.key === 'ArrowUp'
+                    ? '#theme-menu-panel [role="radio"]:last-of-type'
+                    : '#theme-menu-panel [role="radio"][aria-checked="true"]';
+                  window.setTimeout(() => {
+                    document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
+                  }, 0);
+                }}
+                aria-haspopup="dialog"
                 aria-expanded={isThemeMenuOpen}
-                aria-controls="theme-menu-panel"
-                className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors"
+                aria-controls="theme-menu-panel" 
+                className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
                 title="Ganti Mode Warna"
-                aria-label="Ganti Mode Warna"
+                aria-label={`Ganti Mode Warna: ${currentTheme.name}`}
               >
                 <Palette className="w-[18px] h-[18px] text-[#2563EB]" />
                 <span className="hidden xl:inline text-xs font-semibold text-slate-700">
-                  {CURATED_THEMES.find((t) => t.id === normalizedTheme)?.shortName || 'Tema'}
+                  {currentTheme.shortName}
                 </span>
               </button>
 
               {isThemeMenuOpen && (
                 <>
-                  <div
-                    data-no-modal-dismiss
-                    className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
-                    onClick={() => setIsThemeMenuOpen(false)}
-                  />
-                  <div id="theme-menu-panel" role="region" aria-label="Pilih mode warna" className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
+                  <div id="theme-menu-panel" role="dialog" aria-modal="false" aria-label={t('menu.themeMode')} className="fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 z-50 p-3 space-y-2 animate-fadeIn">
                     <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
                       <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                         <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -516,28 +605,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setIsThemeMenuOpen(false)}
-                        className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-slate-700"
+                        onClick={() => { setIsThemeMenuOpen(false); themeButtonRef.current?.focus({ preventScroll: true }); }}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
                         aria-label="Tutup"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    <div role="group" aria-label={t('menu.themeMode')} className="space-y-1.5">
-                      {CURATED_THEMES.map((theme) => {
+                    <div role="radiogroup" aria-orientation="vertical" data-manual-activation="true" aria-label={t('menu.themeMode')} className="space-y-1.5">
+                      {CURATED_THEMES.map((theme, themeIdx) => {
                         const selected = normalizedTheme === theme.id;
                         return (
                           <button
                             key={theme.id}
                             type="button"
-                            aria-pressed={selected}
-                            aria-label={`${t('menu.themeMode')}: ${theme.name}`}
+                            role="radio"
+                            aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
+                            tabIndex={selected ? 0 : -1}
+                            onKeyDown={handleRadioGroupKeyDown}
+                            aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                             onClick={() => {
                               setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);
                               themeButtonRef.current?.focus({ preventScroll: true });
                             }}
-                            className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                            className={`w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                               selected
                                 ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB]'
                                 : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100 text-slate-700'
@@ -573,7 +665,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
                 aria-haspopup="true"
                 aria-expanded={isNotificationsOpen}
-                aria-controls="notifications-panel"
+                aria-controls="notifications-panel" 
                 className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
                 title="Notifikasi"
                 aria-label="Notifikasi"
@@ -732,16 +824,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>{t('menu.themeMode')}</span>
               </div>
-              <div role="group" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-2">
-                {CURATED_THEMES.map((theme) => {
+              <div role="radiogroup" aria-label={t('menu.themeMode')} className="grid grid-cols-3 gap-2">
+                {CURATED_THEMES.map((theme, themeIdx) => {
                   const selected = normalizedTheme === theme.id;
                   return (
                     <button
                       key={theme.id}
                       type="button"
-                      aria-pressed={selected}
+                      role="radio"
+                      aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
+                      tabIndex={selected ? 0 : -1}
+                      onKeyDown={handleRadioGroupKeyDown}
+                      aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
                       onClick={() => setThemeMode(theme.id)}
-                      className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                      className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                         selected
                           ? 'bg-[#EFF6FF] border-blue-200 text-[#2563EB] font-bold'
                           : 'bg-white border-slate-200 text-slate-600 font-medium'

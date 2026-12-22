@@ -225,6 +225,18 @@ const phraseDict: Record<string, string> = {
   'Tema zamrud gelap yang tenang dan mudah dibaca': 'A calm, dark emerald theme that is easy to read',
   'Biru': 'Blue', 'Zamrud': 'Emerald', 'Ungu': 'Purple', 'Merah Muda': 'Rose',
   'Kuning Tua': 'Dark Yellow', 'Toska': 'Teal', 'Hitam Slate': 'Slate Black',
+  /* Label grup tema/aksen + toast dinamis: frasa inti agar mode EN
+     langsung benar sebelum kamus dinamis selesai dimuat. */
+  'Pilihan tema': 'Theme choices', 'Pilihan warna aksen': 'Accent color choices',
+  'Pilih mode warna': 'Choose a color mode', 'Ganti Mode Warna': 'Change Color Mode',
+  'Buka Profil': 'Open Profile', 'Tema diubah ke': 'Theme changed to',
+  'Warna aksen diubah ke': 'Accent color changed to',
+  'Warna aksen': 'Accent color', 'Tema': 'Theme',
+  'Tema & Warna Aksen': 'Theme & Accent Color',
+  'Pilih tema total, lalu warna aksen. Rekomendasi kami Clean: paling bersih dan mudah dibaca.': 'Choose the overall theme, then the accent color. Our recommendation is Clean: the cleanest and easiest to read.',
+  'Rekomendasi': 'Recommended', 'Warna Aksen': 'Accent Color',
+  'Berlaku untuk tombol, menu aktif, dan kartu saldo. Semua pilihan kontrasnya aman dan tetap terbaca.': 'Applies to buttons, active menus, and balance cards. All options have safe contrast and stay readable.',
+  'Tutup': 'Close',
   'BELUM DIATUR': 'NOT SET UP YET',
   'Ada tagihan jatuh tempo dalam': 'A bill is due within',
   'hari ke depan. Segera periksa aplikasimu.': 'days. Please check the app soon.',
@@ -553,17 +565,95 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
 export function useLanguage() { return useContext(LanguageContext); }
 
+// Pola radio standar ID/EN: satu Tab-stop (bahasa aktif), panah/Home/End
+// memilih sekaligus memindahkan fokus (melingkar).
+const handleLanguageRadioKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+  const typeAhead = e.key.length === 1 && e.key !== ' ' && !e.altKey && !e.ctrlKey && !e.metaKey;
+  if (!keys.includes(e.key) && !typeAhead) return;
+  // Jangan bajak pintasan browser/OS: Ctrl/Alt/Meta+panah bukan navigasi radio.
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  if (!group) return;
+  // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
+  // tombol yang tidak terlihat (mis. varian responsif yang disembunyikan).
+  const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    .filter((item) => !item.disabled && item.getClientRects().length > 0);
+  const idx = items.indexOf(e.currentTarget);
+  if (idx < 0 || items.length === 0) return;
+  e.preventDefault();
+  // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
+  // atas/bawah pada kolom yang pusat X-nya paling dekat (aksen
+  // flex-wrap lebarnya beda-beda, indeks kolom saja bisa miring),
+  // Kiri/Kanan urutan melingkar, Home/End ujung.
+  const rectOf = new Map(items.map((item) => [item, item.getBoundingClientRect()]));
+  const rows: HTMLButtonElement[][] = [];
+  for (const item of items) {
+    const r = rectOf.get(item)!;
+    // Satu baris visual = rentang vertikal bertumpang-tindih >50% tinggi
+    // terkecil (toleransi top saja pecah bila tinggi/align antar opsi beda).
+    const row = rows.find((rw) => {
+      const a = rectOf.get(rw[0])!;
+      const overlap = Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top);
+      return overlap > Math.min(a.height, r.height) / 2;
+    });
+    if (row) row.push(item); else rows.push([item]);
+  }
+  rows.sort((a, b) => rectOf.get(a[0])!.top - rectOf.get(b[0])!.top);
+  let target: number;
+  if (typeAhead) {
+    const needle = e.key.toLowerCase();
+    const nameOf = (item: HTMLButtonElement) => (item.getAttribute('aria-label') || item.textContent || '')
+      .replace(/^[^:]*:\s*/, '').replace(/^(Tema|Warna aksen)\s+/i, '').trim().toLowerCase();
+    target = -1;
+    for (let step = 1; step <= items.length; step++) {
+      const cand = (idx + step) % items.length;
+      if (nameOf(items[cand]).startsWith(needle)) { target = cand; break; }
+    }
+    if (target < 0) return;
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+    const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
+    const src = rectOf.get(e.currentTarget)!;
+    const centerX = src.left + src.width / 2;
+    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    // Target paling lurus di bawah/atas: celah horizontal antar rentang
+    // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
+    // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
+    const score = (item: HTMLButtonElement) => {
+      const r = rectOf.get(item)!;
+      const gap = Math.max(0, Math.max(src.left, r.left) - Math.min(src.right, r.right));
+      return gap * 10000 + Math.abs(r.left + r.width / 2 - centerX);
+    };
+    const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
+    target = items.indexOf(nearest);
+  } else {
+    target = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+        ? (idx + 1) % items.length
+        : (idx - 1 + items.length) % items.length;
+  }
+  items[target].focus({ preventScroll: true });
+  items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+  items[target].click();
+};
+
 export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
   const { lang, setLanguage, t } = useLanguage();
   return (
-    <div className={`inline-flex shrink-0 items-center rounded-full border border-slate-300 bg-white p-0.5 text-[11px] sm:text-xs font-bold ${className}`} role="group" aria-label={t('nav.language')}>
-      {(['id', 'en'] as Language[]).map((code) => (
+    <div data-no-translate className={`inline-flex shrink-0 items-center rounded-full border border-slate-300 bg-white p-0.5 text-[11px] sm:text-xs font-bold ${className}`} role="radiogroup" aria-orientation="horizontal" aria-label={t('nav.language')}>
+      {(['id', 'en'] as Language[]).map((code, langIdx) => (
         <button
           key={code}
           type="button"
           onClick={() => setLanguage(code)}
-          aria-pressed={lang === code}
-          className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          role="radio"
+          aria-checked={lang === code} aria-posinset={langIdx + 1} aria-setsize={2}
+          aria-label={code === 'id' ? 'Bahasa Indonesia' : 'English'}
+          lang={code}
+          tabIndex={lang === code ? 0 : -1}
+          onKeyDown={handleLanguageRadioKeyDown}
+          className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
           {code.toUpperCase()}
         </button>

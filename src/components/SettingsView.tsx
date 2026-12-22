@@ -26,6 +26,79 @@ import { TelegramLinkModal } from './TelegramLinkModal';
 import { UserFeedbackHost, userConfirm } from './UserFeedback';
 import { LanguageToggle, useLanguage } from '../i18n';
 
+
+// Roving tabindex radiogroup: panah/Home/End memilih + fokus mengikuti.
+const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const keys = ['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'];
+  const typeAhead = e.key.length === 1 && e.key !== ' ' && !e.altKey && !e.ctrlKey && !e.metaKey;
+  if (!keys.includes(e.key) && !typeAhead) return;
+  // Jangan bajak pintasan browser/OS: Ctrl/Alt/Meta+panah bukan navigasi radio.
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const group = e.currentTarget.closest('[role="radiogroup"]');
+  if (!group) return;
+  // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
+  // tombol yang tidak terlihat (mis. varian responsif yang disembunyikan).
+  const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    .filter((item) => !item.disabled && item.getClientRects().length > 0);
+  const idx = items.indexOf(e.currentTarget);
+  if (idx < 0 || items.length === 0) return;
+  e.preventDefault();
+  // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
+  // atas/bawah pada kolom yang pusat X-nya paling dekat (aksen
+  // flex-wrap lebarnya beda-beda, indeks kolom saja bisa miring),
+  // Kiri/Kanan urutan melingkar, Home/End ujung.
+  const rectOf = new Map(items.map((item) => [item, item.getBoundingClientRect()]));
+  const rows: HTMLButtonElement[][] = [];
+  for (const item of items) {
+    const r = rectOf.get(item)!;
+    // Satu baris visual = rentang vertikal bertumpang-tindih >50% tinggi
+    // terkecil (toleransi top saja pecah bila tinggi/align antar opsi beda).
+    const row = rows.find((rw) => {
+      const a = rectOf.get(rw[0])!;
+      const overlap = Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top);
+      return overlap > Math.min(a.height, r.height) / 2;
+    });
+    if (row) row.push(item); else rows.push([item]);
+  }
+  rows.sort((a, b) => rectOf.get(a[0])!.top - rectOf.get(b[0])!.top);
+  let target: number;
+  if (typeAhead) {
+    const needle = e.key.toLowerCase();
+    const nameOf = (item: HTMLButtonElement) => (item.getAttribute('aria-label') || item.textContent || '')
+      .replace(/^[^:]*:\s*/, '').replace(/^(Tema|Warna aksen)\s+/i, '').trim().toLowerCase();
+    target = -1;
+    for (let step = 1; step <= items.length; step++) {
+      const cand = (idx + step) % items.length;
+      if (nameOf(items[cand]).startsWith(needle)) { target = cand; break; }
+    }
+    if (target < 0) return;
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
+    const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
+    const src = rectOf.get(e.currentTarget)!;
+    const centerX = src.left + src.width / 2;
+    const nextRow = rows[(rowIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    // Target paling lurus di bawah/atas: celah horizontal antar rentang
+    // opsi dulu (0 bila bertumpang-tindih), pusat X hanya penentu seri —
+    // kartu lebar tidak kalah dari tombol sempit yang pusatnya kebetulan dekat.
+    const score = (item: HTMLButtonElement) => {
+      const r = rectOf.get(item)!;
+      const gap = Math.max(0, Math.max(src.left, r.left) - Math.min(src.right, r.right));
+      return gap * 10000 + Math.abs(r.left + r.width / 2 - centerX);
+    };
+    const nearest = nextRow.reduce((best, item) => (score(item) < score(best) ? item : best), nextRow[0]);
+    target = items.indexOf(nearest);
+  } else {
+    target = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : (e.key === 'ArrowRight' || e.key === 'ArrowDown')
+        ? (idx + 1) % items.length
+        : (idx - 1 + items.length) % items.length;
+  }
+  items[target].focus({ preventScroll: true });
+  items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+  items[target].click();
+};
+
 interface SettingsViewProps {
   isStandalone?: boolean;
   settings: NotificationSettings;
@@ -234,20 +307,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div role="group" aria-label="Pilihan tema" className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-            {CURATED_THEMES.map((theme) => {
+          <div role="radiogroup" aria-label="Pilihan tema" className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {CURATED_THEMES.map((theme, themeIdx) => {
               const selected = normalizedTheme === theme.id;
               return (
                 <button
                   key={theme.id}
                   type="button"
-                  aria-pressed={selected}
-                  aria-label={`Tema ${theme.name}`}
-                  onClick={() => {
+                  role="radio"
+                  aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
+                  tabIndex={selected ? 0 : -1}
+                  onKeyDown={handleRadioGroupKeyDown}
+                  aria-label={`Tema ${theme.name}. ${theme.description}${theme.recommended ? '. Rekomendasi' : ''}`}
+                  onClick={(e) => {
                     setThemeMode(theme.id);
-                    showToast(`Tema diubah ke ${theme.name}`);
+                    if (e.detail > 0) showToast(`Tema diubah ke ${theme.name}`);
                   }}
-                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+                  className={`scroll-mt-28 p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                     selected
                       ? 'bg-[#EFF6FF] border-blue-300 ring-2 ring-[#2563EB]/25'
                       : 'bg-slate-50 border-slate-200/80 hover:border-blue-300'
@@ -296,17 +372,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="pt-1">
               <div className="text-xs font-bold text-slate-900 mb-1">Warna Aksen</div>
               <p className="text-[11px] text-slate-500 mb-3">Berlaku untuk tombol, menu aktif, dan kartu saldo. Semua pilihan kontrasnya aman dan tetap terbaca.</p>
-              <div role="group" aria-label="Pilihan warna aksen" className="flex flex-wrap gap-2.5">
-                {ACCENT_COLORS.map((a) => {
+              <div role="radiogroup" aria-label="Pilihan warna aksen" className="flex flex-wrap gap-2.5">
+                {ACCENT_COLORS.map((a, accentIdx) => {
                   const selected = normalizeAccent(accentColor).id === a.id;
                   return (
                     <button
                       key={a.id}
                       type="button"
-                      onClick={() => { setAccentColor(a.id); showToast(`Warna aksen diubah ke ${a.name}`); }}
+                      onClick={(e) => { setAccentColor(a.id); if (e.detail > 0) showToast(`Warna aksen diubah ke ${a.name}`); }}
                       aria-label={`Warna aksen ${a.name}`}
-                      aria-pressed={selected}
-                      className={`min-h-[52px] flex items-center gap-2 pl-2 pr-3 py-2 rounded-2xl border text-xs font-semibold transition-all ${selected ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white' : 'border-slate-200 bg-slate-50 hover:border-slate-400'}`}
+                      role="radio"
+                      aria-checked={selected} aria-posinset={accentIdx + 1} aria-setsize={ACCENT_COLORS.length}
+                      tabIndex={selected ? 0 : -1}
+                      onKeyDown={handleRadioGroupKeyDown}
+                      className={`scroll-mt-28 min-h-[52px] flex items-center gap-2 pl-2 pr-3 py-2 rounded-2xl border text-xs font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${selected ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white' : 'border-slate-200 bg-slate-50 hover:border-slate-400'}`}
                     >
                       <span className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ backgroundColor: a.value }}>
                         {selected && <Check className="w-4 h-4 stroke-[3]" />}
@@ -536,7 +615,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="checkbox"
                   className="sr-only peer"
                   checked={localSettings.pushEnabled}
-                  aria-label="Aktifkan notifikasi perangkat"
+                    aria-label="Aktifkan notifikasi perangkat"
                   onChange={(e) => {
                     if (e.target.checked && Notification.permission !== 'granted') {
                       requestPushPermission();
@@ -607,7 +686,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               className="sr-only peer"
               checked={localSettings.dailyReminderEnabled || false}
-              aria-label="Aktifkan pengingat harian dan auto checklist"
+                    aria-label="Aktifkan pengingat harian dan auto checklist"
               onChange={(e) => {
                 const updated = { ...localSettings, dailyReminderEnabled: e.target.checked };
                 setLocalSettings(updated);
