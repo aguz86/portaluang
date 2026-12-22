@@ -73,12 +73,12 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16 items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex flex-wrap sm:flex-nowrap justify-between min-h-16 sm:h-16 py-2 sm:py-0 items-center gap-x-2 gap-y-2 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
             <BrandLogo to="/" appName={settings.appName} tagline={customTagline} />
 
             {/* Center Navigation Links (5 links) */}
-            <div className="hidden lg:flex items-center gap-6 xl:gap-7 min-w-0">
+            <div className="hidden lg:flex lg:order-2 items-center gap-6 xl:gap-7 min-w-0">
               {navLinks.map((item) => {
                 const active = location.pathname === item.to;
                 return (
@@ -98,8 +98,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
             </div>
 
             {/* Right Action Zone */}
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
-              <LanguageToggle className="hidden lg:inline-flex" />
+            <div className="order-3 sm:order-2 lg:order-3 flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2 sm:gap-2.5 min-w-0 shrink">
+              {/* Ubah bahasa selalu tampil di header, login maupun tidak, mobile dan desktop */}
+              <LanguageToggle />
               {isAuth ? (
                 <div className="relative" ref={dropdownRef}>
                   <button

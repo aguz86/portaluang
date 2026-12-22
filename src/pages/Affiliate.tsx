@@ -93,8 +93,8 @@ export default function Affiliate() {
   return (
     <main className="min-h-screen bg-[#F4F7FC] p-4 sm:p-8">
       <div className="max-w-3xl mx-auto space-y-4">
-        <header className="bg-white rounded-2xl p-5 shadow-sm">
-          <div className="flex items-start justify-between gap-3"><h1 className="text-2xl font-bold">{t('affiliate.title')}</h1><LanguageToggle /></div>
+        <header className="sticky top-3 z-40 bg-white/95 backdrop-blur-md rounded-2xl p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3"><h1 className="text-2xl font-bold min-w-0">{t('affiliate.title')}</h1><LanguageToggle className="shrink-0" /></div>
           <p className="text-sm text-slate-600 mt-1">Komisi berulang 30%: kamu menerima komisi dari pembayaran pertama dan setiap perpanjangan langganan pengguna yang kamu ajak, selama mereka tetap berlangganan. Saldo komisi ini terpisah dari saldo dompetmu.</p>
           <a href="/program-afiliasi" className="inline-block mt-3 text-sm font-semibold text-emerald-700 underline underline-offset-2">Baca artikel program afiliasi dan skema komisinya</a>
         </header>

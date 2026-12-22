@@ -373,7 +373,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5">
           {/* Left: logo + nama + jargon (mobile/tablet), judul halaman di layar lebih lebar */}
           <div className="flex items-center gap-3 min-w-0">
-            <BrandLogo to="/app/dashboard" appName={settings.appName} className="lg:hidden" />
+            <BrandLogo to="/app/dashboard" appName={settings.appName} className="lg:hidden" hideTagline />
             <div className="min-w-0 hidden sm:block">
               <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 truncate leading-tight">
                 {activePageMeta.title}
@@ -386,10 +386,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Bahasa dan tema ada di Pengaturan pada mobile agar header tidak ramai */}
-            <div className="hidden sm:block">
-              <LanguageToggle />
-            </div>
+            {/* Ubah bahasa selalu tampil di header, termasuk mobile */}
+            <LanguageToggle />
             {/* Zero-Based Pool Status */}
             <button
               onClick={() => navigate('/app/budget')}

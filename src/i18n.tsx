@@ -451,14 +451,14 @@ export function useLanguage() { return useContext(LanguageContext); }
 export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
   const { lang, setLanguage, t } = useLanguage();
   return (
-    <div className={`inline-flex items-center rounded-full border border-slate-300 bg-white p-0.5 text-xs font-bold ${className}`} role="group" aria-label={t('nav.language')}>
+    <div className={`inline-flex shrink-0 items-center rounded-full border border-slate-300 bg-white p-0.5 text-[11px] sm:text-xs font-bold ${className}`} role="group" aria-label={t('nav.language')}>
       {(['id', 'en'] as Language[]).map((code) => (
         <button
           key={code}
           type="button"
           onClick={() => setLanguage(code)}
           aria-pressed={lang === code}
-          className={`min-h-[36px] min-w-[44px] rounded-full px-2.5 transition ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          className={`min-h-[36px] min-w-[38px] sm:min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
           {code.toUpperCase()}
         </button>
