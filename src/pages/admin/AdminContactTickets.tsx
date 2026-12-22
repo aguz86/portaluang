@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck } from 'lucide-react';
+import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck, Plus, Trash2, ArrowUp, ArrowDown, Save, ListChecks } from 'lucide-react';
 
 type TicketStatus = 'pending' | 'approved' | 'done' | 'rejected';
 type ContactTicket = {
@@ -50,6 +50,11 @@ export const AdminContactTickets: React.FC = () => {
   const [selectedId, setSelectedId] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingId, setSavingId] = useState('');
+  const [subjects, setSubjects] = useState<string[]>([]);
+  const [defaultSubjects, setDefaultSubjects] = useState<string[]>([]);
+  const [subjectsCustomized, setSubjectsCustomized] = useState(false);
+  const [newSubject, setNewSubject] = useState('');
+  const [savingSubjects, setSavingSubjects] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,6 +67,9 @@ export const AdminContactTickets: React.FC = () => {
       if (!data.success) throw new Error(data.error || 'Gagal memuat tiket kontak.');
       setTickets(data.tickets || []);
       if (data.counts) setCounts(data.counts);
+      if (Array.isArray(data.subjects)) setSubjects(data.subjects);
+      if (Array.isArray(data.defaultSubjects)) setDefaultSubjects(data.defaultSubjects);
+      setSubjectsCustomized(Boolean(data.subjectsCustomized));
     } catch (e: any) {
       setError(e.message || 'Gagal memuat tiket kontak.');
     } finally {
@@ -112,6 +120,38 @@ export const AdminContactTickets: React.FC = () => {
     } finally {
       setSavingId('');
     }
+  };
+
+  const saveSubjects = async (next: string[]) => {
+    const cleaned = next.map((x) => x.trim()).filter((x) => x.length >= 3 && x.toLowerCase() !== 'lainnya');
+    if (!cleaned.length) { setError('Daftar subjek minimal 1 pilihan (selain Lainnya).'); return; }
+    setSavingSubjects(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/admin/contact-tickets/subjects', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+        body: JSON.stringify({ subjects: cleaned }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Gagal menyimpan daftar subjek.');
+      setSubjects(data.subjects || cleaned);
+      setSubjectsCustomized(true);
+      setNotice('Daftar subjek kontak tersimpan di Supabase dan langsung berlaku di halaman kontak. Pilihan Lainnya selalu ada otomatis.');
+    } catch (e: any) {
+      setError(e.message || 'Gagal menyimpan daftar subjek.');
+    } finally {
+      setSavingSubjects(false);
+    }
+  };
+
+  const moveSubject = (index: number, dir: -1 | 1) => {
+    const next = [...subjects];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setSubjects(next);
   };
 
   const openDetail = (ticket: ContactTicket) => {
@@ -175,6 +215,80 @@ export const AdminContactTickets: React.FC = () => {
           className="w-full bg-transparent outline-none text-sm text-stone-100 placeholder:text-stone-500"
         />
       </label>
+
+      <section className="p-4 rounded-2xl border border-stone-800 bg-stone-900/60 space-y-3">
+        <div>
+          <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+            <ListChecks className="w-5 h-5 text-rose-400" /> Daftar Subjek Kontak (Custom Admin)
+          </h2>
+          <p className="text-xs text-stone-400 mt-1 leading-relaxed">
+            Pilihan subjek di halaman kontak. Tambah, ubah, urutkan, atau hapus lalu simpan — tersimpan di Supabase dan langsung berlaku live.
+            Pilihan <b className="text-stone-200">Lainnya</b> selalu ada otomatis dengan isian bebas dan tidak bisa dihapus.
+            {subjectsCustomized ? ' Saat ini memakai daftar custom admin.' : ' Saat ini memakai daftar bawaan.'}
+          </p>
+        </div>
+        <div className="space-y-2">
+          {subjects.map((item, index) => (
+            <div key={index} className="flex items-center gap-2">
+              <span className="text-xs font-bold text-stone-500 w-6 text-right shrink-0">{index + 1}.</span>
+              <input
+                value={item}
+                maxLength={80}
+                onChange={(e) => setSubjects((prev) => prev.map((x, i) => (i === index ? e.target.value : x)))}
+                aria-label={`Subjek ${index + 1}`}
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
+              />
+              <button type="button" aria-label="Naikkan subjek" onClick={() => moveSubject(index, -1)} disabled={index === 0}
+                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
+                <ArrowUp className="w-4 h-4" />
+              </button>
+              <button type="button" aria-label="Turunkan subjek" onClick={() => moveSubject(index, 1)} disabled={index === subjects.length - 1}
+                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-30 text-stone-100 inline-flex items-center justify-center">
+                <ArrowDown className="w-4 h-4" />
+              </button>
+              <button type="button" aria-label="Hapus subjek" onClick={() => setSubjects((prev) => prev.filter((_, i) => i !== index))}
+                className="min-h-[44px] min-w-[40px] rounded-xl bg-stone-800 hover:bg-rose-600 text-stone-100 inline-flex items-center justify-center">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+          <div className="flex items-center gap-2 pl-8">
+            <span className="min-h-[44px] flex-1 rounded-xl border border-dashed border-stone-700 px-3 text-sm text-stone-400 inline-flex items-center">
+              Lainnya <span className="ml-2 text-xs">(otomatis, isian bebas)</span>
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={newSubject}
+            maxLength={80}
+            onChange={(e) => setNewSubject(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && newSubject.trim().length >= 3) {
+                setSubjects((prev) => [...prev, newSubject.trim()]);
+                setNewSubject('');
+              }
+            }}
+            placeholder="Subjek baru, contoh: Kemitraan bisnis"
+            className="flex-1 min-w-[200px] min-h-[44px] rounded-xl border border-stone-800 bg-stone-950 px-3 text-sm text-stone-100 outline-none focus:border-rose-500"
+          />
+          <button type="button" disabled={newSubject.trim().length < 3}
+            onClick={() => { setSubjects((prev) => [...prev, newSubject.trim()]); setNewSubject(''); }}
+            className="min-h-[44px] px-4 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-100 text-sm font-bold inline-flex items-center gap-1.5">
+            <Plus className="w-4 h-4" /> Tambah
+          </button>
+          <button type="button" disabled={savingSubjects} onClick={() => saveSubjects(subjects)}
+            className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center gap-1.5">
+            {savingSubjects ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Simpan Subjek
+          </button>
+          {defaultSubjects.length > 0 && (
+            <button type="button" disabled={savingSubjects} onClick={() => saveSubjects(defaultSubjects)}
+              className="min-h-[44px] px-4 rounded-xl border border-stone-700 text-stone-200 text-sm font-bold">
+              Kembalikan Bawaan
+            </button>
+          )}
+        </div>
+      </section>
 
       {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">{error}</div>}
       {notice && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">{notice}</div>}

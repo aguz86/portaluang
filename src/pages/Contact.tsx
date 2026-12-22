@@ -3,7 +3,7 @@ import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SocialIcons } from "../components/SocialIcons";
 import { useSiteSettings } from "../hooks/useSiteSettings";
-import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket } from "lucide-react";
+import { Mail, MapPin, MessageSquare, CheckCircle2, Send, AlertCircle, Copy, Check, Loader2, Ticket, Lock, RefreshCw } from "lucide-react";
 
 export default function Contact() {
   const { settings } = useGlobalSettings();
@@ -11,6 +11,12 @@ export default function Contact() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
+  const [customSubject, setCustomSubject] = useState("");
+  const [subjects, setSubjects] = useState<string[]>([]);
+  const [otherSubject, setOtherSubject] = useState("Lainnya");
+  const [reservation, setReservation] = useState<{ reservationId: string; ticketNumber: string; token: string; expiresAt: string } | null>(null);
+  const [reserving, setReserving] = useState(false);
+  const [reserveError, setReserveError] = useState("");
   const [message, setMessage] = useState("");
   const [website, setWebsite] = useState(""); // honeypot anti bot, tidak ditampilkan
   const [error, setError] = useState("");
@@ -28,6 +34,51 @@ export default function Contact() {
     } catch { /* profil lokal tidak terbaca, form tetap kosong */ }
   }, []);
 
+  // Nomor tiket diterbitkan otomatis & terkunci sejak halaman kontak dibuka.
+  const reserveTicketNumber = async (forceNew = false) => {
+    if (!forceNew) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("pu_contact_reservation") || "null");
+        if (saved?.ticketNumber && saved?.token && saved.expiresAt > new Date().toISOString()) {
+          setReservation(saved);
+          return saved;
+        }
+      } catch { /* reservasi lama tidak terbaca, terbitkan baru */ }
+    }
+    setReserving(true);
+    setReserveError("");
+    try {
+      const res = await fetch("/api/contact/tickets/reserve", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.reservation?.ticketNumber) {
+        throw new Error(data.error || "Nomor tiket gagal diterbitkan.");
+      }
+      setReservation(data.reservation);
+      try { sessionStorage.setItem("pu_contact_reservation", JSON.stringify(data.reservation)); } catch { /* abaikan */ }
+      return data.reservation;
+    } catch (err: any) {
+      setReserveError(err.message || "Nomor tiket gagal diterbitkan. Coba lagi.");
+      return null;
+    } finally {
+      setReserving(false);
+    }
+  };
+
+  useEffect(() => {
+    reserveTicketNumber();
+    fetch("/api/contact/subjects", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data.subjects) && data.subjects.length) {
+          setSubjects(data.subjects);
+          setSubject((prev) => prev || data.subjects[0]);
+        }
+        if (data.otherSubject) setOtherSubject(String(data.otherSubject));
+      })
+      .catch(() => { /* daftar subjek gagal dimuat, form tetap bisa Lainnya */ });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -35,6 +86,7 @@ export default function Contact() {
     const cleanName = name.trim();
     const cleanEmail = email.trim();
     const cleanSubject = subject.trim();
+    const cleanCustomSubject = customSubject.trim();
     const cleanMessage = message.trim();
 
     if (cleanName.length < 2) {
@@ -45,8 +97,16 @@ export default function Contact() {
       setError("Format alamat email tidak valid.");
       return;
     }
-    if (cleanSubject.length < 3) {
-      setError("Subjek minimal 3 karakter, contoh: Kendala pembayaran.");
+    if (!cleanSubject) {
+      setError("Pilih subjek dari daftar yang tersedia.");
+      return;
+    }
+    if (cleanSubject === otherSubject && cleanCustomSubject.length < 3) {
+      setError("Isi subjek lainnya minimal 3 karakter.");
+      return;
+    }
+    if (!reservation?.ticketNumber) {
+      setError("Nomor tiket belum terbit. Tunggu sebentar atau tekan Terbitkan Nomor Tiket.");
       return;
     }
     if (cleanMessage.length < 10) {
@@ -63,16 +123,30 @@ export default function Contact() {
           name: cleanName,
           email: cleanEmail,
           subject: cleanSubject,
+          customSubject: cleanSubject === otherSubject ? cleanCustomSubject : "",
+          reservationId: reservation.reservationId,
+          reservationToken: reservation.token,
           message: cleanMessage,
           website,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.ticket?.ticketNumber) {
+        if (data.code === "TICKET_RESERVATION_EXPIRED" || data.code === "TICKET_RESERVATION_INVALID") {
+          try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
+          const fresh = await reserveTicketNumber(true);
+          throw new Error(
+            fresh
+              ? `Nomor tiket lama kedaluwarsa. Nomor baru kamu ${fresh.ticketNumber}, tekan Kirim Pesan lagi.`
+              : (data.error || "Nomor tiket kedaluwarsa. Muat ulang halaman kontak."),
+          );
+        }
         throw new Error(data.error || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
       }
       setTicketNumber(data.ticket.ticketNumber);
-      setSubject("");
+      try { sessionStorage.removeItem("pu_contact_reservation"); } catch { /* abaikan */ }
+      setReservation(null);
+      setCustomSubject("");
       setMessage("");
       setCopied(false);
     } catch (err: any) {
@@ -180,7 +254,7 @@ export default function Contact() {
               </p>
               <button
                 type="button"
-                onClick={() => setTicketNumber("")}
+                onClick={() => { setTicketNumber(""); reserveTicketNumber(true); }}
                 className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
               >
                 Kirim Pesan Lainnya
@@ -189,6 +263,38 @@ export default function Contact() {
           ) : (
             <form className="space-y-4" onSubmit={handleSubmit}>
               <h2 className="text-lg font-extrabold text-slate-900 mb-1">Kirim Pesan Langsung</h2>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                  Nomor Tiket (otomatis &amp; terkunci)
+                </label>
+                <div className="relative">
+                  <Ticket className="w-5 h-5 text-[#2563EB] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    readOnly
+                    aria-readonly="true"
+                    value={reserving ? "Menerbitkan nomor tiket…" : reservation?.ticketNumber || "Belum terbit"}
+                    className="w-full min-h-[48px] bg-blue-50 border border-blue-200 rounded-xl pl-11 pr-11 py-2.5 text-slate-900 font-mono text-base font-extrabold tracking-wide outline-none cursor-not-allowed select-all"
+                  />
+                  <Lock className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                  Nomor ini dibuat otomatis saat kamu membuka halaman kontak dan tidak bisa diubah. Nomor yang sama dipakai saat pesan terkirim.
+                </p>
+                {reserveError && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-rose-700">{reserveError}</span>
+                    <button
+                      type="button"
+                      onClick={() => reserveTicketNumber(true)}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Terbitkan Nomor Tiket
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {error && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
@@ -229,15 +335,30 @@ export default function Contact() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Subjek
                 </label>
-                <input
-                  type="text"
+                <select
                   required
-                  maxLength={120}
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Contoh: Kendala pembayaran"
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
-                />
+                >
+                  {subjects.length === 0 && <option value="">{otherSubject}</option>}
+                  {subjects.map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                  {subjects.length > 0 && <option value={otherSubject}>{otherSubject}</option>}
+                </select>
+                {subject === otherSubject && (
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={customSubject}
+                    onChange={(e) => setCustomSubject(e.target.value)}
+                    placeholder="Tulis subjek lainnya…"
+                    aria-label="Subjek lainnya"
+                    className="mt-2 w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                  />
+                )}
               </div>
 
               <div>
@@ -269,14 +390,14 @@ export default function Contact() {
 
               <button
                 type="submit"
-                disabled={sending}
+                disabled={sending || reserving || !reservation?.ticketNumber}
                 className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm shadow-sm shadow-blue-600/20"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 <span>{sending ? "Mengirim…" : "Kirim Pesan"}</span>
               </button>
               <p className="text-xs text-slate-500 text-center leading-relaxed">
-                Setelah terkirim, kamu langsung mendapat nomor tiket otomatis sebagai bukti pesan diterima.
+                Nomor tiket terkunci di atas menjadi bukti pesanmu saat terkirim.
               </p>
             </form>
           )}

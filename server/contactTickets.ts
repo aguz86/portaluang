@@ -17,7 +17,23 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 // rejected (Ditolak). Endpoint ini tidak pernah membaca saldo/data user.
 
 const STORE_KEY = 'contact_tickets';
+const SUBJECTS_KEY = 'contact_ticket_subjects';
 const MAX_TICKETS_KEPT = 1000;
+const MAX_RESERVATIONS_KEPT = 500;
+const RESERVATION_TTL_MS = 2 * 60 * 60 * 1000;
+export const OTHER_SUBJECT = 'Lainnya';
+export const DEFAULT_CONTACT_SUBJECTS = [
+  'Pertanyaan umum',
+  'Kendala pembayaran',
+  'Langganan dan paket',
+  'Akun dan login',
+  'Bot Telegram',
+  'Foto struk',
+  'Afiliasi dan komisi',
+  'Saran fitur',
+  'Laporan bug',
+  'Keamanan dan privasi',
+];
 
 export const CONTACT_TICKET_STATUSES = ['pending', 'approved', 'done', 'rejected'] as const;
 export type ContactTicketStatus = (typeof CONTACT_TICKET_STATUSES)[number];
@@ -29,6 +45,8 @@ export type ContactTicket = {
   name: string;
   email: string;
   subject: string;
+  subjectOption?: string;
+  customSubject?: string;
   message: string;
   status: ContactTicketStatus;
   adminNote: string;
@@ -37,7 +55,15 @@ export type ContactTicket = {
   history: { status: ContactTicketStatus; at: string }[];
 };
 
-type TicketStore = { seq: number; tickets: ContactTicket[] };
+type TicketReservation = {
+  id: string;
+  seq: number;
+  ticketNumber: string;
+  tokenHash: string;
+  createdAt: string;
+  expiresAt: string;
+};
+type TicketStore = { seq: number; tickets: ContactTicket[]; reservations: TicketReservation[] };
 
 const formatTicketNumber = (seq: number) => `PU-${String(seq).padStart(6, '0')}`;
 
@@ -53,13 +79,15 @@ function parseStore(data: unknown): TicketStore {
     try { parsed = JSON.parse(parsed); } catch { parsed = null; }
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tickets)) {
-    return { seq: 0, tickets: [] };
+    return { seq: 0, tickets: [], reservations: [] };
   }
   const tickets = parsed.tickets.filter((t: any) => t && typeof t === 'object' && t.id && t.ticketNumber);
+  const reservations = (Array.isArray(parsed.reservations) ? parsed.reservations : [])
+    .filter((r: any) => r && typeof r === 'object' && r.id && r.ticketNumber && r.tokenHash);
   const seq = Number.isFinite(Number(parsed.seq))
     ? Number(parsed.seq)
-    : tickets.reduce((max: number, t: any) => Math.max(max, Number(t.seq) || 0), 0);
-  return { seq, tickets };
+    : [...tickets, ...reservations].reduce((max: number, t: any) => Math.max(max, Number(t.seq) || 0), 0);
+  return { seq, tickets, reservations };
 }
 
 async function loadStore(pool: any): Promise<TicketStore> {
@@ -85,16 +113,119 @@ function withLock<T>(fn: () => Promise<T>): Promise<T> {
 
 const hasRealDb = () => Boolean((process.env.DATABASE_URL || '').trim());
 
+const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
+const tokenMatches = (token: string, tokenHash: string) => {
+  const a = Buffer.from(hashToken(token));
+  const b = Buffer.from(String(tokenHash || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+export function sanitizeSubjects(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const subject = cleanOneLine(item, 80);
+    const key = subject.toLowerCase();
+    if (subject.length < 3 || key === OTHER_SUBJECT.toLowerCase() || seen.has(key)) continue;
+    seen.add(key);
+    out.push(subject);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+async function loadSubjects(pool: any): Promise<{ subjects: string[]; customized: boolean }> {
+  try {
+    const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [SUBJECTS_KEY]);
+    let data: any = r.rows[0]?.data;
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+    const subjects = sanitizeSubjects(data?.subjects);
+    if (subjects.length) return { subjects, customized: true };
+  } catch { /* daftar bawaan tetap dipakai */ }
+  return { subjects: [...DEFAULT_CONTACT_SUBJECTS], customized: false };
+}
+
+async function saveSubjects(pool: any, subjects: string[]) {
+  await pool.query(
+    `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+    [SUBJECTS_KEY, JSON.stringify({ subjects, updatedAt: new Date().toISOString() })],
+  );
+}
+
+// Nomor tiket diterbitkan & dikunci sejak halaman kontak dibuka (reservasi),
+// lalu nomor yang sama dipakai saat form dikirim. Reservasi kedaluwarsa
+// 2 jam; nomornya tidak dipakai ulang agar tidak ada dua case bernomor sama.
+async function reserveTicket(pool: any) {
+  const now = new Date();
+  const token = crypto.randomBytes(24).toString('base64url');
+  const reservation: TicketReservation = {
+    id: crypto.randomUUID(),
+    seq: 0,
+    ticketNumber: '',
+    tokenHash: hashToken(token),
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + RESERVATION_TTL_MS).toISOString(),
+  };
+  if (hasRealDb()) {
+    const initial: TicketStore = {
+      seq: 1,
+      tickets: [],
+      reservations: [{ ...reservation, seq: 1, ticketNumber: formatTicketNumber(1) }],
+    };
+    const r = await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         data = jsonb_build_object(
+           'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
+           'tickets', COALESCE(app_state.data->'tickets', '[]'::jsonb),
+           'reservations', (
+             SELECT COALESCE(jsonb_agg(x ORDER BY (x->>'seq')::int), '[]'::jsonb)
+             FROM (
+               SELECT x FROM (
+                 SELECT value AS x FROM jsonb_array_elements(COALESCE(app_state.data->'reservations', '[]'::jsonb))
+                 WHERE COALESCE(value->>'expiresAt', '') > $4
+                 UNION ALL
+                 SELECT $3::jsonb || jsonb_build_object(
+                   'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
+                   'ticketNumber', 'PU-' || lpad((COALESCE((app_state.data->>'seq')::int, 0) + 1)::text, 6, '0'))
+               ) merged ORDER BY (x->>'seq')::int DESC LIMIT ${MAX_RESERVATIONS_KEPT}
+             ) kept
+           )
+         ), updated_at = NOW()
+       RETURNING data`,
+      [STORE_KEY, JSON.stringify(initial), JSON.stringify(reservation), now.toISOString()],
+    );
+    const found = parseStore(r.rows[0]?.data).reservations.find((x) => x.id === reservation.id);
+    if (!found) throw new Error('Nomor tiket gagal diterbitkan.');
+    return { ...found, token };
+  }
+  return withLock(async () => {
+    const store = await loadStore(pool);
+    const seq = store.seq + 1;
+    const saved = { ...reservation, seq, ticketNumber: formatTicketNumber(seq) };
+    store.seq = seq;
+    store.reservations = [...store.reservations.filter((x) => x.expiresAt > now.toISOString()), saved]
+      .slice(-MAX_RESERVATIONS_KEPT);
+    await saveStore(pool, store);
+    return { ...saved, token };
+  });
+}
+
 async function createTicket(
   pool: any,
-  input: { name: string; email: string; subject: string; message: string },
+  input: { name: string; email: string; subject: string; subjectOption?: string; customSubject?: string; message: string },
+  reserved?: TicketReservation,
 ): Promise<ContactTicket> {
   const now = new Date().toISOString();
   const base = {
-    id: crypto.randomUUID(),
+    id: reserved?.id || crypto.randomUUID(),
     name: input.name,
     email: input.email,
     subject: input.subject,
+    subjectOption: input.subjectOption || input.subject,
+    customSubject: input.customSubject || '',
     message: input.message,
     status: 'pending' as ContactTicketStatus,
     adminNote: '',
@@ -108,24 +239,33 @@ async function createTicket(
     // dengan nomor PU-xxxxxx sesuai seq hasil kenaikan. Baris app_state
     // terkunci selama UPDATE, jadi pengiriman bersamaan tetap berurutan.
     const initial: TicketStore = {
-      seq: 1,
-      tickets: [{ ...base, seq: 1, ticketNumber: formatTicketNumber(1) }],
+      seq: reserved?.seq || 1,
+      tickets: [{ ...base, seq: reserved?.seq || 1, ticketNumber: reserved?.ticketNumber || formatTicketNumber(1) }],
+      reservations: [],
     };
     const r = await pool.query(
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
        ON CONFLICT (id) DO UPDATE SET
          data = jsonb_build_object(
-           'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
+           'seq', CASE WHEN $4::int > 0 THEN GREATEST(COALESCE((app_state.data->>'seq')::int, 0), $4::int)
+                       ELSE COALESCE((app_state.data->>'seq')::int, 0) + 1 END,
+           'reservations', (
+             SELECT COALESCE(jsonb_agg(x ORDER BY (x->>'seq')::int), '[]'::jsonb)
+             FROM jsonb_array_elements(COALESCE(app_state.data->'reservations', '[]'::jsonb)) AS y(x)
+             WHERE x->>'id' <> $5 AND COALESCE(x->>'expiresAt', '') > $6
+           ),
            'tickets', (
              SELECT COALESCE(jsonb_agg(t ORDER BY (t->>'seq')::int), '[]'::jsonb)
              FROM (
                SELECT t FROM (
                  SELECT value AS t
                  FROM jsonb_array_elements(COALESCE(app_state.data->'tickets', '[]'::jsonb))
+                 WHERE value->>'id' <> $5
                  UNION ALL
                  SELECT $3::jsonb || jsonb_build_object(
-                   'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
-                   'ticketNumber', 'PU-' || lpad((COALESCE((app_state.data->>'seq')::int, 0) + 1)::text, 6, '0')
+                   'seq', CASE WHEN $4::int > 0 THEN $4::int ELSE COALESCE((app_state.data->>'seq')::int, 0) + 1 END,
+                   'ticketNumber', CASE WHEN $4::int > 0 THEN $7::text
+                     ELSE 'PU-' || lpad((COALESCE((app_state.data->>'seq')::int, 0) + 1)::text, 6, '0') END
                  )
                ) merged
                ORDER BY (t->>'seq')::int DESC
@@ -135,7 +275,7 @@ async function createTicket(
          ),
          updated_at = NOW()
        RETURNING data`,
-      [STORE_KEY, JSON.stringify(initial), JSON.stringify(base)],
+      [STORE_KEY, JSON.stringify(initial), JSON.stringify(base), reserved?.seq || 0, reserved?.id || '', now, reserved?.ticketNumber || ''],
     );
     const store = parseStore(r.rows[0]?.data);
     const created = store.tickets.find((t) => t.id === base.id);
@@ -145,9 +285,12 @@ async function createTicket(
 
   return withLock(async () => {
     const store = await loadStore(pool);
-    const seq = store.seq + 1;
-    const ticket: ContactTicket = { ...base, seq, ticketNumber: formatTicketNumber(seq) };
-    store.seq = seq;
+    const existing = store.tickets.find((t) => t.id === base.id);
+    if (existing) return existing;
+    const seq = reserved?.seq || store.seq + 1;
+    const ticket: ContactTicket = { ...base, seq, ticketNumber: reserved?.ticketNumber || formatTicketNumber(seq) };
+    store.seq = Math.max(store.seq, seq);
+    store.reservations = store.reservations.filter((x) => x.id !== reserved?.id && x.expiresAt > now);
     store.tickets = [...store.tickets, ticket].slice(-MAX_TICKETS_KEPT);
     await saveStore(pool, store);
     return ticket;
@@ -224,7 +367,42 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     },
   });
 
-  // Publik: kirim form kontak -> case tersimpan + nomor tiket otomatis.
+  const reserveLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req: any) => `contact-reserve:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak nomor tiket diminta. Tunggu beberapa menit lalu coba lagi.' },
+  });
+
+  // Publik: daftar subjek pilihan (custom admin dari Supabase) + Lainnya.
+  app.get('/api/contact/subjects', async (_req, res) => {
+    const { subjects } = await loadSubjects(pool);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, subjects, otherSubject: OTHER_SUBJECT });
+  });
+
+  // Publik: halaman kontak dibuka -> nomor tiket diterbitkan & terkunci.
+  app.post('/api/contact/tickets/reserve', reserveLimiter, async (_req, res) => {
+    try {
+      const r = await reserveTicket(pool);
+      res.status(201).json({
+        success: true,
+        reservation: {
+          reservationId: r.id,
+          ticketNumber: r.ticketNumber,
+          token: r.token,
+          expiresAt: r.expiresAt,
+        },
+      });
+    } catch (err) {
+      console.error('Reserve contact ticket error:', err);
+      res.status(500).json({ success: false, error: 'Nomor tiket gagal diterbitkan. Coba lagi sebentar lagi.' });
+    }
+  });
+
+  // Publik: kirim form kontak -> case tersimpan dengan nomor terkunci.
   app.post('/api/contact/tickets', contactLimiter, async (req, res) => {
     try {
       // Honeypot anti bot: field tersembunyi yang hanya diisi bot.
@@ -233,7 +411,8 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const name = cleanOneLine(req.body?.name, 80);
       const email = cleanOneLine(req.body?.email, 120).toLowerCase();
-      const subject = cleanOneLine(req.body?.subject, 120) || 'Pertanyaan umum';
+      const subjectOptionRaw = cleanOneLine(req.body?.subject, 80);
+      const customSubject = cleanOneLine(req.body?.customSubject, 80);
       const message = cleanText(req.body?.message, 2000);
 
       if (name.length < 2) {
@@ -242,9 +421,17 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
         return res.status(400).json({ success: false, error: 'Format alamat email tidak valid.' });
       }
-      if (subject.length < 3) {
-        return res.status(400).json({ success: false, error: 'Subjek minimal 3 karakter.' });
+      const { subjects } = await loadSubjects(pool);
+      const matched = subjects.find((x) => x.toLowerCase() === subjectOptionRaw.toLowerCase());
+      const isOther = subjectOptionRaw.toLowerCase() === OTHER_SUBJECT.toLowerCase();
+      if (!matched && !isOther) {
+        return res.status(400).json({ success: false, error: 'Pilih subjek dari daftar yang tersedia.' });
       }
+      if (isOther && customSubject.length < 3) {
+        return res.status(400).json({ success: false, error: 'Isi subjek lainnya minimal 3 karakter.' });
+      }
+      const subjectOption = isOther ? OTHER_SUBJECT : (matched as string);
+      const subject = isOther ? `${OTHER_SUBJECT}: ${customSubject}` : subjectOption;
       if (message.length < 10) {
         return res.status(400).json({
           success: false,
@@ -252,7 +439,40 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         });
       }
 
-      const ticket = await createTicket(pool, { name, email, subject, message });
+      // Klaim nomor terkunci dari saat halaman kontak dibuka.
+      let reserved: TicketReservation | undefined;
+      const reservationId = cleanOneLine(req.body?.reservationId, 80);
+      const reservationToken = String(req.body?.reservationToken || '');
+      if (reservationId || reservationToken) {
+        const store = await loadStore(pool);
+        const existing = store.tickets.find((t) => t.id === reservationId);
+        if (existing) {
+          return res.status(201).json({
+            success: true,
+            ticket: { ticketNumber: existing.ticketNumber, status: existing.status, createdAt: existing.createdAt },
+            message: `Pesan diterima. Nomor tiket Anda ${existing.ticketNumber}, status Menunggu.`,
+          });
+        }
+        const found = store.reservations.find((x) => x.id === reservationId);
+        if (!found || !tokenMatches(reservationToken, found.tokenHash)) {
+          return res.status(400).json({
+            success: false, code: 'TICKET_RESERVATION_INVALID',
+            error: 'Nomor tiket tidak valid. Muat ulang halaman kontak untuk nomor baru.',
+          });
+        }
+        if (found.expiresAt <= new Date().toISOString()) {
+          return res.status(410).json({
+            success: false, code: 'TICKET_RESERVATION_EXPIRED',
+            error: 'Nomor tiket sudah kedaluwarsa. Nomor baru akan diterbitkan, lalu kirim lagi.',
+          });
+        }
+        reserved = found;
+      }
+      const ticket = await createTicket(
+        pool,
+        { name, email, subject, subjectOption, customSubject: isOther ? customSubject : '', message },
+        reserved,
+      );
       res.status(201).json({
         success: true,
         ticket: {
@@ -278,7 +498,13 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         if (t.status in counts) (counts as any)[t.status] += 1;
       }
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ success: true, tickets, counts, statuses: CONTACT_TICKET_STATUSES });
+      const subjectInfo = await loadSubjects(pool);
+      res.json({
+        success: true, tickets, counts, statuses: CONTACT_TICKET_STATUSES,
+        subjects: subjectInfo.subjects, subjectsCustomized: subjectInfo.customized,
+        defaultSubjects: DEFAULT_CONTACT_SUBJECTS, otherSubject: OTHER_SUBJECT,
+        activeReservations: store.reservations.filter((x) => x.expiresAt > new Date().toISOString()).length,
+      });
     } catch (err) {
       console.error('Admin load contact tickets error:', err);
       res.status(500).json({ success: false, error: 'Gagal memuat tiket kontak.' });
@@ -302,6 +528,25 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     } catch (err) {
       console.error('Admin update contact ticket error:', err);
       res.status(500).json({ success: false, error: 'Gagal memperbarui status tiket.' });
+    }
+  });
+
+  // Admin: custom daftar subjek kontak, tersimpan Supabase, berlaku live.
+  // "Lainnya" selalu ada otomatis dan tidak bisa dihapus.
+  app.put('/api/admin/contact-tickets/subjects', async (req, res) => {
+    try {
+      const subjects = sanitizeSubjects(req.body?.subjects);
+      if (!subjects.length) {
+        return res.status(400).json({ success: false, error: 'Daftar subjek minimal 1 pilihan (selain Lainnya).' });
+      }
+      await saveSubjects(pool, subjects);
+      res.json({
+        success: true, subjects, otherSubject: OTHER_SUBJECT,
+        message: 'Daftar subjek kontak diperbarui dan langsung berlaku di halaman kontak.',
+      });
+    } catch (err) {
+      console.error('Admin save contact subjects error:', err);
+      res.status(500).json({ success: false, error: 'Gagal menyimpan daftar subjek.' });
     }
   });
 }
