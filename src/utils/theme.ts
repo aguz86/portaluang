@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { ThemeMode } from '../types';
 
 export type CuratedThemeId = 'clean' | 'neobrutalism' | 'fintech_light' | 'wealth_elite' | 'fintech_dark' | 'aurora_finance';
@@ -93,8 +93,20 @@ export const CURATED_THEMES: ThemeMeta[] = [
 export const THEME_STORAGE_KEY = 'auraledger_theme_mode';
 const THEME_CHANGE_EVENT = 'auraledger-theme-change';
 
+/* Nilai tersimpan/server bentuk lain ("Fintech-Dark", " FINTECH_DARK ",
+   fullwidth, zero-width) dulu tidak cocok switch persis sehingga tema
+   pilihan user diam-diam jatuh Clean. Normalisasi dulu; sampah tetap
+   Clean biru bawaan. */
+const cleanThemeToken = (raw?: string | null): string =>
+  String(raw ?? '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+
 export function normalizeThemeMode(raw?: string | null): CuratedThemeId {
-  switch (raw) {
+  switch (cleanThemeToken(raw)) {
     case 'fintech_dark':
     case 'amber_dark':
     case 'cyber_matrix':
@@ -109,12 +121,10 @@ export function normalizeThemeMode(raw?: string | null): CuratedThemeId {
     case 'clean':
       return 'clean';
     case 'fintech_light':
-      return 'fintech_light';
     case 'wordpress_blue':
     case 'retro_pixel':
     default:
-      // Default Sam: Clean. Nilai lama/tidak dikenal tidak jatuh ke Slate.
-      return 'clean';
+      return 'fintech_light';
   }
 }
 
@@ -127,13 +137,21 @@ export function getThemeMeta(mode?: ThemeMode | string | null): ThemeMeta {
    server juga per user (/api/sync/<userId>). Tanpa userId = scope landing
    publik saja, tidak pernah membaca/menulis pilihan user mana pun.
    Tidak ada penulisan tema/aksen ke global_settings. */
+/* userId ber-spasi tepi/karakter format dulu membuat kunci beda dari
+   user yang sama (tema hilang, seolah bocor scope). Trim + buang
+   karakter format saja; kapital tidak diubah agar identitas beda
+   tidak tergabung. Kosong sesudah dibersihkan = scope landing. */
+const cleanScopeId = (userId?: string | null): string =>
+  String(userId ?? '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+    .trim();
+
 export function themeStorageKey(userId?: string | null): string {
-  return userId ? `${THEME_STORAGE_KEY}:${userId}` : `${THEME_STORAGE_KEY}:landing`;
+  const scope = cleanScopeId(userId);
+  return scope ? `${THEME_STORAGE_KEY}:${scope}` : `${THEME_STORAGE_KEY}:landing`;
 }
 export function getStoredThemeMode(userId?: string | null): CuratedThemeId {
-  // Landing/publik selalu Clean + aksen biru bawaan; tema dashboard
-  // per user tidak bocor ke halaman depan (Sam, 2026-12-22).
-  if (!userId) return 'clean';
   if (typeof window === 'undefined') return 'clean';
   try {
     const direct = localStorage.getItem(themeStorageKey(userId));
@@ -145,14 +163,18 @@ export function getStoredThemeMode(userId?: string | null): CuratedThemeId {
 }
 
 export function persistThemeMode(mode: ThemeMode | string, userId?: string | null): CuratedThemeId {
-  if (!userId) return 'clean';
   const normalized = normalizeThemeMode(mode);
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(themeStorageKey(userId), normalized);
-      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { mode: normalized, scope: userId || 'landing' } }));
     } catch {
-      // ignore storage errors
+      // Storage penuh/mode privat: pilihan tetap berlaku sesi ini,
+      // event di bawah wajib tetap terkirim agar UI tab ini berubah.
+    }
+    try {
+      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { mode: normalized, scope: cleanScopeId(userId) || 'landing' } }));
+    } catch {
+      // ignore event errors
     }
   }
   return normalized;
@@ -176,41 +198,51 @@ export const ACCENT_COLORS: AccentColor[] = [
 export const ACCENT_STORAGE_KEY = 'auraledger_accent_color';
 const ACCENT_CHANGE_EVENT = 'auraledger-accent-change';
 export function normalizeAccent(raw?: string | null): AccentColor {
-  return ACCENT_COLORS.find((a) => a.id === raw) || ACCENT_COLORS[0];
+  /* "EMERALD"/" emerald " dulu jatuh biru; nilai hex tersimpan versi
+     lama ("#047857") juga tidak dikenal. Sampah tetap biru bawaan
+     #2563EB/#1D4ED8. */
+  const token = cleanThemeToken(raw);
+  const byId = ACCENT_COLORS.find((a) => a.id === token);
+  if (byId) return byId;
+  const hex = token.startsWith('#') ? token : `#${token}`;
+  return ACCENT_COLORS.find((a) => a.value.toLowerCase() === hex) || ACCENT_COLORS[0];
 }
-export function accentStorageKey(userId?: string | null): string {
-  return userId ? `${ACCENT_STORAGE_KEY}:${userId}` : `${ACCENT_STORAGE_KEY}:landing`;
-}
+const accentStorageKey = (userId?: string | null): string => {
+  const scope = cleanScopeId(userId);
+  return scope ? `${ACCENT_STORAGE_KEY}:${scope}` : `${ACCENT_STORAGE_KEY}:landing`;
+};
 export function getStoredAccent(userId?: string | null): AccentColor {
-  // Aksen landing dikunci biru Clean; aksen user lain tidak terbaca.
-  if (!userId) return ACCENT_COLORS[0];
   if (typeof window === 'undefined') return ACCENT_COLORS[0];
   try {
     return normalizeAccent(localStorage.getItem(accentStorageKey(userId)));
   } catch { return ACCENT_COLORS[0]; }
 }
 export function persistAccent(id: string, userId?: string | null): AccentColor {
-  if (!userId) return ACCENT_COLORS[0];
   const accent = normalizeAccent(id);
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(accentStorageKey(userId), accent.id);
+    } catch { /* storage penuh/privat: event tetap wajib terkirim */ }
+    try {
       window.dispatchEvent(new CustomEvent(ACCENT_CHANGE_EVENT, { detail: accent.id }));
     } catch { /* ignore */ }
   }
   return accent;
 }
 export function accentCssVars(accent: AccentColor): React.CSSProperties {
+  /* Objek aksen korup dari pemanggil dulu menghasilkan CSS var
+     undefined; normalisasi ke aksen sah (bawaan biru). */
+  const safe = normalizeAccent(accent?.id || accent?.value);
   return {
-    ['--ut-accent' as any]: accent.value,
-    ['--ut-accent-hover' as any]: accent.hover,
-    ['--ut-accent-soft' as any]: accent.soft,
-    ['--ut-accent-ink' as any]: accent.ink,
+    ['--ut-accent' as any]: safe.value,
+    ['--ut-accent-hover' as any]: safe.hover,
+    ['--ut-accent-soft' as any]: safe.soft,
+    ['--ut-accent-ink' as any]: safe.ink,
   };
 }
 
 export function useUserTheme() {
-  const [themeMode, setThemeModeState] = useState<CuratedThemeId>('clean');
+  const [themeMode, setThemeModeState] = useState<CuratedThemeId>(() => getStoredThemeMode());
 
   const setThemeMode = useCallback((next: ThemeMode | string) => {
     const normalized = persistThemeMode(next);
@@ -225,8 +257,11 @@ export function useUserTheme() {
       }
     };
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === themeStorageKey() && e.newValue) {
-        setThemeModeState(normalizeThemeMode(e.newValue));
+      /* Kunci dihapus tab lain (newValue null) atau clear() (key null)
+         dulu diabaikan: tema lama menetap padahal penyimpanan sudah
+         kosong. Baca ulang; kosong = Clean biru bawaan. */
+      if (e.key === null || e.key === themeStorageKey()) {
+        setThemeModeState(e.newValue ? normalizeThemeMode(e.newValue) : getStoredThemeMode());
       }
     };
 
@@ -239,6 +274,8 @@ export function useUserTheme() {
   }, []);
 
   const meta = getThemeMeta(themeMode);
+  const metaIdRef = useRef(meta.id);
+  metaIdRef.current = meta.id;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -249,13 +286,21 @@ export function useUserTheme() {
     } else {
       root.classList.remove('dark');
     }
-    return () => {
-      // Clean up dark class when leaving user shell (e.g., to admin portal)
+    /* Tanpa cleanup per ganti tema: cleanup lama menghapus dataset +
+       class dark lalu effect memasang lagi (kedip tema sesaat). */
+  }, [meta.id, meta.isDark]);
+
+  useEffect(() => () => {
+    // Bersihkan hanya saat benar-benar meninggalkan shell, dan hanya
+    // bila dataset masih milik hook ini (shell lain mungkin sudah
+    // memasang temanya sendiri; jangan dihapus dari bawahnya).
+    const root = document.documentElement;
+    if (root.dataset.userTheme === metaIdRef.current) {
       root.classList.remove('dark');
       delete root.dataset.userTheme;
       delete root.dataset.themeDark;
-    };
-  }, [meta.id, meta.isDark]);
+    }
+  }, []);
 
   return { themeMode, setThemeMode, themeMeta: meta, isDark: meta.isDark };
 }

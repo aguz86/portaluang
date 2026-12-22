@@ -67,8 +67,124 @@ function verifyTokenOnce(cleanToken: string): Promise<VerifyResult> {
 function safeNextPath(value: string) {
   // Salin-tempel fullwidth/zero-width dinormalisasi dulu; cek keamanan
   // di bawah tetap berlaku pada bentuk ternormalisasi.
-  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
   if (!value || value.length > 512) return "";
+  // Spasi tepi / awalan "./" relatif dari salin-tempel adalah tujuan sama.
+  // Salin dari chat/dokumen bisa terbungkus kurung/kutip/markdown
+  // ("(/app/dashboard)", "[Afiliate](/affiliate)") atau ter-encode
+  // utuh ("%2Faffiliate") dari tautan yang dibungkus ulang: kupas/
+  // decode sekali, lalu semua cek keamanan di bawah tetap berlaku
+  // pada hasil akhirnya (%2Fapp%2F..%2Fadmin tetap ditolak).
+  // Bungkus kode/penekanan/daftar dari chat ("**/affiliate**",
+  // "`/app/dashboard`", "- /checkout") dan tanda baca akhir kalimat
+  // pada pathname ("/affiliate.", "(/checkout),") adalah tujuan sama;
+  // isi query/fragment tidak dipotong. Penanda daftar hanya dilepas
+  // bila sisanya berbentuk rute/tautan markdown.
+  for (let i = 0; i < 4; i++) {
+    const before = value;
+    value = value.replace(/([`*_~>)\]])[,;:!?]+$/, "$1").trim();
+    const quote = value.match(/^(?:>\s*)+(.+)$/);
+    if (quote && (/^\S+$/.test(quote[1]) || /^\[[^\]]*\]\(/.test(quote[1]))) value = quote[1].trim();
+    const list = value.match(/^(?:[-*+\u2022]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/);
+    if (list && (/^\S+$/.test(list[1]) || /^(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=\-,;\u2192]\s*\S+$/i.test(list[1]) || /^\[[^\]]*\]\(/.test(list[1]))) value = list[1].trim();
+    // Label salin chat ("Next: /affiliate", "Tujuan = /checkout"),
+    // awalan emoji, dan BBCode forum ("[url=/affiliate]Afiliasi[/url]")
+    // adalah tujuan sama; label hanya dilepas bila sisanya satu
+    // token rute/tautan markdown, cek keamanan tetap berlaku.
+    const bbNext = value.match(/^\[url=(.+)\][^\[]*\[\/url\]$/i) || value.match(/^\[url\](.+)\[\/url\]$/i);
+    if (bbNext) value = bbNext[1].trim();
+    // Tempelan terstruktur (JSON {"next":"/affiliate"} atau XML
+    // <url>/affiliate</url>) adalah tujuan sama; cek keamanan di
+    // bawah tetap berlaku ({"next":"/admin"} tetap ditolak).
+    // Ekspor CMS nyata bisa multi-field ({"label":"Afiliasi",
+    // "next":"/affiliate"}), XML ber-atribut (<url href="/affiliate"/>),
+    // atau ber-pembungkus: sebelumnya ditolak. Dua field tujuan
+    // sekaligus ambigu, jadi tidak diam-diam memilih salah satu.
+    const jsonNextValues = /^\[?\s*\{[\s\S]*\}\s*\]?$/.test(value)
+      ? [...value.matchAll(/(?<![A-Za-z0-9_])["']?(?:next|tujuan|redirect|url|path|redirect_?url|next_?path|return_?to|return_?url|destination|target_?url|callback_?url|target)["']?\s*:\s*["']([^"']+)["']/gi)].map((m) => m[1].trim().replace(/\\\//g, "/"))
+      : [];
+    const xmlNextValues = /^<[\s\S]*>$/.test(value)
+      ? [
+          ...[...value.matchAll(/<(url|next|redirect|path|destination|target|callback)(?:\s[^>]*)?>([^<>]+)<\/\1>/gi)].map((m) => m[2].trim()),
+          ...[...value.matchAll(/<(?:url|next|redirect|path|destination|target|callback)\s[^>]*(?:href|path|to|value)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)].map((m) => (m[1] ?? m[2]).trim()),
+        ].map((v) => v.replace(/&amp;/gi, "&"))
+      : [];
+    const uniqueJsonNext = [...new Set(jsonNextValues)];
+    const uniqueXmlNext = [...new Set(xmlNextValues)];
+    const structuredNext = uniqueJsonNext.length === 1 ? uniqueJsonNext[0] : uniqueXmlNext.length === 1 ? uniqueXmlNext[0] : "";
+    if (structuredNext && /^\S+$/.test(structuredNext)) value = structuredNext;
+    // Konfigurasi multiline YAML/INI ("label: Afiliasi\nnext: /affiliate",
+    // "[auth]\nredirect_url=/checkout") adalah tujuan sama; kunci env
+    // NEXT_URL/REDIRECT_URL/return_url/url sebelumnya jatuh ke
+    // dashboard. Hanya diambil bila tepat satu baris tujuan dan baris
+    // lain berbentuk seksi/kunci=nilai; cek keamanan tetap berlaku
+    // (next_url=/admin dan redirect_url=//evil.com tetap ditolak).
+    if (/\n/.test(value)) {
+      const lines = value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const nextLines = lines.map((l) => l.match(/^(?:[-*+]\s+)?(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=]\s*(\S+)$/i)?.[1]).filter(Boolean);
+      const configNext = nextLines.length === 1 ? nextLines[0] : "";
+      if (configNext && lines.length >= 2 && lines.length <= 8 && lines.every((l) => /^\[[^\]]+\]$/.test(l) || /^(?:[-*+]\s+)?[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)?\s*[:=]\s*\S.*$/.test(l))) value = configNext;
+    }
+    // Baris tabel markdown salin dokumen ("| Tujuan | /affiliate |")
+    // adalah tujuan sama; cek keamanan di bawah tetap berlaku
+    // ("| Tujuan | /admin |" tetap ditolak).
+    const tableNext = value.match(/^\|\s*(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*\|\s*(\S+)\s*\|$/i);
+    if (tableNext) value = tableNext[1].trim();
+    const labelNext = value.match(/^(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=\-,;\u2192]\s*(.+)$/i);
+    if (labelNext && (/^\S+$/.test(labelNext[1]) || /^\[[^\]]*\]\(/.test(labelNext[1]))) value = labelNext[1].trim();
+    const emojiNext = value.match(/^(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s*)+(.+)$/u);
+    if (emojiNext && (/^\S+$/.test(emojiNext[1]) || /^\[[^\]]*\]\(/.test(emojiNext[1]))) value = emojiNext[1].trim();
+    const emph = value.match(/^(?:``(.+)``|`([^`]+)`|\*\*(.+)\*\*|__(.+)__|~~(.+)~~|\*([^*]+)\*|_([^_]+)_)$/);
+    if (emph) value = (emph[1] ?? emph[2] ?? emph[3] ?? emph[4] ?? emph[5] ?? emph[6] ?? emph[7]).trim();
+    if (value === before) break;
+  }
+  const anchorNext = value.match(/^<a\s[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>.*<\/a>$/i);
+  if (anchorNext) value = (anchorNext[1] ?? anchorNext[2] ?? anchorNext[3]).replace(/&amp;/gi, "&").trim();
+  const mdNext = value.match(/^\[[^\]]*\]\(\s*<?([^()\s<>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/);
+  if (mdNext) value = mdNext[1];
+  for (let i = 0; i < 4; i++) {
+    if (/^\([^()\s]+\)$/.test(value) || /^\[[^\[\]\s]+\]$/.test(value)
+      || /^'[^'\s]+'$/.test(value) || /^"[^"\s]+"$/.test(value)
+      || /^\u201c[^\u201c\u201d\s]+\u201d$/.test(value) || /^\u00ab[^\u00ab\u00bb\s]+\u00bb$/.test(value)
+      || /^\u2039[^\u2039\u203a\s]+\u203a$/.test(value)) value = value.slice(1, -1);
+    else break;
+  }
+  if (!/[?#]/.test(value)) value = value.replace(/[,;:!?]+$/, "").replace(/(?<![./])\.$/, "");
+  // Tautan penuh host sendiri hasil salin dari browser/chat
+  // ("https://portaluang.id/affiliate") adalah tujuan internal sama:
+  // ambil path-nya saja, cek keamanan di bawah tetap berlaku. Host
+  // penyamar (portaluang.id.evil.com, portaluang.id@evil.com) tidak
+  // cocok pola ini dan tetap ditolak cek prefix.
+  // Bentuk salin lain host sendiri yang sama: tanpa skema
+  // ("portaluang.id/affiliate"), protocol-relative
+  // ("//portaluang.id/affiliate"), dan titik akar FQDN
+  // ("https://portaluang.id./affiliate") sebelumnya jatuh ke dashboard.
+  // Host penyamar tetap tidak cocok: sesudah "portaluang.id" hanya
+  // boleh titik akar tunggal lalu port baku/garis miring/akhir.
+  // URL host sendiri ter-encode utuh hasil salin tautan dibungkus ulang
+  // ("https%3A%2F%2Fportaluang.id%2Faffiliate", "%2F%2Fportaluang.id%2Faffiliate")
+  // sebelumnya jatuh ke dashboard: decode sekali sebelum cek host,
+  // semua cek keamanan di bawah tetap berlaku pada hasil decode.
+  value = value.replace(/&#(\d+);|&#x([0-9a-f]+);/gi, (m, dec, hex) => { const ch = String.fromCharCode(parseInt(dec || hex, dec ? 10 : 16)); return /[\/:.?#=&%]/.test(ch) ? ch : m; });
+  if (/^(?:https?%3a)?%2f%2f/i.test(value)) { try { value = decodeURIComponent(value); } catch { /* bentuk rusak ditolak cek prefix */ } }
+  const fullUrl = value.match(/^(?:https?:)?\/\/(?:www\.)?portaluang\.id\.?(?::(?:443|80))?(\/[^\s]*)?$/i)
+    || value.match(/^(?:www\.)?portaluang\.id\.?(?::(?:443|80))?(\/[^\s]*)?$/i);
+  if (fullUrl) value = fullUrl[1] || "/";
+  if (/^%2f/i.test(value)) { try { value = decodeURIComponent(value); } catch { /* bentuk rusak ditolak cek prefix */ } }
+  // Huruf pathname ter-encode persen ("/%61ffiliate", "/app/dash%62oard")
+  // dari tautan dibungkus ulang adalah rute sama: decode hanya karakter
+  // tak-tercadang di pathname, %2f/%5c tetap ditolak cek di bawah dan
+  // %2e yang membentuk ".." tetap ditolak cek segmen.
+  {
+    const cut = value.search(/[?#]/);
+    const head = cut === -1 ? value : value.slice(0, cut);
+    const tail = cut === -1 ? "" : value.slice(cut);
+    value = head.replace(/%([0-9a-f]{2})/gi, (m, hex) => {
+      const ch = String.fromCharCode(parseInt(hex, 16));
+      return /[A-Za-z0-9\-._~]/.test(ch) ? ch : m;
+    }) + tail;
+  }
+  while (value.startsWith("./")) value = value.slice(2);
   // Relatif tanpa garis miring awal / segmen pertama berkapital dari
   // tautan email salin-tempel dikanonikkan seperti halaman auth lain.
   if (/^(checkout|app|affiliate)(\/|\?|#|$)/i.test(value)) value = "/" + value;
@@ -82,9 +198,11 @@ function safeNextPath(value: string) {
   if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
   if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
-  if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
-  if (pathname.includes("//")) return "";
-  return value;
+  if (pathname.split("/").some((seg) => seg === "..")) return "";
+  // "//" / segmen "." di tengah rute internal sah dikanonikkan;
+  // ".." tetap ditolak, "//" awal tidak lolos cek prefix.
+  let cleanPath = pathname; for (let i = 0; i < 8; i++) { const before = cleanPath; cleanPath = cleanPath.replace(/\/{2,}/g, "/").replace(/\/\.\//g, "/").replace(/\/\.$/, ""); if (cleanPath === before) break; }
+  return cleanPath + value.slice(pathname.length);
 }
 
 export default function VerifyEmail() {

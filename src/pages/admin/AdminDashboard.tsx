@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import {
   Users,
@@ -49,20 +49,118 @@ const INTEGRATION_ICONS: Record<string, React.ReactNode> = {
   payloadCms: <Layers aria-hidden="true" className="w-4 h-4 text-[#2563EB]" />,
 };
 
-const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
-const asBool = (value: unknown): boolean => value === true || value === 'true';
-const asCount = (value: unknown, fallback = 0): number => {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+// __helpers_start
+const foldDigits = (v: string) => v.normalize('NFKC').replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (c) => {
+  const cp = c.codePointAt(0) || 48;
+  const bases = [0x660, 0x6F0, 0x966, 0x9E6, 0xE50];
+  const base = bases.find((b) => cp >= b && cp <= b + 9) || 48;
+  return String(cp - base);
+});
+const cleanText = (v: unknown, cap: number): string => typeof v === 'string'
+  ? Array.from(foldDigits(v).replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').replace(/\s+/g, ' ').trim()).slice(0, cap).join('')
+  : '';
+// Nama gateway tidak ditampilkan ke siapa pun di UI (aturan Sam); kunci internal tetap.
+const hideGateway = (t: string) => t.replace(/duitku/gi, 'pembayaran');
+const cleanShown = (v: unknown, cap: number) => hideGateway(cleanText(v, cap));
+const cleanError = (v: unknown, fallback: string) => cleanShown(v, 300) || fallback;
+const unwrapData = (v: any) => { let d = v; for (let i = 0; i < 2 && typeof d === 'string'; i++) { try { d = JSON.parse(d); } catch { break; } } return d; };
+// Boolean bentuk kata/angka/fullwidth dua arah: "false"/"nonaktif" tidak pernah jadi true,
+// "001"/"enabled"/"aktif" tidak lagi terbaca terputus.
+const boolValue = (v: unknown): boolean => {
+  if (v === true || v === 1) return true;
+  if (typeof v !== 'string') return false;
+  const t = foldDigits(v).trim().toLowerCase();
+  return ['true', '1', '001', 'yes', 'ya', 'on', 'aktif', 'active', 'enabled', 'connected', 'terhubung', 'configured'].includes(t);
 };
-// Tanggal kalender Asia/Jakarta (YYYY-MM-DD), bukan UTC perangkat/server.
-const jakartaDate = (date: Date): string =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+// Hitungan ketat: hex/array/boolean ditolak, grup ribuan "1.000"/"1,000" dan fullwidth terbaca.
+const parseCount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.floor(v) : NaN;
+  if (typeof v !== 'string') return NaN;
+  const t = foldDigits(v).trim();
+  if (/^\d+$/.test(t)) return Number(t);
+  if (/^\d{1,3}([.,]\d{3})+$/.test(t)) return Number(t.replace(/[.,]/g, ''));
+  return NaN;
+};
+// Nominal ketat: "49.000" bukan 49, "Rp49.000"/"50rb"/"1,5jt"/fullwidth terbaca, hex/boolean 0.
+const parseMoney = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : 0;
+  if (typeof v !== 'string') return 0;
+  let t = foldDigits(v).trim().toLowerCase().replace(/^(rp|idr)\s*/, '').replace(/\s+/g, '');
+  const suf = t.match(/^(.*?)(rb|ribu|jt|juta|k|miliar|m)$/);
+  if (suf) {
+    const mult = ['rb', 'ribu', 'k'].includes(suf[2]) ? 1e3 : ['jt', 'juta'].includes(suf[2]) ? 1e6 : 1e9;
+    const base = Number(suf[1].replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(base) && base > 0 ? base * mult : 0;
+  }
+  if (/^\d{1,3}([.,]\d{3})+([.,]00)?$/.test(t)) t = t.replace(/([.,]00)$/, '').replace(/[.,]/g, '');
+  else if (/^\d+[.,]00$/.test(t)) t = t.slice(0, -3);
+  else if (!/^\d+$/.test(t)) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+// Tanggal ketat: epoch detik/ms, ISO pecahan detik, impor dd/mm/yyyy; 2026-02-31 tidak rollover.
+const parseDateMs = (v: unknown): number => {
+  if (typeof v === 'number' || (typeof v === 'string' && /^\d{10,13}$/.test(foldDigits(v).trim()))) {
+    const n = Number(typeof v === 'string' ? foldDigits(v).trim() : v);
+    if (!Number.isFinite(n) || n <= 0) return NaN;
+    return n < 1e12 ? n * 1000 : n;
+  }
+  if (typeof v !== 'string' || !v.trim()) return NaN;
+  const t = foldDigits(v).trim();
+  const imp = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (imp) {
+    const [d, mo, y] = [Number(imp[1]), Number(imp[2]), Number(imp[3])];
+    const chk = new Date(Date.UTC(y, mo - 1, d));
+    if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return NaN;
+    return Date.UTC(y, mo - 1, d) - 7 * 3600000; // tengah malam WIB
+  }
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/);
+  if (m) {
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const chk = new Date(Date.UTC(y, mo - 1, d));
+    if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return NaN;
+    if (m[4] && (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] || 0) > 59)) return NaN;
+  } else return NaN;
+  const ms = new Date(t).getTime();
+  return Number.isFinite(ms) ? ms : NaN;
+};
+// Tanggal kalender Asia/Jakarta (YYYY-MM-DD) via formatToParts (urutan en-CA tidak dijamin).
+const jakartaDate = (date: Date): string => {
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((x) => x.type === type)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+};
+// Kunci integrasi kapital/alias/fullwidth dikanonikkan agar ikon + dedupe benar.
+const canonKey = (v: unknown): string => {
+  const k = cleanText(v, 40).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const alias: Record<string, string> = {
+    database: 'database', db: 'database', supabase: 'database',
+    duitku: 'duitku', payment: 'duitku', pembayaran: 'duitku', gateway: 'duitku',
+    email: 'email', smtp: 'email', mail: 'email',
+    telegram: 'telegram', tg: 'telegram', telegrambot: 'telegram',
+    ai: 'ai', gemini: 'ai',
+    meta: 'meta', metapixel: 'meta', pixel: 'meta',
+    payloadcms: 'payloadCms', cms: 'payloadCms',
+  };
+  return alias[k] || k;
+};
+const isPaidStatus = (v: unknown): boolean =>
+  ['success', 'paid', 'settled', 'settlement', 'lunas', 'berhasil', 'completed', 'complete']
+    .includes(cleanText(v, 30).toLowerCase().replace(/[\s-]+/g, '_'));
+// Badge registrasi jujur: dulu selalu "Active" walau kadaluarsa/dibatalkan.
+const userBadge = (row: any, now: number): string => {
+  const sub = row?.subscription && typeof row.subscription === 'object' ? row.subscription : {};
+  const st = cleanText(sub.status ?? row?.status, 30).toLowerCase();
+  if (['cancelled', 'canceled', 'suspended', 'inactive', 'nonaktif', 'dibatalkan'].includes(st)) return 'Inactive';
+  const exp = parseDateMs(sub.expiresAt ?? row?.expiresAt);
+  if (Number.isFinite(exp) && exp <= now) return 'Expired';
+  if (['expired', 'kadaluarsa', 'kedaluwarsa'].includes(st)) return 'Expired';
+  return 'Active';
+};
+// __helpers_end
 
 export const AdminDashboard: React.FC = () => {
   const [userCount, setUserCount] = useState(0);
@@ -74,49 +172,67 @@ export const AdminDashboard: React.FC = () => {
   const [txError, setTxError] = useState(false);
   const integrationsSeqRef = useRef(0);
   const dashboardSeqRef = useRef(0);
+  const dashboardBusyRef = useRef(false);
 
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [connectedCount, setConnectedCount] = useState(0);
-  const [totalIntegrations, setTotalIntegrations] = useState(7);
+  const [totalIntegrations, setTotalIntegrations] = useState(0);
   const [checkingIntegrations, setCheckingIntegrations] = useState(true);
   const [integrationsError, setIntegrationsError] = useState('');
 
-  const fetchIntegrationsStatus = useCallback(async (forceRefresh = false) => {
+  const getToken = () => { try { return localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''; } catch { return ''; } };
+  const clearToken = () => { try { localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken'); } catch { /* mode privat */ } };
+  const fetchTimed = async (url: string, token: string) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      return await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal });
+    } finally { clearTimeout(timer); }
+  };
+
+  const fetchIntegrationsStatus = useCallback(async (forceRefresh = false, silent = false) => {
     const seq = ++integrationsSeqRef.current;
-    const adminToken = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
+    const adminToken = getToken();
     if (!adminToken) {
       setCheckingIntegrations(false);
       setIntegrationsError('Sesi admin tidak ditemukan. Silakan login ulang di /admin/login.');
       return;
     }
-    setCheckingIntegrations(true);
-    setIntegrationsError('');
+    if (!silent) { setCheckingIntegrations(true); setIntegrationsError(''); }
     try {
-      const res = await fetch(`/api/admin/integrations-status${forceRefresh ? '?refresh=1' : ''}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
+      const res = await fetchTimed(`/api/admin/integrations-status${forceRefresh ? '?refresh=1' : ''}`, adminToken);
       if (seq !== integrationsSeqRef.current) return;
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
+        clearToken();
         setIntegrationsError('Sesi admin kedaluwarsa. Silakan logout lalu login ulang.');
         return;
       }
-      const data = await res.json().catch(() => null);
+      const data = unwrapData(await res.json().catch(() => null));
       if (seq !== integrationsSeqRef.current) return;
-      if (res.ok && data?.success) {
+      if (res.ok && data?.success === true) {
+        const seenKeys = new Set<string>();
         const rows: IntegrationItem[] = (Array.isArray(data.integrations) ? data.integrations : [])
-          .filter((row: any) => row && typeof row === 'object' && asText(row.key))
+          .filter((row: any) => row && typeof row === 'object' && !Array.isArray(row) && canonKey(row.key))
           .map((row: any) => ({
-            key: asText(row.key),
-            name: asText(row.name) || asText(row.key),
-            configured: asBool(row.configured),
-            connected: asBool(row.connected),
-            detail: asText(row.detail),
-          }));
+            key: canonKey(row.key),
+            name: cleanShown(row.name, 80) || cleanShown(row.key, 80),
+            configured: boolValue(row.configured),
+            connected: boolValue(row.connected),
+            detail: cleanShown(row.detail, 300),
+          }))
+          .filter((row: IntegrationItem) => { if (seenKeys.has(row.key)) return false; seenKeys.add(row.key); return true; })
+          .slice(0, 50);
         setIntegrations(rows);
-        setConnectedCount(Math.min(asCount(data.connectedCount), Math.max(rows.length, asCount(data.totalCount, 7))));
-        setTotalIntegrations(Math.max(asCount(data.totalCount, 7), rows.length));
+        // Kartu yang tampil adalah kebenaran hitungan konek; total server hanya bila sah.
+        const serverTotal = parseCount(data.totalCount);
+        const total = Math.max(rows.length, Number.isFinite(serverTotal) ? serverTotal : 0);
+        const serverConnected = parseCount(data.connectedCount);
+        setConnectedCount(rows.length > 0
+          ? rows.filter((r) => r.connected).length
+          : Math.min(Number.isFinite(serverConnected) ? serverConnected : 0, total));
+        setTotalIntegrations(total);
       } else {
-        setIntegrationsError(asText(data?.error) || `Gagal memeriksa status integrasi (HTTP ${res.status}). Coba lagi sebentar lagi.`);
+        setIntegrationsError(cleanError(data?.error, `Gagal memeriksa status integrasi (HTTP ${res.status}). Coba lagi sebentar lagi.`));
       }
     } catch (err) {
       if (seq !== integrationsSeqRef.current) return;
@@ -127,11 +243,13 @@ export const AdminDashboard: React.FC = () => {
     }
   }, []);
 
-  const fetchDashboardData = useCallback(async () => {
+  const fetchDashboardData = useCallback(async (silent = false) => {
+    if (dashboardBusyRef.current) return;
+    dashboardBusyRef.current = true;
     const seq = ++dashboardSeqRef.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
-      const adminToken = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
+      const adminToken = getToken();
       if (!adminToken) {
         setUsersError(true);
         setTxError(true);
@@ -139,43 +257,62 @@ export const AdminDashboard: React.FC = () => {
       }
 
       const [usersRes, txRes] = await Promise.all([
-        fetch('/api/admin/users', {
-          headers: { Authorization: `Bearer ${adminToken}` },
-        }).catch(() => null),
-        fetch('/api/admin/duitku/transactions', {
-          headers: { Authorization: `Bearer ${adminToken}` },
-        }).catch(() => null),
+        fetchTimed('/api/admin/users', adminToken).catch(() => null),
+        fetchTimed('/api/admin/duitku/transactions', adminToken).catch(() => null),
       ]);
+      if (usersRes?.status === 401 || usersRes?.status === 403 || txRes?.status === 401 || txRes?.status === 403) clearToken();
       if (seq !== dashboardSeqRef.current) return;
 
-      const usersData = usersRes ? await usersRes.json().catch(() => null) : null;
+      const usersData = usersRes ? unwrapData(await usersRes.json().catch(() => null)) : null;
       if (seq !== dashboardSeqRef.current) return;
-      if (usersRes?.ok && usersData?.success && Array.isArray(usersData.users)) {
-        const rows = usersData.users.filter((row: any) => row && typeof row === 'object');
-        setUsers(rows);
+      if (usersRes?.ok && usersData?.success === true && Array.isArray(usersData.users)) {
+        const now = Date.now();
+        const seenUsers = new Set<string>();
+        const rows = usersData.users
+          .filter((row: any) => row && typeof row === 'object' && !Array.isArray(row))
+          .filter((row: any) => {
+            const k = (cleanText(row.email, 254) || cleanText(row.id, 120)).toLowerCase();
+            if (!k) return true;
+            if (seenUsers.has(k)) return false;
+            seenUsers.add(k);
+            return true;
+          })
+          .map((row: any) => {
+            const ts = parseDateMs(row.createdAt);
+            return { row, ts: Number.isFinite(ts) && ts <= now + 86400000 ? ts : 0 };
+          })
+          .sort((a: any, b: any) => b.ts - a.ts)
+          .map((x: any) => x.row);
+        setUsers(rows.slice(0, 5));
         setUserCount(rows.length);
         setUsersError(false);
       } else {
         setUsersError(true);
       }
 
-      const txData = txRes ? await txRes.json().catch(() => null) : null;
+      const txData = txRes ? unwrapData(await txRes.json().catch(() => null)) : null;
       if (seq !== dashboardSeqRef.current) return;
-      if (txRes?.ok && txData?.success && Array.isArray(txData.transactions)) {
+      if (txRes?.ok && txData?.success === true && Array.isArray(txData.transactions)) {
         const todayStr = jakartaDate(new Date());
-        const rows = txData.transactions.filter((row: any) => row && typeof row === 'object');
+        const seenTx = new Set<string>();
+        const rows = txData.transactions
+          .filter((row: any) => row && typeof row === 'object' && !Array.isArray(row))
+          .filter((row: any) => {
+            const k = cleanText(row.id ?? row.invoiceId ?? row.orderId, 120);
+            if (!k) return true;
+            if (seenTx.has(k)) return false;
+            seenTx.add(k);
+            return true;
+          });
         const todays = rows.filter((t: any) => {
-          const created = new Date(asText(t.createdAt));
-          return !Number.isNaN(created.getTime()) && jakartaDate(created) === todayStr;
+          const ms = parseDateMs(t.createdAt);
+          return Number.isFinite(ms) && jakartaDate(new Date(ms)) === todayStr;
         });
         setTxCountToday(todays.length);
         const paidTotal = rows
-          .filter((t: any) => asText(t.status).toUpperCase() === 'SUCCESS')
-          .reduce((acc: number, t: any) => {
-            const amount = Number(t.amount);
-            return acc + (Number.isFinite(amount) && amount > 0 ? amount : 0);
-          }, 0);
-        setTotalRevenue(paidTotal);
+          .filter((t: any) => isPaidStatus(t.status))
+          .reduce((acc: number, t: any) => acc + parseMoney(t.amount), 0);
+        setTotalRevenue(Number.isFinite(paidTotal) ? paidTotal : 0);
         setTxError(false);
       } else {
         setTxError(true);
@@ -186,40 +323,44 @@ export const AdminDashboard: React.FC = () => {
       setUsersError(true);
       setTxError(true);
     } finally {
+      dashboardBusyRef.current = false;
       if (seq === dashboardSeqRef.current) setLoading(false);
     }
   }, []);
 
   const realtime = useAdminRealtime(
     useCallback(async () => {
-      await Promise.all([fetchDashboardData(), fetchIntegrationsStatus(false)]);
+      await Promise.all([fetchDashboardData(true), fetchIntegrationsStatus(false, true)]);
     }, [fetchDashboardData, fetchIntegrationsStatus]),
   );
+
+  // Unmount: respons yang masih terbang tidak menulis state komponen mati.
+  useEffect(() => () => { dashboardSeqRef.current++; integrationsSeqRef.current++; }, []);
 
   const stats = [
     {
       label: 'Total Users',
       to: '/admin/users',
       value: loading ? '...' : usersError ? '—' : userCount.toString(),
-      icon: <Users className="w-5 h-5" />,
+      icon: <Users aria-hidden="true" className="w-5 h-5" />,
     },
     {
       label: 'Paid Revenue',
       to: '/admin/payments',
       value: loading ? '...' : txError ? '—' : `Rp ${totalRevenue.toLocaleString('id-ID')}`,
-      icon: <DollarSign className="w-5 h-5" />,
+      icon: <DollarSign aria-hidden="true" className="w-5 h-5" />,
     },
     {
       label: 'Integrasi Konek',
       to: '/admin/connection-monitor',
       value: checkingIntegrations ? '...' : integrationsError ? '—' : `${connectedCount}/${totalIntegrations}`,
-      icon: <TrendingDown className="w-5 h-5" />,
+      icon: <TrendingDown aria-hidden="true" className="w-5 h-5" />,
     },
     {
       label: "Today's TX",
       to: "/admin/transactions",
       value: loading ? '...' : txError ? '—' : txCountToday.toString(),
-      icon: <ReceiptText className="w-5 h-5" />,
+      icon: <ReceiptText aria-hidden="true" className="w-5 h-5" />,
     },
   ];
 
@@ -260,7 +401,9 @@ export const AdminDashboard: React.FC = () => {
           <button
             type="button"
             onClick={() => fetchDashboardData()}
-            className="min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950"
+            disabled={loading}
+            aria-busy={loading}
+            className="min-h-[44px] px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950"
           >
             Coba Lagi
           </button>
@@ -322,7 +465,7 @@ export const AdminDashboard: React.FC = () => {
                     labelUnconfigured="BELUM DISET"
                   />
                 </div>
-                <p className="text-xs text-stone-400 leading-relaxed">{item.detail}</p>
+                <p className="text-xs text-stone-400 leading-relaxed break-words">{item.detail}</p>
               </Link>
             ))}
           </div>
@@ -333,14 +476,14 @@ export const AdminDashboard: React.FC = () => {
         {stats.map((stat, i) => (
           <Link key={i} to={stat.to} aria-label={`${stat.label}: buka menu terkait`} className="block bg-stone-900 border border-stone-800 rounded-2xl p-5 shadow-sm transition hover:border-stone-600 hover:bg-stone-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
             <div className="flex justify-between items-start">
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm font-medium text-stone-400">{stat.label}</p>
-                <p className="text-2xl font-bold text-stone-100 mt-2">{stat.value}</p>
+                <p className="text-2xl font-bold text-stone-100 mt-2 break-words">{stat.value}</p>
               </div>
-              <div className="p-2 bg-stone-800 rounded-xl text-stone-400">{stat.icon}</div>
+              <div className="p-2 bg-stone-800 rounded-xl text-[#2563EB] shrink-0">{stat.icon}</div>
             </div>
             <div className="mt-4 flex items-center text-xs font-semibold text-[#2563EB]">
-              <Activity className="w-3 h-3 mr-1" />
+              <Activity aria-hidden="true" className="w-3 h-3 mr-1" />
               Real-time Tracker
             </div>
           </Link>
@@ -359,11 +502,12 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-sm text-stone-500 text-center py-4">Belum ada pengguna terdaftar.</p>
             ) : (
               users.slice(0, 5).map((user: any, i: number) => {
-                const label = asText(user.email) || asText(user.name) || asText(user.id) || 'Unknown User';
+                const label = cleanText(user.email, 254) || cleanText(user.name, 100) || cleanText(user.id, 120) || 'Unknown User';
                 const planName =
                   user.subscription && typeof user.subscription === 'object'
-                    ? asText(user.subscription.planName)
+                    ? cleanText(user.subscription.planName, 80)
                     : '';
+                const badge = userBadge(user, Date.now());
                 return (
                 <Link
                   key={`${label}-${i}`}
@@ -381,7 +525,7 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                   </div>
                   <span className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider rounded bg-stone-800 text-stone-300 shrink-0">
-                    Active
+                    {badge}
                   </span>
                 </Link>
                 );
@@ -425,7 +569,7 @@ export const AdminDashboard: React.FC = () => {
             ) : (
               <div className="flex items-start gap-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
                 <div className="mt-0.5 text-emerald-500">
-                  <CheckCircle2 className="w-5 h-5" />
+                  <CheckCircle2 aria-hidden="true" className="w-5 h-5" />
                 </div>
                 <div>
                   <p className="text-sm font-bold text-emerald-400">Semua Sistem Normal</p>

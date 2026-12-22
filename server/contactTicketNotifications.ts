@@ -54,16 +54,39 @@ const escapeHtml = (value: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+// Karakter format/bidi/kontrol dari salin-tempel atau payload korup dulu
+// lolos ke subjek email + isi HTML: nama/subjek bisa tampil terbalik arah
+// atau kosong tak terlihat, dan subjek membawa kontrol selain CRLF.
+// NFKC menyamakan fullwidth; baris baru isi pesan dipertahankan.
+const FORMAT_RE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+const foldText = (value: unknown): string =>
+  (typeof value === 'string' ? value : '').normalize('NFKC').replace(FORMAT_RE, '');
+
 const oneLine = (value: unknown, max = 120) =>
   Array.from(
-    (typeof value === 'string' ? value : '')
-      .replace(/[\r\n]+/g, ' ')
+    foldText(value)
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim(),
   ).slice(0, max).join('');
 
-const text = (value: unknown, fallback = '') =>
-  typeof value === 'string' && value.trim() ? value : fallback;
+const text = (value: unknown, fallback = '') => {
+  const clean = foldText(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  return clean.trim() ? clean : fallback;
+};
+
+const bodyText = (value: unknown, max = 20_000) =>
+  Array.from(text(value)).slice(0, max).join('').trim();
+
+// Bahasa/status tersimpan bentuk lain (EN, en-US, fullwidth, " Approved ")
+// dulu jatuh Indonesia/Pending walau tiketnya Inggris/sudah disetujui.
+const langOf = (ticket: ContactTicket): 'id' | 'en' =>
+  foldText(ticket?.lang).trim().toLowerCase().startsWith('en') ? 'en' : 'id';
+
+const statusOf = (ticket: ContactTicket): ContactTicketStatus => {
+  const clean = foldText(ticket?.status).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return (Object.prototype.hasOwnProperty.call(STATUS_LABEL, clean) ? clean : 'pending') as ContactTicketStatus;
+};
 
 // Setegas email akun: .a@b.co, a..b@c.co, a@-domain-.com, a@c..com ditolak,
 // TLD punycode xn--... sah. Alamat kepanjangan ditolak utuh, tidak dipotong
@@ -84,17 +107,71 @@ const isValidEmail = (value: unknown): value is string => {
   return /^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(tld);
 };
 
+// Alamat tempelan admin/pengirim bentuk header "Nama <a@b.co>", tautan
+// mailto (termasuk %40 + query), kurung/kutip chat, fullwidth, dan titik
+// akar FQDN dulu ditolak: email admin tidak terkirim ke siapa pun dan
+// konfirmasi user gagal walau alamatnya sama. Diekstrak sama lane auth;
+// titik akar ganda tetap tidak valid, dua alamat telanjang tidak dipilih.
+const cleanEmailInput = (value: unknown): string => {
+  let raw = foldText(value).trim();
+  if (!raw || raw.length > 512) return '';
+  const md = raw.match(/^\[[^\]]*\]\(\s*([^)\s]+)\s*\)[.,;:!?…]*$/);
+  if (md) raw = md[1];
+  // Header angle dicek sebelum kupas kutip: display name berkutip ber-@
+  // ("Budi @ kantor" <a@b.co>) kutip pembukanya bukan pembungkus chat.
+  const angleOf = (v: string) =>
+    v.replace(/[,;:!?…]+$/, '').match(/^(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^<>@])*<([^<>]+)>|<([^<>]+)>)$/);
+  let angle = angleOf(raw);
+  if (!angle) {
+    raw = raw.replace(/^[([{"'“«‹]+/, '').replace(/[)\]}"'”»›]+[.,;:!?…]*$/, '').trim();
+    angle = angleOf(raw);
+  }
+  if (angle) raw = (angle[1] || angle[2] || '').trim();
+  if (/^mailto:/i.test(raw)) {
+    raw = raw.slice(7).split(/[?#]/)[0];
+    try { raw = decodeURIComponent(raw); } catch { return ''; }
+    raw = raw.replace(/^<|>$/g, '').trim();
+  }
+  raw = raw.replace(/[,;:!?…]+$/, '').replace(/\.{3,}$/, '').trim().toLowerCase();
+  if (raw.endsWith('..')) return '';
+  if (raw.endsWith('.')) raw = raw.slice(0, -1);
+  return isValidEmail(raw) ? raw : '';
+};
+
 const statusLabelOf = (ticket: ContactTicket, en: boolean) =>
-  (STATUS_LABEL[ticket.status] || STATUS_LABEL.pending)[en ? 'en' : 'id'];
+  STATUS_LABEL[statusOf(ticket)][en ? 'en' : 'id'];
 
 // appUrl dari config/env rusak (skema javascript:, kredensial tertanam,
-// query/fragment) sebelumnya masuk href email apa adanya.
+// query/fragment) sebelumnya masuk href email apa adanya. Host lokal/
+// privat juga lolos: tombol email user menuju jaringan internal admin.
+// Tempelan terbungkus kurung/markdown/fullwidth kini dikenali, http host
+// publik dinaikkan https, selain itu jatuh portaluang.id.
+const isPrivateHost = (host: string): boolean => {
+  const h = host.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') && h.includes(':') || h.startsWith('fd') && h.includes(':')) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || a >= 224;
+};
+
 const safeAppUrl = (raw: unknown): string => {
   try {
-    const url = new URL(typeof raw === 'string' && raw.trim() ? raw.trim() : 'https://portaluang.id');
+    let value = foldText(raw).trim();
+    const md = value.match(/^\[[^\]]*\]\(\s*([^)\s]+)\s*\)[.,;:!?…]*$/);
+    if (md) value = md[1];
+    value = value.replace(/^[([{"'“«‹`]+/, '').replace(/[)\]}"'”»›`]+[.,;:!?…]*$/, '').trim();
+    if (value.startsWith('//')) value = `https:${value}`;
+    else if (value && !/^[a-z][a-z0-9+.-]*:/i.test(value)) value = `https://${value}`;
+    const url = new URL(value || 'https://portaluang.id');
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'https://portaluang.id';
     if (url.username || url.password) return 'https://portaluang.id';
-    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+    if (isPrivateHost(url.hostname)) return 'https://portaluang.id';
+    if (!url.hostname.includes('.')) return 'https://portaluang.id';
+    return `https://${url.host}${url.pathname.replace(/\/+$/, '')}`;
   } catch {
     return 'https://portaluang.id';
   }
@@ -126,8 +203,9 @@ async function sendSafe(
     return {
       kind,
       channel: 'email',
-      // success:"false" string truthy sebelumnya dicatat terkirim palsu.
-      success: result?.success === true,
+      // success:"false" string truthy sebelumnya dicatat terkirim palsu;
+      // notConfigured bersamaan success juga bukan terkirim.
+      success: result?.success === true && result?.notConfigured !== true,
       ...(result?.notConfigured === true ? { notConfigured: true } : {}),
       ...(status ? { status } : {}),
       at: new Date().toISOString(),
@@ -153,16 +231,19 @@ async function adminRecipients(pool: any): Promise<string[]> {
   const out = new Set<string>();
   try {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['site_settings']);
-    let data: any = r.rows[0]?.data;
-    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-    const contactEmail = typeof data?.contactEmail === 'string' ? data.contactEmail.trim().toLowerCase() : '';
-    if (isValidEmail(contactEmail)) out.add(contactEmail);
+    let data: any = Array.isArray(r?.rows) ? r.rows[0]?.data : null;
+    // Double-encoded JSON dulu terbaca string dan email kontak hilang.
+    for (let i = 0; i < 2 && typeof data === 'string'; i += 1) {
+      try { data = JSON.parse(data); } catch { data = null; break; }
+    }
+    const contactEmail = cleanEmailInput(data?.contactEmail);
+    if (contactEmail) out.add(contactEmail);
   } catch { /* abaikan, lanjut sumber lain */ }
   try {
     const cfg = await getErrorMonitorConfig(pool);
     for (const email of parseDeveloperEmails(cfg.developerEmail || '')) {
-      const clean = String(email || '').trim().toLowerCase();
-      if (isValidEmail(clean)) out.add(clean);
+      const clean = cleanEmailInput(email);
+      if (clean) out.add(clean);
     }
   } catch { /* abaikan */ }
   return [...out].slice(0, 5);
@@ -174,7 +255,7 @@ function userTicketEmail(
   appUrl: string,
   mode: 'created' | 'status',
 ) {
-  const en = ticket.lang === 'en';
+  const en = langOf(ticket) === 'en';
   const statusLabel = statusLabelOf(ticket, en);
   const subjectText = oneLine(en ? text(ticket.subjectEn, text(ticket.subject)) : text(ticket.subject), 120) || '-';
   const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
@@ -234,12 +315,22 @@ function userTicketEmail(
 
 function adminTicketEmail(ticket: ContactTicket, appName: string, appUrl: string) {
   const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
-  const created = new Date(ticket.createdAt);
-  const createdLabel = Number.isNaN(created.getTime())
+  // Tanggal mustahil (2026-02-31) dulu rollover jadi 3 Mar di email admin;
+  // epoch detik/ms dan fullwidth kini terbaca, korup/masa depan jauh '-'.
+  const createdRaw = foldText(ticket.createdAt).trim();
+  const created = /^\d{10}(\d{3})?$/.test(createdRaw)
+    ? new Date(Number(createdRaw) * (createdRaw.length === 10 ? 1000 : 1))
+    : new Date(createdRaw);
+  const isoParts = createdRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const calendarOk = !isoParts || (() => {
+    const d = new Date(Date.UTC(Number(isoParts[1]), Number(isoParts[2]) - 1, Number(isoParts[3])));
+    return d.getUTCFullYear() === Number(isoParts[1]) && d.getUTCMonth() === Number(isoParts[2]) - 1 && d.getUTCDate() === Number(isoParts[3]);
+  })();
+  const createdLabel = Number.isNaN(created.getTime()) || !calendarOk || created.getTime() > Date.now() + 86_400_000
     ? '-'
     : created.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }) + ' WIB';
-  const message = Array.from(text(ticket.message)).slice(0, 20_000).join('');
-  const subject = `[${ticketNumber}] Tiket kontak baru: ${oneLine(ticket.subject, 80)} - ${appName}`;
+  const message = bodyText(ticket.message);
+  const subject = `[${ticketNumber}] Tiket kontak baru: ${oneLine(ticket.subject, 80) || '-'} - ${appName}`;
   const title = 'Tiket Kontak Baru';
   const rows: [string, string][] = [
     ['Nomor tiket', ticketNumber],
@@ -280,13 +371,19 @@ export async function notifyTicketCreated(
   const cfg = await getEmailConfig(pool).catch(() => null);
   const appName = safeAppName(cfg?.appName);
   const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
+  // Penerima user divalidasi/dinormalisasi dulu: alamat tersimpan bentuk
+  // header/fullwidth/kapital dulu dikirim mentah dan gagal diam-diam;
+  // alamat korup dicatat gagal jujur, tidak dikirim ke alamat tebakan.
+  const userTo = cleanEmailInput(ticket.email);
   const jobs: Promise<TicketNotificationLog>[] = [
-    sendSafe(pool, 'created_user', { to: ticket.email, ...userTicketEmail(ticket, appName, appUrl, 'created') }, ticket.status),
+    userTo
+      ? sendSafe(pool, 'created_user', { to: userTo, ...userTicketEmail(ticket, appName, appUrl, 'created') }, statusOf(ticket))
+      : Promise.resolve({ kind: 'created_user', channel: 'email', success: false, status: statusOf(ticket), at: new Date().toISOString() } as TicketNotificationLog),
   ];
   const recipients = await adminRecipients(pool);
   const adminMail = adminTicketEmail(ticket, appName, appUrl);
   for (const to of recipients) {
-    jobs.push(sendSafe(pool, 'created_admin', { to, ...adminMail }, ticket.status));
+    jobs.push(sendSafe(pool, 'created_admin', { to, ...adminMail }, statusOf(ticket)));
   }
   const logs = await Promise.all(jobs);
   return {
@@ -307,12 +404,15 @@ export async function notifyTicketStatusChanged(
   const cfg = await getEmailConfig(pool).catch(() => null);
   const appName = safeAppName(cfg?.appName);
   const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
-  const log = await sendSafe(
-    pool,
-    'status_user',
-    { to: ticket.email, ...userTicketEmail(ticket, appName, appUrl, 'status') },
-    ticket.status,
-  );
+  const userTo = cleanEmailInput(ticket.email);
+  const log: TicketNotificationLog = userTo
+    ? await sendSafe(
+      pool,
+      'status_user',
+      { to: userTo, ...userTicketEmail(ticket, appName, appUrl, 'status') },
+      statusOf(ticket),
+    )
+    : { kind: 'status_user', channel: 'email', success: false, status: statusOf(ticket), at: new Date().toISOString() };
   return {
     logs: [log],
     summary: { userEmail: summarize([log], 'status_user') as TicketNotificationSummary['userEmail'] },
@@ -329,12 +429,12 @@ export async function notifyTicketReply(
   const cfg = await getEmailConfig(pool).catch(() => null);
   const appName = safeAppName(cfg?.appName);
   const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
-  const en = ticket.lang === 'en';
+  const en = langOf(ticket) === 'en';
   const statusLabel = statusLabelOf(ticket, en);
   const subjectText = oneLine(en ? text(ticket.subjectEn, text(ticket.subject)) : text(ticket.subject), 120) || '-';
   const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
   const name = oneLine(ticket.name, 80) || (en ? 'there' : 'kak');
-  const replyMessage = Array.from(text(reply?.message)).slice(0, 20_000).join('');
+  const replyMessage = bodyText(reply?.message);
   const checkUrl = `${appUrl}/contact`;
   const subject = en
     ? `[${ticketNumber}] Reply from our team - ${appName}`
@@ -363,12 +463,15 @@ export async function notifyTicketReply(
     '',
     en ? `View ticket: ${checkUrl}` : `Lihat tiket: ${checkUrl}`,
   ].join('\n');
-  const log = await sendSafe(
-    pool,
-    'reply_user',
-    { to: ticket.email, subject, html: wrapEmailLayout(appName, title, bodyHtml, appUrl), text },
-    ticket.status,
-  );
+  const userTo = cleanEmailInput(ticket.email);
+  const log: TicketNotificationLog = userTo
+    ? await sendSafe(
+      pool,
+      'reply_user',
+      { to: userTo, subject, html: wrapEmailLayout(appName, title, bodyHtml, appUrl), text },
+      statusOf(ticket),
+    )
+    : { kind: 'reply_user', channel: 'email', success: false, status: statusOf(ticket), at: new Date().toISOString() };
   return {
     logs: [log],
     summary: { userEmail: summarize([log], 'reply_user') as TicketNotificationSummary['userEmail'] },

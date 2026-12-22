@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, generateId } from '../types';
 import { formatRpInput, parseRpInput, jakartaTodayStr } from '../utils/format';
 import { safeParseJson } from '../utils/safeFetch';
@@ -35,6 +35,33 @@ interface InvestmentsViewProps {
   showToast: (msg: string) => void;
 }
 
+
+const cleanText = (v: unknown, cap = 300): string =>
+  typeof v === 'string'
+    ? Array.from(v.normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '')).slice(0, cap).join('')
+    : '';
+const foldDigits = (v: string): string =>
+  v.normalize('NFKC').replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\u0e50-\u0e59]/g, (c) => {
+    const starts = [0x660, 0x6f0, 0x966, 0x9e6, 0xe50];
+    const base = starts.find((z) => c.charCodeAt(0) >= z && c.charCodeAt(0) <= z + 9);
+    return base === undefined ? c : String(c.charCodeAt(0) - base);
+  });
+/** Kuantitas: "1,5" dan "1.5" = 1.5; "1.000" grup ribuan = 1000; hex/sains/boolean ditolak. */
+const parseQty = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v !== 'string') return 0;
+  const t = foldDigits(v).replace(/[\u200b-\u200f\ufeff\s]/g, '');
+  if (/^[+-]?\d{1,3}(?:[.,]\d{3})+$/.test(t)) return Number(t.replace(/[.,]/g, ''));
+  if (!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(t)) return 0;
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+};
+const parseMoney = (v: unknown): number => {
+  const n = typeof v === 'number' ? v : parseQty(typeof v === 'string' ? v.replace(/^(?:rp|idr)/i, '') : v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const normCat = (v: unknown): string => cleanText(v, 60).trim().toLowerCase().replace(/[\s-]+/g, '_');
+
 const getUnitLabel = (cat: InvestmentCategory) => {
   if (cat === 'saham') return 'lot';
   if (cat === 'logam_mulia') return 'gram';
@@ -53,6 +80,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   onAddTransaction,
   showToast,
 }) => {
+  const safeInvestments = (Array.isArray(investments) ? investments : []).filter(
+    (i: any) => i && typeof i === 'object' && !Array.isArray(i)
+  );
+  const safeAccounts = (Array.isArray(accounts) ? accounts : []).filter(
+    (a: any) => a && typeof a === 'object' && !Array.isArray(a)
+  );
+  const submitBusyRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const priceSeqRef = useRef<Record<string, number>>({});
   const [isAdding, setIsAdding] = useState(false);
   const [category, setCategory] = useState<InvestmentCategory>('saham');
   const [name, setName] = useState('');
@@ -99,7 +135,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     }
   };
 
-  const assetAccounts = accounts.filter((a) => a.category === 'asset');
+  const assetAccounts = safeAccounts.filter((a: any) => normCat(a.category) === 'asset');
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(async () => {
@@ -107,6 +143,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
         tickerQuery.trim().length >= 2 &&
         (category === 'saham' || category === 'obligasi' || category === 'logam_mulia')
       ) {
+        const seq = ++searchSeqRef.current;
         setIsSearchingTicker(true);
         try {
           let q = tickerQuery.trim();
@@ -116,26 +153,32 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
           const res = await fetch(`/api/search-ticker?q=${encodeURIComponent(q)}`);
           const data = await safeParseJson(res);
-          if (!data?.success) {
+          if (seq !== searchSeqRef.current) return;
+          if (!res.ok || data?.success !== true) {
             setTickerResults([]);
-            setTickerSearchNote(data?.error || 'Pencarian ticker gagal. Kamu tetap bisa memakai kode yang diketik manual di bawah.');
+            setTickerSearchNote(cleanText(data?.error, 300) || 'Pencarian ticker gagal. Kamu tetap bisa memakai kode yang diketik manual di bawah.');
             setShowTickerDropdown(true);
-          } else if (data?.success) {
-            setTickerSearchNote(data.note || '');
-            let results = data.results || [];
+          } else {
+            setTickerSearchNote(cleanText(data.note, 300));
+            let results = (Array.isArray(data.results) ? data.results : []).filter(
+              (r: any) => r && typeof r === 'object' && cleanText(r.symbol, 40).trim()
+            );
             if (category === 'saham') {
-              results = results.filter((r: any) => r.exchange === 'JKT' || r.symbol.endsWith('.JK'));
+              results = results.filter(
+                (r: any) => cleanText(r.exchange, 20).trim().toUpperCase() === 'JKT' || cleanText(r.symbol, 40).trim().toUpperCase().endsWith('.JK')
+              );
             }
             setTickerResults(results);
             setShowTickerDropdown(true);
           }
         } catch (err) {
+          if (seq !== searchSeqRef.current) return;
           console.error(err);
           setTickerResults([]);
           setTickerSearchNote('Pencarian ticker tidak merespons. Kamu tetap bisa memakai kode yang diketik manual di bawah.');
           setShowTickerDropdown(true);
         } finally {
-          setIsSearchingTicker(false);
+          if (seq === searchSeqRef.current) setIsSearchingTicker(false);
         }
       } else {
         setTickerResults([]);
@@ -152,46 +195,54 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   }, [activeTickerIndex]);
 
   const handleSelectTicker = async (selected: any) => {
-    setTicker(selected.symbol);
-    setName(selected.shortname || selected.symbol);
-    setTickerQuery(selected.symbol);
+    const symbol = cleanText(selected?.symbol, 40).trim().toUpperCase();
+    if (!symbol) return;
+    const seq = ++searchSeqRef.current;
+    setTicker(symbol);
+    setName(cleanText(selected?.shortname, 200).trim() || symbol);
+    setTickerQuery(symbol);
     setShowTickerDropdown(false);
     setActiveTickerIndex(-1);
     setIsTickerLocked(true);
 
     try {
-      const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(selected.symbol)}`);
+      const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(symbol)}`);
       const data = await safeParseJson(res);
-      if (data?.success && data.price) {
-        setAverageBuyPrice(data.price.toString());
-        showToast(`Harga terkini ${selected.symbol} berhasil diambil`);
+      const px = parseMoney(data?.price);
+      if (seq === searchSeqRef.current && res.ok && data?.success === true && px > 0) {
+        setAverageBuyPrice(String(px));
+        showToast(`Harga terkini ${symbol} berhasil diambil`);
       }
     } catch (err) {
       console.error(err);
     }
   };
 
-  const fetchMarketPrice = async (t: string) => {
+  const fetchMarketPrice = async (rawTicker: string) => {
+    const t = cleanText(rawTicker, 40).trim().toUpperCase();
     if (!t) return;
-    setMarketPrices((prev) => ({ ...prev, [t]: { ...prev[t], loading: true } }));
+    const seq = (priceSeqRef.current[t] = (priceSeqRef.current[t] || 0) + 1);
+    setMarketPrices((prev) => ({ ...prev, [t]: { price: parseMoney(prev[t]?.price), loading: true } }));
     try {
       const res = await fetch(`/api/market-price?ticker=${encodeURIComponent(t)}`);
       const data = await safeParseJson(res);
-      if (data?.success && data.price) {
-        setMarketPrices((prev) => ({ ...prev, [t]: { price: data.price, loading: false } }));
-      } else {
-        setMarketPrices((prev) => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
-      }
+      if (seq !== priceSeqRef.current[t]) return;
+      const px = parseMoney(data?.price);
+      setMarketPrices((prev) => ({
+        ...prev,
+        [t]: { price: res.ok && data?.success === true && px > 0 ? px : parseMoney(prev[t]?.price), loading: false },
+      }));
     } catch (err) {
+      if (seq !== priceSeqRef.current[t]) return;
       console.error(err);
-      setMarketPrices((prev) => ({ ...prev, [t]: { price: prev[t]?.price || 0, loading: false } }));
+      setMarketPrices((prev) => ({ ...prev, [t]: { price: parseMoney(prev[t]?.price), loading: false } }));
     }
   };
 
   const refreshAllPrices = () => {
-    investments.forEach((inv) => {
-      if (inv.ticker) fetchMarketPrice(inv.ticker);
-    });
+    Array.from(new Set(safeInvestments.map((inv: any) => cleanText(inv.ticker, 40).trim().toUpperCase()).filter(Boolean))).forEach(
+      (t) => fetchMarketPrice(t)
+    );
   };
 
   useEffect(() => {
@@ -200,10 +251,12 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   const handleAddInvestment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (submitBusyRef.current) return;
+    const cleanName = cleanText(name, 200).trim();
+    if (!cleanName) { showToast('Nama investasi wajib diisi'); return; }
 
     const mult = getMultiplier(category);
-    const qty = parseFloat(quantity) || 0;
+    const qty = parseQty(quantity);
     const px = parseRpInput(averageBuyPrice) || 0;
     const ruleError = validateInvestmentInput(category, qty, px, 'buy');
     if (ruleError) {
@@ -218,18 +271,18 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     }
 
     if (totalValue > 0) {
-      const account = accounts.find((a) => a.id === addAccountId);
+      const account = safeAccounts.find((a: any) => String(a.id) === addAccountId);
       if (!account) {
-        showToast('Rekening sumber dana tidak ditemukan, pilih rekening yang masih ada');
+        showToast('Rekening sumber dana tidak ditemukan. Pilih rekening lain.');
         return;
       }
-      if (totalValue > account.balance) {
+      if (totalValue > parseMoney(account.balance)) {
         showToast('Saldo rekening tidak mencukupi');
         return;
       }
     }
 
-    const finalTicker = ticker.trim().toUpperCase();
+    const finalTicker = cleanText(ticker, 40).trim().toUpperCase().replace(/\s+/g, '');
 
     if (category === 'saham' && finalTicker) {
       if (!finalTicker.endsWith('.JK')) {
@@ -241,12 +294,14 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     const newInv: Investment = {
       id: generateId('inv'),
       category,
-      name: name.trim(),
+      name: cleanName,
       ticker: finalTicker || undefined,
       quantity: qty,
       averageBuyPrice: px,
     };
 
+    submitBusyRef.current = true;
+    try {
     if (totalValue > 0 && addAccountId) {
       // Balance is deducted once by onAddTransaction; do not deduct here too.
       onAddTransaction({
@@ -278,21 +333,27 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setAverageBuyPrice('');
     setAddAccountId('');
     setIsTickerLocked(false);
+    } catch {
+      showToast('Gagal menambahkan investasi. Coba lagi.');
+    } finally {
+      submitBusyRef.current = false;
+    }
   };
 
   const handleTransaction = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!txTargetId || !txAccountId) return;
+    if (submitBusyRef.current) return;
+    if (!txTargetId || !txAccountId) { showToast('Pilih aset dan rekening dulu'); return; }
 
-    const qty = parseFloat(txQuantity) || 0;
+    const qty = parseQty(txQuantity);
     const px = parseRpInput(txPrice) || 0;
-    if (qty <= 0) return;
+    if (qty <= 0) { showToast('Kuantitas harus lebih dari 0'); return; }
 
-    const account = accounts.find((a) => a.id === txAccountId);
-    if (!account) return;
+    const account = safeAccounts.find((a: any) => String(a.id) === txAccountId);
+    if (!account) { showToast('Rekening tidak ditemukan. Pilih rekening lain.'); return; }
 
-    const inv = investments.find((i) => i.id === txTargetId);
-    if (!inv) return;
+    const inv = safeInvestments.find((i: any) => String(i.id) === txTargetId);
+    if (!inv) { showToast('Aset tidak ditemukan'); return; }
 
     const ruleError = validateInvestmentInput(inv.category, qty, px, txType);
     if (ruleError) {
@@ -304,13 +365,13 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     const totalTransactionValue = Math.round(qty * px * mult);
 
     if (txType === 'buy') {
-      if (totalTransactionValue > account.balance) {
+      if (totalTransactionValue > parseMoney(account.balance)) {
         showToast('Saldo rekening tidak mencukupi untuk pembelian ini');
         return;
       }
       // onAddTransaction deducts the wallet once.
     } else {
-      if (qty > inv.quantity) {
+      if (qty > parseQty(inv.quantity) + 1e-9) {
         showToast(
           `Kuantitas penjualan (${qty} ${getUnitLabel(inv.category)}) melebihi jumlah terkumpul (Maksimal: ${inv.quantity} ${getUnitLabel(inv.category)})`
         );
@@ -319,6 +380,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       // onAddTransaction credits the wallet once.
     }
 
+    submitBusyRef.current = true;
+    try {
     onAddTransaction({
       date: jakartaTodayStr(),
       amount: totalTransactionValue,
@@ -346,15 +409,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           const newAvg = (totalValueOld + totalValueNew) / (newQty * itemMult);
           return { ...invItem, quantity: newQty, averageBuyPrice: newAvg };
         } else {
-          const newQty = Math.max(0, invItem.quantity - qty);
+          const newQty = Math.max(0, Math.round((parseQty(invItem.quantity) - qty) * 1e8) / 1e8);
           return { ...invItem, quantity: newQty };
         }
       })
     );
 
     if (txType === 'sell') {
-      const remainingQty = Math.max(0, inv.quantity - qty);
-      if (remainingQty <= 1e-9) {
+      const remainingQty = Math.max(0, Math.round((parseQty(inv.quantity) - qty) * 1e8) / 1e8);
+      if (remainingQty === 0) {
         showToast(
           `Penjualan berhasil. Seluruh aset ${inv.name} telah terjual (Kuantitas & Valuasi Rp 0). Kamu dapat menghapus aset ini jika diinginkan.`
         );
@@ -370,14 +433,19 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setTxQuantity('');
     setTxPrice('');
     setTxAccountId('');
+    } catch {
+      showToast('Gagal mencatat transaksi investasi. Coba lagi.');
+    } finally {
+      submitBusyRef.current = false;
+    }
   };
 
   const openEditInvestment = (inv: Investment) => {
     setEditingInv(inv);
-    setEditName(inv.name);
-    setEditTicker(inv.ticker || '');
-    setEditQuantity(String(inv.quantity));
-    setEditAvgPrice(formatRpInput(inv.averageBuyPrice));
+    setEditName(cleanText(inv.name, 200).trim());
+    setEditTicker(cleanText(inv.ticker, 40).trim().toUpperCase());
+    setEditQuantity(String(parseQty(inv.quantity)));
+    setEditAvgPrice(formatRpInput(parseMoney(inv.averageBuyPrice)));
   };
 
   // Koreksi catatan saja: tidak memindahkan uang dari/ke rekening.
@@ -385,9 +453,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const handleSaveEditInvestment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInv) return;
-    const qty = parseFloat(editQuantity) || 0;
+    const qty = parseQty(editQuantity);
     const px = parseRpInput(editAvgPrice) || 0;
-    if (!editName.trim()) { showToast('Nama investasi wajib diisi'); return; }
+    const cleanName = cleanText(editName, 200).trim();
+    if (!/[\p{L}\p{N}]/u.test(cleanName)) { showToast('Nama investasi wajib diisi huruf atau angka'); return; }
     if (qty > 0) {
       const ruleError = validateInvestmentInput(editingInv.category, qty, px, 'buy');
       if (ruleError) { showToast(ruleError); return; }
@@ -395,33 +464,33 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       showToast('Jumlah dan harga tidak boleh negatif');
       return;
     }
-    const finalTicker = editTicker.trim().toUpperCase();
+    const finalTicker = cleanText(editTicker, 40).trim().toUpperCase().replace(/\s+/g, '');
     if (editingInv.category === 'saham' && finalTicker && !finalTicker.endsWith('.JK')) {
       showToast('Hanya saham BEI yang diperbolehkan. Ticker harus memiliki akhiran .JK');
       return;
     }
-    setInvestments((prev) => prev.map((inv) => (inv.id === editingInv.id ? {
+    setInvestments((prev) => prev.map((inv) => (String(inv.id) === String(editingInv.id) ? {
       ...inv,
-      name: editName.trim(),
+      name: cleanName,
       ticker: finalTicker || undefined,
       quantity: qty,
       averageBuyPrice: px,
     } : inv)));
     if (finalTicker) fetchMarketPrice(finalTicker);
-    showToast(`Catatan investasi ${editName.trim()} berhasil diubah`);
+    showToast(`Catatan investasi ${cleanName} berhasil diubah`);
     setEditingInv(null);
   };
 
   const handleDelete = async (id: string) => {
-    const target = investments.find((inv) => inv.id === id);
+    const target = safeInvestments.find((inv: any) => String(inv.id) === id);
     if (!target) return;
 
     const currentPrice =
       target.ticker && marketPrices[target.ticker]?.price ? marketPrices[target.ticker].price : target.averageBuyPrice;
     const mult = getMultiplier(target.category);
-    const marketValuation = target.quantity * currentPrice * mult;
+    const marketValuation = parseQty(target.quantity) * parseMoney(currentPrice) * mult;
 
-    if (target.quantity > 1e-9 || marketValuation > 1) {
+    if (parseQty(target.quantity) > 0 || marketValuation > 0) {
       showToast(
         `Aset "${target.name}" tidak dapat dihapus karena masih memiliki valuasi (${formatRupiah(marketValuation)}). Silakan lakukan 'Jual / Tarik' seluruh unit hingga Rp 0 terlebih dahulu.`
       );
@@ -433,14 +502,14 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       { title: 'Hapus Aset Investasi', confirmLabel: 'Ya, hapus', danger: true },
     );
     if (deleteConfirmed) {
-      setInvestments((prev) => prev.filter((inv) => inv.id !== id));
+      setInvestments((prev) => prev.filter((inv) => String(inv.id) !== id));
       showToast(`Aset investasi "${target.name}" berhasil dihapus dari portofolio.`);
     }
   };
 
   const openTx = (id: string, type: 'buy' | 'sell') => {
-    const target = investments.find((i) => i.id === id);
-    if (type === 'sell' && target && target.quantity <= 0) {
+    const target = safeInvestments.find((i: any) => String(i.id) === id);
+    if (type === 'sell' && target && parseQty(target.quantity) <= 0) {
       showToast(`Kuantitas aset "${target.name}" sudah 0. Kamu dapat langsung menghapus aset ini.`);
       return;
     }
@@ -451,16 +520,16 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setIsTxOpen(true);
   };
 
-  const totalInvestmentValue = investments.reduce((sum, inv) => {
+  const totalInvestmentValue = safeInvestments.reduce((sum, inv) => {
     const currentPrice =
       inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
     const mult = getMultiplier(inv.category);
-    return sum + inv.quantity * currentPrice * mult;
+    return sum + parseQty(inv.quantity) * parseMoney(currentPrice) * mult;
   }, 0);
 
-  const totalCostBasis = investments.reduce((sum, inv) => {
+  const totalCostBasis = safeInvestments.reduce((sum, inv) => {
     const mult = getMultiplier(inv.category);
-    return sum + inv.quantity * inv.averageBuyPrice * mult;
+    return sum + parseQty(inv.quantity) * parseMoney(inv.averageBuyPrice) * mult;
   }, 0);
   const totalReturn = totalInvestmentValue - totalCostBasis;
   const returnPercentage = totalCostBasis > 0 ? (totalReturn / totalCostBasis) * 100 : 0;
@@ -739,17 +808,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         type="number"
                         step={SHARES_PER_LOT}
                         min={SHARES_PER_LOT}
-                        value={quantity ? String(Math.round((parseFloat(quantity) || 0) * SHARES_PER_LOT)) : ''}
+                        value={quantity ? String(Math.round((parseQty(quantity) || 0) * SHARES_PER_LOT)) : ''}
                         onChange={(e) => {
-                          const shares = parseFloat(e.target.value) || 0;
+                          const shares = parseQty(e.target.value) || 0;
                           setQuantity(shares ? String(shares / SHARES_PER_LOT) : '');
                         }}
                         placeholder="100 lembar = 1 lot"
                         className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-[#2563EB]"
                       />
                       <p className="text-[11px] text-slate-500 mt-1">
-                        {(parseFloat(quantity) || 0).toLocaleString('id-ID')} lot ={' '}
-                        {Math.round((parseFloat(quantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
+                        {(parseQty(quantity) || 0).toLocaleString('id-ID')} lot ={' '}
+                        {Math.round((parseQty(quantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
                       </p>
                     </div>
                   )}
@@ -796,7 +865,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   <span className="text-slate-600">Estimasi Total Pembelian:</span>
                   <span className="font-bold text-[#2563EB] font-mono tabular-nums">
                     {formatRupiah(
-                      (parseFloat(quantity) || 0) * (parseRpInput(averageBuyPrice) || 0) * (category === 'saham' ? 100 : 1)
+                      (parseQty(quantity) || 0) * (parseRpInput(averageBuyPrice) || 0) * (category === 'saham' ? 100 : 1)
                     )}
                   </span>
                 </div>
@@ -808,7 +877,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   value={addAccountId}
                   onChange={(e) => setAddAccountId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
-                  required={parseFloat(quantity) > 0 && parseRpInput(averageBuyPrice) > 0}
+                  required={parseQty(quantity) > 0 && parseRpInput(averageBuyPrice) > 0}
                 >
                   <option value="" disabled>
                     Pilih Rekening...
@@ -843,32 +912,35 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
       {/* Portfolio Cards Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {investments.map((inv) => {
-          const currentPrice =
-            inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
-          const isLoading = inv.ticker ? marketPrices[inv.ticker]?.loading : false;
+        {safeInvestments.map((inv: any) => {
+          const tickerText = cleanText(inv.ticker, 40).trim().toUpperCase();
+          const nameText = cleanText(inv.name, 200).trim() || 'Investasi';
+          const catText = normCat(inv.category);
+          const qtyNum = parseQty(inv.quantity);
+          const currentPrice = parseMoney(tickerText ? marketPrices[tickerText]?.price : 0) || parseMoney(inv.averageBuyPrice);
+          const isLoading = tickerText ? marketPrices[tickerText]?.loading : false;
 
-          const mult = getMultiplier(inv.category);
-          const marketValue = inv.quantity * currentPrice * mult;
-          const costBasis = inv.quantity * inv.averageBuyPrice * mult;
+          const mult = getMultiplier(catText as InvestmentCategory);
+          const marketValue = qtyNum * currentPrice * mult;
+          const costBasis = qtyNum * parseMoney(inv.averageBuyPrice) * mult;
           const unrealizedReturn = marketValue - costBasis;
           const returnPct = costBasis > 0 ? (unrealizedReturn / costBasis) * 100 : 0;
           const isProfit = unrealizedReturn >= 0;
-          const unitLabel = getUnitLabel(inv.category);
-          const isSoldOut = inv.quantity <= 0;
+          const unitLabel = getUnitLabel(catText as InvestmentCategory);
+          const isSoldOut = qtyNum <= 0;
 
           return (
             <div
-              key={inv.id}
+              key={String(inv.id ?? nameText)}
               className={`bg-white border rounded-3xl p-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all relative ${
                 isSoldOut ? 'border-slate-200/70 opacity-85' : 'border-slate-200/80 hover:border-blue-300'
               }`}
             >
               <button
                 type="button"
-                onClick={() => handleDelete(inv.id)}
+                onClick={() => handleDelete(String(inv.id))}
                 title={isSoldOut ? 'Hapus aset dari daftar' : 'Jual habis terlebih dahulu untuk menghapus aset'}
-                className={`absolute top-4 right-4 p-2 rounded-xl transition-all flex items-center gap-1 text-xs font-semibold ${
+                className={`absolute top-4 right-4 min-h-11 min-w-11 justify-center p-2 rounded-xl transition-all flex items-center gap-1 text-xs font-semibold ${
                   isSoldOut
                     ? 'text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200'
                     : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
@@ -880,16 +952,16 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
               <div className="flex justify-between items-start mb-4 pr-14">
                 <div className="flex items-start gap-3">
-                  <TickerBadge ticker={inv.ticker} name={inv.name} />
+                  <TickerBadge ticker={tickerText} name={nameText} />
                   <div>
-                  <h3 className="font-bold text-slate-900 text-base">{inv.name}</h3>
+                  <h3 className="font-bold text-slate-900 text-base break-words [overflow-wrap:anywhere]">{nameText}</h3>
                   <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 capitalize font-medium">
-                      {inv.category.replace('_', ' ')}
+                      {(catText || 'lainnya').replace(/_/g, ' ')}
                     </span>
-                    {inv.ticker && (
+                    {tickerText && (
                       <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono font-bold">
-                        {inv.ticker}
+                        {tickerText}
                       </span>
                     )}
                     {isSoldOut && (
@@ -924,8 +996,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 <div>
                   <p className="text-xs text-slate-500 mb-0.5">Avg Buy Price</p>
                   <p className="font-mono text-sm text-slate-700 tabular-nums">
-                    {formatRupiah(inv.averageBuyPrice)}
-                    {inv.category === 'saham' ? ' / lbr' : ''}
+                    {formatRupiah(parseMoney(inv.averageBuyPrice))}
+                    {catText === 'saham' ? ' / lbr' : ''}
                   </p>
                 </div>
                 <div>
@@ -934,16 +1006,16 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   </p>
                   <p className="font-mono text-sm text-slate-700 tabular-nums">
                     {formatRupiah(currentPrice)}
-                    {inv.category === 'saham' ? ' / lbr' : ''}
+                    {catText === 'saham' ? ' / lbr' : ''}
                   </p>
                 </div>
                 <div className="col-span-2 bg-slate-50 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
                   <span className="text-xs text-slate-500 font-medium">Kepemilikan</span>
                   <span className="font-mono text-xs font-bold text-slate-800 tabular-nums">
-                    {inv.quantity.toLocaleString('id-ID')} {unitLabel}
-                    {inv.category === 'saham' && (
+                    {qtyNum.toLocaleString('id-ID')} {unitLabel}
+                    {catText === 'saham' && (
                       <span className="text-slate-500 font-sans font-normal ml-1">
-                        ({(inv.quantity * 100).toLocaleString('id-ID')} lbr)
+                        ({(qtyNum * 100).toLocaleString('id-ID')} lbr)
                       </span>
                     )}
                   </span>
@@ -962,24 +1034,24 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => openTx(inv.id, 'buy')}
-                  className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
+                  onClick={() => openTx(String(inv.id), 'buy')}
+                  className="flex-1 min-h-11 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
                 >
                   <ArrowDownCircle className="w-3.5 h-3.5" /> Beli / Setor
                 </button>
                 {isSoldOut ? (
                   <button
                     type="button"
-                    onClick={() => handleDelete(inv.id)}
-                    className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
+                    onClick={() => handleDelete(String(inv.id))}
+                    className="flex-1 min-h-11 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Hapus Aset
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => openTx(inv.id, 'sell')}
-                    className="flex-1 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                    onClick={() => openTx(String(inv.id), 'sell')}
+                    className="flex-1 min-h-11 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
                   >
                     <ArrowUpCircle className="w-3.5 h-3.5" /> Jual / Tarik
                   </button>
@@ -1037,7 +1109,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       {/* Buy / Sell Modal */}
       {isTxOpen &&
         (() => {
-          const targetInv = investments.find((i) => i.id === txTargetId);
+          const targetInv = safeInvestments.find((i: any) => String(i.id) === txTargetId);
           const unitLabel = targetInv ? getUnitLabel(targetInv.category) : 'unit';
           const isStock = targetInv?.category === 'saham';
           const mult = isStock ? 100 : 1;
@@ -1119,17 +1191,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                           type="number"
                           step={SHARES_PER_LOT}
                           min={SHARES_PER_LOT}
-                          value={txQuantity ? String(Math.round((parseFloat(txQuantity) || 0) * SHARES_PER_LOT)) : ''}
+                          value={txQuantity ? String(Math.round((parseQty(txQuantity) || 0) * SHARES_PER_LOT)) : ''}
                           onChange={(e) => {
-                            const shares = parseFloat(e.target.value) || 0;
+                            const shares = parseQty(e.target.value) || 0;
                             setTxQuantity(shares ? String(shares / SHARES_PER_LOT) : '');
                           }}
                           placeholder="100 lembar = 1 lot"
                           className="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-[#2563EB]"
                         />
                         <p className="text-[11px] text-slate-500 mt-1">
-                          {(parseFloat(txQuantity) || 0).toLocaleString('id-ID')} lot ={' '}
-                          {Math.round((parseFloat(txQuantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
+                          {(parseQty(txQuantity) || 0).toLocaleString('id-ID')} lot ={' '}
+                          {Math.round((parseQty(txQuantity) || 0) * SHARES_PER_LOT).toLocaleString('id-ID')} lembar
                         </p>
                       </div>
                     )}
@@ -1173,7 +1245,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex justify-between items-center text-xs">
                       <span className="text-slate-600">Estimasi Total:</span>
                       <span className="font-bold text-[#2563EB] font-mono tabular-nums">
-                        {formatRupiah((parseFloat(txQuantity) || 0) * (parseRpInput(txPrice) || 0) * mult)}
+                        {formatRupiah((parseQty(txQuantity) || 0) * (parseRpInput(txPrice) || 0) * mult)}
                       </span>
                     </div>
                   )}
@@ -1199,7 +1271,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           );
         })()}
 
-      {investments.length === 0 && !isAdding && (
+      {safeInvestments.length === 0 && !isAdding && (
         <div className="text-center py-16 px-4 bg-white border-2 border-dashed border-slate-200 rounded-3xl">
           <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4">
             <TrendingUp className="w-8 h-8 text-[#2563EB]" />

@@ -68,6 +68,10 @@ export function formFactorOf(deviceClass: DeviceClass): DeviceInfo['formFactor']
 export interface DeviceSignals {
   width: number;
   height: number;
+  /** Ukuran layar fisik (CSS px) bila ada: orientasi HP/tablet tidak
+   *  boleh berbalik hanya karena keyboard layar terbuka. */
+  screenWidth?: number;
+  screenHeight?: number;
   coarsePointer: boolean;
   finePointer: boolean;
   anyCoarsePointer: boolean;
@@ -78,10 +82,21 @@ export interface DeviceSignals {
 
 /** Murni, tanpa DOM: gampang diuji unit untuk semua ukuran perangkat. */
 export function classifyDevice(s: DeviceSignals): DeviceInfo {
-  const width = Math.max(0, Math.round(s.width) || 0);
-  const height = Math.max(0, Math.round(s.height) || 0);
+  // floor, bukan round: selaras media query min-width CSS. Lebar
+  // 1023,6px adalah tablet di CSS, jangan jadi laptop di JS.
+  const width = Math.max(0, Math.floor(s.width) || 0);
+  const height = Math.max(0, Math.floor(s.height) || 0);
   const deviceClass = classifyWidth(width);
-  const orientation: Orientation = width > height ? 'landscape' : 'portrait';
+  // Orientasi perangkat sentuh mengikuti layar fisik: keyboard layar
+  // menyusutkan tinggi viewport sampai di bawah lebar dan dulu
+  // membalik portrait jadi landscape + shortLandscape selagi mengetik.
+  // Pointer halus (jendela PC disempitkan) tetap mengikuti jendela.
+  const sw = Math.floor(s.screenWidth || 0);
+  const sh = Math.floor(s.screenHeight || 0);
+  const useScreen =
+    (s.coarsePointer || s.anyCoarsePointer) && sw > 0 && sh > 0;
+  const orientation: Orientation =
+    (useScreen ? sw > sh : width > height) ? 'landscape' : 'portrait';
   const pointer: PointerKind =
     s.anyCoarsePointer && s.anyFinePointer
       ? 'mixed'
@@ -97,12 +112,11 @@ export function classifyDevice(s: DeviceSignals): DeviceInfo {
     shortLandscape: orientation === 'landscape' && height <= 500,
     width,
     height,
-    dpr: Math.round((Number.isFinite(s.dpr) && s.dpr > 0 ? s.dpr : 1) * 100) / 100,
+    dpr: Math.round(Math.min(5, Math.max(0.1, Number.isFinite(s.dpr) && s.dpr > 0 ? s.dpr : 1)) * 100) / 100,
   };
 }
 
 function readSignals(): DeviceSignals {
-  const vv = window.visualViewport;
   const mq = (q: string) => {
     try {
       return window.matchMedia(q).matches;
@@ -111,9 +125,14 @@ function readSignals(): DeviceSignals {
     }
   };
   return {
-    // visualViewport mengikuti pinch-zoom & keyboard; innerWidth cadangan.
-    width: vv?.width || window.innerWidth,
-    height: vv?.height || window.innerHeight,
+    // Layout viewport (innerWidth/innerHeight), BUKAN visualViewport:
+    // pinch-zoom menyusutkan visualViewport sehingga kelas perangkat
+    // dulu jatuh ke fold/phone dan layout melompat selagi zoom.
+    // Keyboard layar juga tidak boleh mengubah kelas/orientasi.
+    width: window.innerWidth,
+    height: window.innerHeight,
+    screenWidth: window.screen?.width,
+    screenHeight: window.screen?.height,
     coarsePointer: mq('(pointer: coarse)'),
     finePointer: mq('(pointer: fine)'),
     anyCoarsePointer: mq('(any-pointer: coarse)'),
@@ -126,8 +145,23 @@ function readSignals(): DeviceSignals {
 let current: DeviceInfo | null = null;
 const listeners = new Set<(info: DeviceInfo) => void>();
 
+const FALLBACK_SIGNALS: DeviceSignals = {
+  width: 1280,
+  height: 800,
+  coarsePointer: false,
+  finePointer: true,
+  anyCoarsePointer: false,
+  anyFinePointer: true,
+  hover: true,
+  dpr: 1,
+};
+
 export function getDeviceInfo(): DeviceInfo {
-  if (!current) current = classifyDevice(readSignals());
+  if (!current) {
+    current = classifyDevice(
+      typeof window === 'undefined' ? FALLBACK_SIGNALS : readSignals(),
+    );
+  }
   return current;
 }
 
@@ -137,6 +171,7 @@ export function subscribeDevice(fn: (info: DeviceInfo) => void): () => void {
 }
 
 function applyToDom(info: DeviceInfo) {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.deviceClass = info.deviceClass;
   root.dataset.formFactor = info.formFactor;
@@ -156,6 +191,7 @@ let started = false;
  * keyboard diperbarui lewat rAF, tidak membanjiri render.
  */
 export function initDeviceDetection(): DeviceInfo {
+  if (typeof window === 'undefined') return getDeviceInfo();
   const first = classifyDevice(readSignals());
   current = first;
   applyToDom(first);
@@ -177,15 +213,32 @@ export function initDeviceDetection(): DeviceInfo {
         prev.pointer !== next.pointer ||
         prev.orientation !== next.orientation ||
         prev.shortLandscape !== next.shortLandscape;
-      if (changed) listeners.forEach((fn) => fn(next));
+      if (changed) {
+        // Satu pendengar rusak tidak boleh mematikan pendengar lain.
+        listeners.forEach((fn) => {
+          try {
+            fn(next);
+          } catch {
+            /* abaikan */
+          }
+        });
+      }
     });
   };
 
   window.addEventListener('resize', update, { passive: true });
   window.addEventListener('orientationchange', update, { passive: true });
-  window.visualViewport?.addEventListener('resize', update, { passive: true });
-  // Pointer bisa berubah (mouse dicolok ke tablet, mode desktop browser).
-  for (const q of ['(pointer: coarse)', '(any-pointer: fine)', '(hover: hover)']) {
+  // visualViewport sengaja TIDAK didengar: pinch-zoom & keyboard layar
+  // mengubahnya tanpa mengubah layout viewport.
+  // Pointer bisa berubah (mouse dicolok/dicabut, mode desktop browser).
+  for (const q of [
+    '(pointer: coarse)',
+    '(pointer: fine)',
+    '(any-pointer: coarse)',
+    '(any-pointer: fine)',
+    '(hover: hover)',
+    '(hover: none)',
+  ]) {
     try {
       window.matchMedia(q).addEventListener('change', update);
     } catch {

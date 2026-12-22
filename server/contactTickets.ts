@@ -49,7 +49,7 @@ export const DEFAULT_CONTACT_SUBJECTS: ContactSubjectOption[] = [
   { label: 'Keamanan dan privasi', labelEn: 'Security and privacy' },
 ];
 const defaultSubjectEn = (label: string) =>
-  DEFAULT_CONTACT_SUBJECTS.find((x) => x.label.toLowerCase() === label.toLowerCase())?.labelEn || label;
+  DEFAULT_CONTACT_SUBJECTS.find((x) => x.label.toLowerCase() === label.trim().toLowerCase().replace(/\s+/g, ' '))?.labelEn || label;
 
 export const CONTACT_TICKET_STATUSES = ['pending', 'approved', 'done', 'rejected'] as const;
 export type ContactTicketStatus = (typeof CONTACT_TICKET_STATUSES)[number];
@@ -96,43 +96,128 @@ type TicketStore = { seq: number; tickets: ContactTicket[]; reservations: Ticket
 
 const formatTicketNumber = (seq: number) => `PU-${String(seq).padStart(6, '0')}`;
 
+// Tempelan salin-tempel (fullwidth, zero-width, bidi) dinormalisasi dulu;
+// nilai non-string (objek/array/boolean payload korup) tidak pernah jadi
+// teks "[object Object]"/"true" yang lolos validasi nama/subjek/pesan.
+const foldText = (value: unknown) =>
+  typeof value === 'string'
+    ? value.normalize('NFKC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g, '')
+    : '';
 const cleanText = (value: unknown, max: number) =>
-  [...String(value ?? '').replace(/<[^>]*>/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')].slice(0, max).join('').trim();
+  [...foldText(value).replace(/<[^>]*>/g, '')].slice(0, max).join('').trim();
 const STRICT_EMAIL_RE = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]{2,})$/;
 const isStrictEmail = (email: string) => email.length <= 254 && STRICT_EMAIL_RE.test(email);
+// Header "Nama <a@b.co>", tautan mailto: (termasuk %40 + query), kurung/
+// tanda baca akhir salinan chat, dan titik akar FQDN adalah alamat yang
+// sama dengan bentuk polosnya (selaras lane auth/pricing server).
+const cleanEmailInput = (value: unknown) => {
+  let email = foldText(value).trim();
+  const angle = email.match(/^(?:[^<>@]*|"[^"]*")<([^<>]+)>[.,;:!?)]*$/);
+  if (angle) email = angle[1].trim();
+  if (/^mailto:/i.test(email)) {
+    email = email.slice(7).split('?')[0].trim();
+    try { email = decodeURIComponent(email); } catch { /* bentuk mentah divalidasi regex */ }
+  }
+  email = email.replace(/^[([{"'«“]+/, '').replace(/[,;:!?)\]}"'»”]+$/, '').trim().toLowerCase();
+  if (email.endsWith('.') && !email.endsWith('..')) email = email.slice(0, -1);
+  return email.slice(0, 254);
+};
+// Nomor tiket salinan user: pu-000001 / PU000001 / PU 000001 / digit
+// fullwidth / PU-1 adalah tiket yang sama; kanonis PU- + 6 digit.
+const cleanTicketNumberInput = (value: unknown) => {
+  const raw = foldText(value).trim().toUpperCase().replace(/[\s_-]+/g, '');
+  const m = raw.match(/^PU(\d{1,9})$/);
+  return m ? `PU-${m[1].padStart(6, '0')}` : '';
+};
+const cleanStatusInput = (value: unknown) => foldText(value).trim().toLowerCase();
+const subjectKey = (value: unknown) => foldText(value).trim().toLowerCase().replace(/\s+/g, ' ');
+// Seq hanya integer asli/string digit polos: boolean true, hex "0x10",
+// dan notasi ilmiah payload korup tidak jadi nomor urut palsu.
+const strictSeq = (value: unknown) => {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && /^\d{1,9}$/.test(foldText(value).trim()) ? Number(foldText(value).trim())
+    : NaN;
+  return Number.isInteger(n) && n >= 0 ? Math.min(999_999_999, n) : 0;
+};
+const cleanInstant = (value: unknown) => {
+  const raw = foldText(value).trim();
+  const ms = Date.parse(raw);
+  return raw && Number.isFinite(ms) && /^\d{4}-\d{2}-\d{2}/.test(raw) ? new Date(ms).toISOString() : '';
+};
 
 const cleanOneLine = (value: unknown, max: number) =>
   cleanText(value, max).replace(/\s+/g, ' ');
 
 function parseStore(data: unknown): TicketStore {
   let parsed: any = data;
-  if (typeof parsed === 'string') {
-    try { parsed = JSON.parse(parsed); } catch { parsed = null; }
+  // JSON double-encoded (string di dalam string) tetap terbaca, maks 2x.
+  for (let i = 0; i < 2 && typeof parsed === 'string'; i++) {
+    try { parsed = JSON.parse(parsed); } catch { parsed = null; break; }
   }
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tickets)) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.tickets)) {
     return { seq: 0, tickets: [], reservations: [] };
   }
   const seenIds = new Set<string>();
   const tickets = parsed.tickets.filter((t: any) => {
-    if (!t || typeof t !== 'object' || Array.isArray(t) || typeof t.id !== 'string' || typeof t.ticketNumber !== 'string') return false;
+    if (!t || typeof t !== 'object' || Array.isArray(t) || typeof t.id !== 'string' || !t.id) return false;
     if (seenIds.has(t.id)) return false;
     seenIds.add(t.id);
-    const st = String(t.status || '').trim().toLowerCase();
+    const st = cleanStatusInput(t.status);
     t.status = (CONTACT_TICKET_STATUSES as readonly string[]).includes(st) ? st : 'pending';
-    t.seq = Number.isFinite(Number(t.seq)) ? Math.max(0, Math.floor(Number(t.seq))) : 0;
+    t.seq = strictSeq(t.seq);
+    t.ticketNumber = cleanTicketNumberInput(t.ticketNumber) || formatTicketNumber(t.seq);
+    // Field teks korup (objek/array) tidak diekspos ke admin/user apa adanya.
+    t.name = cleanOneLine(t.name, 80);
+    t.email = cleanEmailInput(t.email);
+    t.subject = cleanOneLine(t.subject, 160);
+    t.subjectEn = cleanOneLine(t.subjectEn, 160) || t.subject;
+    t.subjectOption = cleanOneLine(t.subjectOption, 80) || t.subject;
+    t.subjectOptionEn = cleanOneLine(t.subjectOptionEn, 80) || t.subjectEn;
+    t.customSubject = cleanOneLine(t.customSubject, 80);
+    t.message = cleanText(t.message, 2000);
+    t.lang = foldText(t.lang).trim().toLowerCase().startsWith('en') ? 'en' : 'id';
+    t.adminNote = cleanText(t.adminNote, 500);
+    t.createdAt = cleanInstant(t.createdAt);
+    t.updatedAt = cleanInstant(t.updatedAt) || t.createdAt;
+    const seenReplyIds = new Set<string>();
+    t.replies = (Array.isArray(t.replies) ? t.replies : [])
+      .filter((r: any) => r && typeof r === 'object' && !Array.isArray(r) && typeof r.id === 'string' && r.id && !seenReplyIds.has(r.id) && seenReplyIds.add(r.id))
+      .map((r: any) => ({ id: r.id, message: cleanText(r.message, MAX_REPLY_LENGTH), at: cleanInstant(r.at) }))
+      .filter((r: any) => r.message)
+      .slice(-MAX_REPLIES_PER_TICKET);
+    t.history = (Array.isArray(t.history) ? t.history : [])
+      .filter((h: any) => h && typeof h === 'object' && (CONTACT_TICKET_STATUSES as readonly string[]).includes(cleanStatusInput(h.status)))
+      .map((h: any) => ({ status: cleanStatusInput(h.status), at: cleanInstant(h.at) }))
+      .slice(-100);
+    t.notifications = (Array.isArray(t.notifications) ? t.notifications : [])
+      .filter((n: any) => n && typeof n === 'object' && !Array.isArray(n))
+      .slice(-20);
     return true;
   });
+  const seenReservationIds = new Set<string>();
   const reservations = (Array.isArray(parsed.reservations) ? parsed.reservations : [])
-    .filter((r: any) => r && typeof r === 'object' && !Array.isArray(r) && typeof r.id === 'string' && typeof r.ticketNumber === 'string' && typeof r.tokenHash === 'string');
-  const maxRowSeq = [...tickets, ...reservations].reduce((max: number, t: any) => Math.max(max, Number(t.seq) || 0), 0);
-  const storedSeq = Number.isFinite(Number(parsed.seq)) ? Math.floor(Number(parsed.seq)) : 0;
-  const seq = Math.min(999_999_999, Math.max(0, storedSeq, maxRowSeq));
+    .filter((r: any) => {
+      if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.id !== 'string' || !r.id) return false;
+      if (seenReservationIds.has(r.id)) return false;
+      seenReservationIds.add(r.id);
+      // Hash token wajib bentuk sha256 hex; kedaluwarsa wajib tanggal sah
+      // (string korup "9999" dulu menahan reservasi selamanya).
+      if (!/^[a-f0-9]{64}$/i.test(String(r.tokenHash || ''))) return false;
+      r.expiresAt = cleanInstant(r.expiresAt);
+      if (!r.expiresAt) return false;
+      r.createdAt = cleanInstant(r.createdAt);
+      r.seq = strictSeq(r.seq);
+      r.ticketNumber = cleanTicketNumberInput(r.ticketNumber) || formatTicketNumber(r.seq);
+      return true;
+    });
+  const maxRowSeq = [...tickets, ...reservations].reduce((max: number, t: any) => Math.max(max, strictSeq(t.seq)), 0);
+  const seq = Math.min(999_999_999, Math.max(strictSeq(parsed.seq), maxRowSeq));
   return { seq, tickets, reservations };
 }
 
 async function loadStore(pool: any): Promise<TicketStore> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [STORE_KEY]);
-  return parseStore(r.rows[0]?.data);
+  return parseStore(Array.isArray(r?.rows) ? r.rows[0]?.data : undefined);
 }
 
 async function saveStore(pool: any, store: TicketStore) {
@@ -169,7 +254,7 @@ export function sanitizeSubjects(value: unknown): ContactSubjectOption[] {
   for (const item of raw) {
     const obj = item && typeof item === 'object' ? (item as any) : null;
     const label = cleanOneLine(obj ? obj.label : item, 80);
-    const key = label.toLowerCase();
+    const key = label.toLowerCase().replace(/\s+/g, ' ');
     if (label.length < 3 || key === OTHER_SUBJECT.toLowerCase() || key === OTHER_SUBJECT_EN.toLowerCase() || seen.has(key)) continue;
     seen.add(key);
     const labelEnRaw = cleanOneLine(obj?.labelEn, 80);
@@ -182,8 +267,10 @@ export function sanitizeSubjects(value: unknown): ContactSubjectOption[] {
 async function loadSubjects(pool: any): Promise<{ subjects: ContactSubjectOption[]; customized: boolean }> {
   try {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [SUBJECTS_KEY]);
-    let data: any = r.rows[0]?.data;
-    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+    let data: any = Array.isArray(r?.rows) ? r.rows[0]?.data : undefined;
+    for (let i = 0; i < 2 && typeof data === 'string'; i++) {
+      try { data = JSON.parse(data); } catch { data = null; break; }
+    }
     const subjects = sanitizeSubjects(data?.subjects);
     if (subjects.length) return { subjects, customized: true };
   } catch { /* daftar bawaan tetap dipakai */ }
@@ -551,7 +638,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req: any) =>
-      `contact:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
+      `contact:${ipKeyGenerator(req.ip || '')}:${cleanEmailInput(req.body?.email)}`,
     message: {
       success: false,
       error: 'Terlalu banyak pesan terkirim. Tunggu beberapa menit lalu coba lagi.',
@@ -573,7 +660,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req: any) =>
-      `contact-status:${ipKeyGenerator(req.ip || '')}:${String(req.body?.email || '').trim().toLowerCase()}`,
+      `contact-status:${ipKeyGenerator(req.ip || '')}:${cleanEmailInput(req.body?.email)}`,
     message: { success: false, error: 'Terlalu banyak cek status. Tunggu beberapa menit lalu coba lagi.' },
   });
 
@@ -589,9 +676,9 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
   // jawaban gagal dibuat umum (anti tebak nomor).
   app.post('/api/contact/tickets/status', statusLimiter, async (req, res) => {
     try {
-      const ticketNumber = cleanOneLine(req.body?.ticketNumber, 20).toUpperCase();
-      const email = cleanOneLine(req.body?.email, 254).toLowerCase();
-      if (!/^PU-\d{6,}$/.test(ticketNumber) || !isStrictEmail(email)) {
+      const ticketNumber = cleanTicketNumberInput(req.body?.ticketNumber);
+      const email = cleanEmailInput(req.body?.email);
+      if (!ticketNumber || !isStrictEmail(email)) {
         return res.status(400).json({
           success: false,
           error: 'Masukkan nomor tiket format PU-000001 dan email yang dipakai saat mengirim pesan.',
@@ -599,7 +686,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const store = await loadStore(pool);
       const ticket = store.tickets.find(
-        (t) => String(t.ticketNumber || '').toUpperCase() === ticketNumber && String(t.email || '').trim().toLowerCase() === email,
+        (t) => t.ticketNumber === ticketNumber && t.email === email,
       );
       if (!ticket) {
         return res.status(404).json({
@@ -654,11 +741,11 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
   app.post('/api/contact/tickets', contactLimiter, async (req, res) => {
     try {
       // Honeypot anti bot: field tersembunyi yang hanya diisi bot.
-      if (String(req.body?.website || '').trim()) {
+      if (foldText(req.body?.website).trim() || foldText(req.body?.pu_hp_x).trim()) {
         return res.status(400).json({ success: false, error: 'Pesan ditolak. Coba kirim ulang.' });
       }
       const name = cleanOneLine(req.body?.name, 80);
-      const email = cleanOneLine(req.body?.email, 254).toLowerCase();
+      const email = cleanEmailInput(req.body?.email);
       const subjectOptionRaw = cleanOneLine(req.body?.subject, 80);
       const customSubject = cleanOneLine(req.body?.customSubject, 80);
       const message = cleanText(req.body?.message, 2000);
@@ -671,11 +758,11 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const { subjects } = await loadSubjects(pool);
       const matched = subjects.find(
-        (x) => x.label.toLowerCase() === subjectOptionRaw.toLowerCase()
-          || x.labelEn.toLowerCase() === subjectOptionRaw.toLowerCase(),
+        (x) => subjectKey(x.label) === subjectKey(subjectOptionRaw)
+          || subjectKey(x.labelEn) === subjectKey(subjectOptionRaw),
       );
-      const isOther = subjectOptionRaw.toLowerCase() === OTHER_SUBJECT.toLowerCase()
-        || subjectOptionRaw.toLowerCase() === OTHER_SUBJECT_EN.toLowerCase();
+      const isOther = subjectKey(subjectOptionRaw) === subjectKey(OTHER_SUBJECT)
+        || subjectKey(subjectOptionRaw) === subjectKey(OTHER_SUBJECT_EN);
       if (!matched && !isOther) {
         return res.status(400).json({ success: false, error: 'Pilih subjek dari daftar yang tersedia.' });
       }
@@ -696,7 +783,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       // Klaim nomor terkunci dari saat halaman kontak dibuka.
       let reserved: TicketReservation | undefined;
       const reservationId = cleanOneLine(req.body?.reservationId, 80);
-      const reservationToken = String(req.body?.reservationToken || '');
+      const reservationToken = foldText(req.body?.reservationToken).trim();
       if (reservationId || reservationToken) {
         const store = await loadStore(pool);
         const existing = reservationToken ? store.tickets.find((t) => t.id === reservationId) : undefined;
@@ -722,7 +809,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         }
         reserved = found;
       }
-      const lang = String(req.body?.language || '').toLowerCase().startsWith('en') ? 'en' as const : 'id' as const;
+      const lang = foldText(req.body?.language).trim().toLowerCase().startsWith('en') ? 'en' as const : 'id' as const;
       const ticket = await createTicket(
         pool,
         { name, email, subject, subjectEn, subjectOption, subjectOptionEn, customSubject: isOther ? customSubject : '', message, lang },
@@ -780,13 +867,13 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
   // Admin: ubah status case manual (Approve / Pending / Selesai / Ditolak).
   app.post('/api/admin/contact-tickets/:id/status', async (req, res) => {
     try {
-      const status = String(req.body?.status || '') as ContactTicketStatus;
+      const status = cleanStatusInput(req.body?.status) as ContactTicketStatus;
       if (!(CONTACT_TICKET_STATUSES as readonly string[]).includes(status)) {
         return res.status(400).json({ success: false, error: 'Status tidak dikenal.' });
       }
       const adminNote =
         req.body?.adminNote === undefined ? undefined : cleanText(req.body.adminNote, 500);
-      const ticketId = String(req.params.id || '');
+      const ticketId = cleanTicketNumberInput(req.params.id) || foldText(req.params.id).trim();
       const before = (await loadStore(pool)).tickets.find(
         (t) => t.id === ticketId || t.ticketNumber === ticketId,
       );
@@ -834,8 +921,8 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         });
       }
       let nextStatus: ContactTicketStatus | undefined;
-      if (req.body?.status !== undefined && String(req.body.status || '') !== '') {
-        const status = String(req.body.status) as ContactTicketStatus;
+      if (req.body?.status !== undefined && cleanStatusInput(req.body.status) !== '') {
+        const status = cleanStatusInput(req.body.status) as ContactTicketStatus;
         if (!(CONTACT_TICKET_STATUSES as readonly string[]).includes(status)) {
           return res.status(400).json({ success: false, error: 'Status tidak dikenal.' });
         }
@@ -847,7 +934,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         message,
         at: new Date().toISOString(),
       };
-      const ticketId = String(req.params.id || '');
+      const ticketId = cleanTicketNumberInput(req.params.id) || foldText(req.params.id).trim();
       let result: { ticket: ContactTicket; duplicate: boolean } | null;
       try {
         result = await appendTicketReply(pool, ticketId, reply, nextStatus);

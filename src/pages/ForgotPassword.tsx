@@ -44,8 +44,109 @@ function cleanEmail(value: string) {
   // kantor") dan bentuk kutip tunggal dari klien email lain ('Budi @
   // kantor'): keduanya header sah yang sebelumnya ditolak. Alamat
   // telanjang ber-@ di depan kurung tetap ditolak (dua alamat).
-  const angle = normalized.match(/^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^<>@"])*<([^<>]+)>$/);
-  let raw = angle ? angle[1].trim() : normalized;
+  // Tautan markdown hasil salin dari chat/dokumen
+  // ("[nama@email.com](mailto:nama@email.com)") adalah alamat sama.
+  // Salin dari chat/dokumen bisa terbungkus kode/penekanan markdown
+  // ("**nama@email.com**", "`nama@email.com`", "~~nama@email.com~~")
+  // atau penanda daftar ("- nama@email.com", "1. nama@email.com"):
+  // kupas pembungkusnya, alamatnya sama. Penanda daftar hanya dilepas
+  // bila sisanya satu token ber-@ / tautan markdown / header angle,
+  // teks bebas tidak berubah jadi alamat.
+  let unwrapped = normalized;
+  for (let i = 0; i < 4; i++) {
+    const before = unwrapped;
+    // Salin dari bio/halaman kontak anti-spam bisa berbentuk
+    // "nama [at] email [dot] com" / "nama(at)email(dot)com": itu alamat
+    // yang sama, sebelumnya ditolak padahal maksudnya jelas. Hanya
+    // penanda kurung yang diganti; kata "at"/"dot" telanjang di kalimat
+    // bebas tidak diubah jadi alamat.
+    unwrapped = unwrapped.replace(/\s*(?:[\[({<]|&lt;)\s*at\s*(?:[\])}>]|&gt;)\s*/gi, "@").replace(/\s*(?:[\[({<]|&lt;)\s*dot\s*(?:[\])}>]|&gt;)\s*/gi, ".").replace(/&#0*64;|&#x0*40;|&commat;/gi, "@").replace(/&#0*46;|&#x0*2e;|&period;/gi, ".");
+    unwrapped = unwrapped.replace(/([`*_~>)\]])[,;:!?]+$/, "$1").trim();
+    const quote = unwrapped.match(/^(?:>\s*)+(.+)$/);
+    if (quote && (/^\S+@\S+$/.test(quote[1]) || /^\[[^\]]*\]\(/.test(quote[1]) || /<[^<>]+>$/.test(quote[1]))) unwrapped = quote[1].trim();
+    const list = unwrapped.match(/^(?:[-*+\u2022]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/);
+    if (list && (/^\S+@\S+$/.test(list[1]) || /^(?:(?:(?:user|contact|work|personal|office)[_-])?e-?mail(?:[ _-]address)?|mail|surel|pos-?el|alamat (?:e-?mail|surel|pos-?el)|(?:work|personal|office) e-?mail|e-?mail (?:kantor|pribadi|kerja)|hubungi|kontak)(?: saya|ku)?\s*[:=\-,;\u2192]\s*\S+@\S+$/i.test(list[1]) || /^\[[^\]]*\]\(/.test(list[1]) || /<[^<>]+>$/.test(list[1]))) unwrapped = list[1].trim();
+    // Label salin daftar bio/chat ("Email: nama@email.com",
+    // "Kontak = nama@email.com"), awalan emoji bio, dan BBCode forum
+    // ("[email]nama@email.com[/email]") adalah alamat sama; label
+    // hanya dilepas bila sisanya berbentuk alamat/tautan/header,
+    // teks bebas tidak berubah jadi alamat.
+    const bbEmail = unwrapped.match(/^\[email\](.+)\[\/email\]$/i) || unwrapped.match(/^\[url=(.+)\][^\[]*\[\/url\]$/i);
+    if (bbEmail) unwrapped = bbEmail[1].trim();
+    // Tempelan terstruktur ekspor kontak/CMS (JSON {"email":"..."}
+    // atau XML <email>...</email>) adalah alamat sama; hanya diambil
+    // bila isinya satu token ber-@, teks bebas tidak jadi alamat.
+    // Ekspor nyata biasanya multi-field ({"name":"Budi","email":"..."})
+    // atau XML ber-atribut/pembungkus (<contact><email type="work">):
+    // sebelumnya bentuk itu ditolak padahal field emailnya tunggal.
+    // Bila ada dua field email, ambigu dan tidak diam-diam memilih satu.
+    const jsonEmailValues = /^\[?\s*\{[\s\S]*\}\s*\]?$/.test(unwrapped)
+      ? [...unwrapped.matchAll(/(?<![A-Za-z0-9_])["']?(?:e-?mail|mail|surel|pos-?el|alamat (?:e-?mail|surel|pos-?el)|email address|email_address|user_?email|contact_?email|work_?email|personal_?email|office_?email)["']?\s*:\s*["']([^"']+)["']/gi)].map((m) => m[1].trim())
+      : [];
+    const xmlEmailValues = /^<[\s\S]*>$/.test(unwrapped)
+      ? [...unwrapped.matchAll(/<(e-?mail|mail|surel|pos-?el|emailAddress|userEmail|contactEmail|workEmail|personalEmail|officeEmail)(?:\s[^>]*)?>([^<>]+)<\/\1>/gi)].map((m) => m[2].trim())
+      : [];
+    const uniqueJsonEmails = [...new Set(jsonEmailValues)];
+    const uniqueXmlEmails = [...new Set(xmlEmailValues)];
+    const structuredEmail = uniqueJsonEmails.length === 1 ? uniqueJsonEmails[0] : uniqueXmlEmails.length === 1 ? uniqueXmlEmails[0] : "";
+    if (structuredEmail && /^\S+@\S+$/.test(structuredEmail)) unwrapped = structuredEmail;
+    // Baris CSV/TSV/titik-koma ekspor kontak/spreadsheet
+    // ("Budi,nama@email.com,Jakarta", sel berkutip) adalah alamat sama;
+    // sebelumnya ditolak, dan bentuk "USER_EMAIL=nama@email.com" malah
+    // lolos validasi sebagai alamat lain (local memuat "="). Hanya
+    // diambil bila tepat satu sel berbentuk email dan sel lain pendek
+    // berbentuk nama/kota/nomor; dua alamat tetap tidak valid.
+    if ((unwrapped.match(/@/g) || []).length === 1 && /[,;\t]/.test(unwrapped) && !/\n/.test(unwrapped)) {
+      const cells = unwrapped.split(/[,;\t]/).map((c) => c.trim().replace(/^"([^"]*)"$/, "$1").replace(/^'([^']*)'$/, "$1").trim());
+      const emailCells = cells.filter((c) => /^\S+@\S+$/.test(c));
+      if (cells.length >= 2 && cells.length <= 6 && emailCells.length === 1 && cells.every((c) => c === emailCells[0] || (c.length <= 40 && /^[\p{L}\p{N} .'+()-]+$/u.test(c)))) unwrapped = emailCells[0];
+    }
+    // Konfigurasi multiline YAML/INI hasil salin ekspor
+    // ("name: Budi\nemail: nama@email.com", "[contact]\nemail=...")
+    // adalah alamat sama; hanya diambil bila tepat satu baris email
+    // dan baris lain berbentuk seksi/kunci=nilai tanpa alamat lain.
+    if (/\n/.test(unwrapped) && (unwrapped.match(/@/g) || []).length === 1) {
+      const lines = unwrapped.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const emailLines = lines.map((l) => l.match(/^(?:[-*+]\s+)?(?:(?:(?:user|contact|work|personal|office)[_-])?e-?mail(?:[ _-]address)?|mail|surel|pos-?el|alamat (?:e-?mail|surel|pos-?el)|(?:work|personal|office) e-?mail|e-?mail (?:kantor|pribadi|kerja))\s*[:=]\s*(\S+@\S+)$/i)?.[1]).filter(Boolean);
+      const configEmail = emailLines.length === 1 ? emailLines[0] : "";
+      if (configEmail && lines.length >= 2 && lines.length <= 8 && lines.every((l) => /^\[[^\]]+\]$/.test(l) || /^(?:[-*+]\s+)?[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)?\s*[:=]\s*\S.*$/.test(l))) unwrapped = configEmail;
+    }
+    // Tabel ekspor spreadsheet/markdown ber-baris header
+    // ("name,email,city" + "Budi,nama@email.com,Jakarta", TSV, atau
+    // "| Nama | Email |" + "| Budi | nama@email.com |") sebelumnya
+    // ditolak padahal kolom emailnya jelas dari header. Hanya diambil
+    // bila tepat satu kolom berlabel email, jumlah sel header=isi, dan
+    // sel lain pendek berbentuk nama/kota/nomor; dua alamat tetap
+    // tidak valid karena tepat satu @ di seluruh tempelan.
+    if (/\n/.test(unwrapped) && (unwrapped.match(/@/g) || []).length === 1) {
+      const rows = unwrapped.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((l) => !/^\|?[\s:|-]+\|?$/.test(l));
+      if (rows.length === 2) {
+        const splitRow = (r: string) => r.replace(/^\||\|$/g, "").split(/[,;\t|]/).map((c) => c.trim().replace(/^"([^"]*)"$/, "$1").replace(/^'([^']*)'$/, "$1").trim());
+        const head = splitRow(rows[0]); const body = splitRow(rows[1]);
+        const idx = head.findIndex((h) => /^(?:(?:(?:user|contact|work|personal|office)[_-])?e-?mail(?:[ _-]address)?|mail|surel|pos-?el|alamat (?:e-?mail|surel|pos-?el)|(?:work|personal|office) e-?mail|e-?mail (?:kantor|pribadi|kerja))$/i.test(h));
+        if (idx >= 0 && head.length === body.length && head.length >= 2 && head.length <= 6 && /^\S+@\S+$/.test(body[idx] || "") && body.every((c, i) => i === idx || (c.length <= 40 && /^[\p{L}\p{N} .'+()-]+$/u.test(c)))) unwrapped = body[idx];
+      }
+    }
+    const vcardEmail = unwrapped.match(/^email(?:;[^:]*)?:\s*(.+)$/i);
+    if (vcardEmail && (/^\S+@\S+$/.test(vcardEmail[1]) || /^\[[^\]]*\]\(/.test(vcardEmail[1]) || /<[^<>]+>$/.test(vcardEmail[1]))) unwrapped = vcardEmail[1].trim();
+    const labelEmail = unwrapped.match(/^(?:(?:(?:user|contact|work|personal|office)[_-])?e-?mail(?:[ _-]address)?|mail|surel|pos-?el|primary (?:e-?mail|surel)|alamat (?:e-?mail|surel|pos-?el)|(?:work|personal|office) e-?mail|e-?mail (?:kantor|pribadi|kerja)|hubungi|kontak)(?: saya|ku| utama| primer| primary)?\s*[:=\-,;\u2192]\s*(.+)$/i);
+    if (labelEmail && (/^\S+@\S+$/.test(labelEmail[1]) || /^\[[^\]]*\]\(/.test(labelEmail[1]) || /<[^<>]+>$/.test(labelEmail[1]))) unwrapped = labelEmail[1].trim();
+    const trailEmail = unwrapped.match(/^(\S+@\S+)\s+[\(\[]\s*(?:e-?mail(?: kantor| pribadi)?|surel|pos-?el|kontak)\s*[\)\]]$/i);
+    if (trailEmail) unwrapped = trailEmail[1].trim();
+    const emojiEmail = unwrapped.match(/^(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s*)+(.+)$/u);
+    if (emojiEmail && (/^\S+@\S+$/.test(emojiEmail[1]) || /^\[[^\]]*\]\(/.test(emojiEmail[1]) || /<[^<>]+>$/.test(emojiEmail[1]))) unwrapped = emojiEmail[1].trim();
+    const emph = unwrapped.match(/^(?:``(.+)``|`([^`]+)`|\*\*(.+)\*\*|__(.+)__|~~(.+)~~|\*([^*]+)\*|_([^_]+)_)$/);
+    if (emph) unwrapped = (emph[1] ?? emph[2] ?? emph[3] ?? emph[4] ?? emph[5] ?? emph[6] ?? emph[7]).trim();
+    if (unwrapped === before) break;
+  }
+  const anchor = unwrapped.match(/^<a\s[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>.*<\/a>$/i);
+  if (anchor) unwrapped = (anchor[1] ?? anchor[2] ?? anchor[3]).replace(/&amp;/gi, "&").trim();
+  const md = unwrapped.match(/^\[[^\]]*\]\(\s*(?:mailto:)?([^()\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/i);
+  const angle = md ? null : unwrapped.replace(/(>)[,;:!?]+$/, "$1").match(/^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^<>@"])*<([^<>]+)>$/);
+  let raw = md ? md[1].trim() : angle ? angle[1].trim() : unwrapped;
+  // Tujuan markdown bisa berbentuk angle ("[nama](<mailto:nama@...>)"):
+  // kupas kurung angle dulu agar mailto di dalamnya ikut terbaca.
+  if (/^<[^<>]+>$/.test(raw)) raw = raw.slice(1, -1).trim();
   const isMailto = /^mailto:/i.test(raw);
   if (isMailto) raw = raw.replace(/^mailto:/i, "").split(/[?#]/)[0].trim();
   if (/^<[^<>]+>$/.test(raw)) raw = raw.slice(1, -1).trim();
@@ -57,9 +158,29 @@ function cleanEmail(value: string) {
   // alamat yang sama tidak ditolak. Titik akar FQDN tetap ditangani
   // sesudahnya dan ".." di akhir tetap tidak valid.
   decoded = decoded.trim();
-  if (/^\([^()\s]+\)$/.test(decoded) || /^\[[^\[\]\s]+\]$/.test(decoded)) decoded = decoded.slice(1, -1).trim();
-  decoded = decoded.replace(/[,;:)\]}]+$/, "");
-  return decoded.trim().toLowerCase().replace(/@([^@]+)\.$/, "@$1");
+  // Spasi hasil salin-tempel di sekitar @ dan titik domain
+  // ("nama @ email . com") adalah alamat yang sama; spasi di tempat
+  // lain (dua alamat telanjang) tetap membuat isian tidak valid.
+  if (/^[^\s@]+\s*@\s*[A-Za-z0-9-]+(?:\s*\.\s*[A-Za-z0-9-]+)+$/.test(decoded)) decoded = decoded.replace(/\s+/g, "");
+  // Kombinasi kurung + tanda baca akhir ("(nama@email.com),",
+  // "[nama@email.com];") dan bungkus kutip chat ("'nama@email.com'")
+  // sebelumnya menyisakan kurung/kutip pembuka sesudah tanda baca
+  // akhir dibuang, alamat sama tetap ditolak. Kupas berulang sampai
+  // stabil; "!" / "?" akhir kalimat ikut dibuang (domain sah tidak
+  // pernah berakhir tanda itu, "!" di bagian lokal tidak tersentuh).
+  for (let i = 0; i < 4; i++) {
+    const before = decoded;
+    // Ellipsis akhir kalimat ("nama@email.com..." / "\u2026") dan titik
+    // kalimat CJK ikut dibuang; ".." akar ganda tetap tidak valid.
+    decoded = decoded.replace(/(?:[,;:!?\u3002\u2026]|\.{3,})+$/, "").trim();
+    if (/^\([^()\s]+\)$/.test(decoded) || /^\[[^\[\]\s]+\]$/.test(decoded)
+      || /^'[^'\s]+'$/.test(decoded) || /^"[^"\s]+"$/.test(decoded)
+      || /^\u201c[^\u201c\u201d\s]+\u201d$/.test(decoded) || /^\u2018[^\u2018\u2019\s]+\u2019$/.test(decoded)
+      || /^\u00ab[^\u00ab\u00bb\s]+\u00bb$/.test(decoded) || /^\u2039[^\u2039\u203a\s]+\u203a$/.test(decoded)) decoded = decoded.slice(1, -1).trim();
+    else if (/[)\]}]$/.test(decoded) && !/[(\[{]/.test(decoded)) decoded = decoded.replace(/[)\]}]+$/, "").trim();
+    if (decoded === before) break;
+  }
+  return decoded.trim().toLowerCase().replace(/@([^@]+)(?<!\.)\.$/, "@$1");
 }
 
 // Email divalidasi setegas email akun: regex longgar lama menerima titik
@@ -92,8 +213,125 @@ function safeNextPath(value: string, prefixes: string) {
   // Tautan hasil salin-tempel bisa fullwidth (／ａｐｐ) / ber-zero-width:
   // normalisasi dulu, lalu semua cek keamanan di bawah tetap berlaku
   // pada bentuk ternormalisasi (／app/%２ｅ%２ｅ/admin tetap ditolak).
-  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "");
+  value = value.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "").trim();
   if (value.length > 512) return "";
+  // Salin-tempel bisa membawa spasi tepi dan awalan "./" relatif
+  // ("./app/dashboard"): keduanya tujuan internal yang sama.
+  // Salin dari chat/dokumen bisa terbungkus kurung/kutip/markdown
+  // ("(/app/dashboard)", "[Afiliate](/affiliate)") atau ter-encode
+  // utuh ("%2Faffiliate") dari tautan yang dibungkus ulang: kupas/
+  // decode sekali, lalu semua cek keamanan di bawah tetap berlaku
+  // pada hasil akhirnya (%2Fapp%2F..%2Fadmin tetap ditolak).
+  // Bungkus kode/penekanan/daftar dari chat ("**/affiliate**",
+  // "`/app/dashboard`", "- /checkout") dan tanda baca akhir kalimat
+  // pada pathname ("/affiliate.", "(/checkout),") adalah tujuan sama;
+  // isi query/fragment tidak dipotong. Penanda daftar hanya dilepas
+  // bila sisanya berbentuk rute/tautan markdown.
+  for (let i = 0; i < 4; i++) {
+    const before = value;
+    value = value.replace(/([`*_~>)\]])[,;:!?]+$/, "$1").trim();
+    const quote = value.match(/^(?:>\s*)+(.+)$/);
+    if (quote && (/^\S+$/.test(quote[1]) || /^\[[^\]]*\]\(/.test(quote[1]))) value = quote[1].trim();
+    const list = value.match(/^(?:[-*+\u2022]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/);
+    if (list && (/^\S+$/.test(list[1]) || /^(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=\-,;\u2192]\s*\S+$/i.test(list[1]) || /^\[[^\]]*\]\(/.test(list[1]))) value = list[1].trim();
+    // Label salin chat ("Next: /affiliate", "Tujuan = /checkout"),
+    // awalan emoji, dan BBCode forum ("[url=/affiliate]Afiliasi[/url]")
+    // adalah tujuan sama; label hanya dilepas bila sisanya satu
+    // token rute/tautan markdown, cek keamanan tetap berlaku.
+    const bbNext = value.match(/^\[url=(.+)\][^\[]*\[\/url\]$/i) || value.match(/^\[url\](.+)\[\/url\]$/i);
+    if (bbNext) value = bbNext[1].trim();
+    // Tempelan terstruktur (JSON {"next":"/affiliate"} atau XML
+    // <url>/affiliate</url>) adalah tujuan sama; cek keamanan di
+    // bawah tetap berlaku ({"next":"/admin"} tetap ditolak).
+    // Ekspor CMS nyata bisa multi-field ({"label":"Afiliasi",
+    // "next":"/affiliate"}), XML ber-atribut (<url href="/affiliate"/>),
+    // atau ber-pembungkus: sebelumnya ditolak. Dua field tujuan
+    // sekaligus ambigu, jadi tidak diam-diam memilih salah satu.
+    const jsonNextValues = /^\[?\s*\{[\s\S]*\}\s*\]?$/.test(value)
+      ? [...value.matchAll(/(?<![A-Za-z0-9_])["']?(?:next|tujuan|redirect|url|path|redirect_?url|next_?path|return_?to|return_?url|destination|target_?url|callback_?url|target)["']?\s*:\s*["']([^"']+)["']/gi)].map((m) => m[1].trim().replace(/\\\//g, "/"))
+      : [];
+    const xmlNextValues = /^<[\s\S]*>$/.test(value)
+      ? [
+          ...[...value.matchAll(/<(url|next|redirect|path|destination|target|callback)(?:\s[^>]*)?>([^<>]+)<\/\1>/gi)].map((m) => m[2].trim()),
+          ...[...value.matchAll(/<(?:url|next|redirect|path|destination|target|callback)\s[^>]*(?:href|path|to|value)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)].map((m) => (m[1] ?? m[2]).trim()),
+        ].map((v) => v.replace(/&amp;/gi, "&"))
+      : [];
+    const uniqueJsonNext = [...new Set(jsonNextValues)];
+    const uniqueXmlNext = [...new Set(xmlNextValues)];
+    const structuredNext = uniqueJsonNext.length === 1 ? uniqueJsonNext[0] : uniqueXmlNext.length === 1 ? uniqueXmlNext[0] : "";
+    if (structuredNext && /^\S+$/.test(structuredNext)) value = structuredNext;
+    // Konfigurasi multiline YAML/INI ("label: Afiliasi\nnext: /affiliate",
+    // "[auth]\nredirect_url=/checkout") adalah tujuan sama; kunci env
+    // NEXT_URL/REDIRECT_URL/return_url/url sebelumnya jatuh ke
+    // dashboard. Hanya diambil bila tepat satu baris tujuan dan baris
+    // lain berbentuk seksi/kunci=nilai; cek keamanan tetap berlaku
+    // (next_url=/admin dan redirect_url=//evil.com tetap ditolak).
+    if (/\n/.test(value)) {
+      const lines = value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const nextLines = lines.map((l) => l.match(/^(?:[-*+]\s+)?(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=]\s*(\S+)$/i)?.[1]).filter(Boolean);
+      const configNext = nextLines.length === 1 ? nextLines[0] : "";
+      if (configNext && lines.length >= 2 && lines.length <= 8 && lines.every((l) => /^\[[^\]]+\]$/.test(l) || /^(?:[-*+]\s+)?[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)?\s*[:=]\s*\S.*$/.test(l))) value = configNext;
+    }
+    // Baris tabel markdown salin dokumen ("| Tujuan | /affiliate |")
+    // adalah tujuan sama; cek keamanan di bawah tetap berlaku
+    // ("| Tujuan | /admin |" tetap ditolak).
+    const tableNext = value.match(/^\|\s*(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*\|\s*(\S+)\s*\|$/i);
+    if (tableNext) value = tableNext[1].trim();
+    const labelNext = value.match(/^(?:(?:next|redirect|return|destination)[_-]?(?:url|path|to)?|redirect to|return to|go to|lanjutkan ke|halaman tujuan|destination|buka|kunjungi|visit|open|lihat|next page|halaman berikutnya|tujuan|lanjut|halaman|url|path)\s*[:=\-,;\u2192]\s*(.+)$/i);
+    if (labelNext && (/^\S+$/.test(labelNext[1]) || /^\[[^\]]*\]\(/.test(labelNext[1]))) value = labelNext[1].trim();
+    const emojiNext = value.match(/^(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s*)+(.+)$/u);
+    if (emojiNext && (/^\S+$/.test(emojiNext[1]) || /^\[[^\]]*\]\(/.test(emojiNext[1]))) value = emojiNext[1].trim();
+    const emph = value.match(/^(?:``(.+)``|`([^`]+)`|\*\*(.+)\*\*|__(.+)__|~~(.+)~~|\*([^*]+)\*|_([^_]+)_)$/);
+    if (emph) value = (emph[1] ?? emph[2] ?? emph[3] ?? emph[4] ?? emph[5] ?? emph[6] ?? emph[7]).trim();
+    if (value === before) break;
+  }
+  const anchorNext = value.match(/^<a\s[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>.*<\/a>$/i);
+  if (anchorNext) value = (anchorNext[1] ?? anchorNext[2] ?? anchorNext[3]).replace(/&amp;/gi, "&").trim();
+  const mdNext = value.match(/^\[[^\]]*\]\(\s*<?([^()\s<>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/);
+  if (mdNext) value = mdNext[1];
+  for (let i = 0; i < 4; i++) {
+    if (/^\([^()\s]+\)$/.test(value) || /^\[[^\[\]\s]+\]$/.test(value)
+      || /^'[^'\s]+'$/.test(value) || /^"[^"\s]+"$/.test(value)
+      || /^\u201c[^\u201c\u201d\s]+\u201d$/.test(value) || /^\u00ab[^\u00ab\u00bb\s]+\u00bb$/.test(value)
+      || /^\u2039[^\u2039\u203a\s]+\u203a$/.test(value)) value = value.slice(1, -1);
+    else break;
+  }
+  if (!/[?#]/.test(value)) value = value.replace(/[,;:!?]+$/, "").replace(/(?<![./])\.$/, "");
+  // Tautan penuh host sendiri hasil salin dari browser/chat
+  // ("https://portaluang.id/affiliate") adalah tujuan internal sama:
+  // ambil path-nya saja, cek keamanan di bawah tetap berlaku. Host
+  // penyamar (portaluang.id.evil.com, portaluang.id@evil.com) tidak
+  // cocok pola ini dan tetap ditolak cek prefix.
+  // Bentuk salin lain host sendiri yang sama: tanpa skema
+  // ("portaluang.id/affiliate"), protocol-relative
+  // ("//portaluang.id/affiliate"), dan titik akar FQDN
+  // ("https://portaluang.id./affiliate") sebelumnya jatuh ke dashboard.
+  // Host penyamar tetap tidak cocok: sesudah "portaluang.id" hanya
+  // boleh titik akar tunggal lalu port baku/garis miring/akhir.
+  // URL host sendiri ter-encode utuh hasil salin tautan dibungkus ulang
+  // ("https%3A%2F%2Fportaluang.id%2Faffiliate", "%2F%2Fportaluang.id%2Faffiliate")
+  // sebelumnya jatuh ke dashboard: decode sekali sebelum cek host,
+  // semua cek keamanan di bawah tetap berlaku pada hasil decode.
+  value = value.replace(/&#(\d+);|&#x([0-9a-f]+);/gi, (m, dec, hex) => { const ch = String.fromCharCode(parseInt(dec || hex, dec ? 10 : 16)); return /[\/:.?#=&%]/.test(ch) ? ch : m; });
+  if (/^(?:https?%3a)?%2f%2f/i.test(value)) { try { value = decodeURIComponent(value); } catch { /* bentuk rusak ditolak cek prefix */ } }
+  const fullUrl = value.match(/^(?:https?:)?\/\/(?:www\.)?portaluang\.id\.?(?::(?:443|80))?(\/[^\s]*)?$/i)
+    || value.match(/^(?:www\.)?portaluang\.id\.?(?::(?:443|80))?(\/[^\s]*)?$/i);
+  if (fullUrl) value = fullUrl[1] || "/";
+  if (/^%2f/i.test(value)) { try { value = decodeURIComponent(value); } catch { /* bentuk rusak ditolak cek prefix */ } }
+  // Huruf pathname ter-encode persen ("/%61ffiliate", "/app/dash%62oard")
+  // dari tautan dibungkus ulang adalah rute sama: decode hanya karakter
+  // tak-tercadang di pathname, %2f/%5c tetap ditolak cek di bawah dan
+  // %2e yang membentuk ".." tetap ditolak cek segmen.
+  {
+    const cut = value.search(/[?#]/);
+    const head = cut === -1 ? value : value.slice(0, cut);
+    const tail = cut === -1 ? "" : value.slice(cut);
+    value = head.replace(/%([0-9a-f]{2})/gi, (m, hex) => {
+      const ch = String.fromCharCode(parseInt(hex, 16));
+      return /[A-Za-z0-9\-._~]/.test(ch) ? ch : m;
+    }) + tail;
+  }
+  while (value.startsWith("./")) value = value.slice(2);
   // Tautan salin-tempel bisa relatif tanpa garis miring awal
   // ("app/dashboard") atau berkapital di segmen pertama
   // ("/APP/dashboard", router tidak peka kapital): kanonikkan hanya
@@ -110,9 +348,13 @@ function safeNextPath(value: string, prefixes: string) {
   if (/[\s\u0000-\u001f\u007f]/.test(value) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return "";
   const pathname = value.split(/[?#]/)[0];
   if (/\\/.test(pathname) || /%(?:2e|2f|5c)/i.test(pathname)) return "";
-  if (pathname.split("/").some((seg) => seg === "." || seg === "..")) return "";
-  if (pathname.includes("//")) return "";
-  return value;
+  if (pathname.split("/").some((seg) => seg === "..")) return "";
+  // Garis miring ganda / segmen "." di tengah rute internal sah
+  // ("/app//dashboard", "/app/./dashboard") dikanonikkan, bukan
+  // membuang tujuan ke dashboard; ".." tetap ditolak di atas dan
+  // "//" di awal tidak pernah lolos cek prefix.
+  let cleanPath = pathname; for (let i = 0; i < 8; i++) { const before = cleanPath; cleanPath = cleanPath.replace(/\/{2,}/g, "/").replace(/\/\.\//g, "/").replace(/\/\.$/, ""); if (cleanPath === before) break; }
+  return cleanPath + value.slice(pathname.length);
 }
 
 // Digit non-Latin hasil tempel (Arab-Indic ١٢٣, Devanagari, Bengali, Thai)
@@ -141,11 +383,22 @@ function cleanOtpInput(value: string) {
   // 123456" sebelumnya ikut memicu dan memilih angka sesudahnya,
   // mengalahkan kode OTP asli di belakang. Bentuk "kodenya"/"OTP-nya"
   // dan "OTP123456" tetap dikenali.
-  for (const kw of normalized.matchAll(/\b(?:otp|kode|verifikasi|verification|code)(?:nya|-nya|s)?(?![a-z])/gi)) {
+  for (const kw of normalized.matchAll(/\b(?:otp|kode|verifikasi|verification|passcode|authcode|otpcode|sandi sekali pakai|kata sandi sekali pakai|password sekali pakai|kata laluan sekali pakai|(?:temporary|single[- ]use|disposable) password|(?:kata sandi|sandi|password) (?:sementara|satu kali(?: pakai)?)|secret (?:number|digits|code|pin)|(?:kode|angka|nomor) rahasia|(?:angka|nomor|digit) (?:verifikasi|konfirmasi|keamanan|akses|masuk)|one[- ]time(?: code| password| pin| passcode)?|security (?:code|pin|number|digits)|auth(?:entication)? (?:code|pin|number|digits)|(?:login|confirmation|access|verification) (?:code|pin|number|digits)|(?:2fa|mfa|authenticator)(?: code| pin)?|(?:angka|nomor|sandi) masuk|kata sandi masuk|(?:login|access|entry) digits|pass number|pass digits|authentication (?:digits|number)|(?:angka|nomor|digit) otentikasi|(?:login|entry|access) number|kunci (?:masuk|akses)|(?:access|entry|login) key|token|pin|code)(?:nya|-nya|s)?(?![a-z])/gi)) {
     // "123456 adalah kode OTP, berlaku sampai 202612": kata kunci
     // sesudah kode tidak boleh membuat tanggal di belakangnya
     // dipilih; lewati kata kunci bentuk "adalah/is your ...".
-    if (/(adalah|is your|is the)\b[^0-9]*$/i.test(normalized.slice(Math.max(0, kw.index - 24), kw.index)) || /your\s*$/i.test(normalized.slice(Math.max(0, kw.index - 16), kw.index))) continue;
+    // "your passcode is 123456" kode sesudah kata kunci, bukan
+    // bentuk "123456 is your code": jangan skip bila sesudah kata
+    // kunci ada "is"/":"/"=" yang menunjuk kode di belakangnya.
+    const afterKw = normalized.slice(kw.index + kw[0].length, kw.index + kw[0].length + 16);
+    if (!/^\s*(?:(?:number|code|pin)\s+)?(?:is\b|:|=)/i.test(afterKw) && (/(adalah|is your|is the)\b[^0-9]*$/i.test(normalized.slice(Math.max(0, kw.index - 24), kw.index)) || /your\s*$/i.test(normalized.slice(Math.max(0, kw.index - 16), kw.index)))) {
+      // Kode di depan kata kunci ("Rp500000 dibayar. 123456 adalah
+      // kode OTP Anda, berlaku sampai 202612") adalah kodenya, bukan
+      // angka 6 digit pertama di teks dan bukan tanggal di belakang.
+      const pre = normalized.slice(Math.max(0, kw.index - 48), kw.index).match(/(?:^|\D)(\d{6}|\d{3}[\s.\/:\-_\u2010-\u2015\u2212\u00b7\u2022|]\d{3})(?!\d)\D*$/);
+      if (pre) return pre[1].replace(/\D/g, "");
+      continue;
+    }
     const window = normalized.slice(kw.index, kw.index + 80);
     // Bentuk terpisah sesudah kata kunci juga 123.456, 12 34 56, dan
     // 1 2 3 4 5 6 (format SMS umum): sebelumnya hanya 123456/123-456
@@ -154,8 +407,8 @@ function cleanOtpInput(value: string) {
     // Yang dipilih kemunculan paling awal di jendela, bukan pola
     // pertama: "OTP 12 34 56 berlaku 202612" kodenya bentuk terpisah
     // di depan, bukan tanggal 6 digit di belakang.
-    const near = [/(?:^|\D)(\d{6})(?!\d)/, /(?:^|\D)(\d{3}[\s.-]\d{3})(?!\d)/,
-      /(?:^|\D)(\d{2}[\s-]\d{2}[\s-]\d{2})(?!\d)/, /(?:^|\D)(\d(?:[\s-]\d){5})(?!\d)/]
+    const near = [/(?:^|\D)(\d{6})(?!\d)/, /(?:^|\D)(\d{3}[\s.\/:\-_\u2010-\u2015\u2212\u00b7\u2022|]\d{3})(?!\d)/,
+      /(?:^|\D)(\d{2}[\s\-_\u2010-\u2015\u2212\u00b7\u2022|]\d{2}[\s\-_\u2010-\u2015\u2212\u00b7\u2022|]\d{2})(?!\d)/, /(?:^|\D)(\d(?:[\s\-_\u2010-\u2015\u2212\u00b7\u2022|]\d){5})(?!\d)/]
       .map((re) => window.match(re))
       .filter(Boolean)
       .sort((a, b) => (a!.index! + a![0].length - a![1].length) - (b!.index! + b![0].length - b![1].length))[0];

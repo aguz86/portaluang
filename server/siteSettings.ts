@@ -35,10 +35,13 @@ export function clampHeroTypingSpeed(value: unknown): number {
   // terkonversi Number() jadi kecepatan nyata (true -> 120 ms,
   // null -> 120 ms) dan mengubah efek ketik hero tanpa admin mengatur.
   // Nilai sah + batas clamp lama tidak berubah.
+  const text = typeof value === 'string'
+    ? value.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').trim()
+    : '';
   const raw = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^[+-]?\d+(\.\d+)?$/.test(value.trim())
-      ? Number(value.trim())
+    : text && /^[+-]?\d+(\.\d+)?$/.test(text)
+      ? Number(text)
       : NaN;
   const n = Math.round(raw);
   if (!Number.isFinite(n)) return HERO_TYPING_SPEED_DEFAULT_MS;
@@ -59,7 +62,7 @@ const cleanText = (value: unknown, max: number) => {
   // tagline/alamat publik. Potong per code point agar emoji di tepi
   // batas tidak terbelah jadi karakter rusak.
   if (typeof value !== 'string') return '';
-  const text = value.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  const text = value.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
   return [...text].slice(0, max).join('').trim();
 };
 
@@ -68,6 +71,20 @@ const cleanText = (value: unknown, max: number) => {
 // IDN (xn--...). Pola longgar lama menerima ".a@b.co", "a..b@c.co",
 // "a@-domain-.com", "a@c..com" sebagai email kontak publik.
 const EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9](?:[A-Za-z0-9-]{0,57}[A-Za-z0-9])?)$/;
+
+export function cleanContactEmail(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  let text = value.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').trim();
+  // Tempelan header/tautan kontak: "Nama <a@b.co>", mailto:a@b.co?subject=..
+  const angle = text.match(/^(?:[^<>@]*|<[^<>]*>\s*)<([^<>\s]+)>$/);
+  if (angle) text = angle[1];
+  if (/^mailto:/i.test(text)) {
+    text = text.slice(7).split(/[?#]/)[0];
+    try { text = decodeURIComponent(text); } catch { /* biarkan, validasi menolak */ }
+  }
+  text = text.replace(/\.+$/, (m) => (text.includes('@') && !text.endsWith('..') ? '' : m));
+  return cleanText(text, 254).toLowerCase();
+}
 
 export function isValidContactEmail(value: unknown): value is string {
   return typeof value === 'string'
@@ -81,39 +98,83 @@ export function isValidContactEmail(value: unknown): value is string {
 // lain yang menyamar sebagai akun resmi bila data admin/API salah.
 // Subdomain resmi tetap sah; host mirip "instagram.com.evil.test"
 // ditolak.
+// Host profil publik persis, selaras SocialIcons client v63:
+// subdomain non-profil resmi (help./developers./graph./studio./api./
+// ads./business./chat.) bukan akun Portal Uang dan tidak boleh
+// lolos hanya karena suffix-nya resmi.
 const SOCIAL_HOSTS: Record<SocialPlatform, string[]> = {
-  instagram: ['instagram.com', 'instagr.am'],
-  facebook: ['facebook.com', 'fb.com', 'fb.me', 'fb.watch'],
-  tiktok: ['tiktok.com'],
-  youtube: ['youtube.com', 'youtu.be'],
-  telegram: ['t.me', 'telegram.me', 'telegram.org'],
-  x: ['x.com', 'twitter.com'],
-  whatsapp: ['wa.me', 'whatsapp.com'],
-  threads: ['threads.net', 'threads.com'],
+  instagram: ['instagram.com', 'www.instagram.com', 'm.instagram.com', 'instagr.am', 'www.instagr.am'],
+  facebook: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'mbasic.facebook.com', 'fb.com', 'www.fb.com', 'fb.me', 'www.fb.me', 'fb.watch', 'www.fb.watch'],
+  tiktok: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
+  youtube: ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'],
+  telegram: ['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'],
+  x: ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'],
+  whatsapp: ['wa.me', 'www.wa.me', 'whatsapp.com', 'www.whatsapp.com', 'api.whatsapp.com'],
+  threads: ['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com'],
 };
 
 function cleanHttpsUrl(value: unknown, platform: SocialPlatform): string | null {
   if (value == null || value === '') return '';
   if (typeof value !== 'string') return null;
-  const url = value.trim();
+  let url = value.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').trim();
   if (!url) return '';
   // Tautan kepanjangan ditolak, bukan dipotong diam-diam jadi URL lain.
   if (url.length > 500) return null;
+  // Tempelan lama tanpa skema/protocol-relative/http dilengkapi/
+  // di-upgrade https hanya sesudah host persis + aturan di bawah
+  // lolos; href tersimpan selalu https (selaras client v58/v64).
+  if (url.startsWith('//')) url = `https:${url}`;
+  else if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = `https://${url}`;
+  else if (/^http:/i.test(url)) url = `https:${url.slice(5)}`;
   try {
     const parsed = new URL(url);
     // Titik akar FQDN ("instagram.com.") adalah host resmi yang sama.
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-    const hostOk = SOCIAL_HOSTS[platform].some((h) => host === h || host.endsWith(`.${h}`));
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && hostOk) {
-      return parsed.toString();
+    const hostOk = SOCIAL_HOSTS[platform].includes(host);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !hostOk) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    parsed.hostname = host;
+    parsed.port = '';
+    // Profil ber-@ platform tanpa @ di URL dikanonikkan (v65).
+    if (['instagram', 'facebook', 'x', 'telegram'].includes(platform)) {
+      parsed.pathname = parsed.pathname.replace(/^\/%40/i, '/').replace(/^\/@/, '/');
     }
+    if (platform === 'whatsapp') {
+      // Nomor ber-+/00/pemisah dikanonikkan digit polos (v65-v67);
+      // kode message/qr berhuruf tidak disentuh, katalog tetap sah.
+      const seg = parsed.pathname.split('/').filter(Boolean);
+      const canon = (raw: string) => {
+        let d = raw.normalize('NFKC').replace(/[^0-9]/g, '');
+        if (d.startsWith('00')) d = d.slice(2);
+        return d;
+      };
+      if (host === 'wa.me' || host === 'www.wa.me') {
+        if (seg.length === 1 && /^[+(0-9][+0-9\s().\-\u2010-\u2015\u2212/_]*$/.test(decodeURIComponent(seg[0]))) {
+          const d = canon(decodeURIComponent(seg[0]));
+          if (!d || d.startsWith('0')) return null;
+          parsed.pathname = `/${d}`;
+        } else if (seg.length === 2 && seg[0] === 'c') {
+          const d = canon(decodeURIComponent(seg[1]));
+          if (!d || d.startsWith('0')) return null;
+          parsed.pathname = `/c/${d}`;
+        }
+      } else if (parsed.pathname === '/send') {
+        const phone = parsed.searchParams.get('phone');
+        if (phone) {
+          const d = canon(phone);
+          if (!d || d.startsWith('0')) return null;
+          parsed.searchParams.set('phone', d);
+        }
+      }
+    }
+    return parsed.toString();
   } catch { /* invalid */ }
   return null;
 }
 
 export function sanitizeSiteSettings(input: any): { settings: SiteSettings } | { error: string } {
   const tagline = cleanText(input?.tagline, 90);
-  const contactEmail = cleanText(input?.contactEmail, 254).toLowerCase();
+  const contactEmail = cleanContactEmail(input?.contactEmail);
   const address = cleanText(input?.address, 240);
   // Simbol/emoji saja ("---", "!!!") bukan tagline/alamat asli.
   if (!/[\p{L}\p{N}]/u.test(tagline)) return { error: 'Tagline web wajib diisi.' };
@@ -127,7 +188,7 @@ export function sanitizeSiteSettings(input: any): { settings: SiteSettings } | {
     // diam-diam sehingga ikon hilang; duplikat platform: entri
     // pertama yang dipakai, entri kosong berikutnya tidak menimpa
     // link aktif yang sudah sah.
-    const platform = typeof raw?.platform === 'string' ? raw.platform.trim().toLowerCase() : '';
+    const platform = typeof raw?.platform === 'string' ? raw.platform.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').trim().toLowerCase() : '';
     if ((SOCIAL_PLATFORMS as readonly string[]).includes(platform) && !byPlatform.has(platform)) {
       byPlatform.set(platform, raw);
     }
@@ -142,8 +203,8 @@ export function sanitizeSiteSettings(input: any): { settings: SiteSettings } | {
     }
     // "true" string dari API parsial selaras cleanBool client;
     // "false"/0 tetap nonaktif.
-    const active = raw.active === true
-      || (typeof raw.active === 'string' && raw.active.trim().toLowerCase() === 'true');
+    const active = raw.active === true || raw.active === 1
+      || (typeof raw.active === 'string' && ['true', '1', 'aktif'].includes(raw.active.normalize('NFKC').trim().toLowerCase()));
     if (active && !url) return { error: `Link ${platform} wajib diisi bila iconnya diaktifkan.` };
     socials.push({ platform, url, active });
   }
@@ -165,7 +226,7 @@ function salvageSiteSettings(data: any): SiteSettings {
   const settings = cloneDefaults();
   const tagline = cleanText(data?.tagline, 90);
   if (/[\p{L}\p{N}]/u.test(tagline)) settings.tagline = tagline;
-  const contactEmail = cleanText(data?.contactEmail, 254).toLowerCase();
+  const contactEmail = cleanContactEmail(data?.contactEmail);
   if (isValidContactEmail(contactEmail)) settings.contactEmail = contactEmail;
   const address = cleanText(data?.address, 240);
   if (/[\p{L}\p{N}]/u.test(address)) settings.address = address;
@@ -175,7 +236,7 @@ function salvageSiteSettings(data: any): SiteSettings {
   const rawSocials: any[] = Array.isArray(data?.socials) ? data.socials : [];
   const byPlatform = new Map<string, any>();
   for (const raw of rawSocials) {
-    const platform = typeof raw?.platform === 'string' ? raw.platform.trim().toLowerCase() : '';
+    const platform = typeof raw?.platform === 'string' ? raw.platform.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').trim().toLowerCase() : '';
     if ((SOCIAL_PLATFORMS as readonly string[]).includes(platform) && !byPlatform.has(platform)) {
       byPlatform.set(platform, raw);
     }
@@ -183,17 +244,24 @@ function salvageSiteSettings(data: any): SiteSettings {
   settings.socials = SOCIAL_PLATFORMS.map((platform) => {
     const raw = byPlatform.get(platform) || {};
     const url = cleanHttpsUrl(raw.url, platform) || '';
-    const active = Boolean(url) && (raw.active === true
-      || (typeof raw.active === 'string' && raw.active.trim().toLowerCase() === 'true'));
+    const active = Boolean(url) && (raw.active === true || raw.active === 1
+      || (typeof raw.active === 'string' && ['true', '1', 'aktif'].includes(raw.active.normalize('NFKC').trim().toLowerCase())));
     return { platform, url, active };
   });
   return settings;
 }
 
+const parseStored = (value: any) => {
+  let data = value;
+  for (let i = 0; i < 2 && typeof data === 'string'; i += 1) {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  return data;
+};
+
 export async function loadSiteSettings(pool: any): Promise<SiteSettings> {
   const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [STORE_KEY]);
-  let data = r.rows[0]?.data;
-  if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+  const data = parseStored(Array.isArray(r?.rows) ? r.rows[0]?.data : null);
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const clean = sanitizeSiteSettings(data);
     if ('settings' in clean) return clean.settings;
@@ -204,8 +272,7 @@ export async function loadSiteSettings(pool: any): Promise<SiteSettings> {
   // terpasang tidak hilang.
   try {
     const g = await pool.query('SELECT data FROM app_state WHERE id = $1', ['global_settings']);
-    let gd = g.rows[0]?.data;
-    if (typeof gd === 'string') { try { gd = JSON.parse(gd); } catch { gd = null; } }
+    const gd = parseStored(Array.isArray(g?.rows) ? g.rows[0]?.data : null);
     if (gd && typeof gd === 'object' && !Array.isArray(gd)) {
       const legacy = gd.socials && typeof gd.socials === 'object' && !Array.isArray(gd.socials) ? gd.socials : {};
       const merged = {
@@ -294,12 +361,14 @@ const SOCIAL_LABELS: Record<string, string> = {
 
 /** Username sosmed admin dari link Pengaturan Situs terbaru (realtime saat dipanggil). */
 export function socialUsernames(settings: SiteSettings): Array<{ platform: string; label: string; username: string; url: string }> {
-  const reserved = new Set(['channel', 'c', 'user', 'profile.php', 'p', 'reel', 'reels', 'stories', 'share', 'sharer', 'watch', 'shorts', 'live', 'groups', 'pages', 'people']);
+  const reserved = new Set(['channel', 'c', 'user', 'profile.php', 'p', 'reel', 'reels', 'stories', 'share', 'sharer', 'watch', 'shorts', 'live', 'groups', 'pages', 'people', 'followers', 'following', 'send', 'message', 'qr', 'joinchat', 'intent', 'home', 'explore', 'login']);
   // Pengaturan parsial/rusak tidak boleh meng-crash pemanggil
   // (invoice/kontak): hanya baris aktif ber-url string yang dipakai.
   const socials = Array.isArray(settings?.socials) ? settings.socials : [];
+  const seenPlatform = new Set<string>();
   return socials
-    .filter((s) => s && s.active === true && typeof s.url === 'string' && s.url)
+    .filter((s) => s && s.active === true && typeof s.url === 'string' && s.url
+      && typeof s.platform === 'string' && !seenPlatform.has(s.platform) && seenPlatform.add(s.platform))
     .map((s) => {
       let username = '';
       try {
@@ -312,10 +381,15 @@ export function socialUsernames(settings: SiteSettings): Array<{ platform: strin
           // api.whatsapp.com/send?phone=628... nomornya di query,
           // bukan segmen path terakhir ("send").
           const phone = (parsed.searchParams.get('phone') || '').replace(/\D/g, '');
-          const digits = phone || last.replace(/\D/g, '');
-          username = digits ? `+${digits}` : s.url.replace(/^https?:\/\//, '');
+          // wa.me/message/<kode> + /qr/<kode> bukan nomor: jangan
+          // mengarang +digit dari kode berhuruf.
+          const isCode = parts[0] === 'message' || parts[0] === 'qr';
+          const digits = phone || (isCode ? '' : last.replace(/\D/g, ''));
+          username = digits && !digits.startsWith('0') ? `+${digits}` : s.url.replace(/^https?:\/\//, '');
         } else if (s.platform === 'youtube' && parts[0] === 'channel') {
           username = s.url.replace(/^https?:\/\//, '');
+        } else if (parts.length > 1 && (last.toLowerCase() === 'followers' || last.toLowerCase() === 'following') && !reserved.has(parts[0].toLowerCase())) {
+          username = `@${parts[0].replace(/^@/, '')}`;
         } else if (!last || reserved.has(last.toLowerCase()) || (parts.length > 1 && reserved.has(parts[0].toLowerCase()) && s.platform !== 'youtube')) {
           username = s.url.replace(/^https?:\/\//, '');
         } else {

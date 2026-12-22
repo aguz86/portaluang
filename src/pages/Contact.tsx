@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useGlobalSettings } from "../hooks/useGlobalSettings";
 import { LandingLayout } from "../components/LandingLayout";
 import { SocialIcons } from "../components/SocialIcons";
@@ -23,6 +23,51 @@ const STATUS_TEXT: Record<string, { id: string; en: string; badge: string }> = {
   approved: { id: "Approve (Disetujui)", en: "Approved", badge: "bg-emerald-100 border-emerald-300 text-emerald-800" },
   done: { id: "Selesai", en: "Done", badge: "bg-sky-100 border-sky-300 text-sky-800" },
   rejected: { id: "Ditolak", en: "Rejected", badge: "bg-rose-100 border-rose-300 text-rose-800" },
+};
+
+// --- Helper guard payload/tempelan (selaras server contactTickets v49) ---
+const foldDigits = (v: string) => v.normalize("NFKC").replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\u0e50-\u0e59]/g, (c) => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹०१२३४५६७८९০১২৩৪৫৬৭৮৯๐๑๒๓๔๕๖๗๘๙".indexOf(c) % 10));
+const cleanText = (v: unknown, cap: number): string =>
+  typeof v === "string" ? [...v.normalize("NFKC").replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")].slice(0, cap).join("").trim() : "";
+// Email tempelan header/mailto/kurung/fullwidth/titik akar -> alamat polos; dua alamat & titik akar ganda tetap tidak valid.
+export const cleanEmailInput = (raw: string): string => {
+  let v = foldDigits(String(raw || "")).replace(/[\u200b-\u200f\ufeff]/g, "").trim();
+  const header = v.match(/<([^<>]+)>\s*[.,;:!?)]*$/);
+  if (header) v = header[1].trim();
+  v = v.replace(/^mailto:/i, "").split("?")[0];
+  try { v = decodeURIComponent(v); } catch { /* biarkan */ }
+  if (/@[^\s@]*\.\.(\s|$|[)\]}"'”’»›.,;:!?])/.test(v)) return ""; // titik akar ganda tetap tidak valid
+  v = v.replace(/^[\s([{"'“‘«‹]+/, "").replace(/[\s)\]}"'”’»›.,;:!?]+$/, "").trim().toLowerCase();
+  if ((v.match(/@/g) || []).length !== 1) return "";
+  const [local, domainRaw] = v.split("@");
+  const domain = domainRaw.replace(/\.$/, "");
+  if (!local || local.startsWith(".") || local.endsWith(".") || local.includes("..")) return "";
+  if (!/^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+$/.test(local)) return "";
+  if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(domain)) return "";
+  if (!/\.[a-z]{2,}$/.test(domain) && !/\.xn--[a-z0-9-]+$/.test(domain)) return "";
+  return `${local}@${domain}`;
+};
+// Nomor tiket tempelan pu 000001/PU000001/PU-1/fullwidth -> PU-000001 (maks 9 digit, selaras server).
+export const cleanTicketInput = (raw: string): string => {
+  const v = foldDigits(String(raw || "")).replace(/[\u200b-\u200f\ufeff]/g, "").trim().toUpperCase();
+  const m = v.match(/^PU[\s\-_]*(\d{1,9})$/);
+  return m ? `PU-${m[1].padStart(6, "0")}` : "";
+};
+const serverError = (data: any, fallback: string) => cleanText(data?.error, 300) || fallback;
+const fetchTimeout = async (url: string, init: RequestInit = {}, ms = 15000) => {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); } finally { clearTimeout(t); }
+};
+const strictDateMs = (v: unknown): number => {
+  if (typeof v === "number" && Number.isFinite(v)) return v < 1e11 ? v * 1000 : v;
+  if (typeof v !== "string") return NaN;
+  const t = foldDigits(v).trim();
+  if (/^\d{10}(\.\d+)?$/.test(t) || /^\d{13}$/.test(t)) { const n = Number(t); return n < 1e11 ? n * 1000 : n; }
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) { const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return NaN; }
+  const ms = Date.parse(t);
+  return Number.isNaN(ms) ? NaN : ms;
 };
 
 // Reservasi nomor tiket per akun di tab yang sama: token reservasi akun A
@@ -61,6 +106,8 @@ export default function Contact() {
   const [checkError, setCheckError] = useState("");
   const [statusInfo, setStatusInfo] = useState<TicketStatusInfo | null>(null);
   const submitted = Boolean(ticketNumber);
+  const busyRef = useRef({ reserve: false, send: false, check: false });
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Pengguna yang sudah masuk tidak perlu mengetik ulang nama dan email.
   useEffect(() => {
@@ -70,8 +117,9 @@ export default function Contact() {
       const identity = getCurrentAuthIdentity();
       if (!identity.key) return;
       const profile = JSON.parse(localStorage.getItem("auraledger_user_profile") || "{}");
-      if (profile.name && canonicalEmailKey(profile.email) === identity.key) {
-        setName((prev) => prev || String(profile.name));
+      const pName = cleanText(profile?.name, 100);
+      if (pName && canonicalEmailKey(profile.email) === identity.key) {
+        setName((prev) => prev || pName);
       }
       setEmail((prev) => prev || identity.email);
     } catch { /* profil lokal tidak terbaca, form tetap kosong */ }
@@ -79,50 +127,67 @@ export default function Contact() {
 
   // Nomor tiket diterbitkan otomatis & terkunci sejak halaman kontak dibuka.
   const reserveTicketNumber = async (forceNew = false) => {
+    if (busyRef.current.reserve) return reservation;
     if (!forceNew) {
       try {
         const saved = JSON.parse(sessionStorage.getItem(contactReservationKey()) || "null");
-        if (saved?.ticketNumber && saved?.token && saved.expiresAt > new Date().toISOString()) {
-          setReservation(saved);
-          return saved;
+        const num = typeof saved?.ticketNumber === "string" ? cleanTicketInput(saved.ticketNumber) : "";
+        if (num && typeof saved?.reservationId === "string" && saved.reservationId && typeof saved?.token === "string" && saved.token && strictDateMs(saved.expiresAt) > Date.now()) {
+          const clean = { reservationId: saved.reservationId, ticketNumber: num, token: saved.token, expiresAt: String(saved.expiresAt) };
+          setReservation(clean);
+          return clean;
         }
       } catch { /* reservasi lama tidak terbaca, terbitkan baru */ }
     }
+    busyRef.current.reserve = true;
     setReserving(true);
     setReserveError("");
     try {
-      const res = await fetch("/api/contact/tickets/reserve", { method: "POST" });
+      const res = await fetchTimeout("/api/contact/tickets/reserve", { method: "POST" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success || !data.reservation?.ticketNumber) {
-        throw new Error(data.error || "Nomor tiket gagal diterbitkan.");
+      const num = typeof data?.reservation?.ticketNumber === "string" ? cleanTicketInput(data.reservation.ticketNumber) : "";
+      if (!res.ok || data?.success !== true || !num || typeof data.reservation?.token !== "string" || !data.reservation.token) {
+        throw new Error(serverError(data, en ? "Could not issue a ticket number." : "Nomor tiket gagal diterbitkan."));
       }
-      setReservation(data.reservation);
-      try { sessionStorage.setItem(contactReservationKey(), JSON.stringify(data.reservation)); } catch { /* abaikan */ }
-      return data.reservation;
+      const clean = { reservationId: String(data.reservation.reservationId || ""), ticketNumber: num, token: data.reservation.token, expiresAt: String(data.reservation.expiresAt || "") };
+      setReservation(clean);
+      try { sessionStorage.setItem(contactReservationKey(), JSON.stringify(clean)); } catch { /* abaikan */ }
+      return clean;
     } catch (err: any) {
-      setReserveError(err.message || "Nomor tiket gagal diterbitkan. Coba lagi.");
+      setReserveError(cleanText(err?.message, 300) || (en ? "Could not issue a ticket number. Try again." : "Nomor tiket gagal diterbitkan. Coba lagi."));
       return null;
     } finally {
+      busyRef.current.reserve = false;
       setReserving(false);
     }
   };
 
   useEffect(() => {
     reserveTicketNumber();
-    fetch("/api/contact/subjects", { cache: "no-store" })
-      .then((r) => r.json())
+    fetchTimeout("/api/contact/subjects", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        if (!data || data.success === false) return;
+        const other = cleanText(data.otherSubject, 80) || "Lainnya";
+        const otherEn = cleanText(data.otherSubjectEn, 80) || "Other";
+        setOtherSubject(other);
+        setOtherSubjectEn(otherEn);
         if (Array.isArray(data.subjects) && data.subjects.length) {
-          const options: SubjectOption[] = data.subjects.map((item: any) =>
-            typeof item === "string"
-              ? { label: item, labelEn: item }
-              : { label: String(item?.label || ""), labelEn: String(item?.labelEn || item?.label || "") },
-          ).filter((item: SubjectOption) => item.label);
+          const seen = new Set<string>();
+          const options: SubjectOption[] = [];
+          for (const item of data.subjects.slice(0, 50)) {
+            const label = cleanText(typeof item === "string" ? item : item?.label, 80);
+            const labelEn = cleanText(typeof item === "string" ? item : item?.labelEn, 80) || label;
+            const key = label.toLowerCase();
+            if (!label || seen.has(key) || key === other.toLowerCase()) continue;
+            seen.add(key);
+            options.push({ label, labelEn });
+          }
           setSubjects(options);
-          setSubject((prev) => prev || options[0]?.label || "");
+          setSubject((prev) => (options.some((o) => o.label === prev) ? prev : options[0]?.label || other));
+        } else {
+          setSubject((prev) => prev || other);
         }
-        if (data.otherSubject) setOtherSubject(String(data.otherSubject));
-        if (data.otherSubjectEn) setOtherSubjectEn(String(data.otherSubjectEn));
       })
       .catch(() => { /* daftar subjek gagal dimuat, form tetap bisa Lainnya */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,72 +195,77 @@ export default function Contact() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current.send) return;
     setError("");
 
-    const cleanName = name.trim();
-    const cleanEmail = email.trim();
-    const cleanSubject = subject.trim();
-    const cleanCustomSubject = customSubject.trim();
-    const cleanMessage = message.trim();
+    const cleanName = cleanText(name, 100);
+    const cleanEmail = cleanEmailInput(email);
+    const cleanSubject = cleanText(subject, 80);
+    const cleanCustomSubject = cleanText(customSubject, 80);
+    const cleanMessage = cleanText(message, 2000);
+    const isOther = cleanSubject.toLowerCase() === otherSubject.toLowerCase();
 
-    if (cleanName.length < 2) {
-      setError("Masukkan nama lengkap minimal 2 karakter.");
+    if (cleanName.length < 2 || !/\p{L}/u.test(cleanName)) {
+      setError(en ? "Enter your full name (at least 2 characters)." : "Masukkan nama lengkap minimal 2 karakter.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError("Format alamat email tidak valid.");
+    if (!cleanEmail) {
+      setError(en ? "That email address format is not valid." : "Format alamat email tidak valid.");
       return;
     }
     if (!cleanSubject) {
-      setError("Pilih subjek dari daftar yang tersedia.");
+      setError(en ? "Choose a subject from the list." : "Pilih subjek dari daftar yang tersedia.");
       return;
     }
-    if (cleanSubject === otherSubject && cleanCustomSubject.length < 3) {
-      setError("Isi subjek lainnya minimal 3 karakter.");
+    if (isOther && cleanCustomSubject.length < 3) {
+      setError(en ? "Write your subject (at least 3 characters)." : "Isi subjek lainnya minimal 3 karakter.");
       return;
     }
     if (!reservation?.ticketNumber) {
-      setError("Nomor tiket belum terbit. Tunggu sebentar atau tekan Terbitkan Nomor Tiket.");
+      setError(en ? "Ticket number not issued yet. Wait a moment or press Issue Ticket Number." : "Nomor tiket belum terbit. Tunggu sebentar atau tekan Terbitkan Nomor Tiket.");
       return;
     }
     if (cleanMessage.length < 10) {
-      setError("Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan kamu.");
+      setError(en ? "Message must be at least 10 characters so our team can understand your needs." : "Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan kamu.");
       return;
     }
 
+    busyRef.current.send = true;
     setSending(true);
     try {
-      const res = await fetch("/api/contact/tickets", {
+      const res = await fetchTimeout("/api/contact/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: cleanName,
           email: cleanEmail,
           subject: cleanSubject,
-          customSubject: cleanSubject === otherSubject ? cleanCustomSubject : "",
+          customSubject: isOther ? cleanCustomSubject : "",
           reservationId: reservation.reservationId,
           reservationToken: reservation.token,
           message: cleanMessage,
           language: lang,
           website,
+          pu_hp_x: website,
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success || !data.ticket?.ticketNumber) {
+      const issuedNumber = typeof data?.ticket?.ticketNumber === "string" ? cleanTicketInput(data.ticket.ticketNumber) : "";
+      if (!res.ok || data?.success !== true || !issuedNumber) {
         if (data.code === "TICKET_RESERVATION_EXPIRED" || data.code === "TICKET_RESERVATION_INVALID") {
           try { sessionStorage.removeItem(contactReservationKey()); } catch { /* abaikan */ }
           const fresh = await reserveTicketNumber(true);
           throw new Error(
             fresh
-              ? `Nomor tiket lama kedaluwarsa. Nomor baru kamu ${fresh.ticketNumber}, tekan Kirim Pesan lagi.`
-              : (data.error || "Nomor tiket kedaluwarsa. Muat ulang halaman kontak."),
+              ? (en ? `Old ticket number expired. Your new number is ${fresh.ticketNumber}, press Send Message again.` : `Nomor tiket lama kedaluwarsa. Nomor baru kamu ${fresh.ticketNumber}, tekan Kirim Pesan lagi.`)
+              : serverError(data, en ? "Ticket number expired. Reload the contact page." : "Nomor tiket kedaluwarsa. Muat ulang halaman kontak."),
           );
         }
-        throw new Error(data.error || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
+        throw new Error(serverError(data, en ? "Could not send message. Try again soon." : "Gagal mengirim pesan. Coba lagi sebentar lagi."));
       }
-      setTicketNumber(data.ticket.ticketNumber);
+      setTicketNumber(issuedNumber);
       setUserEmailNotice(["sent", "skipped", "failed"].includes(data.notifications?.userEmail) ? data.notifications.userEmail : "");
-      setCheckTicket(data.ticket.ticketNumber);
+      setCheckTicket(issuedNumber);
       setCheckEmail(cleanEmail);
       try { sessionStorage.removeItem(contactReservationKey()); } catch { /* abaikan */ }
       setReservation(null);
@@ -203,61 +273,92 @@ export default function Contact() {
       setMessage("");
       setCopied(false);
     } catch (err: any) {
-      setError(err.message || "Gagal mengirim pesan. Coba lagi sebentar lagi.");
+      setError(cleanText(err?.message, 300) || (en ? "Could not send message. Try again soon." : "Gagal mengirim pesan. Coba lagi sebentar lagi."));
     } finally {
+      busyRef.current.send = false;
       setSending(false);
     }
   };
 
   const checkStatus = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current.check) return;
     setCheckError("");
     setStatusInfo(null);
-    const number = checkTicket.trim().toUpperCase();
-    const mail = checkEmail.trim();
-    if (!/^PU-\d{6}$/.test(number)) {
+    const number = cleanTicketInput(checkTicket);
+    const mail = cleanEmailInput(checkEmail);
+    if (!number) {
       setCheckError(en ? "Enter a ticket number in PU-000001 format." : "Masukkan nomor tiket format PU-000001.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+    if (!mail) {
       setCheckError(en ? "Enter the email used when sending the message." : "Masukkan email yang dipakai saat mengirim pesan.");
       return;
     }
+    setCheckTicket(number);
+    busyRef.current.check = true;
     setChecking(true);
     try {
-      const res = await fetch("/api/contact/tickets/status", {
+      const res = await fetchTimeout("/api/contact/tickets/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticketNumber: number, email: mail }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success || !data.ticket) {
+      if (!res.ok || data?.success !== true || !data.ticket || typeof data.ticket !== "object" || Array.isArray(data.ticket)) {
         throw new Error(
           en
             ? "Ticket not found. Check the ticket number and sender email."
-            : (data.error || "Tiket tidak ditemukan. Periksa nomor tiket dan email pengirimnya."),
+            : serverError(data, "Tiket tidak ditemukan. Periksa nomor tiket dan email pengirimnya."),
         );
       }
-      setStatusInfo(data.ticket);
+      const t = data.ticket;
+      const statusKey = cleanText(t.status, 30).toLowerCase();
+      setStatusInfo({
+        ticketNumber: cleanTicketInput(typeof t.ticketNumber === "string" ? t.ticketNumber : "") || number,
+        status: (STATUS_TEXT[statusKey] ? statusKey : "pending") as TicketStatusInfo["status"],
+        subject: cleanText(t.subject, 200) || "-",
+        subjectEn: cleanText(t.subjectEn, 200) || undefined,
+        createdAt: typeof t.createdAt === "string" || typeof t.createdAt === "number" ? String(t.createdAt) : "",
+        updatedAt: typeof t.updatedAt === "string" || typeof t.updatedAt === "number" ? String(t.updatedAt) : "",
+        history: (Array.isArray(t.history) ? t.history : []).slice(-20).flatMap((h: any) => {
+          const hs = cleanText(h?.status, 30).toLowerCase();
+          return hs && STATUS_TEXT[hs] ? [{ status: hs, at: typeof h?.at === "string" || typeof h?.at === "number" ? String(h.at) : "" }] : [];
+        }),
+      });
     } catch (err: any) {
-      setCheckError(err.message || (en ? "Could not check ticket status. Try again soon." : "Gagal cek status tiket. Coba lagi sebentar lagi."));
+      setCheckError(cleanText(err?.message, 300) || (en ? "Could not check ticket status. Try again soon." : "Gagal cek status tiket. Coba lagi sebentar lagi."));
     } finally {
+      busyRef.current.check = false;
       setChecking(false);
     }
   };
 
   const formatTicketTime = (iso: string) => {
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime())
-      ? iso
-      : d.toLocaleString(en ? "en-GB" : "id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" }) + " WIB";
+    const ms = strictDateMs(iso);
+    return Number.isNaN(ms)
+      ? "-"
+      : new Date(ms).toLocaleString(en ? "en-GB" : "id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" }) + " WIB";
   };
 
   const copyTicket = async () => {
-    try {
-      await navigator.clipboard.writeText(ticketNumber);
-      setCopied(true);
-    } catch { /* clipboard ditolak browser, nomor tetap terlihat */ }
+    let ok = false;
+    try { await navigator.clipboard.writeText(ticketNumber); ok = true; } catch { /* fallback di bawah */ }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = ticketNumber;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus(); ta.select(); ta.setSelectionRange(0, ticketNumber.length);
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch { ok = false; }
+    }
+    setCopied(ok);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    if (ok) copyTimer.current = setTimeout(() => setCopied(false), 2500);
   };
 
   return (
@@ -324,22 +425,22 @@ export default function Contact() {
                   ? "Enter your ticket number and sender email to see the latest status and our team's reply."
                   : "Masukkan nomor tiket dan email pengirim untuk melihat status terbaru dan balasan tim kami."}
               </p>
-              <form className="space-y-2" onSubmit={checkStatus}>
+              <form className="space-y-2" onSubmit={checkStatus} noValidate>
                 <input
                   type="text"
                   value={checkTicket}
-                  onChange={(e) => setCheckTicket(e.target.value.toUpperCase())}
+                  onChange={(e) => setCheckTicket(e.target.value)} autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="next" maxLength={32}
                   placeholder="PU-000001"
                   aria-label={en ? "Ticket number" : "Nomor tiket"}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm font-mono font-bold outline-none transition-all"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base font-mono font-bold outline-none transition-all"
                 />
                 <input
                   type="email"
                   value={checkEmail}
                   onChange={(e) => setCheckEmail(e.target.value)}
-                  placeholder={en ? "Sender email" : "Email pengirim"}
+                  placeholder={en ? "Sender email" : "Email pengirim"} autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="search" maxLength={512}
                   aria-label={en ? "Sender email" : "Email pengirim"}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base outline-none transition-all"
                 />
                 <button
                   type="submit"
@@ -452,7 +553,7 @@ export default function Contact() {
               </button>
             </div>
           ) : (
-            <form className="space-y-4" onSubmit={handleSubmit}>
+            <form className="space-y-4" onSubmit={handleSubmit} noValidate>
               <h2 className="text-lg font-extrabold text-slate-900 mb-1">{en ? "Send a Message" : "Kirim Pesan Langsung"}</h2>
 
               <div>
@@ -495,50 +596,53 @@ export default function Contact() {
               )}
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                <label htmlFor="pu-contact-name" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   {en ? "Name" : "Nama"}
                 </label>
                 <input
+                  id="pu-contact-name"
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={en ? "Your full name" : "Nama lengkap kamu"}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                  placeholder={en ? "Your full name" : "Nama lengkap kamu"} autoComplete="name" maxLength={100} enterKeyHint="next"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                <label htmlFor="pu-contact-email" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Email
                 </label>
                 <input
+                  id="pu-contact-email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={en ? "name@gmail.com" : "nama@gmail.com"}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                  placeholder={en ? "name@gmail.com" : "nama@gmail.com"} autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={512} enterKeyHint="next"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                <label htmlFor="pu-contact-subject" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   {en ? "Subject" : "Subjek"}
                 </label>
                 <select
+                  id="pu-contact-subject"
                   required
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base outline-none transition-all"
                 >
-                  {subjects.length === 0 && <option value="">{en ? otherSubjectEn : otherSubject}</option>}
+                  {subjects.length === 0 && <option value={otherSubject}>{en ? otherSubjectEn : otherSubject}</option>}
                   {subjects.map((item) => (
                     <option key={item.label} value={item.label}>{en ? item.labelEn : item.label}</option>
                   ))}
                   {subjects.length > 0 && <option value={otherSubject}>{en ? otherSubjectEn : otherSubject}</option>}
                 </select>
-                {subject === otherSubject && (
+                {subject.toLowerCase() === otherSubject.toLowerCase() && (
                   <input
                     type="text"
                     required
@@ -547,30 +651,31 @@ export default function Contact() {
                     onChange={(e) => setCustomSubject(e.target.value)}
                     placeholder={en ? "Write your subject…" : "Tulis subjek lainnya…"}
                     aria-label={en ? "Other subject" : "Subjek lainnya"}
-                    className="mt-2 w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
+                    className="mt-2 w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-base outline-none transition-all"
                   />
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                <label htmlFor="pu-contact-message" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   {en ? "Message" : "Pesan"}
                 </label>
                 <textarea
+                  id="pu-contact-message"
                   rows={4}
                   required
                   maxLength={2000}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder={en ? "Write your question or feedback here..." : "Tuliskan pertanyaan atau masukan kamu di sini..."}
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3 text-slate-900 text-sm outline-none transition-all"
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3 text-slate-900 text-base outline-none transition-all"
                 />
               </div>
 
               {/* Honeypot anti bot: manusia tidak melihat dan tidak mengisi ini. */}
               <input
                 type="text"
-                name="website"
+                name="pu_hp_x"
                 tabIndex={-1}
                 autoComplete="off"
                 aria-hidden="true"

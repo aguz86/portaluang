@@ -13,6 +13,11 @@ import {
  */
 export function useDevice(): DeviceInfo {
   const [info, setInfo] = useState<DeviceInfo>(() => getDeviceInfo());
-  useEffect(() => subscribeDevice(setInfo), []);
+  useEffect(() => {
+    // Samakan dulu: perangkat bisa berubah antara render pertama dan
+    // effect (rotasi/resize), langganan saja tidak mengirim nilai kini.
+    setInfo(getDeviceInfo());
+    return subscribeDevice(setInfo);
+  }, []);
   return info;
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Mail,
   Briefcase,
@@ -35,7 +35,66 @@ import {
   UserProfile,
   UserSubscription,
   PaymentRecord,
+  useSubscriptionPlansVersion,
 } from '../utils/subscription';
+
+// Data profil/langganan/riwayat berasal dari storage + server dan bisa
+// korup (objek, string tergrup, tanggal mustahil): render tidak boleh
+// crash atau menampilkan "[object Object]"/"undefined Hari".
+const cleanText = (v: unknown, fallback = '', cap = 200): string => {
+  if (typeof v !== 'string' && typeof v !== 'number') return fallback;
+  const clean = String(v).normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '').trim();
+  return clean ? [...clean].slice(0, cap).join('') : fallback;
+};
+const foldDigits = (v: string): string => v.normalize('NFKC')
+  .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+  .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+  .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+  .replace(/[\u09E6-\u09EF]/g, (d) => String(d.charCodeAt(0) - 0x09E6))
+  .replace(/[\u0E50-\u0E59]/g, (d) => String(d.charCodeAt(0) - 0x0E50));
+// Nominal sah: angka finite atau string tergrup Indonesia/Inggris
+// ("349.000", "Rp 349.000,00", fullwidth). Boolean/hex/notasi ilmiah/
+// pecahan sen bukan nol ditolak (null), bukan jadi nominal karangan.
+const cleanAmount = (v: unknown): number | null => {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+  if (typeof v !== 'string') return null;
+  let t = foldDigits(v).replace(/[\u200B-\u200F\uFEFF\s]/g, '').replace(/^rp/i, '').replace(/,-$/, '');
+  if (/^\d{1,3}([.,]\d{3})+([.,]0{1,2})?$/.test(t)) t = t.replace(/([.,])0{1,2}$/, '').replace(/[.,]/g, '');
+  else if (/^\d+[.,]0{1,2}$/.test(t)) t = t.replace(/[.,]0{1,2}$/, '');
+  if (!/^\d+$/.test(t) || t.length > 15) return null;
+  return Number(t);
+};
+// Tanggal mustahil (2026-02-31) rollover di Date JS dan tanggal korup
+// membuat Intl.format melempar RangeError yang mengosongkan Profil.
+const safeDateLabel = (v: unknown, opts: Intl.DateTimeFormatOptions): string => {
+  const raw = cleanText(v, '', 64);
+  if (!raw) return '-';
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    const [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return '-';
+  }
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return '-';
+  try { return new Intl.DateTimeFormat('id-ID', { ...opts, timeZone: 'Asia/Jakarta' }).format(date); }
+  catch { return '-'; }
+};
+// PIN tempelan: digit fullwidth/non-Latin terbaca, pemisah spasi/strip
+// dilepas, kelebihan digit dipertahankan (maks 10) agar validasi 6 digit
+// menolak jujur — bukan dipotong diam-diam jadi PIN lain. Huruf lain
+// tampil apa adanya supaya ikut ditolak, bukan dibuang diam-diam.
+const cleanPinInput = (v: string): string =>
+  foldDigits(v).replace(/[\s.-]/g, '').slice(0, 10);
+const serverErrorText = (data: any, fallback: string): string =>
+  cleanText(data?.error, fallback, 300) || fallback;
+const fetchWithTimeout = async (url: string, init: RequestInit = {}, ms = 15000): Promise<Response> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); }
+  finally { clearTimeout(timer); }
+};
 
 interface ProfileViewProps {
   showToast: (msg: string) => void;
@@ -59,6 +118,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [profileError, setProfileError] = useState('');
 
   const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
   const [currentPin, setCurrentPin] = useState('');
   const [invoicePin, setInvoicePin] = useState('');
   const [pendingInvoiceId, setPendingInvoiceId] = useState<string | null>(null);
@@ -67,6 +127,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const [emailVerified, setEmailVerified] = useState<boolean | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyCooldown, setVerifyCooldown] = useState(0);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const busyRef = useRef<Set<string>>(new Set());
+  useSubscriptionPlansVersion();
 
   const navigate = useNavigate();
 
@@ -91,20 +154,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     if (pinEmail) {
       fetch(`/api/user/invoice-pin/status?email=${encodeURIComponent(pinEmail)}`, { headers: userAuthHeaders() })
         .then((r) => r.json())
-        .then((d) => { if (d?.success) setHasPin(Boolean(d.hasPin)); })
+        .then((d) => { if (d?.success === true) setHasPin(d.hasPin === true); })
         .catch(() => {});
     }
     if (pinEmail) {
       fetch(`/api/auth/me?email=${encodeURIComponent(pinEmail)}`, { headers: userAuthHeaders() })
         .then((r) => r.json())
-        .then((d) => { if (d?.success && d.user) setEmailVerified(Boolean(d.user.emailVerified)); })
+        .then((d) => { if (d?.success === true && d.user) setEmailVerified(d.user.emailVerified === true); })
         .catch(() => {});
     }
     syncUserSubscriptionFromServer().then((synced) => {
       if (synced) refreshLocal();
-    });
+    }).catch(() => { /* salinan lokal tetap tampil */ });
 
     const interval = setInterval(() => {
+      if (document.hidden) return;
       const currentSub = getUserSubscription();
       setRemainingInfo(getRemainingTimeDisplay(currentSub.expiresAt));
       setPaymentHistory(getPaymentHistory());
@@ -113,6 +177,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     return () => clearInterval(interval);
   }, []);
 
+  const closeModal = () => {
+    setActiveModal(null);
+    setPinError('');
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setInvoicePin('');
+    setPasswordError('');
+    setOldPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setProfileError('');
+  };
+
+  useEffect(() => {
+    if (!activeModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.repeat && !(e as any).isComposing) closeModal();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModal]);
 
   useEffect(() => {
     if (verifyCooldown <= 0) return;
@@ -124,14 +211,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     if (verifyBusy || verifyCooldown > 0) return;
     setVerifyBusy(true);
     try {
-      const res = await fetch('/api/auth/send-verify-email', {
+      const res = await fetchWithTimeout('/api/auth/send-verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
-        body: JSON.stringify({ email: profile.email }),
+        body: JSON.stringify({ email: cleanText(profile.email, '', 200).toLowerCase() }),
       });
       const data = await res.json().catch(() => null);
-      if (data?.alreadyVerified) { setEmailVerified(true); showToast('Email kamu sudah terverifikasi'); return; }
-      if (!res.ok || !data?.success) throw new Error(data?.error || 'Tautan verifikasi belum bisa dikirim. Coba lagi sebentar.');
+      if (data?.alreadyVerified === true) { setEmailVerified(true); showToast('Email kamu sudah terverifikasi'); return; }
+      if (!res.ok || data?.success !== true) throw new Error(serverErrorText(data, 'Tautan verifikasi belum bisa dikirim. Coba lagi sebentar.'));
       setVerifyCooldown(60);
       showToast('Tautan verifikasi dikirim. Cek kotak masuk dan folder Spam.');
     } catch (err: any) {
@@ -152,22 +239,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const name = editName.trim();
-    const city = editCity.trim();
+    const name = cleanText(editName, '', 120);
+    const city = cleanText(editCity, '', 120);
     if (name.length < 2) { setProfileError('Nama minimal 2 karakter.'); return; }
     setProfileBusy(true);
     setProfileError('');
     try {
-      const res = await fetch('/api/auth/profile', {
+      const res = await fetchWithTimeout('/api/auth/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
-        body: JSON.stringify({ email: profile.email, name, city }),
+        body: JSON.stringify({ email: cleanText(profile.email, '', 200).toLowerCase(), name, city }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Profil belum bisa disimpan ke server. Coba lagi sebentar.');
+      if (!res.ok || data?.success !== true) {
+        throw new Error(serverErrorText(data, 'Profil belum bisa disimpan ke server. Coba lagi sebentar.'));
       }
-      saveLocalProfile(data.user?.name || name, data.user?.city ?? city);
+      saveLocalProfile(cleanText(data.user?.name, name, 120), cleanText(data.user?.city, city, 120));
       setActiveModal(null);
       showToast('Nama profil berhasil diubah');
     } catch (err: any) {
@@ -189,17 +276,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     setPasswordBusy(true);
     setPasswordError('');
     try {
-      const res = await fetch('/api/auth/change-password', {
+      const res = await fetchWithTimeout('/api/auth/change-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
-        body: JSON.stringify({ email: profile.email, currentPassword: oldPassword, newPassword }),
+        body: JSON.stringify({ email: cleanText(profile.email, '', 200).toLowerCase(), currentPassword: oldPassword, newPassword }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Kata sandi belum bisa diganti. Coba lagi sebentar.');
+      if (!res.ok || data?.success !== true) {
+        throw new Error(serverErrorText(data, 'Kata sandi belum bisa diganti. Coba lagi sebentar.'));
       }
-      if (data.token) {
-        try { localStorage.setItem('auraledger_auth_token', data.token); } catch { /* abaikan */ }
+      if (typeof data.token === 'string' && data.token.trim()) {
+        try { localStorage.setItem('auraledger_auth_token', data.token.trim()); } catch { /* abaikan */ }
       }
       setOldPassword(''); setNewPassword(''); setConfirmPassword('');
       setActiveModal(null);
@@ -211,7 +298,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
     }
   };
 
-  const handleDownloadInvoicePdf = async (invoiceId: string, pinOverride?: string) => {
+  const handleDownloadInvoicePdf = async (invoiceIdRaw: unknown, pinOverride?: string) => {
+    const invoiceId = cleanText(invoiceIdRaw, '', 80);
+    if (!invoiceId) { showToast('Nomor invois tidak tersedia untuk transaksi ini.'); return; }
     if (!hasPin && !pinOverride) {
       showToast('Buat PIN invoice 6 digit dulu, file invoice hanya terbuka dengan PIN kamu.');
       setPendingInvoiceId(invoiceId);
@@ -225,9 +314,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       setActiveModal('invoice_pin');
       return;
     }
+    if (busyRef.current.has(`invoice:${invoiceId}`)) return;
+    busyRef.current.add(`invoice:${invoiceId}`);
     try {
-      const email = (profile.email || '').toLowerCase();
-      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}`, {
+      const email = cleanText(profile.email, '', 200).toLowerCase();
+      const res = await fetchWithTimeout(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
         body: JSON.stringify({ email, pin }),
@@ -245,21 +336,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         setActiveModal('invoice_pin');
         return;
       }
+      // Respons 200 berisi HTML/JSON error tidak boleh diunduh sebagai .pdf.
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      if (type && !type.includes('pdf') && !type.includes('octet-stream')) {
+        showToast('PDF tagihan belum tersedia di server untuk transaksi ini.');
+        return;
+      }
       const blob = await res.blob();
+      if (!blob.size) { showToast('File tagihan PDF kosong, coba lagi nanti.'); return; }
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Invoice_Portal_Uang_${invoiceId}.pdf`;
+      a.download = `Invoice_Portal_Uang_${invoiceId.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
+      // Revoke seketika bisa membatalkan unduhan di Safari; tunda sebentar.
+      setTimeout(() => window.URL.revokeObjectURL(url), 4000);
       setInvoicePin('');
       setPendingInvoiceId(null);
       setActiveModal(null);
       showToast(`Invoice Portal Uang ${invoiceId}.pdf berhasil diunduh. Buka file dengan PIN kamu.`);
     } catch {
       showToast('Gagal mengunduh file tagihan PDF.');
+    } finally {
+      busyRef.current.delete(`invoice:${invoiceId}`);
     }
   };
 
@@ -276,23 +377,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       setPinError('PIN baru harus berbeda dari PIN saat ini.');
       return;
     }
+    if (newPin !== confirmPin) {
+      setPinError('Konfirmasi PIN tidak cocok.');
+      return;
+    }
     if (hasPin && !/^\d{6}$/.test(currentPin)) {
       setPinError('Masukkan PIN saat ini 6 digit.');
       return;
     }
+    if (busyRef.current.has('save-pin')) return;
+    busyRef.current.add('save-pin');
     try {
-      const res = await fetch('/api/user/invoice-pin/set', {
+      const res = await fetchWithTimeout('/api/user/invoice-pin/set', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
-        body: JSON.stringify({ email: (profile.email || '').toLowerCase(), pin: newPin, currentPin }),
+        body: JSON.stringify({ email: cleanText(profile.email, '', 200).toLowerCase(), pin: newPin, currentPin }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        setPinError(data?.error || 'Gagal menyimpan PIN invoice.');
+      if (!res.ok || data?.success !== true) {
+        setPinError(serverErrorText(data, 'Gagal menyimpan PIN invoice.'));
         return;
       }
       setHasPin(true);
       setCurrentPin('');
+      setConfirmPin('');
       const savedPin = newPin;
       setNewPin('');
       showToast('PIN invoice berhasil disimpan. File invoice hanya terbuka dengan PIN ini.');
@@ -304,9 +412,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       }
     } catch {
       setPinError('Gagal menyimpan PIN invoice.');
+    } finally {
+      busyRef.current.delete('save-pin');
     }
   };
 
+
+  const profileName = cleanText(profile.name, 'Pengguna', 80);
+  const profileEmail = cleanText(profile.email, '-', 200);
+  const planName = cleanText(subscription.planName, 'Paket', 80);
+  const planPrice = cleanAmount(subscription.price);
+  const subStatus = cleanText(subscription.status, '', 30).toLowerCase();
+  const durationLabel = (() => {
+    const hours = cleanAmount(subscription.durationHours);
+    if (hours) return `${hours} Jam`;
+    const days = cleanAmount(subscription.durationDays);
+    return days ? `${days} Hari` : '-';
+  })();
+  const safePayments = (Array.isArray(paymentHistory) ? paymentHistory : [])
+    .filter((row: any) => row && typeof row === 'object' && !Array.isArray(row));
   return (
     <div className="space-y-6 max-w-5xl mx-auto animate-fadeIn">
       {/* Page Header */}
@@ -318,7 +442,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         <button
           type="button"
           onClick={() => setActiveModal('upgrade')}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl shadow-md shadow-blue-600/20 text-xs sm:text-sm transition-all whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-5 min-h-[44px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl shadow-md shadow-blue-600/20 text-xs sm:text-sm transition-all whitespace-nowrap shrink-0"
         >
           <Zap className="w-4 h-4" />
           <span>Perpanjang Paket</span>
@@ -330,11 +454,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
         <div className="lg:col-span-1 space-y-5">
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col items-center text-center">
             <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1E3A8A] flex items-center justify-center shadow-lg shadow-blue-600/20 ring-4 ring-blue-50 mb-3">
-              <span className="text-3xl font-black text-white">{profile.name.charAt(0).toUpperCase()}</span>
+              <span className="text-3xl font-black text-white">{[...profileName][0]?.toUpperCase() || 'P'}</span>
             </div>
-            <h3 className="text-lg font-bold text-slate-900">{profile.name}</h3>
-            <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1 break-all">
-              <Mail className="w-3.5 h-3.5 shrink-0" /> {profile.email}
+            <h3 className="text-lg font-bold text-slate-900 break-words max-w-full">{profileName}</h3>
+            <p className="text-slate-500 text-xs flex items-center gap-1.5 justify-center mt-1">
+              <Mail className="w-3.5 h-3.5 shrink-0" /> <span className="break-all">{profileEmail}</span>
             </p>
             {emailVerified === true && (
               <span className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
@@ -355,7 +479,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
             <button
               type="button"
-              onClick={() => { setEditName(profile.name || ''); setEditCity(profile.city || ''); setProfileError(''); setActiveModal('edit_profile'); }}
+              onClick={() => { setEditName(cleanText(profile.name, '', 120)); setEditCity(cleanText(profile.city, '', 120)); setProfileError(''); setActiveModal('edit_profile'); }}
               className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-[#2563EB] text-slate-700 text-xs font-bold transition-colors"
             >
               <Pencil className="w-3.5 h-3.5" /> Ubah Nama
@@ -363,7 +487,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
             <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] text-xs font-bold uppercase tracking-wider">
               <Star className="w-3.5 h-3.5" />
-              <span>{subscription.planName}</span>
+              <span>{planName}</span>
             </div>
           </div>
 
@@ -371,19 +495,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-3">
             <h4 className="font-bold text-slate-900 text-sm">Beri Ulasan Portal Uang</h4>
             <p className="text-xs text-slate-500">Ulasan tampil di halaman depan setelah moderasi admin.</p>
-            <div role="group" aria-label="Nilai ulasan dalam bintang" className="flex gap-1">{[1,2,3,4,5].map((n) => (
-              <button key={n} type="button" aria-label={`${n} bintang`} aria-pressed={n === reviewRating} onClick={() => setReviewRating(n)} className="min-w-[44px] min-h-[44px] flex items-center justify-center">
+            <div className="flex gap-1" role="radiogroup" aria-label="Nilai ulasan">{[1,2,3,4,5].map((n) => (
+              <button key={n} type="button" role="radio" aria-checked={reviewRating === n} aria-label={`${n} bintang`} onClick={() => setReviewRating(n)} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                 <Star className={`w-6 h-6 ${n <= reviewRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
               </button>))}</div>
-            <textarea aria-label="Isi ulasan Portal Uang" value={reviewText} onChange={(e) => setReviewText(e.target.value)} maxLength={500} rows={4}
+            <label htmlFor="profile-review-text" className="sr-only">Isi ulasan</label>
+            <textarea id="profile-review-text" value={reviewText} onChange={(e) => setReviewText(e.target.value)} maxLength={500} rows={4}
               placeholder="Ceritakan pengalamanmu memakai Portal Uang (minimal 10 karakter)"
               className="w-full p-3 rounded-xl border border-slate-200 text-base focus:outline-none focus:border-[#2563EB]" />
             <button type="button" disabled={reviewSending || reviewText.trim().length < 10}
-              onClick={async () => { setReviewSending(true); try {
-                const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json', ...userAuthHeaders() }, body: JSON.stringify({ email: profile.email, rating: reviewRating, text: reviewText.trim() }) });
-                const data = await res.json(); showToast(data.success ? 'Ulasan terkirim dan menunggu peninjauan admin' : (data.error || 'Gagal mengirim ulasan'));
-                if (data.success) setReviewText('');
-              } catch { showToast('Gagal mengirim ulasan'); } finally { setReviewSending(false); } }}
+              onClick={async () => {
+                if (busyRef.current.has('review')) return;
+                busyRef.current.add('review');
+                setReviewSending(true);
+                try {
+                  const res = await fetchWithTimeout('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json', ...userAuthHeaders() }, body: JSON.stringify({ email: profileEmail, rating: reviewRating, text: reviewText.trim() }) });
+                  const data = await res.json().catch(() => null);
+                  // success:"false" string truthy dan HTTP error dulu tetap
+                  // diklaim terkirim + teks ulasan terhapus.
+                  if (res.ok && data?.success === true) {
+                    showToast('Ulasan terkirim dan menunggu peninjauan admin');
+                    setReviewText('');
+                  } else {
+                    showToast(serverErrorText(data, 'Gagal mengirim ulasan'));
+                  }
+                } catch { showToast('Gagal mengirim ulasan'); }
+                finally { busyRef.current.delete('review'); setReviewSending(false); }
+              }}
               className="w-full min-h-[44px] rounded-xl bg-[#2563EB] disabled:opacity-50 text-white text-sm font-bold">
               {reviewSending ? 'Mengirim...' : 'Kirim Review'}
             </button>
@@ -399,8 +537,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   <Briefcase className="w-3.5 h-3.5" /> Status Akun
                 </p>
                 <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70 flex items-center justify-between">
-                  <span>{subscription.status === 'active' ? 'Aktif' : 'Kadaluarsa'}</span>
-                  <span className={`w-2 h-2 rounded-full ${subscription.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                  <span>{subStatus === 'active' ? 'Aktif' : subStatus === 'expired' ? 'Kadaluarsa' : 'Tidak diketahui'}</span>
+                  <span className={`w-2 h-2 rounded-full ${subStatus === 'active' ? 'bg-emerald-500' : subStatus === 'expired' ? 'bg-rose-500' : 'bg-slate-400'}`} />
                 </div>
               </div>
 
@@ -409,26 +547,40 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   <Clock className="w-3.5 h-3.5" /> Terdaftar Sejak
                 </p>
                 <div className="text-xs font-semibold text-slate-800 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70">
-                  {new Intl.DateTimeFormat('id-ID', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  }).format(new Date(profile.createdAt))}
+                  {safeDateLabel(profile.createdAt, { day: 'numeric', month: 'long', year: 'numeric' })}
                 </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                showToast('Berhasil Keluar');
-                clearUserAuthSession();
-                window.location.href = '/';
-              }}
-              className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border border-rose-200 transition-colors"
-            >
-              <LogOut className="w-4 h-4" /> Keluar dari Akun
-            </button>
+            {confirmLogout ? (
+              <div className="w-full mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearUserAuthSession();
+                    window.location.href = '/';
+                  }}
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+                >
+                  <LogOut className="w-4 h-4" /> Yakin, Keluar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmLogout(false)}
+                  className="flex-1 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmLogout(true)}
+                className="w-full mt-2 flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border border-rose-200 transition-colors"
+              >
+                <LogOut className="w-4 h-4" /> Keluar dari Akun
+              </button>
+            )}
           </div>
         </div>
 
@@ -441,11 +593,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">
                   Paket Langganan Aktif
                 </span>
-                <h3 className="text-2xl font-extrabold text-slate-900 mt-0.5">{subscription.planName}</h3>
+                <h3 className="text-2xl font-extrabold text-slate-900 mt-0.5 break-words">{planName}</h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  {subscription.price === 0
+                  {planPrice === 0
                     ? 'Uji coba akses penuh seluruh fitur'
-                    : `Biaya berlangganan Rp ${subscription.price.toLocaleString('id-ID')}`}
+                    : planPrice !== null
+                      ? `Biaya berlangganan Rp ${planPrice.toLocaleString('id-ID')}`
+                      : 'Biaya berlangganan mengikuti paket aktif'}
                 </p>
               </div>
 
@@ -466,20 +620,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <div className="text-[11px] text-slate-500 font-bold uppercase">Durasi Paket</div>
                 <div className="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
-                  {subscription.durationHours ? `${subscription.durationHours} Jam` : `${subscription.durationDays} Hari`}
+                  {durationLabel}
                 </div>
               </div>
 
               <div>
                 <div className="text-[11px] text-slate-500 font-bold uppercase">Mulai Aktif</div>
                 <div className="text-xs font-semibold text-slate-700 mt-0.5">
-                  {new Intl.DateTimeFormat('id-ID', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }).format(new Date(subscription.startDate))}
+                  {safeDateLabel(subscription.startDate, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                 </div>
               </div>
 
@@ -499,7 +647,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <button
                 type="button"
                 onClick={() => setActiveModal('upgrade')}
-                className="w-full sm:w-auto px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="w-full sm:w-auto px-4 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <span>Lihat Pilihan Paket</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -514,10 +662,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <CreditCard className="w-4 h-4 text-[#2563EB]" />
                 <span>Riwayat Pembayaran & Invois</span>
               </h3>
-              {paymentHistory[0]?.invoiceId && (
+              {cleanText(safePayments[0]?.invoiceId, '', 80) && (
                 <button
                   type="button"
-                  onClick={() => handleDownloadInvoicePdf(paymentHistory[0].invoiceId)}
+                  onClick={() => handleDownloadInvoicePdf(safePayments[0].invoiceId)}
                   className="min-h-[44px] px-3 rounded-xl bg-blue-50 text-xs text-[#1D4ED8] font-bold inline-flex items-center gap-1"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -526,26 +674,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               )}
             </div>
 
-            {paymentHistory.length === 0 && (
+            {safePayments.length === 0 && (
               <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-3">Belum ada riwayat pembayaran atau invois.</p>
             )}
             {/* Kartu invois mobile: tanpa geser tabel */}
             <div className="space-y-3 sm:hidden">
-              {paymentHistory.map((payment, i) => {
-                const isComp = Boolean(payment.isCompensation || payment.status === 'compensation' || String(payment.invoiceId || '').startsWith('INV-COMP'));
+              {safePayments.map((payment: any, i: number) => {
+                const invoiceId = cleanText(payment.invoiceId || payment.id, '-', 80);
+                const amount = cleanAmount(payment.amount);
+                const payStatus = cleanText(payment.status, '', 40).toLowerCase();
+                const isComp = payment.isCompensation === true || payStatus === 'compensation' || invoiceId.startsWith('INV-COMP');
                 return (
-                  <div key={payment.invoiceId || i} className="border border-slate-200 rounded-2xl p-4 space-y-2">
+                  <div key={`${invoiceId}-${i}`} className="border border-slate-200 rounded-2xl p-4 space-y-2">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 text-sm break-words">{payment.planName}</div>
-                        <div className="font-mono text-[11px] text-slate-500 break-all">{payment.invoiceId || payment.id}</div>
-                        <div className="text-[11px] text-slate-500">{payment.date}</div>
+                        <div className="font-bold text-slate-900 text-sm break-words">{cleanText(payment.planName, 'Paket', 80)}</div>
+                        <div className="font-mono text-[11px] text-slate-500 break-all">{invoiceId}</div>
+                        <div className="text-[11px] text-slate-500">{cleanText(payment.date, '-', 40)}</div>
                       </div>
-                      <PaymentStatusBadge status={isComp ? 'compensation' : payment.status} className="uppercase shrink-0" />
+                      <PaymentStatusBadge status={isComp ? 'compensation' : payStatus} className="uppercase shrink-0" />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono font-bold tabular-nums text-slate-900">{isComp ? 'Rp 0 (Kompensasi)' : payment.amount === 0 ? 'Rp 0 (Uji Coba)' : `Rp ${payment.amount.toLocaleString('id-ID')}`}</span>
-                      <button type="button" onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
+                      <span className="font-mono font-bold tabular-nums text-slate-900">{isComp ? 'Rp 0 (Kompensasi)' : amount === 0 ? 'Rp 0 (Uji Coba)' : amount !== null ? `Rp ${amount.toLocaleString('id-ID')}` : '-'}</span>
+                      <button type="button" onClick={() => handleDownloadInvoicePdf(invoiceId)}
                         className="min-h-[44px] px-4 rounded-xl bg-blue-50 text-[#1D4ED8] text-xs font-bold inline-flex items-center gap-1.5" title="Unduh PDF Tagihan">
                         <Download className="w-4 h-4" /> Unduh PDF
                       </button>
@@ -567,39 +718,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {paymentHistory.map((payment, i) => {
-                    const isComp = Boolean(
-                      payment.isCompensation ||
-                        payment.status === 'compensation' ||
-                        String(payment.invoiceId || '').startsWith('INV-COMP')
-                    );
+                  {safePayments.map((payment: any, i: number) => {
+                    const invoiceId = cleanText(payment.invoiceId || payment.id, '-', 80);
+                    const amount = cleanAmount(payment.amount);
+                    const payStatus = cleanText(payment.status, '', 40).toLowerCase();
+                    const isComp = payment.isCompensation === true ||
+                      payStatus === 'compensation' ||
+                      invoiceId.startsWith('INV-COMP');
                     return (
-                      <tr key={payment.invoiceId || i} className="text-slate-700 hover:bg-slate-50 transition-colors">
-                        <td className="py-3 px-3 font-mono text-xs text-slate-700 break-all">{payment.invoiceId || payment.id}</td>
-                        <td className="py-3 px-3 whitespace-nowrap text-slate-500">{payment.date}</td>
+                      <tr key={`${invoiceId}-${i}`} className="text-slate-700 hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-3 font-mono text-xs text-slate-700 break-all">{invoiceId}</td>
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-500">{cleanText(payment.date, '-', 40)}</td>
                         <td className="py-3 px-3">
                           <div className={`font-semibold flex items-center gap-1.5 ${isComp ? 'text-emerald-600' : 'text-slate-900'}`}>
                             {isComp && <Gift className="w-3.5 h-3.5 shrink-0" />}
-                            <span>{payment.planName}</span>
+                            <span>{cleanText(payment.planName, 'Paket', 80)}</span>
                           </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums">
                           {isComp
                             ? 'Rp 0 (Kompensasi)'
-                            : payment.amount === 0
+                            : amount === 0
                             ? 'Rp 0 (Uji Coba)'
-                            : `Rp ${payment.amount.toLocaleString('id-ID')}`}
+                            : amount !== null
+                            ? `Rp ${amount.toLocaleString('id-ID')}`
+                            : '-'}
                         </td>
                         <td className="py-3 px-3 text-center">
                           <PaymentStatusBadge
-                            status={isComp ? 'compensation' : payment.status}
+                            status={isComp ? 'compensation' : payStatus}
                             className="uppercase"
                           />
                         </td>
                         <td className="py-3 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => handleDownloadInvoicePdf(payment.invoiceId || payment.id)}
+                            onClick={() => handleDownloadInvoicePdf(invoiceId)}
                             className="inline-flex min-h-[44px] items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[#1D4ED8] text-[11px] font-bold transition-colors"
                             title="Unduh PDF Tagihan"
                           >
@@ -610,6 +764,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                       </tr>
                     );
                   })}
+                  {safePayments.length === 0 && (
+                    <tr><td colSpan={6} className="py-6 px-3 text-center text-slate-500">Belum ada riwayat pembayaran.</td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -634,7 +791,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                     <button
                       type="button"
                       onClick={() => setActiveModal('password')}
-                      className="text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 py-2 rounded-xl transition-colors"
+                      className="text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 min-h-[44px] rounded-xl transition-colors"
                     >
                       Ubah Sandi
                     </button>
@@ -653,7 +810,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                     <button
                       type="button"
                       onClick={() => setActiveModal(hasPin ? 'change_pin' : 'add_pin')}
-                      className="text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl transition-colors"
+                      className="text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 px-3.5 min-h-[44px] rounded-xl transition-colors"
                     >
                       {hasPin ? 'Ubah PIN' : 'Tambah PIN'}
                     </button>
@@ -667,8 +824,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
       {/* UPGRADE / RENEW MODAL */}
       {activeModal === 'upgrade' && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative max-h-[90vh] flex flex-col">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn" onClick={closeModal}>
+          <div role="dialog" aria-modal="true" aria-label="Pilih paket perpanjangan" className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
               <div>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] text-[11px] font-bold uppercase tracking-wider mb-1">
@@ -684,7 +841,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </div>
               <button
                 type="button"
-                onClick={() => setActiveModal(null)}
+                onClick={closeModal}
                 aria-label="Tutup"
                 className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
               >
@@ -699,8 +856,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   const isCurrent = subscription.planId === plan.id;
 
                   return (
-                    <div
+                    <button
                       key={plan.id}
+                      type="button"
                       role="radio"
                       aria-checked={isSelected}
                       tabIndex={isSelected ? 0 : -1}
@@ -720,7 +878,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-renewal-plan="${target}"]`)?.focus());
                         }
                       }}
-                      className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
+                      className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between text-left outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                         isSelected
                           ? 'border-[#2563EB] bg-blue-50/50 shadow-md shadow-blue-600/10'
                           : 'border-slate-200 bg-white hover:border-slate-300'
@@ -742,7 +900,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                         </div>
 
                         <div className="text-xl font-black text-slate-900 tabular-nums">
-                          Rp {plan.price.toLocaleString('id-ID')}
+                          Rp {(cleanAmount(plan.price) ?? 0).toLocaleString('id-ID')}
                         </div>
 
                         <div className="text-xs text-[#2563EB] font-semibold mt-1 flex items-center gap-1">
@@ -767,7 +925,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                           {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                         </div>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -786,18 +944,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <div className="sheet-actions flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setActiveModal(null)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100"
+                  onClick={closeModal}
+                  className="px-4 min-h-[44px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveModal(null);
-                    navigate(`/checkout?plan=${selectedUpgradePlan}&mode=renew`);
+                    const planId = RENEWAL_PLANS.some((pl) => pl.id === selectedUpgradePlan)
+                      ? selectedUpgradePlan
+                      : RENEWAL_PLANS[0]?.id;
+                    if (!planId) { showToast('Paket perpanjangan belum tersedia, coba lagi nanti.'); return; }
+                    closeModal();
+                    navigate(`/checkout?plan=${planId}&mode=renew`);
                   }}
-                  className="px-6 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md shadow-blue-600/20 transition-all"
+                  className="px-6 min-h-[44px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-md shadow-blue-600/20 transition-all"
                 >
                   <span>Lanjut ke Pembayaran</span>
                   <ArrowUpRight className="w-4 h-4" />
@@ -810,13 +972,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
       {/* Edit Profile Modal */}
       {activeModal === 'edit_profile' && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn" onClick={closeModal}>
+          <div role="dialog" aria-modal="true" aria-label="Ubah nama profil" className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-100 flex justify-between items-center">
               <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
                 <Pencil className="w-4 h-4 text-[#2563EB]" /> Ubah Nama Profil
               </h3>
-              <button type="button" onClick={() => setActiveModal(null)} className="w-11 h-11 text-slate-400 hover:text-slate-700 flex items-center justify-center" aria-label="Tutup">
+              <button type="button" onClick={closeModal} className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center" aria-label="Tutup">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -834,7 +996,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 <input id="profileview-field-2" type="text" value={editCity} onChange={(e) => setEditCity(e.target.value)} maxLength={120}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]" />
               </div>
-              <p className="text-xs text-slate-500">Email tidak bisa diubah dari sini: {profile.email}</p>
+              <p className="text-xs text-slate-500 break-all">Email tidak bisa diubah dari sini: {profileEmail}</p>
               <button type="submit" disabled={profileBusy}
                 className="w-full min-h-[48px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold rounded-xl text-sm transition-colors">
                 {profileBusy ? 'Menyimpan...' : 'Simpan Nama'}
@@ -845,9 +1007,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
       )}
 
       {/* Password Modal */}
+      {/* Password Modal: endpoint ganti sandi server (head) + tautan reset OTP. */}
       {activeModal === 'password' && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn" onClick={closeModal}>
+          <div role="dialog" aria-modal="true" aria-label="Ubah kata sandi" className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-100 flex justify-between items-center">
               <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
                 <Key className="w-4 h-4 text-[#2563EB]" />
@@ -855,14 +1018,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  setPasswordError('');
-                  setOldPassword('');
-                  setNewPassword('');
-                  setConfirmPassword('');
-                }}
-                className="text-slate-400 hover:text-slate-700"
+                onClick={closeModal}
+                aria-label="Tutup"
+                className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -914,14 +1072,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setOldPassword('');
-                  setNewPassword('');
-                  setConfirmPassword('');
-                  setPasswordError('');
-                  setActiveModal(null);
-                  window.location.assign('/forgot-password');
-                }}
+                onClick={() => { closeModal(); navigate('/forgot-password'); }}
                 className="w-full min-h-[44px] py-2 text-xs font-semibold text-slate-500 hover:text-[#2563EB] transition-colors"
               >
                 Lupa kata sandi lama? Ganti via OTP email
@@ -933,8 +1084,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
       {/* Add / Change PIN Modal */}
       {(activeModal === 'add_pin' || activeModal === 'change_pin') && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn" onClick={closeModal}>
+          <div role="dialog" aria-modal="true" aria-label={hasPin ? 'Ubah PIN' : 'Tambah PIN'} className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-100 flex justify-between items-center">
               <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
                 <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
@@ -942,11 +1093,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  setPinError('');
-                }}
-                className="text-slate-400 hover:text-slate-700"
+                onClick={closeModal}
+                aria-label="Tutup"
+                className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -959,31 +1108,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               )}
               <p className="text-xs text-slate-500">PIN ini dipakai membuka file PDF invoice Portal Uang. Masukkan 6 digit angka PIN baru:</p>
               {hasPin && (
+                <div className="text-left">
+                  <label htmlFor="profile-pin-current" className="text-xs font-semibold text-slate-600 mb-1.5 block">PIN Invoice Saat Ini</label>
+                  <input
+                    id="profile-pin-current"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={12}
+                    autoComplete="current-password" value={currentPin}
+                    onChange={(e) => { setCurrentPin(cleanPinInput(e.target.value)); setPinError(''); }}
+                    placeholder="••••••"
+                    className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                  />
+                </div>
+              )}
+              <div className="text-left">
+                <label htmlFor="profile-pin-new" className="text-xs font-semibold text-slate-600 mb-1.5 block">PIN Invoice Baru (6 digit)</label>
                 <input
+                  id="profile-pin-new"
                   type="password"
                   inputMode="numeric"
-                  maxLength={6}
-                  aria-label="PIN invoice saat ini" autoComplete="current-password" value={currentPin}
-                  onChange={(e) => { setCurrentPin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                  placeholder="PIN saat ini"
-                  className="w-full text-center tracking-widest text-lg bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                  maxLength={12}
+                  autoComplete="new-password" value={newPin}
+                  onChange={(e) => { setNewPin(cleanPinInput(e.target.value)); setPinError(''); }}
+                  placeholder="••••••"
+                  className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
-              )}
-              <input
-                type="password"
-                maxLength={6}
-                aria-label="PIN invoice baru 6 digit" autoComplete="new-password" inputMode="numeric" value={newPin}
-                onChange={(e) => {
-                  setNewPin(e.target.value.replace(/\D/g, ''));
-                  setPinError('');
-                }}
-                placeholder="••••••"
-                className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
-              />
+              </div>
+              <div className="text-left">
+                <label htmlFor="profile-pin-confirm" className="text-xs font-semibold text-slate-600 mb-1.5 block">Konfirmasi PIN Baru</label>
+                <input
+                  id="profile-pin-confirm"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={12}
+                  autoComplete="new-password" value={confirmPin}
+                  onChange={(e) => { setConfirmPin(cleanPinInput(e.target.value)); setPinError(''); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.repeat) handleSavePin(); }}
+                  placeholder="••••••"
+                  className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
               <button
                 type="button"
                 onClick={handleSavePin}
-                className="w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
+                className="w-full min-h-[44px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Simpan PIN
               </button>
@@ -994,13 +1163,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
 
       {/* Invoice PIN Modal */}
       {activeModal === 'invoice_pin' && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn" onClick={closeModal}>
+          <div role="dialog" aria-modal="true" aria-label="PIN invoice" className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-100 flex justify-between items-center">
               <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
                 <ShieldCheck className="w-4 h-4 text-[#2563EB]" /> PIN Invoice Portal Uang
               </h3>
-              <button type="button" onClick={() => { setActiveModal(null); setPinError(''); }} className="text-slate-400 hover:text-slate-700">
+              <button type="button" onClick={closeModal} aria-label="Tutup" className="w-11 h-11 shrink-0 text-slate-500 hover:text-slate-700 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1010,16 +1179,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
               <input
                 type="password"
                 inputMode="numeric"
-                maxLength={6}
+                maxLength={12}
                 aria-label="PIN invoice untuk membuka PDF" autoComplete="current-password" value={invoicePin}
-                onChange={(e) => { setInvoicePin(e.target.value.replace(/\D/g, '')); setPinError(''); }}
+                onChange={(e) => { setInvoicePin(cleanPinInput(e.target.value)); setPinError(''); }}
                 placeholder="••••••"
                 className="w-full text-center tracking-widest text-2xl bg-slate-50 border border-slate-200 rounded-xl py-3 text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
               <button
                 type="button"
                 onClick={() => pendingInvoiceId && handleDownloadInvoicePdf(pendingInvoiceId)}
-                className="w-full py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
+                className="w-full min-h-[44px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Unduh Invoice PDF
               </button>

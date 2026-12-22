@@ -1,7 +1,7 @@
 import { ExportDateRangeModal } from "./ExportDateRangeModal";
 import { AccountIcon, CategoryIcon, TickerBadge } from './FinanceIcon';
 import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Account, Transaction, formatRupiah } from '../types';
 import {
   Search,
@@ -11,19 +11,56 @@ import {
   FileSpreadsheet,
   Printer,
   X,
-  ArrowDownLeft,
-  ArrowUpRight,
-  ArrowRightLeft,
 } from 'lucide-react';
 
-const HighlightText = ({ text, highlight }: { text: string; highlight: string }) => {
-  if (!highlight.trim()) return <>{text}</>;
-  const regex = new RegExp(`(${highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-  const parts = text.split(regex);
+const cleanText = (v: unknown, cap = 300): string =>
+  typeof v === 'string'
+    ? Array.from(v.normalize('NFKC').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '')).slice(0, cap).join('')
+    : '';
+
+const foldDigits = (v: string): string =>
+  v.normalize('NFKC').replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\u0e50-\u0e59]/g, (c) =>
+    String('0123456789'['\u0660\u06f0\u0966\u09e6\u0e50'.split('').findIndex((z) => c >= z && c <= String.fromCharCode(z.charCodeAt(0) + 9)) >= 0
+      ? c.charCodeAt(0) - [0x660, 0x6f0, 0x966, 0x9e6, 0xe50].find((z) => c.charCodeAt(0) >= z && c.charCodeAt(0) <= z + 9)!
+      : 0]));
+
+const parseAmount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v !== 'string') return 0;
+  const t = foldDigits(v).replace(/[\u200b-\u200f\ufeff\s]/g, '').replace(/^(?:rp|idr)/i, '');
+  if (!/^[+-]?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)$/.test(t)) return 0;
+  const neg = t.startsWith('-');
+  const body = t.replace(/^[+-]/, '');
+  const dec = body.match(/[.,](\d{1,2})$/);
+  const intPart = (dec ? body.slice(0, -dec[0].length) : body).replace(/[.,]/g, '');
+  const n = Number(intPart + (dec ? '.' + dec[1] : ''));
+  return Number.isFinite(n) ? (neg ? -n : n) : 0;
+};
+
+const normType = (v: unknown): string => cleanText(v, 40).trim().toLowerCase().replace(/[\s-]+/g, '_');
+const validDateMs = (v: unknown): number => {
+  const t = cleanText(v, 40).trim();
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return 0;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? d.getTime() : 0;
+};
+const csvCell = (v: unknown): string => {
+  let t = cleanText(typeof v === 'number' ? String(v) : v, 1000);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return '"' + t.replace(/"/g, '""') + '"';
+};
+
+const HighlightText = ({ text, highlight }: { text: unknown; highlight: string }) => {
+  const clean = cleanText(text);
+  const term = cleanText(highlight, 200).trim();
+  if (!term) return <>{clean}</>;
+  const regex = new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+  const parts = clean.split(regex);
   return (
     <>
       {parts.map((part, i) =>
-        regex.test(part) ? (
+        i % 2 === 1 ? (
           <span key={i} className="bg-blue-100 text-[#1D4ED8] rounded px-0.5 font-semibold">
             {part}
           </span>
@@ -50,6 +87,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   onDeleteTransaction,
   onOpenQuickAdd,
 }) => {
+  const safeTransactions = (Array.isArray(transactions) ? transactions : []).filter(
+    (t: any) => t && typeof t === 'object' && !Array.isArray(t)
+  );
+  const safeAccounts = (Array.isArray(accounts) ? accounts : []).filter(
+    (a: any) => a && typeof a === 'object' && !Array.isArray(a)
+  );
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const printBusyRef = useRef(false);
+  const printTimersRef = useRef<number[]>([]);
+  useEffect(() => () => { printTimersRef.current.forEach((t) => window.clearTimeout(t)); }, []);
   const [searchTerm, setSearchTerm] = useState('');
   const [exportModalConfig, setExportModalConfig] = useState<{ isOpen: boolean; type: 'pdf' | 'csv' }>({
     isOpen: false,
@@ -61,30 +108,39 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
 
-  const categories = Array.from(new Set(transactions.map((t) => t.category))).sort();
+  const categories = Array.from(
+    new Map(
+      safeTransactions
+        .map((t: any) => cleanText(t.category, 120).trim() || 'Lainnya')
+        .map((c: string) => [c.toLowerCase(), c] as const)
+    ).values()
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+  const effectiveCategory = selectedCategory === 'ALL' || categories.includes(selectedCategory) ? selectedCategory : 'ALL';
+  const effectiveAccount =
+    selectedAccount === 'ALL' || safeAccounts.some((a: any) => String(a.id) === selectedAccount) ? selectedAccount : 'ALL';
 
-  const filteredTransactions = transactions
-    .filter((tx) => {
-      const term = searchTerm.trim().toLowerCase();
+  const filteredTransactions = safeTransactions
+    .filter((tx: any) => {
+      const term = cleanText(searchTerm, 200).trim().toLowerCase();
+      const dateText = cleanText(tx.date, 40).trim();
       const matchesDate = printDateRange
-        ? tx.date >= printDateRange.start && tx.date <= printDateRange.end
+        ? validDateMs(dateText) > 0 && dateText.slice(0, 10) >= printDateRange.start && dateText.slice(0, 10) <= printDateRange.end
         : true;
-      const matchesSearch =
-        !term ||
-        tx.payee.toLowerCase().includes(term) ||
-        tx.category.toLowerCase().includes(term) ||
-        (tx.notes && tx.notes.toLowerCase().includes(term));
-
-      const matchesCat = selectedCategory === 'ALL' || tx.category === selectedCategory;
-      const matchesAcc = selectedAccount === 'ALL' || tx.accountId === selectedAccount;
-      const matchesType = selectedType === 'ALL' || tx.type === selectedType;
-
+      const accName = cleanText(safeAccounts.find((a: any) => String(a.id) === String(tx.accountId))?.name, 120) || 'Dompet';
+      const haystack = [tx.payee, tx.category, tx.notes, accName, dateText, String(Math.abs(parseAmount(tx.amount)))]
+        .map((v) => cleanText(v).toLowerCase())
+        .join(' ');
+      const matchesSearch = !term || haystack.includes(term);
+      const cat = cleanText(tx.category, 120).trim() || 'Lainnya';
+      const matchesCat = effectiveCategory === 'ALL' || cat.toLowerCase() === effectiveCategory.toLowerCase();
+      const matchesAcc = effectiveAccount === 'ALL' || String(tx.accountId) === effectiveAccount;
+      const matchesType = selectedType === 'ALL' || normType(tx.type) === selectedType;
       return matchesDate && matchesSearch && matchesCat && matchesAcc && matchesType;
     })
-    .sort((a, b) => {
-      const dateA = new Date(a.date).getTime();
-      const dateB = new Date(b.date).getTime();
-      return sortAsc ? dateA - dateB : dateB - dateA;
+    .sort((a: any, b: any) => {
+      const diff = validDateMs(a.date) - validDateMs(b.date);
+      const byDate = sortAsc ? diff : -diff;
+      return byDate !== 0 ? byDate : String(a.id ?? '').localeCompare(String(b.id ?? ''));
     });
 
   const handlePrint = () => {
@@ -92,13 +148,22 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   };
 
   const executePrint = (startDate: string, endDate: string) => {
+    if (printBusyRef.current) return;
+    printBusyRef.current = true;
     setPrintDateRange({ start: startDate, end: endDate });
-    setTimeout(() => {
-      import('../utils/pdfGenerator').then(({ generatePDF }) => {
-        generatePDF('transactions-view', `Laporan_Transaksi_${formatDateToDDMMYYYY_HHMM()}.pdf`);
-        setTimeout(() => setPrintDateRange(null), 500);
-      });
+    const t1 = window.setTimeout(() => {
+      import('../utils/pdfGenerator')
+        .then(({ generatePDF }) => generatePDF('transactions-view', `Laporan_Transaksi_${formatDateToDDMMYYYY_HHMM()}.pdf`))
+        .catch(() => undefined)
+        .finally(() => {
+          const t2 = window.setTimeout(() => {
+            setPrintDateRange(null);
+            printBusyRef.current = false;
+          }, 500);
+          printTimersRef.current.push(t2);
+        });
     }, 300);
+    printTimersRef.current.push(t1);
   };
 
   const handleExportGoogleSheets = () => {
@@ -108,29 +173,31 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const executeExportGoogleSheets = (startDate: string, endDate: string) => {
     const headers = ['Tanggal', 'Penerima/Merchant/Keterangan', 'Kategori', 'Rekening', 'Jumlah (IDR)', 'Jenis', 'Status', 'Catatan'];
     const rows = filteredTransactions
-      .filter((t) => t.date >= startDate && t.date <= endDate)
-      .map((t) => {
-        const acc = accounts.find((a) => a.id === t.accountId)?.name || 'Dompet';
+      .filter((t: any) => validDateMs(t.date) > 0 && cleanText(t.date, 40).slice(0, 10) >= startDate && cleanText(t.date, 40).slice(0, 10) <= endDate)
+      .map((t: any) => {
+        const acc = cleanText(safeAccounts.find((a: any) => String(a.id) === String(t.accountId))?.name, 120) || 'Dompet';
         return [
-          t.date,
-          `"${t.payee.replace(/"/g, '""')}"`,
-          `"${t.category}"`,
-          `"${acc}"`,
-          t.amount,
-          t.type,
-          t.status,
-          `"${(t.notes || '').replace(/"/g, '""')}"`,
+          csvCell(cleanText(t.date, 40).slice(0, 10)),
+          csvCell(t.payee),
+          csvCell(cleanText(t.category, 120).trim() || 'Lainnya'),
+          csvCell(acc),
+          String(parseAmount(t.amount)),
+          csvCell(normType(t.type)),
+          csvCell(cleanText(t.status, 40).trim().toLowerCase()),
+          csvCell(t.notes),
         ].join(',');
       });
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob(['\uFEFF' + [headers.map(csvCell).join(','), ...rows].join('\r\n')], {
+      type: 'text/csv;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Portal Uang_Unduh File_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
+    link.href = url;
+    link.download = `Portal Uang_Unduh File_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const typeTabs = [
@@ -147,7 +214,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         isOpen={exportModalConfig.isOpen}
         onClose={() => setExportModalConfig({ ...exportModalConfig, isOpen: false })}
         onConfirm={exportModalConfig.type === 'pdf' ? executePrint : executeExportGoogleSheets}
-        transactions={transactions}
+        transactions={safeTransactions}
         exportType={exportModalConfig.type}
       />
 
@@ -158,7 +225,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             <div>
               <h2 className="text-xl font-bold text-slate-900">Riwayat Transaksi</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Menampilkan {filteredTransactions.length} dari {transactions.length} entri transaksi
+                Menampilkan {filteredTransactions.length} dari {safeTransactions.length} entri transaksi
                 {searchTerm && <span className="ml-1 text-[#2563EB] font-semibold">· "{searchTerm}"</span>}
               </p>
             </div>
@@ -217,7 +284,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           {/* Search & Dropdowns */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
               <input
                 type="text"
                 aria-label="Cari transaksi"
@@ -225,7 +292,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Escape' && searchTerm) { e.stopPropagation(); setSearchTerm(''); } }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 transition-all"
+                className="w-full min-h-11 bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-9 py-2.5 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 transition-all"
               />
               {searchTerm && (
                 <button
@@ -242,9 +309,9 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
             <select
               aria-label="Saring kategori transaksi"
-              value={selectedCategory}
+              value={effectiveCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              className="w-full min-h-11 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
             >
               <option value="ALL">Semua Kategori</option>
               {categories.map((cat) => (
@@ -256,14 +323,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
             <select
               aria-label="Saring rekening transaksi"
-              value={selectedAccount}
+              value={effectiveAccount}
               onChange={(e) => setSelectedAccount(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              className="w-full min-h-11 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#2563EB]"
             >
               <option value="ALL">Semua Rekening / Dompet</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
+              {safeAccounts.map((acc: any) => (
+                <option key={String(acc.id)} value={String(acc.id)}>
+                  {cleanText(acc.name, 120) || 'Dompet'}
                 </option>
               ))}
             </select>
@@ -296,32 +363,38 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               </thead>
 
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredTransactions.map((tx) => {
-                  const accName = accounts.find((a) => a.id === tx.accountId)?.name || 'Dompet';
-                  const isIncome = tx.type === 'income';
-                  const isTransfer = tx.type === 'transfer';
+                {filteredTransactions.map((tx: any) => {
+                  const accName = cleanText(safeAccounts.find((a: any) => String(a.id) === String(tx.accountId))?.name, 120) || 'Dompet';
+                  const txType = normType(tx.type);
+                  const isIncome = txType === 'income';
+                  const isTransfer = txType === 'transfer' || txType === 'sinking_fund';
+                  const payeeText = cleanText(tx.payee) || 'Transaksi';
+                  const categoryText = cleanText(tx.category, 120).trim() || 'Lainnya';
+                  const dateText = validDateMs(tx.date) > 0 ? cleanText(tx.date, 40).slice(0, 10) : '—';
+                  const isPending = cleanText(tx.status, 40).trim().toLowerCase() === 'pending';
 
                   return (
-                    <tr key={tx.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={String(tx.id ?? payeeText + dateText)} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 px-4 font-mono text-slate-500 tabular-nums whitespace-nowrap">
-                        {tx.date}
+                        {dateText}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          {tx.category === 'Investasi'
-                            ? <TickerBadge ticker={tx.subcategory} name={tx.payee} size="sm" />
-                            : <CategoryIcon category={tx.category} />}
+                          {categoryText.toLowerCase() === 'investasi'
+                            ? <TickerBadge ticker={cleanText(tx.subcategory, 40)} name={payeeText} size="sm" />
+                            : <CategoryIcon category={categoryText} />}
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 text-sm">
-                              <HighlightText text={tx.payee} highlight={searchTerm} />
+                            <div className="font-semibold text-slate-900 text-sm break-words [overflow-wrap:anywhere]">
+                              <HighlightText text={payeeText} highlight={searchTerm} />
                             </div>
                             <div className="text-[11px] text-slate-500 mt-0.5">
-                              <HighlightText text={tx.category} highlight={searchTerm} />
+                              <HighlightText text={categoryText} highlight={searchTerm} />
+                              {isPending && <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">Menunggu</span>}
                               <span className="md:hidden"> · {accName}</span>
-                              {tx.notes && (
+                              {cleanText(tx.notes) && (
                                 <span className="text-slate-400">
                                   {' · '}
-                                  <HighlightText text={tx.notes} highlight={searchTerm} />
+                                  <HighlightText text={cleanText(tx.notes)} highlight={searchTerm} />
                                 </span>
                               )}
                             </div>
@@ -340,18 +413,39 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         }`}
                       >
                         {isIncome ? '+' : isTransfer ? '' : '-'}
-                        {formatRupiah(Math.abs(tx.amount))}
+                        {formatRupiah(Math.abs(parseAmount(tx.amount)))}
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteTransaction(tx.id)}
-                          className="w-11 h-11 min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
-                          title={`Hapus transaksi ${tx.category}`}
-                          aria-label={`Hapus transaksi ${tx.notes || tx.category || ""}`.trim()}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {confirmDeleteId === String(tx.id) ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => { setConfirmDeleteId(null); onDeleteTransaction(tx.id); }}
+                              className="min-h-11 rounded-xl bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                              aria-label={`Yakin hapus transaksi ${payeeText}`}
+                            >
+                              Yakin?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="min-h-11 rounded-xl bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
+                              aria-label="Batal hapus transaksi"
+                            >
+                              Batal
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(String(tx.id))}
+                            className="inline-flex h-11 w-11 min-w-11 min-h-11 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                            title={`Hapus transaksi ${payeeText}`}
+                            aria-label={`Hapus transaksi ${payeeText}`}
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -370,7 +464,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                             ? `Tidak ada data yang cocok dengan kata kunci "${searchTerm}".`
                             : 'Belum ada transaksi pada filter yang dipilih.'}
                         </p>
-                        {(searchTerm || selectedCategory !== 'ALL' || selectedAccount !== 'ALL' || selectedType !== 'ALL') && (
+                        {(searchTerm || effectiveCategory !== 'ALL' || effectiveAccount !== 'ALL' || selectedType !== 'ALL') && (
                           <button
                             type="button"
                             onClick={() => {

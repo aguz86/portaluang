@@ -24,7 +24,16 @@ export const strictNum = (v: any): number => {
   if (typeof v !== 'string') return NaN;
   // NFKC folds fullwidth digits/punctuation (４９．０００) and NBSP
   // grouping pasted from Indonesian spreadsheets into ASCII first.
-  let t = v.normalize('NFKC').trim();
+  // Zero-width/format chars inside a pasted number ("49\u200b000")
+  // and non-Latin digits (Arabic-Indic ٤٩٠٠٠) read NaN and killed
+  // the row fail-closed; fold both before the strict patterns.
+  let t = v.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060]/g, '')
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x6F0))
+    .replace(/[\u0966-\u096F]/g, (c) => String(c.charCodeAt(0) - 0x966))
+    .replace(/[\u09E6-\u09EF]/g, (c) => String(c.charCodeAt(0) - 0x9E6))
+    .replace(/[\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) - 0xE50))
+    .trim();
   // Exact-rupiah notation "49.000,-" / "49000,-" and its English-grouped
   // twin "49,000.-" are unambiguous.
   if (/^[+-]?[\d., ]+[.,]-$/.test(t)) t = t.slice(0, -2);
@@ -69,10 +78,17 @@ const int = (v: any, d = 0) => { const n = strictInt(v); return Number.isFinite(
 // used to slug/strip to a different (or empty) identity than typed.
 const foldId = (v: any) => String(v || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+// "01"/"001" (spreadsheet boolean export) read neither true nor
+// false, and "tidak-aktif"/"non_aktif" spellings fell through too:
+// an inactive plan/coupon could stay sellable. Normalise separators
+// and leading-zero ones/zeroes like the client pricing lane.
+const boolWord = (v: any) => foldId(v).trim().toLowerCase().replace(/[\s_-]+/g, '');
 const boolTrue = (v: any) => v === true || v === 1
-  || (typeof v === 'string' && ['true', '1', 'yes', 'ya', 'aktif', 'active', 'on'].includes(foldId(v).trim().toLowerCase()));
+  || (typeof v === 'string' && (['true', 'yes', 'ya', 'aktif', 'active', 'on'].includes(boolWord(v))
+    || /^0*1$/.test(boolWord(v))));
 const boolFalse = (v: any) => v === false || v === 0
-  || (typeof v === 'string' && ['false', '0', 'no', 'tidak', 'nonaktif', 'inactive', 'off', ''].includes(foldId(v).trim().toLowerCase()));
+  || (typeof v === 'string' && (['false', 'no', 'tidak', 'nonaktif', 'tidakaktif', 'inactive', 'off', ''].includes(boolWord(v))
+    || /^0+$/.test(boolWord(v))));
 // Plain slice(0, 64) made two long plan ids / coupon codes that share a
 // 64-char prefix collide into one row/code: the second plan's quota and
 // the second coupon's stock silently became the first one's. Hash the
@@ -101,7 +117,9 @@ export const couponDateMs = (v: any, endOfDay = false) => {
     if (Number.isInteger(v) && v >= 20000101 && v <= 20991231) return couponDateMs(String(v), endOfDay);
     return v > 1e12 ? v : v * 1000;
   }
-  const t = String(v || '').trim();
+  // Fullwidth/zero-width pasted dates ("２０２６-１２-３１") missed
+  // every pattern and fell to Date.parse as Invalid/UTC.
+  const t = String(v || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   // Indonesian DD/MM/YYYY (or DD-MM-YYYY): Date.parse read "01/02/2026"
   // as US Jan 2 and "12-31-2026" as Dec 31. Parse day-first as a
   // Jakarta date; a month over 12 is a US spelling we refuse to guess.
@@ -143,6 +161,13 @@ export const couponDateMs = (v: any, endOfDay = false) => {
   const probe = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi, +ss));
   if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1 || probe.getUTCDate() !== +d
     || +hh > 23 || +mi > 59 || +ss > 59) return NaN;
+  // Impossible zone offsets ("+15:00", "+07:99") shifted the coupon
+  // window by hours instead of failing closed.
+  if (tz && tz.toUpperCase() !== 'Z') {
+    const zo = tz.replace(':', '');
+    const zh = +zo.slice(1, 3), zm = +(zo.slice(3, 5) || '0');
+    if (zh > 14 || zm > 59 || (zh === 14 && zm > 0)) return NaN;
+  }
   if (!m[4]) return new Date(`${y}-${mo}-${d}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
   // Microsecond fractions and hour-only offsets ("+07") used to miss
   // this regex entirely and fall through to Date.parse as UTC.
@@ -156,8 +181,16 @@ export const couponDateMs = (v: any, endOfDay = false) => {
 // trailing-dot domain and IDNA/punycode domains are the same inbox, so
 // they must share one coupon allowance and one live-hold bucket.
 export const canonicalEmail = (v: any) => {
-  const clean = String(v || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .trim().toLowerCase().normalize('NFC');
+  let raw = String(v || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  // Header/mailto pastes ("Nama <a@b.co>", "mailto:a%40b.co?subject=")
+  // minted a different allowance bucket than the bare address.
+  const angle = raw.match(/<([^<>]+)>\s*$/);
+  if (angle) raw = angle[1].trim();
+  if (/^mailto:/i.test(raw)) {
+    raw = raw.slice(7).split('?')[0];
+    try { raw = decodeURIComponent(raw); } catch { /* keep raw */ }
+  }
+  const clean = raw.trim().toLowerCase().normalize('NFC');
   const at = clean.lastIndexOf('@');
   if (at < 1) return clean;
   let local = clean.slice(0, at).split('+')[0];
@@ -210,17 +243,32 @@ export function sanitizeLegacySeedCoupons(coupons: PricingCoupon[]): PricingCoup
 }
 
 function parseData(raw: any): any {
-  if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
-  return raw;
+  // Double-encoded JSON rows (legacy saves) read as a string and
+  // silently emptied plans/coupons; unwrap at most twice.
+  let cur = raw;
+  for (let i = 0; i < 2 && typeof cur === 'string'; i++) {
+    try { cur = JSON.parse(cur); } catch { return null; }
+  }
+  return typeof cur === 'string' ? null : cur;
 }
 // A reservation with a missing/broken expiresAt (legacy/orphan row) must
 // still free its stock: fall back to createdAt + 25h, the normal lifetime.
 // No usable date at all = already expired, never a permanent stock lock.
 const dateMs = (v: any) => {
   if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
-  const t = String(v || '').trim();
+  const t = String(v || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   if (/^\d{10,13}$/.test(t)) return t.length === 10 ? Number(t) * 1000 : Number(t);
-  return t ? new Date(t).getTime() : NaN;
+  if (!t) return NaN;
+  // Impossible ISO dates ("2026-02-31") rolled over in Date.parse,
+  // extending a reservation hold into March; fail closed instead.
+  const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (iso) {
+    const [, y, mo, d, hh = '0', mi = '0', ss = '0'] = iso;
+    const probe = new Date(Date.UTC(+y, +mo - 1, +d));
+    if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1
+      || probe.getUTCDate() !== +d || +hh > 23 || +mi > 59 || +ss > 59) return NaN;
+  }
+  return new Date(t).getTime();
 };
 const reservationExpiryMs = (r: any) => {
   const exp = dateMs(r?.expiresAt);

@@ -15,6 +15,46 @@ interface FinancialReportsViewProps {
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 const COLORS = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B', '#14B8A6'];
 
+// Data dari DB/polling bisa korup: jangan crash, jangan salah baca nominal.
+const cleanAmount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v !== 'string') return 0;
+  const t = v.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+    .replace(/^(?:rp|idr)\s*/i, '').replace(/,00$/, '').replace(/\.00$/, '');
+  if (!/^-?\d{1,3}(?:[.,]\d{3})+$/.test(t) && !/^-?\d+(?:[.,]\d+)?$/.test(t)) return 0;
+  const n = /^-?\d{1,3}(?:[.,]\d{3})+$/.test(t)
+    ? Number(t.replace(/[.,]/g, ''))
+    : Number(t.replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+};
+const cleanText = (v: unknown, fallback = ''): string => {
+  if (typeof v !== 'string') return fallback;
+  const t = v.normalize('NFKC').replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').trim();
+  return t ? [...t].slice(0, 120).join('') : fallback;
+};
+const cleanDate = (v: unknown): string => {
+  if (typeof v !== 'string') return '';
+  const d = v.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
+  const dt = new Date(`${d}T00:00:00Z`);
+  return Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== d ? '' : d;
+};
+const normKey = (v: unknown): string => cleanText(v).toLowerCase().replace(/\s+/g, ' ');
+const axisTick = (val: number): string => {
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
+  if (abs >= 999500000) return `${sign}${String(Math.round(abs / 1e8) / 10).replace('.', ',')}M`;
+  if (abs >= 999500) return `${sign}${String(Math.round(abs / 1e5) / 10).replace('.', ',')}Jt`;
+  if (abs >= 1000) return `${sign}${Math.round(abs / 1000)}rb`;
+  return `${sign}${Math.round(abs)}`;
+};
+// Sel CSV: kutip selalu, formula (=,+,-,@) dinetralkan agar tidak jalan di Sheets/Excel.
+const csvCell = (v: unknown): string => {
+  let t = typeof v === 'number' && Number.isFinite(v) ? String(v) : cleanText(v);
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+};
+
 export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   budgetCategories,
   transactions,
@@ -26,71 +66,102 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
     type: 'csv',
   });
   const [printDateRange, setPrintDateRange] = useState<{ start: string; end: string } | null>(null);
+  const [exportError, setExportError] = useState('');
+  const busyRef = React.useRef(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const currentMonth = jakartaMonthStr();
 
+  const safeTransactions = (Array.isArray(transactions) ? transactions : [])
+    .filter((t) => t && typeof t === 'object')
+    .map((t) => ({
+      date: cleanDate((t as Transaction).date),
+      category: normKey((t as Transaction).category),
+      type: normKey((t as Transaction).type),
+      amount: cleanAmount((t as Transaction).amount),
+    }));
+  const safeCategories = (Array.isArray(budgetCategories) ? budgetCategories : [])
+    .filter((c) => c && typeof c === 'object')
+    .map((c, i) => ({
+      id: cleanText((c as BudgetCategory).id, `cat-${i}`),
+      group: cleanText((c as BudgetCategory).group, 'Lainnya'),
+      name: cleanText((c as BudgetCategory).name, 'Tanpa nama'),
+      planned: Math.max(0, cleanAmount((c as BudgetCategory).planned)),
+    }));
+
   const effectiveTransactions = printDateRange
-    ? transactions.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)
-    : transactions;
+    ? safeTransactions.filter((t) => t.date && t.date >= printDateRange.start && t.date <= printDateRange.end)
+    : safeTransactions;
 
   const monthTransactions = printDateRange
     ? effectiveTransactions
-    : transactions.filter((t) => t.date?.startsWith(currentMonth));
+    : safeTransactions.filter((t) => t.date.startsWith(currentMonth));
 
   const getActualForCategory = (catName: string) => {
+    const key = normKey(catName);
     return monthTransactions
-      .filter((t) => t.category === catName && t.type !== 'income')
+      .filter((t) => t.category === key && t.type === 'expense')
       .reduce((sum, t) => sum + t.amount, 0);
   };
 
-  const varianceReport = budgetCategories
-    .filter((c) => c.group !== 'Pemasukan')
+  const seenCatIds = new Set<string>();
+  const varianceReport = safeCategories
+    .filter((c) => normKey(c.group) !== 'pemasukan')
     .map((c) => {
       const actual = getActualForCategory(c.name);
       const diff = c.planned - actual;
-      return {
-        id: c.id,
-        group: c.group,
-        name: c.name,
-        planned: c.planned,
-        actual,
-        diff,
-      };
+      let id = c.id;
+      if (seenCatIds.has(id)) id = `${id}-${seenCatIds.size}`;
+      seenCatIds.add(id);
+      return { id, group: c.group, name: c.name, planned: c.planned, actual, diff };
     });
 
   const totalPlanned = varianceReport.reduce((sum, r) => sum + r.planned, 0);
   const totalActual = varianceReport.reduce((sum, r) => sum + r.actual, 0);
 
-  const currentInvestmentValues = investments
+  const safeInvestments = (Array.isArray(investments) ? investments : [])
+    .filter((inv) => inv && typeof inv === 'object')
     .map((inv) => {
-      const currentPrice =
-        inv.ticker && marketPrices[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
-      const mult = inv.category === 'saham' ? 100 : 1;
-      const marketValue = inv.quantity * currentPrice * mult;
+      const ticker = cleanText((inv as Investment).ticker).toUpperCase();
+      const live = ticker && marketPrices && typeof marketPrices === 'object'
+        ? cleanAmount((marketPrices as Record<string, { price?: unknown }>)[ticker]?.price)
+        : 0;
+      const buy = Math.max(0, cleanAmount((inv as Investment).averageBuyPrice));
+      const qty = Math.max(0, cleanAmount((inv as Investment).quantity));
+      const mult = normKey((inv as Investment).category) === 'saham' ? 100 : 1;
       return {
-        name: inv.name,
-        value: marketValue,
-        category: inv.category,
+        name: cleanText((inv as Investment).name, ticker || 'Investasi'),
+        value: qty * (live > 0 ? live : buy) * mult,
+        cost: qty * buy * mult,
       };
     })
-    .filter((inv) => inv.value > 0);
+    .filter((inv) => Number.isFinite(inv.value) && inv.value > 0);
+  const mergedInvestments = new Map<string, { name: string; value: number; cost: number }>();
+  safeInvestments.forEach((inv) => {
+    const prev = mergedInvestments.get(normKey(inv.name));
+    if (prev) { prev.value += inv.value; prev.cost += inv.cost; }
+    else mergedInvestments.set(normKey(inv.name), { ...inv });
+  });
+  const currentInvestmentValues = [...mergedInvestments.values()]
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 12);
 
   const totalCurrentMarketValue = currentInvestmentValues.reduce((sum, inv) => sum + inv.value, 0);
 
   const monthlyComparisonBarData = useMemo(() => {
-    const now = new Date();
+    const [cy, cm] = currentMonth.split('-').map(Number);
     const buckets: { key: string; name: string; Pemasukan: number; Pengeluaran: number }[] = [];
     for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const d = new Date(Date.UTC(cy, cm - 1 - i, 1));
+      const yyyy = d.getUTCFullYear();
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
       buckets.push({
         key: `${yyyy}-${mm}`,
-        name: SHORT_MONTHS[d.getMonth()],
+        name: `${SHORT_MONTHS[d.getUTCMonth()]} ${String(yyyy).slice(2)}`,
         Pemasukan: 0,
         Pengeluaran: 0,
       });
     }
-    transactions.forEach((tx) => {
+    safeTransactions.forEach((tx) => {
       if (!tx.date) return;
       const target = buckets.find((b) => b.key === tx.date.substring(0, 7));
       if (target) {
@@ -98,8 +169,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
         else if (tx.type === 'expense') target.Pengeluaran += tx.amount;
       }
     });
+    buckets.forEach((b) => {
+      b.Pemasukan = Math.max(0, b.Pemasukan);
+      b.Pengeluaran = Math.max(0, b.Pengeluaran);
+    });
     return buckets;
-  }, [transactions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactions, currentMonth]);
 
   const handlePrint = () => {
     setExportModalConfig({ isOpen: true, type: 'pdf' });
@@ -120,56 +196,50 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   };
 
   const executeExportGoogleSheets = (startDate: string, endDate: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setExportBusy(true);
+    setExportError('');
     setPrintDateRange({ start: startDate, end: endDate });
     setTimeout(() => {
-      exportGoogleSheetsInternal();
-      setTimeout(() => setPrintDateRange(null), 500);
+      try {
+        exportGoogleSheetsInternal();
+      } catch {
+        setExportError('File CSV gagal dibuat. Coba lagi.');
+      } finally {
+        setTimeout(() => setPrintDateRange(null), 500);
+        busyRef.current = false;
+        setExportBusy(false);
+      }
     }, 300);
   };
 
   const exportGoogleSheetsInternal = () => {
     const headers = ['Kelompok', 'Jenis Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Selisih (IDR)'];
-    const rows = varianceReport.map((r) => [`"${r.group}"`, `"${r.name}"`, r.planned, r.actual, r.diff].join(','));
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const rows = varianceReport.map((r) => [csvCell(r.group), csvCell(r.name), r.planned, r.actual, r.diff].join(','));
+    const blob = new Blob(['\uFEFF' + [headers.map(csvCell).join(','), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `Portal Uang_Laporan_Budget_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  // Jujur: tidak ada data riwayat tersimpan, jadi jangan karang 6 bulan.
+  // Tampilkan perbandingan modal vs nilai pasar saat ini saja.
   const investmentChartData = useMemo(() => {
-    const data = [];
-    const date = new Date();
-    date.setDate(1);
-
-    const currentMarketValue = investments.reduce((sum, inv) => {
-      const price = inv.ticker && marketPrices[inv.ticker] ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
-      const mult = inv.category === 'saham' ? 100 : 1;
-      return sum + price * inv.quantity * mult;
-    }, 0);
-
-    const currentCostBasis = investments.reduce((sum, inv) => {
-      const mult = inv.category === 'saham' ? 100 : 1;
-      return sum + inv.averageBuyPrice * inv.quantity * mult;
-    }, 0);
-
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(date);
-      d.setMonth(date.getMonth() - i);
-      const monthLabel = d.toLocaleString('id-ID', { month: 'short', year: '2-digit' });
-      const modifier = 1 - i * 0.02;
-
-      data.push({
-        name: monthLabel,
-        'Nilai Pasar': i === 0 ? currentMarketValue : currentMarketValue * modifier,
-        'Modal Investasi': i === 0 ? currentCostBasis : currentCostBasis * (modifier + 0.01),
-      });
-    }
-    return data;
+    const currentMarketValue = currentInvestmentValues.reduce((sum, inv) => sum + inv.value, 0);
+    const currentCostBasis = currentInvestmentValues.reduce((sum, inv) => sum + inv.cost, 0);
+    if (currentMarketValue <= 0 && currentCostBasis <= 0) return [];
+    return [{
+      name: 'Saat ini',
+      'Nilai Pasar': currentMarketValue,
+      'Modal Investasi': currentCostBasis,
+    }];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [investments, marketPrices]);
 
   const tooltipStyle = {
@@ -208,6 +278,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <button
               type="button"
               onClick={handleExportGoogleSheets}
+              disabled={exportBusy}
               title="Unduh file CSV kompatibel Google Sheets & Excel"
               className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs font-semibold flex items-center gap-1.5 border border-blue-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
             >
@@ -218,6 +289,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             <button
               type="button"
               onClick={handlePrint}
+              disabled={exportBusy}
               title="Cetak atau Simpan sebagai Laporan PDF"
               className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
             >
@@ -226,6 +298,12 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
             </button>
           </div>
         </div>
+
+        {exportError && (
+          <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-2xl px-4 py-3 break-words">
+            {exportError}
+          </div>
+        )}
 
         {/* Bar Chart: Multi-month Income vs Spending */}
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-4">
@@ -243,9 +321,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(val) =>
-                    val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
-                  }
+                  tickFormatter={(val: number) => axisTick(val)}
                 />
                 <Tooltip contentStyle={tooltipStyle} formatter={(val: number) => formatRupiah(val)} />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
@@ -303,8 +379,8 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
             <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] space-y-4">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-emerald-600" />
-                <span>Riwayat Nilai Pasar Investasi (6 Bulan)</span>
+                <TrendingUp className="w-5 h-5 text-[#2563EB]" />
+                <span>Modal vs Nilai Pasar Investasi (Saat Ini)</span>
               </h3>
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
@@ -316,9 +392,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                       fontSize={11}
                       tickLine={false}
                       axisLine={false}
-                      tickFormatter={(val) =>
-                        val >= 1000000 ? `${(val / 1000000).toFixed(0)}Jt` : `${Math.round(val / 1000)}rb`
-                      }
+                      tickFormatter={(val: number) => axisTick(val)}
                     />
                     <Tooltip contentStyle={tooltipStyle} formatter={(val: number) => formatRupiah(val)} />
                     <Legend wrapperStyle={{ fontSize: '12px' }} />
@@ -359,6 +433,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
+                {varianceReport.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-8 px-4 text-center text-slate-500">
+                      Belum ada kategori anggaran. Buat anggaran dulu di menu Anggaran Nol.
+                    </td>
+                  </tr>
+                )}
                 {varianceReport.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50 transition-colors">
                     <td className="py-3 px-4 text-slate-500">{r.group}</td>
@@ -367,7 +448,7 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                     <td className="py-3 px-4 text-right font-mono tabular-nums">{formatRupiah(r.actual)}</td>
                     <td
                       className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${
-                        r.diff >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        r.diff >= 0 ? 'text-[#2563EB]' : 'text-rose-600'
                       }`}
                     >
                       {r.diff >= 0 ? `+${formatRupiah(r.diff)}` : `-${formatRupiah(Math.abs(r.diff))}`}

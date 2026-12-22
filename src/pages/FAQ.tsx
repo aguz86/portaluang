@@ -8,6 +8,77 @@ import type { FAQItem } from "./admin/AdminFAQs";
 import { safeParseJson } from "../utils/safeFetch";
 import { useLanguage } from "../i18n";
 
+const FORMAT_CHARS = /[\u00AD\u200B\u200C\uFEFF\u2060\u202A-\u202E\u2066-\u2069]/g;
+
+function cleanText(value: unknown, cap: number): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.normalize("NFKC").replace(/\r\n?/g, "\n").replace(FORMAT_CHARS, "");
+  return [...cleaned].slice(0, cap).join("");
+}
+
+function foldDigits(text: string): string {
+  return text.replace(/[٠-٩۰-۹߀-߉०-९০-৯੦-੯૦-૯୦-୯௦-௯౦-౯೦-೯൦-൯๐-๙໐-໙]/g, (ch) => {
+    const code = ch.codePointAt(0) ?? 48;
+    const starts = [0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0];
+    const start = starts.find((s) => code >= s && code <= s + 9);
+    return start === undefined ? ch : String(code - start);
+  });
+}
+
+function parseOrder(value: unknown): number {
+  if (typeof value === "number") return Number.isFinite(value) ? Math.max(-100000, Math.min(100000, value)) : Number.NaN;
+  if (typeof value !== "string") return Number.NaN;
+  const text = foldDigits(value.normalize("NFKC")).trim();
+  if (/^[+-]?\d{1,3}([.,]\d{3})+$/.test(text)) return Number(text.replace(/[.,]/g, ""));
+  if (/^[+-]?\d{1,6}([.,]\d{1,3})?$/.test(text)) return Number(text.replace(",", "."));
+  return Number.NaN;
+}
+
+function safeId(value: unknown, index: number): string {
+  const raw = typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+  const cleaned = raw.normalize("NFKC").trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+  return cleaned || `faq-${index + 1}`;
+}
+
+function foldSearch(text: string): string {
+  return foldDigits(text.normalize("NFKC"))
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function normalizeFaqs(value: unknown): FAQItem[] {
+  let rows: unknown = value;
+  if (typeof rows === "string") {
+    try { rows = JSON.parse(rows); } catch { return []; }
+  }
+  if (!Array.isArray(rows)) return [];
+  const usedIds = new Set<string>();
+  const seenContent = new Set<string>();
+  const normalized: Array<FAQItem & { sourceIndex: number }> = [];
+  rows.forEach((row, index) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return;
+    const item = row as Record<string, unknown>;
+    const question = cleanText(item.question, 300).replace(/\s+/g, " ").trim();
+    const answer = cleanText(item.answer, 20000).trim();
+    if (!question || !answer) return;
+    const contentKey = `${foldSearch(question)}|${foldSearch(answer)}`;
+    if (seenContent.has(contentKey)) return;
+    seenContent.add(contentKey);
+    let id = safeId(item.id, index);
+    if (usedIds.has(id)) id = `${id}-${index + 1}`;
+    while (usedIds.has(id)) id = `${id}-x`;
+    usedIds.add(id);
+    const rawOrder = parseOrder(item.order);
+    const questionEn = cleanText(item.questionEn, 300).replace(/\s+/g, " ").trim();
+    const answerEn = cleanText(item.answerEn, 20000).trim();
+    normalized.push({ id, question, answer, ...(questionEn ? { questionEn } : {}), ...(answerEn ? { answerEn } : {}), order: Number.isFinite(rawOrder) ? rawOrder : index, sourceIndex: index });
+  });
+  return normalized.sort((a, b) => a.order - b.order || a.sourceIndex - b.sourceIndex).slice(0, 200).map(({ sourceIndex: _sourceIndex, ...faq }) => faq);
+}
 
 const DEFAULT_FAQS: FAQItem[] = [
   { id: "bawaan-1", questionEn: "What is Portal Uang?", answerEn: "Portal Uang is a personal money app for recording income and expenses, planning budgets, and tracking bills, savings goals, investments, and net worth in one place.", order: 1, question: "Apa itu Portal Uang?", answer: "Portal Uang adalah aplikasi pengatur uang pribadi untuk mencatat pemasukan dan pengeluaran, membuat anggaran terencana, memantau tagihan, tabungan untuk tujuanmu, investasi, dan kekayaan bersih dalam satu tempat." },
@@ -24,6 +95,7 @@ export default function FAQ() {
   const pick = (idText?: string, enText?: string) =>
     en && enText?.trim() ? enText : idText || "";
   const { settings } = useGlobalSettings();
+  const appName = cleanText(settings.appName, 80).replace(/\s+/g, " ").trim() || "Portal Uang";
   const [faqs, setFaqs] = useState<FAQItem[]>(DEFAULT_FAQS);
   const [loading, setLoading] = useState(false);
   const [openId, setOpenId] = useState<string | null>(DEFAULT_FAQS[0].id);
@@ -36,11 +108,17 @@ export default function FAQ() {
     let firstLoad = true;
     const load = async () => {
       try {
-        const data = await safeParseJson(await fetch("/api/faqs", { cache: "no-store" }));
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 15000);
+        let data: any;
+        try {
+          const res = await fetch("/api/faqs", { cache: "no-store", signal: controller.signal });
+          data = await safeParseJson(res);
+          if (!res.ok || data?.success !== true || !(Array.isArray(data.data) || typeof data.data === "string")) { if (!cancelled) setLoadError(true); return; }
+        } finally { window.clearTimeout(timeout); }
         if (cancelled) return;
-        if (!data.success || !Array.isArray(data.data)) { setLoadError(true); return; }
         setLoadError(false);
-        const sorted = [...data.data].sort((a: FAQItem, b: FAQItem) => a.order - b.order);
+        const sorted = normalizeFaqs(data.data);
         if (sorted.length > 0) {
           setFaqs((prev) => JSON.stringify(prev) === JSON.stringify(sorted) ? prev : sorted);
           // Polling realtime tidak menutup FAQ yang sedang dibaca user.
@@ -58,13 +136,14 @@ export default function FAQ() {
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [reloadKey]);
 
+  const hasSearch = foldSearch(searchTerm).length > 0;
   const visibleFaqs = faqs.filter((faq) => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = foldSearch(searchTerm);
     return !q ||
-      pick(faq.question, faq.questionEn).toLowerCase().includes(q) ||
-      pick(faq.answer, faq.answerEn).toLowerCase().includes(q) ||
-      faq.question.toLowerCase().includes(q) ||
-      faq.answer.toLowerCase().includes(q);
+      foldSearch(faq.question).includes(q) ||
+      foldSearch(faq.answer).includes(q) ||
+      foldSearch(faq.questionEn || "").includes(q) ||
+      foldSearch(faq.answerEn || "").includes(q);
   });
 
   return (
@@ -78,16 +157,16 @@ export default function FAQ() {
             {en ? "Frequently Asked Questions" : "Pertanyaan Umum"}
           </h1>
           <p className="text-base sm:text-lg text-slate-600">
-            {en ? `Find answers to frequently asked questions about ${settings.appName}.` : `Temukan jawaban atas pertanyaan yang sering diajukan mengenai ${settings.appName}.`}
+            {en ? `Find answers to frequently asked questions about ${appName}.` : `Temukan jawaban atas pertanyaan yang sering diajukan mengenai ${appName}.`}
           </p>
         </div>
 
         <div className="relative mb-6">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input type="search" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setSearchTerm(""); }} placeholder={en ? "Search questions..." : "Cari pertanyaan..."} aria-label={en ? "Search FAQs" : "Cari FAQ"} className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-sm" />
-          {searchTerm && (
-            <button type="button" aria-label={en ? "Clear search" : "Hapus pencarian"} onClick={() => setSearchTerm("")} className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
-              <X className="w-4 h-4" />
+          <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input type="search" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && searchTerm) { e.preventDefault(); setSearchTerm(""); } }} placeholder={en ? "Search questions..." : "Cari pertanyaan..."} aria-label={en ? "Search FAQs" : "Cari FAQ"} autoComplete="off" className={`w-full min-h-[44px] pl-10 ${hasSearch ? "pr-12" : "pr-4"} py-2.5 bg-white border border-slate-200 rounded-xl text-base sm:text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-xs`} />
+          {hasSearch && (
+            <button type="button" onClick={() => setSearchTerm("")} aria-label={en ? "Clear search" : "Hapus pencarian"} className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:text-[#1D4ED8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] motion-reduce:transition-none">
+              <X aria-hidden="true" className="h-4 w-4" />
             </button>
           )}
         </div>

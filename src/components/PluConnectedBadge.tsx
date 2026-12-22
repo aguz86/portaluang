@@ -1,24 +1,43 @@
 import React from 'react';
 
 interface PluConnectedBadgeProps {
-  connected: boolean;
-  configured?: boolean;
-  size?: 'sm' | 'md';
-  labelConnected?: string;
-  labelDisconnected?: string;
-  labelUnconfigured?: string;
+  connected: unknown;
+  configured?: unknown;
+  size?: string;
+  labelConnected?: unknown;
+  labelDisconnected?: unknown;
+  labelUnconfigured?: unknown;
 }
 
-// Payload API rusak: "false"/0 tidak boleh truthy jadi CONNECTED palsu.
-const strictTrue = (v: unknown): boolean =>
-  v === true || v === 1 || (typeof v === 'string' && v.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '').trim().toLowerCase() === 'true');
+// Payload API rusak: "false"/0 tidak boleh truthy jadi CONNECTED palsu,
+// tetapi bentuk sah lain ("1"/"001"/"yes"/"on"/"enabled"/"aktif"/
+// fullwidth) juga tidak boleh terbaca putus palsu.
+const strictTrue = (v: unknown): boolean => {
+  if (v === true || v === 1) return true;
+  if (typeof v !== 'string') return false;
+  const t = v.normalize('NFKC')
+    .replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return ['true', '1', '001', 'yes', 'y', 'on', 'enabled', 'enable', 'active', 'aktif', 'connected', 'terhubung', 'configured', 'terkonfigurasi', 'ok'].includes(t);
+};
+
+function isEnglish(): boolean {
+  try {
+    const lang = document.documentElement.lang || localStorage.getItem('portaluang_language') || '';
+    return /^en\b/i.test(lang.normalize('NFKC').trim());
+  } catch {
+    return false;
+  }
+}
 
 const cleanLabel = (v: unknown, fallback: string): string => {
   const s = (typeof v === 'string' ? v : '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' ')
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return s ? [...s].slice(0, 60).join('') : fallback;
+  const chars = [...s];
+  return s ? (chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : s) : fallback;
 };
 
 export const PluConnectedBadge: React.FC<PluConnectedBadgeProps> = ({
@@ -27,15 +46,18 @@ export const PluConnectedBadge: React.FC<PluConnectedBadgeProps> = ({
   size = 'sm',
   labelConnected: labelConnectedProp = 'CONNECTED',
   labelDisconnected: labelDisconnectedProp = 'DISCONNECTED',
-  labelUnconfigured: labelUnconfiguredProp = 'BELUM DIATUR',
+  labelUnconfigured: labelUnconfiguredProp,
 }) => {
-  const connected = strictTrue(connectedProp);
   const configured = strictTrue(configuredProp);
+  // Data korup configured=false + connected=true tidak boleh mengklaim
+  // CONNECTED: belum diatur menang.
+  const connected = configured && strictTrue(connectedProp);
   const labelConnected = cleanLabel(labelConnectedProp, 'CONNECTED');
   const labelDisconnected = cleanLabel(labelDisconnectedProp, 'DISCONNECTED');
-  const labelUnconfigured = cleanLabel(labelUnconfiguredProp, 'BELUM DIATUR');
-  const dotSize = size === 'md' ? 'w-2.5 h-2.5' : 'w-2 h-2';
-  const textSize = size === 'md' ? 'text-xs' : 'text-[11px]';
+  const labelUnconfigured = cleanLabel(labelUnconfiguredProp, isEnglish() ? 'NOT CONFIGURED' : 'BELUM DIATUR');
+  const isMd = typeof size === 'string' && size.normalize('NFKC').trim().toLowerCase() === 'md';
+  const dotSize = isMd ? 'w-2.5 h-2.5' : 'w-2 h-2';
+  const textSize = isMd ? 'text-xs' : 'text-[11px]';
   // Label panjang dari pemanggil tidak lagi mendorong layout admin
   // keluar layar 360px; perubahan status diumumkan screen reader.
   const wrap = `inline-flex max-w-full min-w-0 items-center gap-2 tracking-wider uppercase ${textSize}`;

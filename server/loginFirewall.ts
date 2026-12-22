@@ -33,6 +33,58 @@ const RULES: Record<LoginScope, {
   affiliate_pin: { maxFails: 5, windowMs: 15 * 60e3, lockMs: 5 * 60e3, maxLockMs: 30 * 60e3, ipMaxFails: 30, ipLockMs: 15 * 60e3, label: 'PIN afiliator' },
 };
 
+// Normalisasi identitas bucket: bentuk salin-tempel yang sama (fullwidth,
+// zero-width, header "Nama <a@b.co>", mailto:, titik akar FQDN, IP mapped
+// ::ffff:1.2.3.4 / berkurung / berzone) dulu jadi bucket berbeda dari
+// bentuk polosnya, sehingga kunci pasangan/IP bisa dilewati hanya dengan
+// mengganti ejaan dan buka-kunci admin tidak menemukan kuncinya.
+const foldText = (value: unknown): string =>
+  typeof value === 'string'
+    ? value.normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '')
+    : '';
+const cleanEmailInput = (value: unknown): string => {
+  let email = foldText(value).trim();
+  const angle = email.match(/^(?:[^<>@]*|"[^"]*")\s*<([^<>]+)>[.,;:!?)]*$/);
+  if (angle) email = angle[1].trim();
+  if (/^mailto:/i.test(email)) {
+    email = email.slice(7).split('?')[0].trim();
+    try { email = decodeURIComponent(email); } catch { /* bentuk mentah tetap jadi bucketnya sendiri */ }
+  }
+  email = email.replace(/^[([{"'«“‹]+/, '').replace(/[,;:!?)\]}"'»”›]+$/, '').trim().toLowerCase();
+  if (email.endsWith('.') && !email.endsWith('..')) email = email.slice(0, -1);
+  return email.slice(0, 254);
+};
+const normalizeIp = (value: unknown): string => {
+  let ip = foldText(value).trim().toLowerCase();
+  const bracket = ip.match(/^\[([^\]]+)\](?::\d{1,5})?$/);
+  if (bracket) ip = bracket[1];
+  ip = ip.split('%')[0];
+  const mapped = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mapped) ip = mapped[1];
+  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16); const lo = parseInt(mappedHex[2], 16);
+    ip = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+    ip = ip.split('.').map((p) => String(Number(p))).join('.');
+  }
+  return ip.slice(0, 64);
+};
+const normalizeScope = (value: unknown): LoginScope => {
+  const s = foldText(value).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return s === 'admin' || s === 'affiliate_pin' ? s : 'user';
+};
+// Data app_state double-encoded JSON dulu terbaca string dan kunci/audit
+// hilang diam-diam sesudah restart; unwrap maks 2x seperti lane lain.
+const parseStoredData = (value: unknown): any => {
+  let d: any = value;
+  for (let i = 0; i < 2 && typeof d === 'string'; i++) {
+    try { d = JSON.parse(d); } catch { return null; }
+  }
+  return d && typeof d === 'object' ? d : null;
+};
+
 type Entry = { fails: number[]; lockedUntil: number; lockCount: number };
 const entries = new Map<string, Entry>();
 let auditPool: any = null;
@@ -55,8 +107,7 @@ async function loadState(force = false): Promise<void> {
   stateLoadedAt = Date.now();
   try {
     const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [STATE_KEY]);
-    let d = r.rows[0]?.data;
-    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+    const d = parseStoredData(Array.isArray(r?.rows) ? r.rows[0]?.data : null);
     const saved = d?.entries && typeof d.entries === 'object' && !Array.isArray(d.entries) ? d.entries : {};
     const now = Date.now();
     // Data tersimpan rusak tidak boleh mengunci permanen / meng-crash:
@@ -73,6 +124,17 @@ async function loadState(force = false): Promise<void> {
       if (loaded >= 5000) break;
       if (typeof key !== 'string' || key.length > 320) continue;
       if (!/^(admin|user|affiliate_pin):/.test(key)) continue;
+      // Kunci tersimpan ejaan lama (email fullwidth/header, IP mapped)
+      // dikanonikkan agar ketemu bucket pemeriksaan yang sekarang.
+      const scopePart = key.slice(0, key.indexOf(':'));
+      const restPart = key.slice(scopePart.length + 1);
+      const canonKey = restPart.startsWith('ip:')
+        ? `${scopePart}:ip:${normalizeIp(restPart.slice(3))}`
+        : (() => {
+            const cut = restPart.lastIndexOf(':');
+            return cut < 0 ? key
+              : `${scopePart}:${normalizeIp(restPart.slice(0, cut))}:${cleanEmailInput(restPart.slice(cut + 1))}`;
+          })();
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
       // Kunci sah terpanjang 60 menit (admin); lebih dari itu data rusak.
       const lockedUntil = raw.lockedUntil === Infinity
@@ -83,7 +145,7 @@ async function loadState(force = false): Promise<void> {
         : [];
       if (lockedUntil <= now && !fails.length) continue;
       loaded++;
-      const cur = get(key);
+      const cur = get(canonKey);
       cur.lockedUntil = Math.max(cur.lockedUntil, lockedUntil);
       cur.lockCount = Math.max(cur.lockCount, Math.min(20, Math.floor(finiteMs(raw.lockCount))));
       cur.fails = [...new Set([...cur.fails, ...fails])].sort((a, b) => a - b).slice(-50);
@@ -112,18 +174,25 @@ function saveState(): void {
 }
 
 const maskEmail = (email: string) => {
-  const [u, d] = String(email || '').split('@');
-  return d ? `${u.slice(0, 2)}***@${d}` : '***';
+  const clean = cleanEmailInput(email);
+  const at = clean.lastIndexOf('@');
+  if (at <= 0 || at === clean.length - 1) return '***';
+  return `${[...clean.slice(0, at)].slice(0, 2).join('')}***@${clean.slice(at + 1, at + 64)}`;
 };
 const ipHash = (ip: string) =>
   crypto.createHash('sha256').update(`login-fw:${ip}`).digest('hex').slice(0, 16);
 
 async function audit(scope: LoginScope, ip: string, email: string, result: string, reason: string) {
+  // Reason/result dari pemanggil dibersihkan + dicap: kontrol/newline tidak
+  // menyuntik baris log palsu, teks raksasa tidak membengkakkan audit.
+  const cleanIp = normalizeIp(ip);
   const row = {
-    at: new Date().toISOString(), scope, result, reason,
-    email: maskEmail(email), ip, ipHash: ipHash(ip),
+    at: new Date().toISOString(), scope: normalizeScope(scope),
+    result: foldText(result).trim().slice(0, 40) || 'failed',
+    reason: foldText(reason).trim().slice(0, 80) || '-',
+    email: maskEmail(email), ip: cleanIp, ipHash: ipHash(cleanIp),
   };
-  console.warn(`[LoginFirewall] ${scope} ${result} ${reason} email=${row.email} ip=${ip}`);
+  console.warn(`[LoginFirewall] ${row.scope} ${row.result} ${row.reason} email=${row.email} ip=${row.ip}`);
   if (!auditPool) return;
   try {
     // Append atomik di SQL: percobaan bersamaan tidak saling menimpa audit.
@@ -149,9 +218,11 @@ export async function readLoginAudit(): Promise<any[]> {
   if (!auditPool) return [];
   try {
     const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [AUDIT_KEY]);
-    let d = r.rows[0]?.data;
-    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
-    return Array.isArray(d?.entries) ? [...d.entries].reverse() : [];
+    const d = parseStoredData(Array.isArray(r?.rows) ? r.rows[0]?.data : null);
+    // Baris audit korup (bukan objek) disaring agar panel admin tidak crash.
+    return Array.isArray(d?.entries)
+      ? d.entries.filter((e: any) => e && typeof e === 'object' && !Array.isArray(e)).slice(-AUDIT_MAX).reverse()
+      : [];
   } catch { return []; }
 }
 
@@ -160,7 +231,18 @@ function prune(e: Entry, windowMs: number, now: number) {
 }
 function get(key: string): Entry {
   let e = entries.get(key);
-  if (!e) { e = { fails: [], lockedUntil: 0, lockCount: 0 }; entries.set(key, e); }
+  if (!e) {
+    // Serangan email/IP acak tidak membengkakkan Map tanpa batas: entri
+    // tertua yang tidak terkunci dibuang dulu, kunci aktif tidak disentuh.
+    if (entries.size >= 10000) {
+      const now = Date.now();
+      for (const [k, v] of entries) {
+        if (entries.size < 10000) break;
+        if (v.lockedUntil <= now) entries.delete(k);
+      }
+    }
+    e = { fails: [], lockedUntil: 0, lockCount: 0 }; entries.set(key, e);
+  }
   return e;
 }
 // Cegah Map membengkak oleh serangan IP/email acak.
@@ -180,17 +262,23 @@ export type FirewallVerdict = { blocked: boolean; status: number; error: string;
 export async function checkLoginAttempt(
   scope: LoginScope, req: any, email: string,
 ): Promise<FirewallVerdict> {
-  const ip = String(req.ip || '');
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  scope = normalizeScope(scope);
+  const ip = normalizeIp(req?.ip);
+  const cleanEmail = cleanEmailInput(email);
   const now = Date.now();
   await loadState();
   sweep(now);
 
-  if (String(req.body?.website || '').trim()) {
+  // Honeypot dua nama (website lama + pu_hp_x sejak auth/affiliate ganti
+  // nama agar autofill tidak mengisinya); hanya string terisi yang bot,
+  // nilai non-string payload korup tidak menolak login sah.
+  const honeypot = [req?.body?.website, req?.body?.pu_hp_x]
+    .some((v: unknown) => typeof v === 'string' && foldText(v).trim());
+  if (honeypot) {
     await recordLoginFailure(scope, req, cleanEmail, 'honeypot');
     return { blocked: true, status: 400, retryAfterSec: 0, error: 'Permintaan ditolak. Coba lagi dari halaman login.' };
   }
-  if (SCANNER_UA.test(String(req.headers?.['user-agent'] || ''))) {
+  if (SCANNER_UA.test(foldText(req?.headers?.['user-agent']))) {
     await audit(scope, ip, cleanEmail, 'blocked', 'scanner_ua');
     return { blocked: true, status: 403, retryAfterSec: 0, error: 'Permintaan ditolak.' };
   }
@@ -216,8 +304,9 @@ export async function checkLoginAttempt(
 export async function recordLoginFailure(
   scope: LoginScope, req: any, email: string, reason: string,
 ): Promise<{ delayMs: number; locked: boolean; retryAfterSec: number }> {
-  const ip = String(req.ip || '');
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  scope = normalizeScope(scope);
+  const ip = normalizeIp(req?.ip);
+  const cleanEmail = cleanEmailInput(email);
   const rule = RULES[scope];
   const now = Date.now();
 
@@ -247,14 +336,17 @@ export async function recordLoginFailure(
 
   saveState();
   await audit(scope, ip, cleanEmail, locked ? 'locked_now' : 'failed', reason);
+  // Saat kunci baru terpicu fails dikosongkan; jeda gagal ke-5 tetap 4 dtk
+  // sesuai aturan, bukan 0 karena hitungan sudah direset.
   const n = pair.fails.length;
-  const delayMs = n >= 5 ? 4000 : n === 4 ? 2000 : n === 3 ? 1000 : 0;
+  const delayMs = locked || n >= 5 ? 4000 : n === 4 ? 2000 : n === 3 ? 1000 : 0;
   return { delayMs, locked, retryAfterSec };
 }
 
 export async function recordLoginSuccess(scope: LoginScope, req: any, email: string) {
-  const ip = String(req.ip || '');
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  scope = normalizeScope(scope);
+  const ip = normalizeIp(req?.ip);
+  const cleanEmail = cleanEmailInput(email);
   entries.delete(`${scope}:${ip}:${cleanEmail}`);
   saveState();
   await audit(scope, ip, cleanEmail, 'success', 'ok');
@@ -262,14 +354,16 @@ export async function recordLoginSuccess(scope: LoginScope, req: any, email: str
 
 // Admin membuka kunci manual (mis. user sah terkunci karena salah ketik).
 export function unlockLogin(scope: LoginScope, email: string, ip?: string) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  scope = normalizeScope(scope);
+  const cleanEmail = cleanEmailInput(email);
+  const cleanIp = ip ? normalizeIp(ip) : '';
   let removed = 0;
   for (const key of [...entries.keys()]) {
     // Hanya kunci pasangan IP+email; tanpa "@" isian bukan email dan tidak
     // boleh ikut menghapus kunci IP yang kebetulan berakhiran sama.
     if (cleanEmail.includes('@') && key.startsWith(`${scope}:`)
       && !key.startsWith(`${scope}:ip:`) && key.endsWith(`:${cleanEmail}`)) { entries.delete(key); removed++; }
-    if (ip && key === `${scope}:ip:${ip}`) { entries.delete(key); removed++; }
+    if (cleanIp && key === `${scope}:ip:${cleanIp}`) { entries.delete(key); removed++; }
   }
   if (removed) saveState();
   return removed;

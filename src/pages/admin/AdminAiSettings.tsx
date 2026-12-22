@@ -1,91 +1,131 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Bot, Sparkles, Save, CheckCircle2, AlertCircle, RefreshCw, MessageSquare, ShieldCheck, Zap } from 'lucide-react';
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
 import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 
-const adminAuthHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''}` });
+const token = () => { try { return localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''; } catch { return ''; } };
+const adminAuthHeaders = () => ({ Authorization: `Bearer ${token()}` });
+
+// Nilai server/admin tempelan tidak dipercaya mentah: hanya string, NFKC,
+// buang karakter format/bidi/kontrol, cap per code point.
+const cleanText = (v: unknown, max: number): string | null => {
+  if (typeof v !== 'string') return null;
+  const t = v.normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  return [...t].slice(0, max).join('');
+};
+const TONES = ['professional_supportive', 'strict_cfo', 'casual_friendly', 'academic_analytic'] as const;
+const cleanTone = (v: unknown): string => {
+  if (typeof v !== 'string') return TONES[0];
+  const t = v.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g, '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if ((TONES as readonly string[]).includes(t)) return t;
+  if (/strict|cfo|tegas|ketat/.test(t)) return 'strict_cfo';
+  if (/casual|friendly|santai|kasual|pemula/.test(t)) return 'casual_friendly';
+  if (/academic|analytic|analitis|mendalam/.test(t)) return 'academic_analytic';
+  return TONES[0];
+};
+const fetchJson = async (url: string, init: RequestInit = {}) => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    const data = await res.json().catch(() => null);
+    return { res, data };
+  } finally { clearTimeout(timer); }
+};
 
 export const AdminAiSettings: React.FC = () => {
   const { settings, updateSettings } = useGlobalSettings();
-  const [aiName, setAiName] = useState(settings.aiName || 'Portal Uang Advisor');
-  const [aiRoleTitle, setAiRoleTitle] = useState(settings.aiRoleTitle || 'AI Wealth Strategist');
-  const [aiTone, setAiTone] = useState(settings.aiTone || 'professional_supportive');
-  const [aiSystemPrompt, setAiSystemPrompt] = useState(settings.aiSystemPrompt || '');
+  const [aiName, setAiName] = useState(cleanText(settings.aiName, 80)?.trim() || 'Portal Uang Advisor');
+  const [aiRoleTitle, setAiRoleTitle] = useState(cleanText(settings.aiRoleTitle, 80)?.trim() || 'AI Wealth Strategist');
+  const [aiTone, setAiTone] = useState(cleanTone(settings.aiTone));
+  const [aiSystemPrompt, setAiSystemPrompt] = useState(cleanText(settings.aiSystemPrompt, 4000) ?? '');
+  const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const markDirty = () => { dirtyRef.current = true; };
   
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Sync when hook settings change
+  // Sync when hook settings change — jangan timpa editan admin yang belum disimpan.
   useEffect(() => {
-    if (settings.aiName) setAiName(settings.aiName);
-    if (settings.aiRoleTitle) setAiRoleTitle(settings.aiRoleTitle);
-    if (settings.aiTone) setAiTone(settings.aiTone);
-    if (settings.aiSystemPrompt) setAiSystemPrompt(settings.aiSystemPrompt);
+    if (dirtyRef.current) return;
+    const n = cleanText(settings.aiName, 80); if (n?.trim()) setAiName(n.trim());
+    const r = cleanText(settings.aiRoleTitle, 80); if (r?.trim()) setAiRoleTitle(r.trim());
+    if (typeof settings.aiTone === 'string') setAiTone(cleanTone(settings.aiTone));
+    const pr = cleanText(settings.aiSystemPrompt, 4000); if (pr !== null) setAiSystemPrompt(pr);
   }, [settings]);
 
   // Load latest settings from database
-  const fetchAiSettings = async () => {
-      try {
-        const res = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success || !data.data) throw new Error('load');
-        setLoadError(false);
-        if (data.success && data.data) {
-          if (data.data.aiName) setAiName(data.data.aiName);
-          if (data.data.aiRoleTitle) setAiRoleTitle(data.data.aiRoleTitle);
-          if (data.data.aiTone) setAiTone(data.data.aiTone);
-          if (data.data.aiSystemPrompt) setAiSystemPrompt(data.data.aiSystemPrompt);
-        }
-      } catch (err) {
-        console.error('Failed to load AI settings', err);
-        setLoadError(true);
-      } finally {
-        setLoading(false);
+  const fetchAiSettings = useCallback(async () => {
+    try {
+      const { res, data } = await fetchJson('/api/admin/settings', { headers: adminAuthHeaders() });
+      // success wajib boolean true: "false"/"0" string tidak boleh lolos.
+      if (!res.ok || data?.success !== true || !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) throw new Error('load');
+      if (!dirtyRef.current) {
+        const n = cleanText(data.data.aiName, 80); if (n?.trim()) setAiName(n.trim());
+        const r = cleanText(data.data.aiRoleTitle, 80); if (r?.trim()) setAiRoleTitle(r.trim());
+        if (typeof data.data.aiTone === 'string') setAiTone(cleanTone(data.data.aiTone));
+        // Prompt kosong sah (sudah dikosongkan admin) — jangan bangkitkan yang lama.
+        const pr = cleanText(data.data.aiSystemPrompt, 4000); if (pr !== null) setAiSystemPrompt(pr);
       }
-    };
+      setLoadError(false);
+    } catch (err) {
+      console.error('Failed to load AI settings', err);
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
   const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(fetchAiSettings);
+
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loadError || saving || loading) return;
+    if (savingRef.current || saving || loading || loadError) return;
+    savingRef.current = true;
     setSaving(true);
     setMessage(null);
 
-    const cleanAiName = aiName.trim() || 'Portal Uang Advisor';
-    const cleanRoleTitle = aiRoleTitle.trim() || 'AI Wealth Strategist';
+    const cleanAiName = (cleanText(aiName, 80) || '').trim() || 'Portal Uang Advisor';
+    const cleanRoleTitle = (cleanText(aiRoleTitle, 80) || '').trim() || 'AI Wealth Strategist';
+    const cleanToneValue = cleanTone(aiTone);
+    const cleanPrompt = cleanText(aiSystemPrompt, 4000) ?? '';
 
     try {
       // 1. Fetch current settings to preserve them
-      const getRes = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
-      const curData = await getRes.json().catch(() => null);
-      if (!getRes.ok || !curData?.success || !curData.data) throw new Error('Pengaturan existing gagal diambil, simpan dibatalkan agar pengaturan situs lain tidak tertimpa.');
+      const { res: getRes, data: curData } = await fetchJson('/api/admin/settings', { headers: adminAuthHeaders() });
+      if (!getRes.ok || curData?.success !== true || !curData.data || typeof curData.data !== 'object' || Array.isArray(curData.data)) throw new Error('Pengaturan existing gagal diambil, simpan dibatalkan agar pengaturan situs lain tidak tertimpa.');
       const existingSettings = curData.data;
 
       const payload = {
         ...existingSettings,
         aiName: cleanAiName,
         aiRoleTitle: cleanRoleTitle,
-        aiTone,
-        aiSystemPrompt
+        aiTone: cleanToneValue,
+        aiSystemPrompt: cleanPrompt
       };
 
       // 2. Save to backend database
-      const res = await fetch('/api/admin/settings', {
+      const { res, data: saveData } = await fetchJson('/api/admin/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...adminAuthHeaders() },
         body: JSON.stringify(payload)
       });
 
-      const saveData = await res.json().catch(() => null);
-      if (res.ok && saveData?.success !== false) {
+      // Dulu success:"false" tetap diklaim tersimpan; sekarang wajib true persis.
+      if (res.ok && saveData?.success === true) {
         // 3. Trigger immediate realtime update across all tabs and hooks
+        dirtyRef.current = false;
+        setAiName(cleanAiName); setAiRoleTitle(cleanRoleTitle);
+        setAiTone(cleanToneValue); setAiSystemPrompt(cleanPrompt);
         updateSettings({
           aiName: cleanAiName,
           aiRoleTitle: cleanRoleTitle,
-          aiTone,
-          aiSystemPrompt
+          aiTone: cleanToneValue,
+          aiSystemPrompt: cleanPrompt
         });
 
         setMessage({
@@ -98,11 +138,14 @@ export const AdminAiSettings: React.FC = () => {
     } catch (err) {
       setMessage({ type: 'error', text: 'Terjadi kesalahan saat menyimpan pengaturan.' });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleResetDefault = () => {
+    if (savingRef.current) return;
+    markDirty();
     setAiName('Portal Uang Advisor');
     setAiRoleTitle('AI Wealth Strategist');
     setAiTone('professional_supportive');
@@ -154,9 +197,9 @@ export const AdminAiSettings: React.FC = () => {
           <div className="p-3 bg-[#2563EB]/20 text-[#93C5FD] rounded-2xl border border-[#2563EB]/40 shrink-0">
             <Bot className="w-7 h-7" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-extrabold text-lg text-stone-100">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-extrabold text-lg text-stone-100 break-words">
                 {aiName || 'Portal Uang Advisor'}
               </h3>
               <span className="px-2 py-0.5 rounded-full bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#93C5FD] text-[11px] font-semibold">
@@ -188,7 +231,7 @@ export const AdminAiSettings: React.FC = () => {
                   type="text" id="ai-name"
                   required
                   value={aiName}
-                  onChange={(e) => setAiName(e.target.value)}
+                  onChange={(e) => { markDirty(); setAiName(e.target.value); }} maxLength={80} autoComplete="off"
                   placeholder="Contoh: Portal Uang Advisor, Aura AI, FinBot, Artha AI"
                   className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm font-semibold min-h-[44px] outline-none transition-all"
                 />
@@ -206,7 +249,7 @@ export const AdminAiSettings: React.FC = () => {
               <input
                 type="text" id="ai-role"
                 value={aiRoleTitle}
-                onChange={(e) => setAiRoleTitle(e.target.value)}
+                onChange={(e) => { markDirty(); setAiRoleTitle(e.target.value); }} maxLength={80} autoComplete="off"
                 placeholder="Contoh: AI Wealth Strategist, Konsultan Keuangan Pribadi"
                 className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm outline-none min-h-[44px] transition-all"
               />
@@ -223,7 +266,7 @@ export const AdminAiSettings: React.FC = () => {
             </label>
             <select id="ai-tone"
               value={aiTone}
-              onChange={(e) => setAiTone(e.target.value)}
+              onChange={(e) => { markDirty(); setAiTone(cleanTone(e.target.value)); }}
               className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-sm outline-none min-h-[44px] transition-all"
             >
               <option value="professional_supportive">Profesional & Ramah Mendukung (Direkomendasikan)</option>
@@ -241,7 +284,7 @@ export const AdminAiSettings: React.FC = () => {
             </label>
             <textarea id="ai-prompt"
               value={aiSystemPrompt}
-              onChange={(e) => setAiSystemPrompt(e.target.value)}
+              onChange={(e) => { markDirty(); setAiSystemPrompt(e.target.value); }} maxLength={4000}
               rows={3}
               placeholder="Instruksi khusus tambahan untuk kepribadian AI, misalnya: Selalu beri analogi menabung yang menyenangkan dan prioritaskan dana darurat 6 bulan..."
               className="w-full px-4 py-3 bg-stone-950 border border-stone-800 focus:border-[#2563EB] rounded-xl text-stone-100 text-base sm:text-xs font-mono outline-none transition-all"

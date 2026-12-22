@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { NotificationSettings, ThemeMode } from '../types';
 import { ACCENT_COLORS, CURATED_THEMES, normalizeAccent, normalizeThemeMode } from '../utils/theme';
 import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
@@ -300,6 +300,81 @@ const handleRadioGroupKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   if (!startedHere || isRadioImeComposing(e) || e.ctrlKey || e.altKey || e.metaKey || radioCompositionJustEnded(e.currentTarget)) e.preventDefault();
 };
 
+// Setting notifikasi berasal dari storage/server dan bisa korup (boolean
+// string "false", chat ID ber-spasi/fullwidth, hari objek, jam mustahil):
+// toggle/isian tidak boleh crash atau menyala palsu.
+const cleanText = (v: unknown, fallback = '', cap = 200): string => {
+  if (typeof v !== 'string' && typeof v !== 'number') return fallback;
+  const clean = String(v).normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '').trim();
+  return clean ? [...clean].slice(0, cap).join('') : fallback;
+};
+const foldDigits = (v: string): string => v.normalize('NFKC')
+  .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+  .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+  .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+  .replace(/[\u09E6-\u09EF]/g, (d) => String(d.charCodeAt(0) - 0x09E6))
+  .replace(/[\u0E50-\u0E59]/g, (d) => String(d.charCodeAt(0) - 0x0E50));
+// Boolean ketat: "false"/"0"/"nonaktif" tidak boleh truthy menyalakan
+// Telegram/push/pengingat yang sebenarnya dimatikan admin/user.
+const strictBool = (v: unknown): boolean => {
+  if (v === true || v === 1) return true;
+  if (typeof v !== 'string') return false;
+  return ['true', '1', 'aktif', 'ya', 'on', 'yes'].includes(foldDigits(v).trim().toLowerCase());
+};
+// Chat ID Telegram: angka (grup bisa negatif). Tempelan ber-spasi/strip/
+// fullwidth dibersihkan; huruf lain = tidak sah (''), bukan disimpan mentah
+// lalu pengingat diam-diam gagal selamanya.
+const cleanChatId = (v: unknown): string => {
+  if (typeof v !== 'string' && typeof v !== 'number') return '';
+  const t = foldDigits(String(v)).replace(/[\s.-]/g, (m, off) => (m === '-' && off === 0 ? '-' : ''));
+  return /^-?\d{1,20}$/.test(t) ? t : '';
+};
+const cleanDays = (v: unknown): number => {
+  const raw = typeof v === 'number' ? v
+    : typeof v === 'string' && /^\d+$/.test(foldDigits(v).trim()) ? Number(foldDigits(v).trim())
+    : NaN;
+  if (!Number.isFinite(raw)) return 3;
+  return Math.min(30, Math.max(1, Math.round(raw)));
+};
+const cleanTime = (v: unknown): string => {
+  const t = foldDigits(cleanText(v, '', 10));
+  const m = t.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return '08:00';
+  const [h, min] = [Number(m[1]), Number(m[2])];
+  return h <= 23 && min <= 59 ? `${String(h).padStart(2, '0')}:${m[2]}` : '08:00';
+};
+const DEFAULT_DAILY_NOTE = 'Jangan impulsif buying, jangan lapar mata, ingat goals';
+const normalizeSettings = (raw: any): NotificationSettings => ({
+  telegramChatId: cleanChatId(raw?.telegramChatId),
+  telegramUsername: cleanText(raw?.telegramUsername, '', 64).replace(/^@+/, ''),
+  telegramFirstName: cleanText(raw?.telegramFirstName, '', 80),
+  telegramLinkedAt: cleanText(raw?.telegramLinkedAt, '', 64),
+  telegramEnabled: strictBool(raw?.telegramEnabled) && !!cleanChatId(raw?.telegramChatId),
+  pushEnabled: strictBool(raw?.pushEnabled),
+  dueReminderDays: cleanDays(raw?.dueReminderDays),
+  dailyReminderNote: typeof raw?.dailyReminderNote === 'string'
+    ? [...raw.dailyReminderNote.normalize('NFKC')].slice(0, 1000).join('')
+    : DEFAULT_DAILY_NOTE,
+  dailyReminderTime: cleanTime(raw?.dailyReminderTime),
+  dailyReminderEnabled: strictBool(raw?.dailyReminderEnabled),
+});
+const serverErrorText = (data: any, fallback: string): string =>
+  cleanText(data?.error, fallback, 300) || fallback;
+const fetchJsonTimeout = async (url: string, init: RequestInit = {}, ms = 15000): Promise<{ res: Response; data: any }> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    const data = await res.json().catch(() => null);
+    return { res, data };
+  } finally { clearTimeout(timer); }
+};
+const escapeTelegramHtml = (v: string): string =>
+  v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pushPermission = (): NotificationPermission | 'unsupported' =>
+  typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported';
+
 interface SettingsViewProps {
   isStandalone?: boolean;
   settings: NotificationSettings;
@@ -328,8 +403,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetData,
 }) => {
   const normalizedTheme = normalizeThemeMode(themeMode);
-  const { t } = useLanguage();
-  const [localSettings, setLocalSettings] = useState<NotificationSettings>(settings);
+  const { t, lang } = useLanguage();
+  const [localSettings, setLocalSettings] = useState<NotificationSettings>(() => normalizeSettings(settings));
+  const [daysText, setDaysText] = useState<string>(() => String(normalizeSettings(settings).dueReminderDays));
+  // Field yang sedang diedit user tidak boleh tertimpa salinan settings
+  // dari polling/parent (dulu useEffect menimpa semua: ketikan chat ID
+  // manual + hari pengingat hilang sendiri sebelum sempat disimpan).
+  const dirtyRef = useRef<Set<string>>(new Set());
+  const localRef = useRef(localSettings);
+  localRef.current = localSettings;
+  const busyRef = useRef<Set<string>>(new Set());
+  const markDirty = (...fields: string[]) => fields.forEach((f) => dirtyRef.current.add(f));
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [testingTelegram, setTestingTelegram] = useState<boolean>(false);
   const [disconnecting, setDisconnecting] = useState<boolean>(false);
@@ -345,42 +429,74 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     : '';
 
   useEffect(() => {
-    setLocalSettings(settings);
+    const incoming = normalizeSettings(settings);
+    setLocalSettings((prev) => {
+      const merged = { ...incoming };
+      dirtyRef.current.forEach((field) => {
+        (merged as any)[field] = (prev as any)[field];
+      });
+      return merged;
+    });
+    if (!dirtyRef.current.has('dueReminderDays')) setDaysText(String(incoming.dueReminderDays));
   }, [settings]);
 
   const handleSave = () => {
-    setSettings(localSettings);
-    showToast('Pengaturan notifikasi berhasil disimpan');
+    const rawChatId = cleanText(localRef.current.telegramChatId, '', 40);
+    const chatId = cleanChatId(rawChatId);
+    if (rawChatId && !chatId) {
+      showToast('Chat ID Telegram harus berupa angka. Periksa lagi sebelum menyimpan.');
+      return;
+    }
+    const days = cleanDays(daysText);
+    const pushOn = strictBool(localRef.current.pushEnabled) && pushPermission() === 'granted';
+    const saved: NotificationSettings = {
+      ...normalizeSettings(localRef.current),
+      telegramChatId: chatId,
+      telegramEnabled: !!chatId && strictBool(localRef.current.telegramEnabled),
+      pushEnabled: pushOn,
+      dueReminderDays: days,
+    };
+    dirtyRef.current.clear();
+    setDaysText(String(days));
+    setLocalSettings(saved);
+    setSettings(saved);
+    showToast(strictBool(localRef.current.pushEnabled) && !pushOn
+      ? 'Pengaturan disimpan. Push belum aktif karena izin notifikasi browser belum diberikan.'
+      : 'Pengaturan notifikasi berhasil disimpan');
   };
 
   const handleModalLinked = (newSettings: Partial<NotificationSettings>) => {
-    const updated = {
-      ...localSettings,
+    // Basis salinan terakhir (ref), bukan closure saat modal dibuka:
+    // editan selama modal terbuka tidak boleh hilang tertimpa.
+    const updated = normalizeSettings({
+      ...localRef.current,
       ...newSettings,
       telegramEnabled: true,
-    };
+    });
+    dirtyRef.current.delete('telegramChatId');
     setLocalSettings(updated);
     setSettings(updated);
   };
 
   const handleDisconnectTelegram = async () => {
+    if (busyRef.current.has('disconnect')) return;
     if (!effectiveUserId) { showToast('Masuk dulu sebelum memutuskan Telegram.'); return; }
+    busyRef.current.add('disconnect');
     const disconnectConfirmed = await userConfirm(
       'Apakah kamu yakin ingin memutuskan koneksi bot Telegram? Kamu bisa menghubungkannya lagi kapan saja.',
       { title: 'Putuskan Koneksi Telegram', confirmLabel: 'Ya, putuskan', danger: true },
     );
-    if (!disconnectConfirmed) return;
+    if (!disconnectConfirmed) { busyRef.current.delete('disconnect'); return; }
     setDisconnecting(true);
     try {
-      const res = await fetch('/api/telegram/disconnect', {
+      const { res, data } = await fetchJsonTimeout('/api/telegram/disconnect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: effectiveUserId }),
       });
-      const data = await res.json();
-      if (data.success) {
+      if (res.ok && data?.success === true) {
         const cleared: NotificationSettings = {
-          ...localSettings,
+          ...localRef.current,
           telegramChatId: '',
           telegramUsername: '',
           telegramFirstName: '',
@@ -389,81 +505,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         };
         setLocalSettings(cleared);
         setSettings(cleared);
+        dirtyRef.current.delete('telegramChatId');
         showToast('Koneksi Telegram berhasil diputuskan');
       } else {
-        showToast(data.error || 'Gagal memutuskan koneksi');
+        showToast(serverErrorText(data, 'Gagal memutuskan koneksi'));
       }
     } catch {
       showToast('Terjadi kesalahan jaringan');
     } finally {
+      busyRef.current.delete('disconnect');
       setDisconnecting(false);
     }
   };
 
   const requestPushPermission = async () => {
-    if (!('Notification' in window)) {
+    if (pushPermission() === 'unsupported') {
       showToast('Browser ini tidak mendukung desktop notification');
       return;
     }
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
-      const updated = { ...localSettings, pushEnabled: true };
-      setLocalSettings(updated);
-      setSettings(updated);
-      new Notification('Notifikasi Berhasil Diaktifkan!', {
-        body: 'Kamu akan menerima pengingat tagihan melalui notifikasi browser.',
-      });
-      showToast('Izin notifikasi browser diberikan');
-    } else {
-      const updated = { ...localSettings, pushEnabled: false };
-      setLocalSettings(updated);
-      setSettings(updated);
-      showToast('Izin notifikasi ditolak');
+    if (busyRef.current.has('push-permission')) return;
+    busyRef.current.add('push-permission');
+    try {
+      let permission: NotificationPermission;
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        showToast('Permintaan izin notifikasi gagal di browser ini.');
+        return;
+      }
+      if (permission === 'granted') {
+        const updated = { ...localRef.current, pushEnabled: true };
+        setLocalSettings(updated);
+        setSettings(updated);
+        // Konstruktor Notification melempar di Android Chrome (wajib lewat
+        // service worker): izin tetap sah, jangan crash/jangan klaim tampil.
+        try {
+          new Notification('Notifikasi Berhasil Diaktifkan!', {
+            body: 'Kamu akan menerima pengingat tagihan melalui notifikasi browser.',
+          });
+          showToast('Izin notifikasi browser diberikan');
+        } catch {
+          showToast('Izin notifikasi diberikan. Notifikasi tampil lewat aplikasi terpasang di perangkat ini.');
+        }
+      } else {
+        const updated = { ...localRef.current, pushEnabled: false };
+        setLocalSettings(updated);
+        setSettings(updated);
+        showToast('Izin notifikasi ditolak');
+      }
+    } finally {
+      busyRef.current.delete('push-permission');
     }
   };
 
   const testTelegram = async () => {
-    if (!localSettings.telegramChatId) {
+    const chatId = cleanChatId(localRef.current.telegramChatId);
+    if (!chatId) {
       showToast('Silakan hubungkan bot Telegram terlebih dahulu');
       return;
     }
+    if (busyRef.current.has('test-telegram')) return;
+    busyRef.current.add('test-telegram');
     setTestingTelegram(true);
     try {
-      const userTag = localSettings.telegramUsername ? `@${localSettings.telegramUsername}` : 'Pengguna';
-      const res = await fetch('/api/telegram/send', {
+      const username = cleanText(localRef.current.telegramUsername, '', 64).replace(/^@+/, '');
+      const userTag = username ? `@${escapeTelegramHtml(username)}` : 'Pengguna';
+      const { res, data } = await fetchJsonTimeout('/api/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chatId: localSettings.telegramChatId,
+          chatId,
           message: `✅ <b>Portal Uang Notifikasi Uji Coba</b>\n\nHalo ${userTag}! Notifikasi Telegram kamu berfungsi dengan sempurna.`,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      if (res.ok && data?.success === true) {
         showToast('✅ Pesan uji coba berhasil dikirim ke Telegram kamu!');
       } else {
-        showToast('Gagal mengirim pesan: ' + (data.error || 'Terjadi kesalahan'));
+        showToast('Gagal mengirim pesan: ' + serverErrorText(data, 'Terjadi kesalahan'));
       }
-    } catch (e) {
-      console.error(e);
+    } catch {
       showToast('Terjadi kesalahan saat menghubungi server');
     } finally {
+      busyRef.current.delete('test-telegram');
       setTestingTelegram(false);
     }
   };
 
   const testPush = () => {
-    if (localSettings.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification('Portal Uang Reminder', {
-        body: 'Ini adalah uji coba notifikasi desktop/push browser.',
-      });
-      showToast('Notifikasi push berhasil diuji coba');
+    if (strictBool(localSettings.pushEnabled) && pushPermission() === 'granted') {
+      try {
+        new Notification('Portal Uang Reminder', {
+          body: 'Ini adalah uji coba notifikasi desktop/push browser.',
+        });
+        showToast('Notifikasi push berhasil diuji coba');
+      } catch {
+        showToast('Izin push aktif, tetapi browser ini menampilkan notifikasi lewat aplikasi terpasang.');
+      }
     } else {
       showToast('Push notifikasi belum aktif atau belum diizinkan');
     }
   };
 
-  const isTelegramConnected = Boolean(localSettings.telegramChatId);
+  const isTelegramConnected = !!cleanChatId(localSettings.telegramChatId);
+  const pushActuallyOn = strictBool(localSettings.pushEnabled) && pushPermission() === 'granted';
 
   return (
     <div className="space-y-6 max-w-5xl animate-fadeIn">
@@ -484,7 +628,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <button
           type="button"
           onClick={handleSave}
-          className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
+          className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-5 min-h-[44px] rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
         >
           <Save className="w-4 h-4" />
           <span>Simpan Pengaturan</span>
@@ -629,14 +773,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               {isTelegramConnected && (
-                <label className="relative inline-flex items-center cursor-pointer">
+                <label className="relative inline-flex items-center justify-center cursor-pointer min-w-[44px] min-h-[44px]">
                   <input
                     type="checkbox"
                     className="sr-only peer"
-                    checked={localSettings.telegramEnabled}
+                    checked={strictBool(localSettings.telegramEnabled)}
                     aria-label="Aktifkan notifikasi Bot Telegram"
                     onChange={(e) => {
-                      const updated = { ...localSettings, telegramEnabled: e.target.checked };
+                      const updated = { ...localRef.current, telegramEnabled: e.target.checked };
                       setLocalSettings(updated);
                       setSettings(updated);
                     }}
@@ -657,7 +801,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </span>
                     </div>
                     <span className="text-[11px] text-slate-500 font-mono">
-                      ID: {localSettings.telegramChatId}
+                      ID: {cleanChatId(localSettings.telegramChatId)}
                     </span>
                   </div>
 
@@ -667,17 +811,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div>
                       <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                        <span>@{localSettings.telegramUsername || 'Telegram User'}</span>
+                        <span className="break-all">@{cleanText(localSettings.telegramUsername, 'Telegram User', 64).replace(/^@+/, '')}</span>
                         <ShieldCheck className="w-4 h-4 text-emerald-600 inline" />
                       </div>
                       <div className="text-xs text-slate-500">
-                        {localSettings.telegramFirstName ? `${localSettings.telegramFirstName} · ` : ''}
-                        {localSettings.telegramLinkedAt
-                          ? `Terkoneksi ${new Date(localSettings.telegramLinkedAt).toLocaleDateString('id-ID', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}`
-                          : 'Tersinkronisasi'}
+                        {cleanText(localSettings.telegramFirstName, '', 80) ? `${cleanText(localSettings.telegramFirstName, '', 80)} · ` : ''}
+                        {(() => {
+                          const linked = new Date(cleanText(localSettings.telegramLinkedAt, '', 64));
+                          return cleanText(localSettings.telegramLinkedAt, '', 64) && !Number.isNaN(linked.getTime())
+                            ? `Terkoneksi ${linked.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' })}`
+                            : 'Tersinkronisasi';
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -688,7 +832,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     onClick={testTelegram}
                     disabled={testingTelegram}
-                    className="py-2.5 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="min-h-[44px] px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
                     {testingTelegram ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                     <span>Uji Coba Kirim</span>
@@ -697,7 +841,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(true)}
-                    className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
                     <span>Hubungkan Ulang</span>
@@ -708,7 +852,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowManualInput(!showManualInput)}
-                    className="text-[11px] text-slate-500 hover:text-slate-800 underline"
+                    className="text-[11px] text-slate-500 hover:text-slate-800 underline min-h-[44px] px-2 inline-flex items-center"
                   >
                     {showManualInput ? 'Sembunyikan Pengaturan Lanjutan' : 'Edit Chat ID Manual'}
                   </button>
@@ -717,7 +861,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     onClick={handleDisconnectTelegram}
                     disabled={disconnecting}
-                    className="text-[11px] text-rose-600 hover:text-rose-700 flex items-center gap-1 transition-colors disabled:opacity-50"
+                    className="text-[11px] text-rose-600 hover:text-rose-700 flex items-center gap-1 transition-colors disabled:opacity-50 min-h-[44px] px-2"
                   >
                     <Unlink className="w-3 h-3" />
                     <span>Putuskan Koneksi</span>
@@ -730,8 +874,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <input id="settingsview-field-1"
                       type="text"
                       value={localSettings.telegramChatId}
-                      onChange={(e) => setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value }))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      onChange={(e) => { markDirty('telegramChatId'); setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value })); }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 min-h-[44px] text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                     />
                   </div>
                 )}
@@ -745,7 +891,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <ul className="text-xs text-slate-600 space-y-1.5">
                     <li className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                      <span>Pengingat tagihan H-{localSettings.dueReminderDays} sebelum jatuh tempo</span>
+                      <span>Pengingat tagihan H-{cleanDays(localSettings.dueReminderDays)} sebelum jatuh tempo</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
@@ -761,7 +907,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(true)}
-                  className="w-full py-3.5 px-4 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-600/20"
+                  className="w-full min-h-[44px] py-3.5 px-4 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-blue-600/20"
                 >
                   <Send className="w-4 h-4" />
                   <span>Hubungkan Telegram (Auto-Link)</span>
@@ -772,7 +918,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowManualInput(!showManualInput)}
-                    className="hover:text-slate-800 underline"
+                    className="hover:text-slate-800 underline min-h-[44px] px-2 inline-flex items-center"
                   >
                     {showManualInput ? 'Tutup Input Manual' : 'Gunakan Chat ID Manual'}
                   </button>
@@ -786,13 +932,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="text"
                         placeholder="123456789"
                         value={localSettings.telegramChatId}
-                        onChange={(e) => setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value }))}
-                        className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        onChange={(e) => { markDirty('telegramChatId'); setLocalSettings((prev) => ({ ...prev, telegramChatId: e.target.value })); }}
+                        className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 min-h-[44px] text-base text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] font-mono"
                       />
                       <button
                         type="button"
                         onClick={handleSave}
-                        className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold"
+                        className="px-3.5 min-h-[44px] bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold shrink-0"
                       >
                         Simpan
                       </button>
@@ -823,17 +971,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <label className="relative inline-flex items-center cursor-pointer">
+              <label className="relative inline-flex items-center justify-center cursor-pointer min-w-[44px] min-h-[44px]">
                 <input
                   type="checkbox"
                   className="sr-only peer"
-                  checked={localSettings.pushEnabled}
+                  checked={pushActuallyOn}
                     aria-label="Aktifkan notifikasi perangkat"
                   onChange={(e) => {
-                    if (e.target.checked && Notification.permission !== 'granted') {
+                    if (e.target.checked && pushPermission() !== 'granted') {
                       requestPushPermission();
                     } else {
-                      const updated = { ...localSettings, pushEnabled: e.target.checked };
+                      const updated = { ...localRef.current, pushEnabled: e.target.checked };
                       setLocalSettings(updated);
                       setSettings(updated);
                     }
@@ -848,16 +996,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Menerima pop-up notifikasi langsung di layar komputer atau smartphone saat membuka aplikasi jika terdapat tagihan mendekati jatuh tempo.
               </div>
 
-              {localSettings.pushEnabled ? (
+              {pushActuallyOn ? (
                 <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Izin push notification browser telah aktif</span>
+                </div>
+              ) : strictBool(localSettings.pushEnabled) ? (
+                <div className="flex items-center gap-2 text-amber-700 text-xs font-semibold bg-amber-50 border border-amber-200 p-3.5 rounded-2xl">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Push tercatat aktif, tetapi izin browser belum diberikan di perangkat ini.</span>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={requestPushPermission}
-                  className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  className="w-full min-h-[44px] py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                 >
                   <Smartphone className="w-4 h-4 text-[#2563EB]" />
                   <span>Izinkan Notifikasi Browser</span>
@@ -867,7 +1020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={testPush}
-                className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 text-xs font-semibold transition-colors"
               >
                 Uji Coba Push Notifikasi
               </button>
@@ -894,14 +1047,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <label className="relative inline-flex items-center cursor-pointer">
+          <label className="relative inline-flex items-center justify-center cursor-pointer min-w-[44px] min-h-[44px]">
             <input
               type="checkbox"
               className="sr-only peer"
-              checked={localSettings.dailyReminderEnabled || false}
+              checked={strictBool(localSettings.dailyReminderEnabled)}
                     aria-label="Aktifkan pengingat harian dan auto checklist"
               onChange={(e) => {
-                const updated = { ...localSettings, dailyReminderEnabled: e.target.checked };
+                const updated = { ...localRef.current, dailyReminderEnabled: e.target.checked };
                 setLocalSettings(updated);
                 setSettings(updated);
               }}
@@ -927,10 +1080,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label htmlFor="settingsview-field-3" className="text-xs font-semibold text-slate-700">Waktu Pengingat (Setiap Hari)</label>
             <input id="settingsview-field-3"
               type="time"
-              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:bg-white focus:border-[#2563EB]"
-              value={localSettings.dailyReminderTime || '08:00'}
+              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-base rounded-xl px-4 min-h-[44px] focus:outline-none focus:bg-white focus:border-[#2563EB]"
+              value={cleanTime(localSettings.dailyReminderTime)}
               onChange={(e) => {
-                const updated = { ...localSettings, dailyReminderTime: e.target.value };
+                markDirty('dailyReminderTime');
+                const updated = { ...localRef.current, dailyReminderTime: cleanTime(e.target.value) };
                 setLocalSettings(updated);
                 setSettings(updated);
               }}
@@ -940,11 +1094,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="space-y-1.5">
             <label htmlFor="settingsview-field-4" className="text-xs font-semibold text-slate-700">Pesan / Checklist Khusus</label>
             <textarea id="settingsview-field-4"
-              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-sm rounded-xl px-4 py-3 focus:outline-none focus:bg-white focus:border-[#2563EB] min-h-[100px] resize-none"
+              className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-base rounded-xl px-4 py-3 focus:outline-none focus:bg-white focus:border-[#2563EB] min-h-[100px] resize-none"
               placeholder="Jangan impulsif buying, jangan lapar mata, ingat goals"
-              value={localSettings.dailyReminderNote ?? 'Jangan impulsif buying, jangan lapar mata, ingat goals'}
+              maxLength={1000}
+              value={typeof localSettings.dailyReminderNote === 'string' ? localSettings.dailyReminderNote : DEFAULT_DAILY_NOTE}
               onChange={(e) => {
-                const updated = { ...localSettings, dailyReminderNote: e.target.value };
+                markDirty('dailyReminderNote');
+                const updated = { ...localRef.current, dailyReminderNote: e.target.value };
                 setLocalSettings(updated);
                 setSettings(updated);
               }}
@@ -962,12 +1118,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 showToast('Hubungkan Telegram terlebih dahulu');
                 return;
               }
-              const note = localSettings.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
-              const time = localSettings.dailyReminderTime || '08:00';
-
+              // Isi yang dikirim persis isi kolom: kolom dikosongkan user
+              // dulu tetap mengirim catatan bawaan yang tidak dia tulis.
+              const note = (typeof localRef.current.dailyReminderNote === 'string'
+                ? localRef.current.dailyReminderNote : DEFAULT_DAILY_NOTE).trim();
+              if (!note) { showToast('Isi pesan pengingat dulu sebelum menguji.'); return; }
+              const time = cleanTime(localRef.current.dailyReminderTime);
+              if (busyRef.current.has('test-push')) return;
+              busyRef.current.add('test-push');
               showToast('Menguji pengiriman daftar pengingat...');
               try {
-                const res = await fetch('/api/telegram/test-push', {
+                const { res, data } = await fetchJsonTimeout('/api/telegram/test-push', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -975,16 +1136,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     message: `📋 *DAILY CHECKLIST PENGINGAT*\n\n${note}`,
                   }),
                 });
-                if (res.ok) {
+                if (res.ok && data?.success === true) {
                   showToast(`Daftar pengingat berhasil dikirim dan akan diulang setiap pukul ${time}`);
                 } else {
-                  showToast('Gagal mengirim daftar pengingat uji coba.');
+                  showToast(serverErrorText(data, 'Gagal mengirim daftar pengingat uji coba.'));
                 }
               } catch {
                 showToast('Terjadi kesalahan koneksi saat menguji daftar pengingat.');
+              } finally {
+                busyRef.current.delete('test-push');
               }
             }}
-            className="w-full py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold transition-colors disabled:opacity-50"
+            className="w-full min-h-[44px] rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#2563EB] text-xs font-bold transition-colors disabled:opacity-50"
             disabled={!isTelegramConnected}
           >
             Simpan &amp; Uji Coba Kirim Sekarang
@@ -1021,7 +1184,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenInstallModal?.()}
-            className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
+            className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-2 transition-all shadow-sm shadow-blue-600/20"
           >
             <Download className="w-4 h-4" />
             <span>{isStandalone ? 'Buka Info PWA' : 'Pasang / Panduan Instal'}</span>
@@ -1068,15 +1231,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </label>
             <div className="flex items-center gap-3">
               <input id="settingsview-field-5"
-                type="number"
-                min="1"
-                max="30"
-                value={localSettings.dueReminderDays}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={daysText}
                 onChange={(e) => {
-                  const days = Math.max(1, parseInt(e.target.value, 10) || 1);
+                  // Boleh dikosongkan saat mengetik; dulu kosong langsung
+                  // jadi 1 dan nilai >30 lolos tanpa jepit atas.
+                  const t = foldDigits(e.target.value).replace(/\D/g, '').slice(0, 2);
+                  markDirty('dueReminderDays');
+                  setDaysText(t);
+                  if (t) setLocalSettings((prev) => ({ ...prev, dueReminderDays: cleanDays(t) }));
+                }}
+                onBlur={() => {
+                  const days = cleanDays(daysText);
+                  setDaysText(String(days));
                   setLocalSettings((prev) => ({ ...prev, dueReminderDays: days }));
                 }}
-                className="w-24 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold text-[#2563EB] font-mono focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-24 bg-slate-50 border border-slate-200 rounded-xl px-4 min-h-[44px] text-base font-bold text-[#2563EB] font-mono focus:outline-none focus:bg-white focus:border-[#2563EB]"
               />
               <span className="text-sm text-slate-700 font-medium">Hari sebelum jatuh tempo</span>
             </div>
@@ -1102,7 +1274,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>{t('settings.dangerZone')}</span>
           </h3>
           <p className="text-sm text-rose-900/80 leading-relaxed max-w-2xl">
-{t('settings.dangerZoneDesc')}
+{t('settings.dangerZoneDesc')} {lang === 'en' ? 'This balance is your own record only and cannot be withdrawn.' : 'Saldo ini hanya pencatatanmu sendiri dan tidak bisa dicairkan.'}
           </p>
           <button
             type="button"

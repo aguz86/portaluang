@@ -67,11 +67,24 @@ export const TELEGRAM_BOT_COMMANDS = [
 ];
 
 const cleanBotText = (value: any, max = 300): string => {
+  if (typeof value === 'number' && !Number.isFinite(value)) return '';
   if (typeof value !== 'string' && typeof value !== 'number') return '';
-  return String(value).normalize('NFKC')
-    .replace(/[\u200B-\u200D\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .trim().slice(0, max);
+  const cleaned = String(value).normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF\u061C\u202A-\u202E\u2066-\u2069\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+  // Cap per code point so an emoji at the boundary is never split in half.
+  return [...cleaned].slice(0, max).join('');
 };
+// Stored/pasted digits may be Arabic-Indic/Devanagari/Bengali/Thai; NFKC
+// alone leaves them untouched and amounts/dates read as junk.
+const foldBotDigits = (value: string): string =>
+  value.replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (ch) => {
+    const cp = ch.codePointAt(0) || 48;
+    for (const base of [0x0660, 0x06f0, 0x0966, 0x09e6, 0x0e50]) {
+      if (cp >= base && cp <= base + 9) return String(cp - base);
+    }
+    return ch;
+  });
 const escapeHtml = (value: any): string =>
   cleanBotText(value, 1000)
     .replace(/&/g, '&amp;')
@@ -85,8 +98,18 @@ const escapeHtml = (value: any): string =>
 const numAmount = (value: any): number => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   if (typeof value !== 'string') return 0;
-  let v = value.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\s]/g, '')
+  let v = foldBotDigits(value.normalize('NFKC')).replace(/[\u200B-\u200D\uFEFF\s]/g, '')
     .replace(/^(?:rp\.?|idr)/i, '').replace(/(?:rupiah|,-)$/i, '');
+  // Accounting parentheses are a negative amount, never a positive one.
+  const parenNeg = /^\(.+\)$/.test(v);
+  if (parenNeg) v = v.slice(1, -1).replace(/^(?:rp\.?|idr)/i, '');
+  // Stored abbreviations ("50rb", "1,5jt") are real amounts, not 50/15.
+  let multiplier = 1;
+  const abbr = /(rb|ribu|k|jt|juta|miliar|milyar)$/i.exec(v);
+  if (abbr) {
+    multiplier = /^(?:rb|ribu|k)$/i.test(abbr[1]) ? 1000 : /^(?:jt|juta)$/i.test(abbr[1]) ? 1000000 : 1000000000;
+    v = v.slice(0, -abbr[1].length);
+  }
   if (!/^[+-]?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?)$/.test(v)) return 0;
   const neg = v.startsWith('-'); v = v.replace(/^[+-]/, '');
   const lastDot = v.lastIndexOf('.'), lastComma = v.lastIndexOf(',');
@@ -96,7 +119,7 @@ const numAmount = (value: any): number => {
   } else if (/^\d{1,3}(?:[.,]\d{3})+$/.test(v)) v = v.replace(/[.,]/g, '');
   else v = v.replace(',', '.');
   const n = Number(v);
-  return Number.isFinite(n) ? (neg ? -n : n) : 0;
+  return Number.isFinite(n) ? (neg || parenNeg ? -n : n) * multiplier : 0;
 };
 
 const formatRp = (amount: any, lang: 'id' | 'en' = 'id'): string =>
@@ -111,9 +134,14 @@ const parseBotInstant = (value: any): number | null => {
     return ms < 4102444800000 ? ms : null;
   }
   if (typeof value !== 'string') return null;
-  const v = cleanBotText(value, 64);
+  const v = foldBotDigits(cleanBotText(value, 64));
   if (/^\d+(?:\.\d+)?$/.test(v)) return parseBotInstant(Number(v));
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?)?$/.exec(v);
+  // Day-first slash dates from imports (22/12/2026) read as written in ID.
+  const slash = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(v);
+  if (slash) return parseBotInstant(`${slash[3]}-${slash[2]}-${slash[1]}`);
+  // Fractional seconds and hour-only zones are normal DB/ISO output;
+  // rejecting them read a real expiry as corrupt.
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?\s*([Zz]|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(v);
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const check = new Date(Date.UTC(y, mo - 1, d));
@@ -124,10 +152,11 @@ const parseBotInstant = (value: any): number | null => {
   let ms = Date.UTC(y, mo - 1, d, hh, mm, ss);
   const zone = m[7];
   if (!zone) ms -= 7 * 60 * 60 * 1000; // no zone = WIB wall time
-  else if (zone !== 'Z') {
-    const zm = /^([+-])(\d{2}):?(\d{2})$/.exec(zone);
-    if (!zm || Number(zm[2]) > 14 || Number(zm[3]) > 59 || (Number(zm[2]) === 14 && Number(zm[3]) > 0)) return null;
-    ms -= (zm[1] === '+' ? 1 : -1) * (Number(zm[2]) * 60 + Number(zm[3])) * 60000;
+  else if (zone.toUpperCase() !== 'Z') {
+    const zm = /^([+-])(\d{2})(?::?(\d{2}))?$/.exec(zone);
+    const zMin = Number(zm?.[3] || 0);
+    if (!zm || Number(zm[2]) > 14 || zMin > 59 || (Number(zm[2]) === 14 && zMin > 0)) return null;
+    ms -= (zm[1] === '+' ? 1 : -1) * (Number(zm[2]) * 60 + zMin) * 60000;
   }
   return ms;
 };
@@ -158,8 +187,19 @@ const getCurrentYmWib = (): string => getTodayWibStr().slice(0, 7);
 const objectRows = (value: any): any[] =>
   Array.isArray(value) ? value.filter((row) => row && typeof row === 'object' && !Array.isArray(row)) : [];
 
+// app_state JSON may arrive double-encoded; reading it as empty would
+// wipe the user's bot view (and a later save would persist the wipe).
+const parseStoredObject = (value: any): any => {
+  let v = value;
+  for (let i = 0; i < 2 && typeof v === 'string'; i++) {
+    try { v = JSON.parse(v); } catch { return null; }
+  }
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+};
+
 const ensureUserDataShape = (raw: any) => {
-  const u = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  const parsed = parseStoredObject(raw);
+  const u = parsed ? { ...parsed } : {};
   u.accounts = objectRows(u.accounts);
   u.budgetCategories = objectRows(u.budgetCategories);
   u.bills = objectRows(u.bills);
@@ -189,10 +229,7 @@ const pickPrimaryAssetAccount = (accounts: any[]) =>
 
 const saveUserAppState = async (pool: Pool, userId: string, userData: any) => {
   const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [userId]);
-  let existing = existingRes.rows[0]?.data;
-  if (typeof existing === 'string') {
-    try { existing = JSON.parse(existing); } catch { existing = null; }
-  }
+  const existing = parseStoredObject(existingRes.rows[0]?.data);
   const toSave = { ...userData };
   if (existing?.subscription) toSave.subscription = existing.subscription;
   if (existing?.lastCompensationNotice) toSave.lastCompensationNotice = existing.lastCompensationNotice;
@@ -208,10 +245,7 @@ const saveUserAppState = async (pool: Pool, userId: string, userData: any) => {
 
 const getSubscriptionGate = async (pool: Pool, userId: string) => {
   const res = await pool.query('SELECT data FROM app_state WHERE id = $1', [`user_profile_${userId}`]);
-  let profile = res.rows[0]?.data;
-  if (typeof profile === 'string') {
-    try { profile = JSON.parse(profile); } catch { profile = null; }
-  }
+  const profile = parseStoredObject(res.rows[0]?.data);
   const sub = profile?.subscription || null;
   if (!sub || !sub.expiresAt) {
     return {
@@ -228,7 +262,7 @@ const getSubscriptionGate = async (pool: Pool, userId: string) => {
   const statusKey = cleanBotText(sub.status, 40).toLowerCase();
   if (expiresMs === null) {
     // Corrupt expiry must not silently read as active forever.
-    const expiredByStatus = ['expired', 'kedaluwarsa', 'inactive', 'nonaktif'].includes(statusKey);
+    const expiredByStatus = ['expired', 'kedaluwarsa', 'inactive', 'nonaktif', 'cancelled', 'canceled', 'dibatalkan', 'suspended', 'ditangguhkan'].includes(statusKey);
     return { profile, sub, isExpired: expiredByStatus, inGracePeriod: false, isBlocked: expiredByStatus, daysLeft: expiredByStatus ? 0 : null as number | null };
   }
   const isExpired = ['expired', 'kedaluwarsa'].includes(statusKey) || now > expiresMs;
@@ -244,26 +278,26 @@ const getSubscriptionGate = async (pool: Pool, userId: string) => {
 // 2. Ganti password
 // 3. Ganti email
 const detectExcludedAction = (rawText: string, command: string): 'renew' | 'password' | 'email' | null => {
-  const lower = rawText.toLowerCase().trim();
-  const cmd = command.toLowerCase();
+  const lower = foldBotDigits(String(rawText || '').normalize('NFKC')).replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase().trim();
+  const cmd = foldBotDigits(String(command || '').normalize('NFKC')).toLowerCase();
 
   if (
-    ['/perpanjang', '/upgrade', '/checkout', '/langganan', '/bayar_paket', '/beli_paket'].includes(cmd) ||
-    /\b(perpanjang|perpanjangan|upgrade paket|beli paket|checkout|bayar langganan|perpanjang langganan)\b/i.test(lower)
+    ['/perpanjang', '/upgrade', '/checkout', '/langganan', '/bayar_paket', '/beli_paket', '/renew', '/extend', '/buy_plan'].includes(cmd) ||
+    /\b(perpanjang|perpanjangan|upgrade paket|beli paket|checkout|bayar langganan|perpanjang langganan|renew(?:al)?|extend (?:my )?(?:plan|subscription)|upgrade (?:my )?plan|buy (?:a )?plan|pay (?:for )?(?:my )?subscription)\b/i.test(lower)
   ) {
     return 'renew';
   }
 
   if (
-    ['/ganti_password', '/ganti_pw', '/ubah_password', '/reset_password', '/password', '/sandi'].includes(cmd) ||
-    /\b(ganti\s*pw|ganti\s*password|ubah\s*password|reset\s*password|lupa\s*password|ganti\s*kata\s*sandi|ubah\s*kata\s*sandi)\b/i.test(lower)
+    ['/ganti_password', '/ganti_pw', '/ubah_password', '/reset_password', '/password', '/sandi', '/change_password', '/forgot_password'].includes(cmd) ||
+    /\b(ganti\s*pw|ganti\s*password|ubah\s*password|reset\s*password|lupa\s*password|ganti\s*kata\s*sandi|ubah\s*kata\s*sandi|change\s*(?:my\s*)?password|reset\s*(?:my\s*)?password|forgot\s*(?:my\s*)?password)\b/i.test(lower)
   ) {
     return 'password';
   }
 
   if (
-    ['/ganti_email', '/ubah_email', '/tukar_email'].includes(cmd) ||
-    /\b(ganti\s*email|ubah\s*email|ganti\s*alamat\s*email|tukar\s*email|ubah\s*gmail)\b/i.test(lower)
+    ['/ganti_email', '/ubah_email', '/tukar_email', '/change_email'].includes(cmd) ||
+    /\b(ganti\s*email|ubah\s*email|ganti\s*alamat\s*email|tukar\s*email|ubah\s*gmail|change\s*(?:my\s*)?email(?:\s*address)?|update\s*(?:my\s*)?email)\b/i.test(lower)
   ) {
     return 'email';
   }
@@ -277,8 +311,8 @@ const isManualTextTransactionAttempt = (rawText: string, command: string): boole
   if (['/tambah', '/catat', '/pengeluaran', '/pemasukan', '/input', '/add', '/expense', '/income'].includes(cmd)) {
     return true;
   }
-  const lower = rawText.toLowerCase().trim();
-  const hasExplicitTxVerb = /^(catat|tambah|input|beli|bayar|makan|minum|belanja|jajan|transfer|keluar|masuk|gaji|dapat)\b/i.test(lower);
+  const lower = foldBotDigits(String(rawText || '').normalize('NFKC')).replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase().trim();
+  const hasExplicitTxVerb = /^(catat|tambah|input|beli|bayar|makan|minum|belanja|jajan|transfer|keluar|masuk|gaji|dapat|spent|spend|paid|pay|bought|buy|earned|received|record|add)\b/i.test(lower);
   const hasMoneyAmount = /\b\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta|rupiah|rp)?\b/i.test(lower) && /\d{2,}/.test(lower.replace(/rb|ribu|k|jt|juta/gi, '000'));
   if (hasExplicitTxVerb && hasMoneyAmount) return true;
   if (/^(rp\.?\s*\d+|\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta))\b/i.test(lower)) return true;
@@ -315,21 +349,24 @@ const MAIN_MENU_KEYBOARD = {
 /* Bahasa bot per user: /en atau /id, tersimpan di notificationSettings.
    Menu utama, ringkasan, transaksi, panduan, dan struk dwibahasa. */
 type BotLang = 'id' | 'en';
-const botLang = (userData: any): BotLang =>
-  userData?.notificationSettings?.telegramLanguage === 'en' ? 'en' : 'id';
-const t = (lang: BotLang, id: string, en: string) => (lang === 'en' ? en : id);
-const langFromTelegramCode = (code: any): BotLang =>
-  String(code || '').toLowerCase().startsWith('en') ? 'en' : 'id';
-const resolveBotLang = (chatId: string, userData?: any, telegramLanguageCode?: any): BotLang => {
-  if (userData?.notificationSettings?.telegramLanguage === 'en') return 'en';
-  if (userData?.notificationSettings?.telegramLanguage === 'id') return 'id';
-  return chatLangPreferences.get(chatId) || langFromTelegramCode(telegramLanguageCode);
-};
-const parseLanguageArg = (rawText: string): BotLang | null => {
-  const arg = String(rawText || '').trim().split(/\s+/)[1]?.toLowerCase();
-  if (['en', 'english', 'inggris'].includes(arg || '')) return 'en';
-  if (['id', 'indonesia', 'bahasa'].includes(arg || '')) return 'id';
+const normalizeBotLang = (value: any): BotLang | null => {
+  const v = cleanBotText(value, 32).toLowerCase().replace(/_/g, '-');
+  if (['en', 'eng', 'english', 'inggris'].includes(v) || v.startsWith('en-')) return 'en';
+  if (['id', 'ind', 'in', 'indonesia', 'bahasa'].includes(v) || v.startsWith('id-')) return 'id';
   return null;
+};
+const botLang = (userData: any): BotLang =>
+  normalizeBotLang(userData?.notificationSettings?.telegramLanguage) || 'id';
+const t = (lang: BotLang, id: string, en: string) => (lang === 'en' ? en : id);
+const langFromTelegramCode = (code: any): BotLang => normalizeBotLang(code) || 'id';
+const resolveBotLang = (chatId: string, userData?: any, telegramLanguageCode?: any): BotLang =>
+  normalizeBotLang(userData?.notificationSettings?.telegramLanguage)
+  || chatLangPreferences.get(chatId)
+  || langFromTelegramCode(telegramLanguageCode);
+const parseLanguageArg = (rawText: string): BotLang | null => {
+  const arg = String(rawText || '').normalize('NFKC').trim().split(/\s+/)[1]
+    ?.toLowerCase().replace(/^[([{<\"']+|[)\]}>\"'.,!?;:]+$/g, '');
+  return normalizeBotLang(arg);
 };
 const languageKeyboard = {
   inline_keyboard: [[

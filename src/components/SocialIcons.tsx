@@ -34,9 +34,11 @@ const HOSTS: Record<SocialPlatform, string[]> = {
   // profil yang disalin dari sana (instagr.am/<user>) dulu
   // membuat ikon hilang walau menuju akun yang sama. Aturan
   // path profil di bawah tetap sama, konten /p/<kode> ditolak.
-  instagram: ['instagram.com', 'www.instagram.com', 'm.instagram.com', 'instagr.am', 'www.instagr.am'],
+  // ig.me/m/<user> tautan pesan resmi Instagram ke akun yang
+  // sama; aturan path di bawah hanya menerima bentuk /m/<user>.
+  instagram: ['instagram.com', 'www.instagram.com', 'm.instagram.com', 'instagr.am', 'www.instagr.am', 'ig.me', 'www.ig.me'],
   facebook: ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'mbasic.facebook.com', 'web.facebook.com', 'fb.com', 'www.fb.com', 'fb.me', 'www.fb.me'],
-  tiktok: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
+  tiktok: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'],
   // youtu.be tetap di daftar agar penolakan eksplisit di
   // accountPathOk yang berlaku (pemendek video, bukan channel).
   youtube: ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'],
@@ -71,6 +73,393 @@ const normalizeWaDigits = (v: string) => v
       : c >= 0x0966 ? 0x0966 : c >= 0x06F0 ? 0x06F0 : 0x0660;
     return String(c - base);
   });
+
+// URL salin-tempel admin dari chat/dokumen sering terbungkus
+// kurung/kutip/markdown ("(https://instagram.com/portal)",
+// "[Instagram](https://instagram.com/portal)",
+// "<https://x.com/portal>") atau membawa tanda baca akhir
+// kalimat ("https://instagram.com/portal.",
+// "wa.me/6281312345678,"): dulu gagal parse atau pathname
+// kotor sehingga ikon hilang walau akunnya sah. Lepas
+// pembungkus yang berpasangan dan tanda baca akhir hanya
+// bila tidak ada query/fragment (isi ?text= bisa sah berakhir
+// tanda baca); allowlist host + aturan profil di bawah tetap
+// menolak host penyamar dan rute sistem/konten. Float
+// LandingLayout memakai pembersih yang sama.
+const unwrapCopiedUrl = (v: string): string => {
+  let s = v.trim();
+  const pairs: Record<string, string> = {
+    '(': ')', '[': ']', '<': '>', '"': '"', "'": "'",
+    '\u201C': '\u201D', '\u2018': '\u2019', '`': '`',
+    '\u00AB': '\u00BB', '\u2039': '\u203A', '{': '}',
+    '\u3010': '\u3011', '\u300C': '\u300D', '\u300E': '\u300F',
+    '\u3008': '\u3009', '\u300A': '\u300B',
+  };
+  for (let i = 0; i < 8; i += 1) {
+    // Tempelan HTML dari editor/dokumen
+    // (<a href="url">IG</a>) dan markdown berjudul
+    // ([IG](url "judul")) dulu gagal parse sehingga
+    // ikon+float hilang; ambil href/url-nya saja,
+    // allowlist host + aturan profil/nomor di bawah
+    // tetap menolak host penyamar. Bentuk markdown
+    // lama ber-spasi (nomor WA berformat) tetap jalan
+    // lewat pola cadangan sesudah pola berjudul.
+    const anchor = s.match(/^<a\s[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>.*<\/a>$/is);
+    if (anchor) { s = (anchor[1] || anchor[2] || anchor[3]).replace(/&amp;/gi, '&').trim(); continue; }
+    // Badge/gambar markdown salin README/dokumen
+    // ([![IG](badge)](url), ![IG](url)) dulu gagal parse /
+    // URL badge yang tertangkap sehingga ikon+float hilang
+    // atau menuju gambar. Ambil URL luar/gambarnya saja;
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar.
+    const mdBadge = s.match(/^\[!\[[^\]]*\]\([^)]*\)\]\(\s*(?:<([^>]+)>|(\S+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)$/s)
+      || s.match(/^\[!\[[^\]]*\]\([^)]*\)\]\((.+)\)$/s);
+    if (mdBadge) { s = (mdBadge[1] || mdBadge[2]).trim(); continue; }
+    const mdImage = s.match(/^!\[[^\]]*\]\(\s*(?:<([^>]+)>|(\S+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)$/s)
+      || s.match(/^!\[[^\]]*\]\((.+)\)$/s);
+    if (mdImage) { s = (mdImage[1] || mdImage[2]).trim(); continue; }
+    const mdTitle = s.match(/^\[[^\]]*\]\(\s*(?:<([^>]+)>|(\S+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)$/s);
+    if (mdTitle) { s = (mdTitle[1] || mdTitle[2]).trim(); continue; }
+    const md = s.match(/^\[[^\]]*\]\((.+)\)$/s);
+    if (md) { s = md[1].trim(); continue; }
+    // Label awalan salin daftar bio/chat ("Instagram: url",
+    // "WA - wa.me/<nomor>", emoji + url), label ekor
+    // ("url (Instagram)"), dan BBCode forum
+    // ([url=url]IG[/url], [url]url[/url]) dulu gagal parse
+    // sehingga ikon+float hilang. Label hanya dilepas bila
+    // sisanya berbentuk URL/host bertitik dan labelnya bukan
+    // skema, jadi teks bebas ("Catatan: halo dunia") utuh;
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar. &amp; telanjang dari salin HTML di
+    // query (?text=a&amp;b) didekode sama bentuk anchor.
+    const urlShaped = (t: string) => /^(?:https?:\/\/|\/\/|\[[^\]]*\]\(|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$))/i.test(t);
+    // Tempelan terstruktur dari ekspor kontak/CMS/spreadsheet:
+    // JSON ({"instagram":"url"}), XML (<url>url</url>), vCard
+    // (URL;TYPE=INSTAGRAM:url / X-SOCIALPROFILE;type=...:url),
+    // label dan URL beda baris, definisi referensi markdown,
+    // URL utuh ter-encode persen, dan entitas HTML di skema
+    // (https&#58;//...) dulu gagal parse sehingga ikon+float
+    // hilang. Hanya kandidat berbentuk URL yang diambil;
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar, teks bebas tidak jadi tautan.
+    const urlCandidate = (t: string) => urlShaped(t.trim()
+      .replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))
+      || /^https?%3a%2f%2f/i.test(t.trim())
+      || /^[a-z0-9-]+(?:%2e[a-z0-9-]+)+(?::\d+)?(?:%2f|[/?#]|$)/i.test(t.trim())
+      || /^https?(?:&(?:#\d+|#x[0-9a-f]+|colon);)/i.test(t.trim());
+    const findUrlString = (value: unknown): string | undefined => {
+      if (typeof value === 'string') return urlCandidate(value) ? value : undefined;
+      if (Array.isArray(value)) {
+        for (const item of value) { const found = findUrlString(item); if (found) return found; }
+      } else if (value && typeof value === 'object') {
+        for (const item of Object.values(value)) { const found = findUrlString(item); if (found) return found; }
+      }
+      return undefined;
+    };
+    if (/^[{[]/.test(s)) {
+      try {
+        const found = findUrlString(JSON.parse(s));
+        if (found) { s = found.trim(); continue; }
+      } catch { /* bukan JSON, lanjut pola lain */ }
+    }
+    const xmlTag = s.match(/^<([A-Za-z][\w:-]*)(?:\s[^>]*)?>(.+)<\/\1>$/s);
+    if (xmlTag && urlCandidate(xmlTag[2])) { s = xmlTag[2].trim(); continue; }
+    const vcard = s.match(/^(?:item\d+\.)?(?:url|x-socialprofile)(?:;[^:\r\n]*)?:\s*(.+)$/is);
+    if (vcard && urlCandidate(vcard[1])) { s = vcard[1].trim(); continue; }
+    const refDef = s.match(/^\[[^\]]+\]:\s*(.+)$/s);
+    if (refDef && urlCandidate(refDef[1])) { s = refDef[1].trim(); continue; }
+    const copiedLines = s.split(/\r?\n|\\[nrt]/).map((line) => line.trim()).filter(Boolean);
+    if (copiedLines.length > 1) {
+      const line = copiedLines.find((item) => {
+        const labelled = item.replace(/^(?:[-*+]\s+)?/, '').match(/^[\p{L}][\p{L}\p{N} _.\/-]{0,39}?(?:\s*[:=]\s*|\s*=>\s*|[ \t]+)(\S+)$/u);
+        return urlCandidate(item)
+          || /^\[[^\]]+\]:\s*\S+/s.test(item)
+          || /^<[A-Za-z][\w:-]*\b[^>]*\b(?:href|url|xmlurl|content|src)\s*=/i.test(item)
+          || (!!labelled && urlCandidate(labelled[1].replace(/^["']|["'],?$/g, '')));
+      });
+      if (line) { s = line; continue; }
+    }
+    const queryMatch = s.match(/\?|#(?!(?:\d+|x[0-9a-f]+);)/i);
+    const queryAt = queryMatch?.index ?? -1;
+    const entityHead = queryAt === -1 ? s : s.slice(0, queryAt);
+    const entityTail = queryAt === -1 ? '' : s.slice(queryAt);
+    const entityDecoded = entityHead.replace(
+      /&(?:#(\d+)|#x([0-9a-f]+)|(colon|sol|period|commat|num|equals|amp));/gi,
+      (_m, dec, hex, named) => {
+        if (dec || hex) {
+          const code = dec ? Number(dec) : parseInt(hex, 16);
+          return code >= 32 && code <= 126 ? String.fromCharCode(code) : _m;
+        }
+        return ({ colon: ':', sol: '/', period: '.', commat: '@', num: '#', equals: '=', amp: '&' } as Record<string, string>)[String(named).toLowerCase()] || _m;
+      },
+    ) + entityTail;
+    if (entityDecoded !== s && urlCandidate(entityDecoded)) { s = entityDecoded.trim(); continue; }
+    if (/^https?%3a%2f%2f/i.test(s)
+      || /^[a-z0-9-]+(?:%2e[a-z0-9-]+)+(?::\d+)?(?:%2f|[/?#]|$)/i.test(s)) {
+      try {
+        const decoded = decodeURIComponent(s);
+        if (urlShaped(decoded)) { s = decoded.trim(); continue; }
+      } catch { /* persen rusak, biarkan ditolak di bawah */ }
+    }
+    if (/&amp;/i.test(s)) { s = s.replace(/&amp;/gi, '&'); continue; }
+    // Baris tabel markdown salin dokumen/spreadsheet
+    // ("| Instagram | url |", "| WA | wa.me/<nomor> |")
+    // dulu gagal parse sehingga ikon+float hilang.
+    // Hanya sel berbentuk URL yang diambil (dua sel,
+    // atau sel terakhir bila kolomnya lebih), jadi teks
+    // bebas ("| Catatan | halo dunia |") utuh dan isi
+    // ?text= ber-pipa tidak terpotong; allowlist host +
+    // aturan profil/nomor tetap menolak host penyamar.
+    const tableCells = /^\|.*\|$/.test(s)
+      ? s.split('|').map((cell) => cell.trim()).filter(Boolean) : [];
+    if (tableCells.length >= 2) {
+      const tableCell = tableCells.find((cell, idx) =>
+        (tableCells.length === 2 || idx === tableCells.length - 1)
+        && urlCandidate(cell.replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, '')));
+      if (tableCell) { s = tableCell; continue; }
+    }
+    const bbcode = s.match(/^\[(url|link|img)(?:=([^\]]+))?\](.*)\[\/\1\]$/is);
+    if (bbcode) { s = (bbcode[2] || bbcode[3]).trim(); continue; }
+    // Sintaks tautan markup dokumen/wiki/chat (Slack
+    // <url|label>, Org [[url][label]], Doku/Tiddly
+    // [[url|label]] / [[label|url]], LaTeX \href{url}{label}
+    // + \url{url}, AsciiDoc link:url[label] + url[label],
+    // RST `label <url>`_ + .. _label: url, MediaWiki
+    // [url label]) dulu gagal parse sehingga ikon+float
+    // hilang. Hanya kandidat berbentuk URL yang diambil,
+    // teks bebas utuh, isi ?text= berkurung siku tidak
+    // dipotong; allowlist host + aturan profil/nomor tetap
+    // menolak host penyamar.
+    const markupLink = s.match(/^<([^<>\s|]+)\|[^<>]*>$/s)
+      || s.match(/^\[\[(.+?)\]\[[^\]]*\]\]$/s)
+      || s.match(/^\\href\{([^{}]+)\}\{[^{}]*\}$/s)
+      || s.match(/^\\url\{([^{}]+)\}$/s)
+      || s.match(/^link:([^\s\[]+)\[[^\]]*\]$/is)
+      || s.match(/^`[^`<>]*<([^<>]+)>`__?$/s)
+      || s.match(/^\.\.\s+_[^:\n]+:\s*(\S+)$/s)
+      || s.match(/^\[(\S+)\s+[^\]]+\]$/s);
+    if (markupLink && urlCandidate(markupLink[1])) { s = markupLink[1].trim(); continue; }
+    const wikiPipe = s.match(/^\[\[([^\[\]|]+)\|([^\[\]|]+)\]\]$/s);
+    if (wikiPipe && (urlCandidate(wikiPipe[1]) || urlCandidate(wikiPipe[2]))) {
+      s = (urlCandidate(wikiPipe[1]) ? wikiPipe[1] : wikiPipe[2]).trim(); continue;
+    }
+    const asciidoc = s.match(/^([^\s\[]+)\[[^\]]*\]$/s);
+    if (asciidoc && !/[?#]/.test(asciidoc[1]) && urlCandidate(asciidoc[1])) {
+      s = asciidoc[1].trim(); continue;
+    }
+    // Sintaks tautan Jira/Confluence ([label|url] /
+    // [url|label]), Pod Perl (L<label|url>,
+    // L<<label|url>>, L<url>), RST anonymous (__ url),
+    // dan shortcode WordPress
+    // ([button url="url"]label[/button]) salin
+    // dokumen/wiki/CMS dulu gagal parse atau terpotong
+    // sehingga ikon+float hilang, termasuk bentuk yang
+    // sama sesudah penanda daftar/emoji bio. Hanya sisi
+    // berbentuk URL yang diambil, teks bebas utuh, isi
+    // ?text= ber-pipa tidak dipotong pola pipa tunggal;
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar.
+    const markupPrefix = '(?:(?:>\\s*|[-*+\\u2022\\u00B7]\\s+|\\d{1,3}[.)]\\s+)(?:\\[[ xX]\\]\\s+)?|(?:\\p{Extended_Pictographic}[\\uFE0F\\u200D\\p{Extended_Pictographic}]*\\s*)+)?';
+    const jiraPipe = s.match(new RegExp(`^${markupPrefix}\\[([^\\[\\]|]+)\\|([^\\[\\]|]+)\\]$`, 'su'));
+    if (jiraPipe && (urlCandidate(jiraPipe[1]) || urlCandidate(jiraPipe[2]))) {
+      s = (urlCandidate(jiraPipe[1]) ? jiraPipe[1] : jiraPipe[2]).trim(); continue;
+    }
+    const podLink = s.match(new RegExp(`^${markupPrefix}L<<\\s*([^<>]+?)\\s*>>$`, 'su'))
+      || s.match(new RegExp(`^${markupPrefix}L<([^<>]+)>$`, 'su'));
+    if (podLink) {
+      const podParts = podLink[1].split('|').map((part) => part.trim());
+      const podUrl = podParts.find((part) => urlCandidate(part));
+      if (podUrl) { s = podUrl; continue; }
+    }
+    const rstAnon = s.match(new RegExp(`^${markupPrefix}__\\s+(\\S+)$`, 'su'));
+    if (rstAnon && urlCandidate(rstAnon[1])) { s = rstAnon[1].trim(); continue; }
+    const shortcode = s.match(new RegExp(`^${markupPrefix}\\[([A-Za-z][\\w-]*)\\b[^\\]]*?\\b(?:url|href|link)\\s*=\\s*(?:"([^"]+)"|'([^']+)'|([^\\s\\]]+))[^\\]]*\\](?:.*\\[/\\1\\])?$`, 'isu'));
+    if (shortcode && urlCandidate(shortcode[2] || shortcode[3] || shortcode[4])) {
+      s = (shortcode[2] || shortcode[3] || shortcode[4]).trim(); continue;
+    }
+    // Tag HTML/XML ber-atribut salin head dokumen/CMS/feed
+    // (<link rel="me" href="url">, <meta property="og:url"
+    // content="url">, <atom:link href="url"/>, OPML
+    // <outline xmlUrl="url"/>, <social url="url"/>) dan XML
+    // bersarang sitemap/RSS (<url><loc>url</loc></url>,
+    // <channel><link>url</link></channel>) dulu gagal parse
+    // sehingga ikon+float hilang, termasuk sesudah penanda
+    // daftar/emoji bio. Hanya nilai atribut/isi berbentuk
+    // URL yang diambil, teks bebas tidak jadi tautan;
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar.
+    const tagAttr = s.match(new RegExp(`^${markupPrefix}<([A-Za-z][\\w:-]*)\\b[^>]*?\\b(?:href|url|xmlurl|content|src)\\s*=\\s*(?:"([^"]+)"|'([^']+)'|\\{\\s*["'\`]((?:[^"'\`]+))["'\`]\\s*\\}|([^\\s>]+))[^>]*>(?:.*</\\1>)?$`, 'isu'));
+    if (tagAttr) {
+      const tagValue = (tagAttr[2] || tagAttr[3] || tagAttr[4] || tagAttr[5] || '')
+        .replace(/&amp;/gi, '&').trim()
+        .replace(/\/$/, (slash) => (tagAttr[5] && /\/>\s*$/.test(s) ? '' : slash));
+      if (urlCandidate(tagValue)) { s = tagValue; continue; }
+    }
+    const nestedXml = s.match(new RegExp(`^${markupPrefix}<([A-Za-z][\\w:-]*)(?:\\s[^>]*)?>\\s*<([A-Za-z][\\w:-]*)(?:\\s[^>]*)?>(.+?)</\\2>\\s*</\\1>$`, 'isu'));
+    if (nestedXml && urlCandidate(nestedXml[3])) { s = nestedXml[3].trim(); continue; }
+    // Deep-link aplikasi resmi salin tombol bio/link-tool
+    // (instagram://user?username=<akun>,
+    // whatsapp://send?phone=<nomor>&text=...,
+    // tg://resolve?domain=<channel>, tg://join?invite=<kode>,
+    // twitter://user?screen_name=<akun>, fb://profile/<id>)
+    // dulu skemanya terpotong pola label menjadi
+    // "//user?username=..." sehingga ikon+float hilang walau
+    // akun/nomornya sah, termasuk sesudah penanda daftar/
+    // emoji/label ("WA: whatsapp://send?..."). Kanonikkan ke
+    // https profil/chat resmi yang sama; allowlist host +
+    // aturan profil/nomor di bawah tetap menolak akun rute
+    // sistem, nomor lokal, dan platform yang tidak cocok.
+    // Bentuk deep-link tidak sah (instagram://media?id=...,
+    // whatsapp://send tanpa phone) dibiarkan utuh untuk
+    // ditolak di bawah, tidak dipotong jadi host palsu.
+    const deepLink = s.match(new RegExp(`^${markupPrefix}(?:[\\p{L}][\\p{L}\\p{N} _./-]{0,39}?\\s*[:=|]\\s*)?(instagram|whatsapp|tg|twitter|fb):\\/\\/(.+)$`, 'isu'));
+    if (deepLink) {
+      const deepScheme = deepLink[1].toLowerCase();
+      let deepCanonical = '';
+      try {
+        const deepUrl = new URL(`${deepScheme}://${deepLink[2].trim()}`);
+        const deepParam = (name: string) => {
+          for (const [key, value] of deepUrl.searchParams) {
+            if (key.toLowerCase() === name) return value.trim();
+          }
+          return '';
+        };
+        const deepHost = deepUrl.hostname.toLowerCase();
+        if (deepScheme === 'instagram' && deepHost === 'user') {
+          const deepName = deepParam('username').replace(/^@/, '');
+          if (/^[A-Za-z0-9._]{1,30}$/.test(deepName) && /[A-Za-z0-9]/.test(deepName)) {
+            deepCanonical = `https://instagram.com/${deepName}`;
+          }
+        } else if (deepScheme === 'whatsapp' && deepHost === 'send') {
+          const deepPhoneRaw = deepParam('phone');
+          let deepPhone = deepPhoneRaw.replace(/\D/g, '');
+          if (deepPhone.startsWith('00')) deepPhone = deepPhone.slice(2);
+          if (/^(?:\+|00)?[\d\s().-]+$/.test(deepPhoneRaw)
+            && /^[1-9]\d{4,14}$/.test(deepPhone)) {
+            const deepText = deepParam('text');
+            deepCanonical = `https://wa.me/${deepPhone}${deepText ? `?text=${encodeURIComponent(deepText)}` : ''}`;
+          }
+        } else if (deepScheme === 'tg' && deepHost === 'resolve' && !deepParam('post')) {
+          const deepName = deepParam('domain').replace(/^@/, '');
+          if (/^[A-Za-z0-9_]{5,32}$/.test(deepName) && /[A-Za-z0-9]/.test(deepName)) {
+            deepCanonical = `https://t.me/${deepName}`;
+          }
+        } else if (deepScheme === 'tg' && deepHost === 'join') {
+          const deepInvite = deepParam('invite');
+          if (/^[A-Za-z0-9_-]{5,64}$/.test(deepInvite) && /[A-Za-z0-9]/.test(deepInvite)) {
+            deepCanonical = `https://t.me/joinchat/${deepInvite}`;
+          }
+        } else if (deepScheme === 'twitter' && deepHost === 'user') {
+          const deepName = deepParam('screen_name').replace(/^@/, '');
+          if (/^[A-Za-z0-9_]{1,15}$/.test(deepName) && /[A-Za-z0-9]/.test(deepName)) {
+            deepCanonical = `https://x.com/${deepName}`;
+          }
+        } else if (deepScheme === 'fb' && deepHost === 'profile') {
+          const deepId = deepUrl.pathname.replace(/^\//, '').replace(/\/$/, '');
+          if (/^[1-9]\d{4,19}$/.test(deepId)) {
+            deepCanonical = `https://facebook.com/profile.php?id=${deepId}`;
+          }
+        }
+      } catch { /* deep-link rusak, ditolak di bawah */ }
+      if (!deepCanonical) break;
+      s = deepCanonical; continue;
+    }
+    const emojiLabel = s.match(/^(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s*)+(.+)$/su);
+    if (emojiLabel && urlShaped(emojiLabel[1].trim()
+          .replace(/^(\*\*|__|~~|==|\|\||``|`|\*|_)[\p{L}][\p{L}\p{N} _.\/-]{0,39}?:?\1(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*|\s+)/u, '')
+          .replace(/^[\p{L}][\p{L}\p{N} _.\/-]{0,39}?(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*)/u, '')
+          .replace(/^[\p{L}][\p{L}\p{N} _.\/-]{0,39}?\s*[\[(]/u, '')
+          .replace(/^(?:\[\[|<(?!a\s)|\\(?:href|url)\{|link:|`[^`<>]*<|\[(?=(?:https?:\/\/|\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|\s))))/i, '').replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) { s = emojiLabel[1].trim(); continue; }
+    const label = s.match(/^([\p{L}][\p{L}\p{N} _.\/-]{0,39}?)(?:\s*=>\s*|\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*)(.+)$/su);
+    if (label && !/^(?:https?|ftp|javascript|mailto|tel)$/i.test(label[1].trim())
+      && urlShaped(label[2].trim().replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = label[2].trim(); continue;
+    }
+    // Label + URL berkurung/berkutip salin dokumen/bio
+    // ("Instagram (https://instagram.com/<akun>)",
+    // "WA [wa.me/<nomor>]", '"Instagram": <url>',
+    // "'WA' - wa.me/<nomor>") dulu gagal parse sehingga
+    // ikon+float hilang. Sama guard label biasa: isi
+    // kurung/sisa wajib berbentuk URL, teks bebas
+    // ("Catatan (halo dunia)") utuh, allowlist host +
+    // aturan profil/nomor tetap menolak host penyamar.
+    const bracketLabel = s.match(/^([\p{L}][\p{L}\p{N} _.\/-]{0,39}?)\s*[\[(](.+)[\])]$/su);
+    if (bracketLabel && urlShaped(bracketLabel[2].trim().replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = bracketLabel[2].trim(); continue;
+    }
+    const quotedLabel = s.match(/^(?:["'\u201C\u2018\u00AB\u2039])([\p{L}][\p{L}\p{N} _.\/-]{0,39}?)(?:["'\u201D\u2019\u00BB\u203A])(?:\s*=>\s*|\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*)(.+)$/su);
+    if (quotedLabel && urlShaped(quotedLabel[2].trim().replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = quotedLabel[2].trim(); continue;
+    }
+    // Label tebal/miring markdown salin bio
+    // ("**Instagram:** url", "**WA**: wa.me/<nomor>",
+    // "~~Instagram:~~ url", "`Instagram:` url",
+    // "==Instagram:== url", "||Instagram:|| url"),
+    // "_IG:_ url") dan label bentuk env/daftar
+    // ("INSTAGRAM_URL=url", "Hubungi-Admin: wa.me/<nomor>",
+    // "IG→url" tanpa spasi) dulu gagal parse sehingga
+    // ikon+float hilang. Guard bentuk URL sama label biasa:
+    // teks bebas tebal ("**Catatan** halo dunia") utuh,
+    // allowlist host + aturan profil/nomor tetap menolak
+    // host penyamar.
+    const boldLabel = s.match(/^(\*\*|__|~~|==|\|\||``|`|\*|_)([\p{L}][\p{L}\p{N} _.\/-]{0,39}?):?\1(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*|\s+)(.+)$/su);
+    if (boldLabel && urlShaped(boldLabel[3].trim().replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = boldLabel[3].trim(); continue;
+    }
+    // Label hanya dipisah tab/spasi (salin TSV spreadsheet
+    // "Instagram<TAB>url", bio "WA wa.me/<nomor>") dulu gagal
+    // parse sehingga ikon+float hilang. Sisa wajib satu token
+    // berbentuk URL; kalimat bebas ("Kunjungi kami sekarang")
+    // utuh, allowlist host tetap menolak host penyamar.
+    const spaceLabel = s.match(/^([\p{L}][\p{L}\p{N} _.\/-]{0,39}?)[ \t]+(\S+)$/su);
+    if (spaceLabel && !/^(?:https?|ftp|javascript|mailto|tel)$/i.test(spaceLabel[1].trim())
+      && urlShaped(spaceLabel[2].trim().replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = spaceLabel[2].trim(); continue;
+    }
+    const tailLabel = s.match(/^(.+?)(?:\s+[\[(][\p{L}][\p{L}\p{N} _-]{0,39}[\])]|\s+(?:[-\u2013\u2014]|\|)\s+[\p{L}][\p{L}\p{N} _-]{0,39})$/su);
+    if (tailLabel && urlShaped(tailLabel[1].trim()) && !/[\[(]/.test(tailLabel[1]) && !/[?#]/.test(tailLabel[1])) {
+      s = tailLabel[1].trim(); continue;
+    }
+    // Penanda daftar salin chat/dokumen ("- url",
+    // "• wa.me/<nomor>", "1. url") hanya dilepas
+    // bila sisanya berbentuk URL/host bertitik (boleh
+    // masih terbungkus penekanan/kode), jadi teks bebas
+    // tidak berubah jadi tautan.
+    // Blockquote ("> url") dan task-list
+    // ("- [ ] url") salin dokumen bentuk yang sama;
+    // guard bentuk URL di bawah tetap berlaku jadi
+    // teks bebas berpenanda tidak jadi tautan.
+    const list = s.match(/^(?:>\s*|(?:[-*+\u2022\u00B7]|\d{1,3}[.)])\s+)(?:\[[ xX]\]\s+)?(.+)$/s);
+    if (list && /^(?:https?:\/\/|\/\/|\[[^\]]*\]\(|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$))/i
+      .test(list[1].trim().replace(/^(?:>\s*|[-*+\u2022\u00B7]\s+|\d{1,3}[.)]\s+|\[[ xX]\]\s+)+/, '').replace(/^(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s*)+/u, '').replace(/^(\*\*|__|~~|==|\|\||``|`|\*|_)[\p{L}][\p{L}\p{N} _.\/-]{0,39}?:?\1(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*|\s+)/u, '').replace(/^[\p{L}][\p{L}\p{N} _.\/-]{0,39}?(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*)/u, '').replace(/^[\p{L}][\p{L}\p{N} _.\/-]{0,39}?\s*[\[(]/u, '').replace(/^(?:["'\u201C\u2018\u00AB\u2039])[\p{L}][\p{L}\p{N} _.\/-]{0,39}?(?:["'\u201D\u2019\u00BB\u203A])(?:\s*[:=|,;]\s*|\s+[-\u2013]\s+|\s*(?:\u2014|\u2192|\u00BB)\s*)/u, '').replace(/^(?:\[\[|<(?!a\s)|\\(?:href|url)\{|link:|`[^`<>]*<|\[(?=(?:https?:\/\/|\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|\s))))/i, '').replace(/^(?:\*\*|__|~~|==|\|\||``|`|[*_\u00AB\u2039(<"'])+/, ''))) {
+      s = list[1].trim(); continue;
+    }
+    // Penekanan/kode markdown (**url**, __url__, *url*,
+    // _url_, ~~url~~, ``url``) bentuk salin yang sama;
+    // dulu gagal parse sehingga ikon+float hilang.
+    const emphasis = s.match(/^(\*\*|__|~~|==|\|\||``)(.+)\1$/s)
+      || s.match(/^([*_])(.+)\1$/s);
+    if (emphasis) { s = emphasis[2].trim(); continue; }
+    if (s.length >= 2 && pairs[s[0]] === s[s.length - 1]) {
+      s = s.slice(1, -1).trim();
+      continue;
+    }
+    if (!/[?#]/.test(s)) {
+      // Tanda baca akhir kalimat dan kurung tutup tak
+      // berpasangan (".../portal).", ".../portal)") bukan
+      // bagian username/nomor/kode platform mana pun.
+      const stripped = s.replace(/[,.;:!?\u2026\u00BB\u203A]+$/, '')
+        .replace(/([)\]}]+)$/, (tail) => {
+          const openers = (s.match(/[([{]/g) || []).length;
+          const closers = (s.match(/[)\]}]/g) || []).length;
+          return closers > openers ? tail.slice(closers - openers) : tail;
+        });
+      if (stripped !== s) { s = stripped.trim(); continue; }
+    }
+    break;
+  }
+  return s;
+};
 
 const HOVER: Record<SocialPlatform, string> = {
   instagram: 'hover:text-[#E1306C] hover:border-pink-200 hover:bg-pink-50',
@@ -110,6 +499,12 @@ const accountPathOk = (platform: SocialPlatform, url: URL, host: string): boolea
       // Channel siaran resmi (instagram.com/channel/<kode>)
       // dulu membuat ikon hilang padahal itu halaman akun
       // admin yang sama; kode pendek/acak tetap ditolak.
+      if (host === 'ig.me' || host === 'www.ig.me') {
+        return segments.length === 2 && first === 'm'
+          && /^[A-Za-z0-9._]{1,30}$/.test(segments[1] || '')
+          && /[A-Za-z0-9]/.test(segments[1] || '')
+          && dottedNameOk(segments[1] || '');
+      }
       if (first === 'channel') {
         // Kode simbol saja ("----------") bukan channel; wajib
         // ada huruf/angka seperti username platform lain.
@@ -120,8 +515,11 @@ const accountPathOk = (platform: SocialPlatform, url: URL, host: string): boolea
       // (instagram.com/<user>/followers|following) juga halaman
       // akun yang sama, selaras tab followers/following
       // Facebook + X; dulu ikon hilang untuk bentuk itu.
+      // Tautan kartu profil dari aplikasi
+      // (instagram.com/<user>/profilecard/?igsh=...) bentuk
+      // share akun yang sama; dulu ikon hilang.
       return (segments.length === 1
-          || (segments.length === 2 && ['reels', 'tagged', 'followers', 'following'].includes((segments[1] || '').toLowerCase())))
+          || (segments.length === 2 && ['reels', 'tagged', 'followers', 'following', 'profilecard'].includes((segments[1] || '').toLowerCase())))
         && /^[A-Za-z0-9._]{1,30}$/.test(segments[0])
         && /[A-Za-z0-9]/.test(segments[0])
         && dottedNameOk(segments[0])
@@ -162,6 +560,19 @@ const accountPathOk = (platform: SocialPlatform, url: URL, host: string): boolea
         && dottedNameOk(segments[0])
         && !['login', 'help', 'watch', 'marketplace', 'gaming', 'events', 'pages', 'groups', 'people', 'sharer', 'dialog', 'plugins', 'api', 'me', 'profile', 'friends', 'notifications', 'settings', 'bookmarks', 'search', 'stories', 'reels', 'reel', 'share', 'photo', 'video', 'hashtag', 'live', 'about', 'privacy', 'terms', 'business', 'ads'].includes(first);
     case 'tiktok':
+      // Tautan share pendek dari aplikasi (vm/vt.tiktok.com/<kode>)
+      // yang disalin admin dulu ikon hilang; kode simbol saja
+      // tetap ditolak, wajib huruf/angka.
+      if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
+        return segments.length === 1 && /^[A-Za-z0-9]{5,32}$/.test(segments[0] || '');
+      }
+      // Tautan share pendek bentuk path (tiktok.com/t/<kode>)
+      // yang disalin admin dari aplikasi selaras vm/vt di atas;
+      // dulu ikon hilang. Kode simbol saja tetap ditolak.
+      if (first === 't') {
+        return segments.length === 2 && /^[A-Za-z0-9_-]{5,32}$/.test(segments[1] || '')
+          && /[A-Za-z0-9]/.test(segments[1] || '');
+      }
       // Halaman live akun (tiktok.com/@user/live) yang disalin
       // admin dulu membuat ikon hilang; video tunggal
       // (@user/video/<id>) tetap konten, bukan profil.
@@ -186,7 +597,10 @@ const accountPathOk = (platform: SocialPlatform, url: URL, host: string): boolea
       // Tab Pencarian/Channel channel yang disalin dari browser
       // (@handle/search, @handle/channels) dulu membuat ikon
       // hilang padahal halaman channel yang sama.
-      const ytTabs = ['featured', 'videos', 'shorts', 'streams', 'playlists', 'community', 'posts', 'podcasts', 'store', 'about', 'live', 'search', 'channels'];
+      // Tab Join (membership) dan Courses channel yang
+      // disalin admin dari browser bentuk halaman channel
+      // yang sama; dulu ikon hilang untuk keduanya.
+      const ytTabs = ['featured', 'videos', 'shorts', 'streams', 'playlists', 'community', 'posts', 'podcasts', 'store', 'about', 'live', 'search', 'channels', 'releases', 'join', 'courses'];
       const ytTab = segments.length === 2
         ? ytTabs.includes((segments[1] || '').toLowerCase())
         : segments.length === 3
@@ -223,8 +637,21 @@ const accountPathOk = (platform: SocialPlatform, url: URL, host: string): boolea
         || (segments.length === 3 && first === 's'
           && /^[A-Za-z0-9_]{5,32}$/.test(segments[1])
           && /[A-Za-z0-9]/.test(segments[1])
-          && /^\d{1,12}$/.test(segments[2]));
+          && /^\d{1,12}$/.test(segments[2]))
+        // Halaman boost channel (t.me/boost/<channel>) yang
+        // disalin admin halaman channel yang sama; dulu ikon
+        // hilang. Username simbol saja tetap ditolak.
+        || (segments.length === 2 && first === 'boost'
+          && /^[A-Za-z0-9_]{5,32}$/.test(segments[1])
+          && /[A-Za-z0-9]/.test(segments[1]));
     case 'x':
+      // Profil ber-ID numerik (x.com/i/user/<id>) bentuk
+      // tautan profil resmi yang disalin dari aplikasi;
+      // dulu ikon hilang. i/<lainnya> tetap bukan profil.
+      if (first === 'i') {
+        return segments.length === 3 && (segments[1] || '').toLowerCase() === 'user'
+          && /^[1-9]\d{0,19}$/.test(segments[2] || '');
+      }
       return (segments.length === 1
           // Tab Likes/Lists profil yang disalin admin dari
           // browser dulu membuat ikon hilang; subpath konten
@@ -295,7 +722,7 @@ export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string; 
     // ditolak float LandingLayout; samakan: hanya string.
     if (typeof s?.url !== 'string') return [];
     try {
-      const rawUrl = cleanUrl(s.url).trim();
+      const rawUrl = unwrapCopiedUrl(cleanUrl(s.url));
       // URL raksasa dari data rusak tidak dirender jadi href;
       // entri sah berikutnya tetap tampil (seen belum ditandai).
       if (rawUrl.length > 2048) return [];
@@ -335,6 +762,19 @@ export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string; 
       if (['instagram', 'facebook', 'x', 'telegram'].includes(platform)
         && /^\/(?:@|%40)[^/]/i.test(url.pathname)) {
         url.pathname = `/${url.pathname.replace(/^\/(?:@|%40)/i, '')}`;
+      }
+      // Tautan follow resmi X (x.com/intent/follow?screen_name=
+      // <user>, twitter.com/intent/user?screen_name=<user>) yang
+      // disalin admin dulu ikon hilang karena intent bukan
+      // username. Kanonikkan ke profilnya; screen_name simbol/
+      // rute sistem tetap ditolak accountPathOk di bawah.
+      if (platform === 'x' && /^\/intent\/(?:follow|user)\/?$/i.test(url.pathname)) {
+        const screenName = (url.searchParams.get('screen_name') || '').replace(/^@/, '');
+        if (/^[A-Za-z0-9_]{1,15}$/.test(screenName)) {
+          url.pathname = `/${screenName}`;
+          url.search = '';
+          url.hash = '';
+        }
       }
       // Tempelan nomor WhatsApp bentuk internasional ber-+ atau
       // awalan panggilan 00 (wa.me/+628..., wa.me/00628...,
@@ -435,6 +875,12 @@ export const SocialIcons: React.FC<{ socials: SocialLink[]; className?: string; 
             // "Hubungi Admin" tetap menolaknya.
             || ((host === 'whatsapp.com' || host === 'www.whatsapp.com')
               && /^\/channel\/[A-Za-z0-9]{10,64}(?:\/\d{1,12})?\/?$/.test(url.pathname))
+            // Katalog bisnis (whatsapp.com/catalog/<nomor>)
+            // sah sebagai ikon footer seperti wa.me/c/<nomor>;
+            // float "Hubungi Admin" tetap menolaknya karena
+            // katalog bukan chat. Nomor lokal awalan 0 ditolak.
+            || ((host === 'whatsapp.com' || host === 'www.whatsapp.com')
+              && /^\/catalog\/[1-9]\d{4,14}\/?$/.test(url.pathname))
             || ((host === 'chat.whatsapp.com')
               && (waCodeOk(/^\/[A-Za-z0-9_-]{10,64}\/?$/)
                 || waCodeOk(/^\/invite\/[A-Za-z0-9_-]{10,64}\/?$/))));

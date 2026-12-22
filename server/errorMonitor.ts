@@ -110,12 +110,75 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+
+const FORMAT_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
+function foldDigits(v: string): string {
+  return v.replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x660))
+    .replace(/[\u06f0-\u06f9]/g, (c) => String(c.charCodeAt(0) - 0x6f0))
+    .replace(/[\u0966-\u096f]/g, (c) => String(c.charCodeAt(0) - 0x966))
+    .replace(/[\u09e6-\u09ef]/g, (c) => String(c.charCodeAt(0) - 0x9e6))
+    .replace(/[\u0e50-\u0e59]/g, (c) => String(c.charCodeAt(0) - 0xe50));
+}
+function cleanRawText(v: unknown): string {
+  let str = '';
+  if (typeof v === 'string') str = v;
+  else if (typeof v === 'number' && Number.isFinite(v)) str = String(v);
+  else if (v instanceof Error) str = v.message || '';
+  else if (v && typeof v === 'object') { try { str = JSON.stringify(v); } catch { str = ''; } }
+  return foldDigits(str.normalize('NFKC')).replace(FORMAT_RE, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+function capCodePoints(str: string, maxLen: number): string {
+  const chars = [...str];
+  return chars.length > maxLen ? `${chars.slice(0, maxLen).join('')}... [dipotong]` : str;
+}
+// Tanggal ketat: epoch detik/ms + ISO kalender sah (2026-02-31 tidak rollover).
+function dateMs(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+    const ms = v < 1e12 ? v * 1000 : v;
+    const y = new Date(ms).getUTCFullYear();
+    return y >= 2020 && y <= 2100 ? ms : undefined;
+  }
+  if (typeof v !== 'string') return undefined;
+  const t = foldDigits(v.normalize('NFKC')).replace(FORMAT_RE, '').trim();
+  if (/^\d{10}(\d{3})?$/.test(t)) return dateMs(Number(t));
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i);
+  if (!m) { const parsed = Date.parse(t); return Number.isFinite(parsed) ? parsed : undefined; }
+  const [, yy, mo, dd, hh = '0', mi = '0', ss = '0'] = m;
+  const base = Date.UTC(+yy, +mo - 1, +dd, +hh, +mi, +ss);
+  const d = new Date(base);
+  if (d.getUTCFullYear() !== +yy || d.getUTCMonth() !== +mo - 1 || d.getUTCDate() !== +dd || +hh > 23 || +mi > 59 || +ss > 59) return undefined;
+  const parsed = Date.parse(t.includes('T') || t.includes(' ') ? t : `${t}T00:00:00Z`);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+function unwrapJson(v: unknown): unknown {
+  let cur: unknown = v;
+  for (let i = 0; i < 2 && typeof cur === 'string'; i++) {
+    try { cur = JSON.parse(cur); } catch { return cur; }
+  }
+  return cur;
+}
+function strictCount(v: unknown, min: number): number {
+  if (typeof v === 'boolean' || v === null || v === undefined) return min;
+  let n: number;
+  if (typeof v === 'number') n = v;
+  else if (typeof v === 'string') {
+    const t = foldDigits(v.normalize('NFKC')).replace(FORMAT_RE, '').trim();
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(t)) n = Number(t.replace(/[.,]/g, ''));
+    else if (/^\d+(?:[.,]0+)?$/.test(t)) n = Number(t.replace(',', '.'));
+    else return min;
+  } else return min;
+  return Number.isFinite(n) ? Math.min(1_000_000, Math.max(min, Math.floor(n))) : min;
+}
+
 export function sanitizeErrorText(text: unknown, maxLen = 900): string {
-  let str = String(text ?? '');
+  let str = cleanRawText(text);
   // Redact database URLs, Bearer tokens, and inline secrets
   str = str.replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, 'postgresql://[REDACTED]');
   str = str.replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [REDACTED]');
-  str = str.replace(/(api[-_]?key|smtpPass|password|passwd|secret|token|authorization|cookie|x-api-key|database_url|private[-_]?key|otp|pin)\s*[:=]\s*["']?([^\s"',;]+)["']?/gi, '$1=[REDACTED]');
+  str = str.replace(/Basic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]');
+  str = str.replace(/(cookie|set-cookie)\s*[:=]\s*[^\n]+/gi, '$1=[REDACTED]');
+  str = str.replace(/duit[-_\s]?ku/gi, 'pembayaran');
+  str = str.replace(/(api[-_]?key|smtpPass|password|passwd|secret|token|authorization|cookie|x-api-key|database_url|private[-_]?key|otp|pin)[\"']?\s*[:=]\s*["']?([^\s"',;]+)["']?/gi, '$1=[REDACTED]');
   str = str.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
   str = str.replace(/\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g, '[REDACTED]');
   str = str.replace(/\b(?:sk|rk)-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED]');
@@ -129,17 +192,13 @@ export function sanitizeErrorText(text: unknown, maxLen = 900): string {
     .replace(/gemini/gi, 'Penasihat AI')
     .replace(/duitku/gi, 'Pembayaran')
     .replace(/merchant[ _-]?code/gi, 'kode pembayaran');
-  str = str.trim();
-  if (str.length > maxLen) {
-    return `${str.slice(0, maxLen)}... [dipotong]`;
-  }
-  return str;
+  return capCodePoints(str.trim(), maxLen);
 }
 
 function formatWibTime(iso?: string): string {
-  if (!iso) return '-';
-  const parsedDate = new Date(iso);
-  if (!Number.isFinite(parsedDate.getTime())) return '-';
+  const ms = dateMs(iso);
+  if (ms === undefined) return '-';
+  const parsedDate = new Date(ms);
   try {
     return parsedDate.toLocaleString('id-ID', {
       timeZone: 'Asia/Jakarta',
@@ -151,31 +210,56 @@ function formatWibTime(iso?: string): string {
       second: '2-digit',
     }) + ' WIB';
   } catch {
-    return iso;
+    return '-';
   }
 }
 
 const STRICT_EMAIL_RE = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]{2,})$/;
+function cleanEmailInput(raw: string): string {
+  let t = foldDigits(String(raw || '').normalize('NFKC')).replace(FORMAT_RE, '').trim();
+  const header = t.match(/<([^<>]+)>/);
+  if (header) t = header[1].trim();
+  t = t.replace(/^[([{<"'`]+/, '').replace(/[)\]}>"'`.,;:!?]+$/, '').trim();
+  if (/^mailto:/i.test(t)) {
+    t = t.replace(/^mailto:/i, '').split('?')[0];
+    try { t = decodeURIComponent(t); } catch { /* biarkan */ }
+  }
+  t = t.trim().toLowerCase();
+  if (t.endsWith('.') && !t.endsWith('..')) t = t.slice(0, -1);
+  return t;
+}
 export function parseDeveloperEmails(raw: string): string[] {
   const seen = new Set<string>();
   return String(raw || '')
     .split(/[,;\n]+/)
-    .map((e) => e.trim().toLowerCase())
+    .flatMap((part) => {
+      const p = part.trim();
+      // Daftar berpisah spasi hanya bila tiap token berbentuk alamat/header.
+      return p.includes('<') || !/\s/.test(p) ? [p] : p.split(/\s+/);
+    })
+    .map(cleanEmailInput)
     .filter((e) => e.length <= 254 && STRICT_EMAIL_RE.test(e) && !seen.has(e) && seen.add(e));
 }
 function cfgBool(value: unknown, fallback: boolean): boolean {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') {
-    const v = value.trim().toLowerCase();
-    if (['true', '1', 'yes', 'on', 'aktif'].includes(v)) return true;
-    if (['false', '0', 'no', 'off', 'nonaktif'].includes(v)) return false;
+    const v = foldDigits(value.normalize('NFKC')).replace(FORMAT_RE, '').trim().toLowerCase().replace(/[-_\s]+/g, '');
+    if (['true', '1', '001', 'yes', 'ya', 'on', 'aktif', 'enabled', 'enable'].includes(v)) return true;
+    if (['false', '0', '000', 'no', 'tidak', 'off', 'nonaktif', 'tidakaktif', 'disabled', 'disable', 'mati'].includes(v)) return false;
   }
   if (value === 1) return true;
   if (value === 0) return false;
   return fallback;
 }
 function cfgMinutes(value: unknown, fallback: number, min: number, max: number): number {
-  const n = typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : value;
+  let n: unknown = value;
+  if (typeof value === 'string') {
+    const t = foldDigits(value.normalize('NFKC')).replace(FORMAT_RE, '').trim().toLowerCase()
+      .replace(/\s*(menit|minutes?|mins?|m)$/, '').trim();
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(t)) n = Number(t.replace(/[.,]/g, ''));
+    else if (/^\d+(?:[.,]\d+)?$/.test(t)) n = Number(t.replace(',', '.'));
+    else n = NaN;
+  }
   return typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
 }
 function normalizeMonitorConfig(saved: any): ErrorMonitorConfig {
@@ -188,8 +272,8 @@ function normalizeMonitorConfig(saved: any): ErrorMonitorConfig {
     scheduledEnabled: cfgBool(src.scheduledEnabled, DEFAULT_CONFIG.scheduledEnabled),
     scheduledIntervalMinutes: cfgMinutes(src.scheduledIntervalMinutes, DEFAULT_CONFIG.scheduledIntervalMinutes, 5, 10080),
     autoResolveOnRecovery: cfgBool(src.autoResolveOnRecovery, DEFAULT_CONFIG.autoResolveOnRecovery),
-    lastDigestSentAt: typeof src.lastDigestSentAt === 'string' && Number.isFinite(Date.parse(src.lastDigestSentAt)) ? src.lastDigestSentAt : undefined,
-    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : undefined,
+    lastDigestSentAt: dateMs(src.lastDigestSentAt) !== undefined ? new Date(dateMs(src.lastDigestSentAt)!).toISOString() : undefined,
+    updatedAt: dateMs(src.updatedAt) !== undefined ? new Date(dateMs(src.updatedAt)!).toISOString() : undefined,
   };
 }
 function normalizeErrorLogs(raw: unknown): SystemErrorLog[] {
@@ -199,29 +283,34 @@ function normalizeErrorLogs(raw: unknown): SystemErrorLog[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const it: any = item;
-    const integration = (Object.keys(INTEGRATION_META) as IntegrationKey[]).includes(it.integration) ? it.integration : 'server';
+    const intRaw = cleanRawText(it.integration).trim().toLowerCase().replace(/[-\s]+/g, '_');
+    const intAlias: Record<string, IntegrationKey> = { db: 'database', supabase: 'database', pembayaran: 'duitku', payment: 'duitku', tg: 'telegram', market: 'market_data', meta: 'meta_capi' };
+    const integration: IntegrationKey = (Object.keys(INTEGRATION_META) as IntegrationKey[]).includes(intRaw as IntegrationKey)
+      ? intRaw as IntegrationKey : (intAlias[intRaw] || 'server');
     const fingerprint = typeof it.fingerprint === 'string' && it.fingerprint ? it.fingerprint.slice(0, 64) : '';
     if (!fingerprint || seenFp.has(fingerprint)) continue;
     seenFp.add(fingerprint);
-    const occ = Number(it.occurrences);
-    const notify = Number(it.notifyCount);
-    const validIso = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : undefined;
+    const validIso = (v: unknown) => {
+      const ms = dateMs(v);
+      return ms !== undefined && ms <= Date.now() + 5 * 60_000 ? new Date(ms).toISOString() : undefined;
+    };
     const nowIso = new Date().toISOString();
     out.push({
       id: typeof it.id === 'string' && it.id ? it.id.slice(0, 80) : `err_${fingerprint}`,
       fingerprint, integration,
-      severity: ['critical', 'error', 'warning'].includes(String(it.severity).toLowerCase()) ? String(it.severity).toLowerCase() as ErrorSeverity : 'error',
+      severity: (['critical', 'error', 'warning'].includes(cleanRawText(it.severity).trim().toLowerCase())
+        ? cleanRawText(it.severity).trim().toLowerCase() : 'error') as ErrorSeverity,
       action: sanitizeErrorText(it.action || 'unknown_action', 160),
       message: sanitizeErrorText(it.message || 'Unknown error', 500),
       details: it.details ? sanitizeErrorText(it.details, 500) : undefined,
       stack: it.stack ? sanitizeErrorText(it.stack, 1200) : undefined,
-      status: String(it.status).trim().toLowerCase() === 'resolved' ? 'resolved' : 'open',
-      occurrences: Number.isFinite(occ) ? Math.min(1_000_000, Math.max(1, Math.floor(occ))) : 1,
+      status: ['resolved', 'selesai', 'closed'].includes(cleanRawText(it.status).trim().toLowerCase()) ? 'resolved' : 'open',
+      occurrences: strictCount(it.occurrences, 1),
       firstSeenAt: validIso(it.firstSeenAt) || nowIso,
       lastSeenAt: validIso(it.lastSeenAt) || nowIso,
       resolvedAt: validIso(it.resolvedAt),
       lastRealtimeNotifiedAt: validIso(it.lastRealtimeNotifiedAt),
-      notifyCount: Number.isFinite(notify) ? Math.min(1_000_000, Math.max(0, Math.floor(notify))) : 0,
+      notifyCount: strictCount(it.notifyCount, 0),
     });
     if (out.length >= 150) break;
   }
@@ -262,10 +351,8 @@ export async function getErrorMonitorConfig(pool: any): Promise<ErrorMonitorConf
   if (!pool) return { ...cachedMonitorConfig };
   try {
     const res = await pool.query('SELECT data FROM app_state WHERE id = $1', ['error_monitor_config']);
-    if (res.rows.length > 0 && res.rows[0].data) {
-      const saved = typeof res.rows[0].data === 'string'
-        ? JSON.parse(res.rows[0].data)
-        : res.rows[0].data;
+    if (Array.isArray(res?.rows) && res.rows.length > 0 && res.rows[0].data) {
+      const saved = unwrapJson(res.rows[0].data);
       cachedMonitorConfig = normalizeMonitorConfig(saved);
       return { ...cachedMonitorConfig };
     }
@@ -296,13 +383,8 @@ export async function getSystemErrorLogs(pool: any): Promise<SystemErrorLog[]> {
   if (!pool) return [...cachedSystemLogs];
   try {
     const res = await pool.query('SELECT data FROM app_state WHERE id = $1', ['system_error_logs']);
-    if (res.rows.length > 0 && Array.isArray(res.rows[0].data)) {
-      cachedSystemLogs = normalizeErrorLogs(res.rows[0].data);
-      return [...cachedSystemLogs];
-    }
-    if (res.rows.length > 0 && typeof res.rows[0].data === 'string') {
-      const parsed = JSON.parse(res.rows[0].data);
-      cachedSystemLogs = normalizeErrorLogs(parsed);
+    if (Array.isArray(res?.rows) && res.rows.length > 0 && res.rows[0].data != null) {
+      cachedSystemLogs = normalizeErrorLogs(unwrapJson(res.rows[0].data));
       return [...cachedSystemLogs];
     }
   } catch (err) {
@@ -330,10 +412,27 @@ export async function getErrorReportHistory(pool: any): Promise<ErrorReportHisto
   if (!pool) return [];
   try {
     const res = await pool.query('SELECT data FROM app_state WHERE id = $1', ['error_report_history']);
-    let data: any = res.rows[0]?.data;
-    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+    const data: any = unwrapJson(Array.isArray(res?.rows) ? res.rows[0]?.data : null);
     if (Array.isArray(data)) {
-      return data.filter((x: any) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 40);
+      const out: ErrorReportHistoryItem[] = [];
+      for (const x of data) {
+        if (!x || typeof x !== 'object' || Array.isArray(x)) continue;
+        const mode = cleanRawText(x.mode).trim().toLowerCase();
+        const sentMs = dateMs(x.sentAt);
+        out.push({
+          id: typeof x.id === 'string' && x.id ? x.id.slice(0, 80) : `rep_${out.length}`,
+          mode: (['realtime', 'scheduled', 'manual', 'test'].includes(mode) ? mode : 'manual') as ErrorReportHistoryItem['mode'],
+          sentAt: sentMs !== undefined ? new Date(sentMs).toISOString() : new Date(0).toISOString(),
+          to: parseDeveloperEmails(Array.isArray(x.to) ? x.to.join(',') : cleanRawText(x.to)),
+          subject: sanitizeErrorText(x.subject || '-', 200),
+          errorCount: strictCount(x.errorCount, 0),
+          success: cfgBool(x.success, false),
+          provider: x.provider ? sanitizeErrorText(x.provider, 60) : undefined,
+          errorMessage: x.errorMessage ? sanitizeErrorText(x.errorMessage, 300) : undefined,
+        });
+        if (out.length >= 40) break;
+      }
+      return out;
     }
   } catch {}
   return [];
@@ -694,6 +793,9 @@ export async function recordIntegrationError(
     bypassCooldown?: boolean;
   }
 ): Promise<{ log: SystemErrorLog; realtimeDispatched: boolean; dispatchError?: string }> {
+  if (!input || typeof input !== 'object') input = { integration: 'server', action: 'unknown_action', message: 'Unknown error' } as typeof input;
+  if (!(Object.keys(INTEGRATION_META) as string[]).includes(input.integration)) input = { ...input, integration: 'server' };
+  if (input.severity && !['critical', 'error', 'warning'].includes(input.severity)) input = { ...input, severity: undefined };
   const cleanMessage = sanitizeErrorText(input.message || 'Unknown error', 500);
   const cleanAction = sanitizeErrorText(input.action || 'unknown_action', 160);
   const cleanDetails = input.details ? sanitizeErrorText(input.details, 500) : undefined;
@@ -1082,7 +1184,7 @@ export async function runAllIntegrationHealthChecks(pool: any): Promise<{
 }
 
 function classifyIntegrationFromMessage(msg: string): IntegrationKey {
-  const lower = msg.toLowerCase();
+  const lower = cleanRawText(msg).toLowerCase();
   if (lower.includes('duitku') || lower.includes('invoice') || lower.includes('webhook')) return 'duitku';
   if (lower.includes('telegram') || lower.includes('bot')) return 'telegram';
   if (lower.includes('openrouter') || lower.includes('gemini') || lower.includes('ai ')) return 'ai';

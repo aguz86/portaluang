@@ -18,6 +18,46 @@ interface AdminUserItem {
   lastLoginTs: number;
 }
 
+
+// __helpers_start
+const foldDigits = (v: string) => v.normalize('NFKC').replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (c) => {
+  const cp = c.codePointAt(0) || 48;
+  const bases = [0x660, 0x6F0, 0x966, 0x9E6, 0xE50];
+  const base = bases.find((b) => cp >= b && cp <= b + 9) || 48;
+  return String(cp - base);
+});
+const cleanText = (v: any, cap: number) => typeof v === 'string'
+  ? Array.from(foldDigits(v).replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '').replace(/\s+/g, ' ').trim()).slice(0, cap).join('')
+  : '';
+const cleanError = (v: any, fallback: string) => cleanText(typeof v === 'string' ? v : '', 300) || fallback;
+const unwrapData = (v: any) => { let d = v; for (let i = 0; i < 2 && typeof d === 'string'; i++) { try { d = JSON.parse(d); } catch { break; } } return d; };
+const parseDateMs = (v: any): number => {
+  if (typeof v === 'number' || (typeof v === 'string' && /^\d{10,13}$/.test(v.trim()))) {
+    const n = Number(v); if (!Number.isFinite(n) || n <= 0) return NaN;
+    return n < 1e12 ? n * 1000 : n;
+  }
+  if (typeof v !== 'string' || !v.trim()) return NaN;
+  const t = v.trim();
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/);
+  if (m) {
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const chk = new Date(Date.UTC(y, mo - 1, d));
+    if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return NaN;
+    if (m[4] && (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] || 0) > 59)) return NaN;
+  }
+  const ms = new Date(t).getTime();
+  return Number.isFinite(ms) ? ms : NaN;
+};
+const canonPlanId = (v: any) => cleanText(v, 60).toLowerCase().replace(/[\s-]+/g, '_');
+const isActiveStatus = (v: any) => ['active', 'aktif', 'berlaku'].includes(cleanText(v, 30).toLowerCase());
+const parseDays = (v: any): number => {
+  const t = foldDigits(String(v ?? '')).trim();
+  if (!/^\d+$/.test(t)) return NaN;
+  const n = Number(t);
+  return n >= 1 && n <= 3650 ? n : NaN;
+};
+// __helpers_end
+
 export const AdminUsers: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -28,32 +68,36 @@ export const AdminUsers: React.FC = () => {
   const PAGE_SIZE = 50;
   const [loadError, setLoadError] = useState<string | null>(null);
   const fetchSeqRef = useRef(0);
+  const extendingRef = useRef(false);
 
   // Quick "+ Hari" modal state
   const [extendTarget, setExtendTarget] = useState<AdminUserItem | null>(null);
-  const [extendDays, setExtendDays] = useState<number>(3);
+  const [extendDays, setExtendDays] = useState<string>('3');
   const [extendReason, setExtendReason] = useState('Kompensasi Maintenance Sistem');
   const [extendCreateInvoice, setExtendCreateInvoice] = useState(true);
   const [extendSendEmail, setExtendSendEmail] = useState(true);
   const [extending, setExtending] = useState(false);
   const [extendFeedback, setExtendFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+  const getToken = () => { try { return localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''; } catch { return ''; } };
+  const clearToken = () => { try { localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken'); } catch { /* mode privat */ } };
 
-  const fetchUsers = (targetPage = page, term = searchTerm) => {
+  const fetchUsers = (targetPage = page, term = searchTerm, silent = false) => {
     const seq = ++fetchSeqRef.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     const params = new URLSearchParams({ page: String(targetPage), limit: String(PAGE_SIZE) });
     if (term.trim()) params.set('q', term.trim());
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     fetch(`/api/admin/users?${params.toString()}`, {
-      headers: {
-        Authorization: `Bearer ${getToken()}`,
-      },
+      headers: { Authorization: `Bearer ${getToken()}` },
+      signal: ctrl.signal,
     })
       .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success || !Array.isArray(data.users)) {
-          throw new Error(typeof data?.error === 'string' && data.error ? data.error : 'Gagal memuat daftar pengguna.');
+        const data = unwrapData(await res.json().catch(() => null));
+        if (res.status === 401 || res.status === 403) clearToken();
+        if (!res.ok || data?.success !== true || !Array.isArray(data.users)) {
+          throw new Error(cleanError(data?.error, 'Gagal memuat daftar pengguna.'));
         }
         return data;
       })
@@ -63,48 +107,56 @@ export const AdminUsers: React.FC = () => {
         {
           const now = Date.now();
           const fmtDate = (v: any) => {
-            const t = v ? new Date(v).getTime() : NaN;
-            return Number.isFinite(t) ? new Date(t).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' }) : '-';
+            const t = parseDateMs(v);
+            return Number.isFinite(t) && t <= now + 86400000 ? new Date(t).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' }) : '-';
           };
           const fmtDateTime = (v: any) => {
-            const t = v ? new Date(v).getTime() : NaN;
-            return Number.isFinite(t) ? new Date(t).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '-';
+            const t = parseDateMs(v);
+            return Number.isFinite(t) && t <= now + 86400000 ? new Date(t).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '-';
           };
           const formattedUsers: AdminUserItem[] = data.users
             .filter((u: any) => u && typeof u === 'object' && (typeof u.id === 'string' || typeof u.email === 'string'))
             .map((u: any) => {
-            const expMs = u.subscription?.expiresAt ? new Date(u.subscription.expiresAt).getTime() : 0;
-            const isActive = u.subscription?.status === 'active' && (!Number.isFinite(expMs) || !expMs || expMs > now);
-            const lastTs = u.lastLoginAt ? new Date(u.lastLoginAt).getTime() : 0;
+            const expMs = parseDateMs(u.subscription?.expiresAt);
+            const planId = canonPlanId(u.subscription?.planId) || 'free_trial';
+            const isActive = isActiveStatus(u.subscription?.status) && (!Number.isFinite(expMs) || expMs > now);
+            const lastTs = parseDateMs(u.lastLoginAt);
+            const email = cleanText(u.email, 254).toLowerCase();
             return {
-              id: String(u.id || u.email),
-              name: typeof u.name === 'string' && u.name.trim() ? u.name : 'Unknown',
-              email: typeof u.email === 'string' && u.email ? u.email : String(u.id || '-'),
-              city: typeof u.city === 'string' && u.city ? u.city : '-',
-              planId: typeof u.subscription?.planId === 'string' ? u.subscription.planId : 'free_trial',
-              planName: typeof u.subscription?.planName === 'string' && u.subscription.planName ? u.subscription.planName : (u.subscription?.planId === 'free_trial' ? 'Free Trial' : 'Pro'),
-              isPro: Boolean(u.subscription?.planId && u.subscription.planId !== 'free_trial'),
+              id: cleanText(u.id, 120) || email,
+              name: cleanText(u.name, 100) || 'Unknown',
+              email: email || cleanText(u.id, 120) || '-',
+              city: cleanText(u.city, 80) || '-',
+              planId,
+              planName: cleanText(u.subscription?.planName, 80) || (planId === 'free_trial' ? 'Free Trial' : 'Pro'),
+              isPro: planId !== 'free_trial',
               status: isActive ? 'active' : 'expired',
-              expiresAt: Number.isFinite(expMs) && expMs ? u.subscription?.expiresAt : undefined,
+              expiresAt: Number.isFinite(expMs) ? new Date(expMs).toISOString() : undefined,
               joined: fmtDate(u.createdAt),
               lastLogin: fmtDateTime(u.lastLoginAt),
-              lastLoginTs: Number.isFinite(lastTs) ? lastTs : 0,
+              lastLoginTs: Number.isFinite(lastTs) && lastTs <= now + 86400000 ? lastTs : 0,
             };
           });
-          setUsers(formattedUsers);
-          setTotalUsers(Number(data.total ?? formattedUsers.length));
-          setTotalPages(Math.max(1, Number(data.totalPages || 1)));
+          // Dedupe di dalam halaman server; urutan + total tetap dari server
+          // (paginasi head), bukan sortir client antrean lama.
+          const seen = new Set<string>();
+          const deduped = formattedUsers.filter((u) => { const k = (u.email || u.id).toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+          setUsers(deduped);
+          const totalNum = typeof data.total === 'number' ? data.total : (/^\d+$/.test(String(data.total ?? '').trim()) ? Number(String(data.total).trim()) : NaN);
+          setTotalUsers(Number.isFinite(totalNum) && totalNum >= 0 ? totalNum : deduped.length);
+          const pagesNum = typeof data.totalPages === 'number' ? data.totalPages : (/^\d+$/.test(String(data.totalPages ?? '').trim()) ? Number(String(data.totalPages).trim()) : NaN);
+          setTotalPages(Math.max(1, Number.isFinite(pagesNum) && pagesNum >= 1 ? pagesNum : 1));
         }
       })
       .catch((e) => {
         if (seq !== fetchSeqRef.current) return;
         console.error('Error fetching users', e);
-        setLoadError(e instanceof Error && e.message ? e.message : 'Gagal memuat daftar pengguna.');
+        setLoadError(cleanError(e instanceof Error ? e.message : '', 'Gagal memuat daftar pengguna.'));
       })
-      .finally(() => { if (seq === fetchSeqRef.current) setLoading(false); });
+      .finally(() => { clearTimeout(timer); if (seq === fetchSeqRef.current) setLoading(false); });
   };
 
-  const realtime = useAdminRealtime(() => fetchUsers(page, searchTerm));
+  const realtime = useAdminRealtime(() => fetchUsers(page, searchTerm, true));
 
   useEffect(() => {
     const t = window.setTimeout(() => { setPage(1); fetchUsers(1, searchTerm); }, 350);
@@ -112,15 +164,28 @@ export const AdminUsers: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchTerm]);
 
+  useEffect(() => {
+    if (!extendTarget) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !extendingRef.current) setExtendTarget(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [extendTarget]);
+
   const handleQuickExtend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!extendTarget || extending || loadError) return;
-    const days = Math.min(3650, Math.max(1, Math.floor(Number(extendDays) || 1)));
-    if (!extendReason.trim()) { setExtendFeedback({ type: 'error', text: 'Keterangan tagihan wajib diisi.' }); return; }
+    if (!extendTarget || extendingRef.current || loadError) return;
+    const days = parseDays(extendDays);
+    if (!Number.isFinite(days)) { setExtendFeedback({ type: 'error', text: 'Tambahan hari wajib bilangan bulat 1–3650.' }); return; }
+    const reason = cleanText(extendReason, 200);
+    if (!reason) { setExtendFeedback({ type: 'error', text: 'Keterangan tagihan wajib diisi.' }); return; }
+    extendingRef.current = true;
     setExtending(true);
     setExtendFeedback(null);
     try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
       const res = await fetch('/api/admin/subscriptions/extend', {
+        signal: ctrl.signal,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -130,27 +195,31 @@ export const AdminUsers: React.FC = () => {
           days,
           targetMode: 'selected',
           selectedEmails: [extendTarget.email],
-          reason: extendReason.trim(),
+          reason,
           createInvoice: extendCreateInvoice,
           sendEmailNotification: extendSendEmail,
           sendTelegramNotification: true,
           enableCompensationBanner: false,
         }),
       });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
-        const inv = data.results?.[0]?.invoiceId;
+      clearTimeout(timer);
+      const data = unwrapData(await res.json().catch(() => null));
+      if (res.status === 401 || res.status === 403) clearToken();
+      if (res.ok && data?.success === true) {
+        const rawInv = Array.isArray(data.results) ? data.results[0]?.invoiceId : undefined;
+        const inv = typeof rawInv === 'string' || typeof rawInv === 'number' ? cleanText(String(rawInv), 80) : '';
         setExtendFeedback({
           type: 'success',
           text: `Berhasil menambah +${days} hari untuk ${extendTarget.email}${inv ? ` (Invoice: ${inv})` : ''}.`,
         });
         fetchUsers(page);
       } else {
-        setExtendFeedback({ type: 'error', text: typeof data?.error === 'string' && data.error ? data.error : 'Gagal memperpanjang durasi langganan.' });
+        setExtendFeedback({ type: 'error', text: cleanError(data?.error, 'Gagal memperpanjang durasi langganan.') });
       }
     } catch (err: any) {
       setExtendFeedback({ type: 'error', text: 'Gagal menghubungi server. Periksa koneksi lalu coba lagi.' });
     } finally {
+      extendingRef.current = false;
       setExtending(false);
     }
   };
@@ -159,10 +228,10 @@ export const AdminUsers: React.FC = () => {
 
   const getExpiryBadge = (expiresAt?: string) => {
     if (!expiresAt) return <span className="text-xs text-stone-500">-</span>;
-    const expMs = new Date(expiresAt).getTime();
+    const expMs = parseDateMs(expiresAt);
     if (!Number.isFinite(expMs)) return <span className="text-xs text-stone-500">-</span>;
     const diffDays = Math.ceil((expMs - Date.now()) / (1000 * 60 * 60 * 24));
-    const dateStr = new Date(expiresAt).toLocaleDateString('id-ID', {
+    const dateStr = new Date(expMs).toLocaleDateString('id-ID', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
@@ -214,6 +283,7 @@ export const AdminUsers: React.FC = () => {
               className="block w-full min-h-[44px] pl-10 pr-3 py-2 text-base border border-stone-800 rounded-xl leading-5 bg-stone-900 text-stone-300 placeholder-stone-500 focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] sm:text-sm transition-colors"
               placeholder="Cari nama, email, paket..."
               value={searchTerm}
+              maxLength={100}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
@@ -281,7 +351,7 @@ export const AdminUsers: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setExtendTarget(user);
-                        setExtendDays(3);
+                        setExtendDays('3');
                         setExtendReason('Kompensasi Maintenance Sistem');
                         setExtendFeedback(null);
                       }}
@@ -356,7 +426,7 @@ export const AdminUsers: React.FC = () => {
                   min={1}
                   max={3650}
                   value={extendDays}
-                  onChange={(e) => setExtendDays(Math.min(3650, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+                  onChange={(e) => setExtendDays(e.target.value.slice(0, 10))}
                   className="w-28 min-h-[44px] bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-base font-bold text-blue-300 focus:outline-none focus:border-[#2563EB]"
                 />
                 <span className="text-xs text-stone-400">Hari</span>
@@ -366,9 +436,9 @@ export const AdminUsers: React.FC = () => {
                   <button
                     key={d}
                     type="button"
-                    onClick={() => setExtendDays(d)}
+                    onClick={() => setExtendDays(String(d))}
                     className={`min-h-[44px] px-2.5 py-1 rounded-lg text-xs font-bold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
-                      extendDays === d
+                      parseDays(extendDays) === d
                         ? 'bg-[#2563EB] text-white border-[#2563EB]'
                         : 'bg-stone-950 text-stone-300 border-stone-800'
                     }`}
@@ -386,6 +456,7 @@ export const AdminUsers: React.FC = () => {
                 type="text"
                 required
                 value={extendReason}
+                maxLength={200}
                 onChange={(e) => setExtendReason(e.target.value)}
                 className="w-full min-h-[44px] bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-base text-stone-100 focus:outline-none focus:border-[#2563EB]"
               />
@@ -426,7 +497,7 @@ export const AdminUsers: React.FC = () => {
                 aria-busy={extending}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs font-black"
               >
-                {extending ? 'Memproses...' : `Tambah +${extendDays} Hari`}
+                {extending ? 'Memproses...' : `Tambah +${Number.isFinite(parseDays(extendDays)) ? parseDays(extendDays) : '?'} Hari`}
               </button>
             </div>
           </form>

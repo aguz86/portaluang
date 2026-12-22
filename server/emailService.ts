@@ -23,19 +23,28 @@ export type InvoicePdfOptions = {
 };
 
 
-const strictTrue = (v: any) => v === true || v === 1 || (typeof v === 'string' && v.trim().toLowerCase() === 'true');
+const DIGIT_STARTS = [0x660, 0x6f0, 0x966, 0x9e6, 0xe50];
+const foldDigits = (v: string) => v.normalize('NFKC').replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u09e6-\u09ef\u0e50-\u0e59]/g,
+  (c) => String(c.charCodeAt(0) - (DIGIT_STARTS.find((start) => c.charCodeAt(0) >= start && c.charCodeAt(0) <= start + 9) ?? 0x660)));
+const foldText = (v: any) => foldDigits(String(v ?? ''))
+  .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '');
+const boolWord = (v: any) => typeof v === 'string'
+  ? foldText(v).trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ') : '';
+const strictTrue = (v: any) => v === true || v === 1 ||
+  ['true', '1', '01', 'ya', 'yes', 'aktif', 'active', 'on', 'enabled'].includes(boolWord(v));
 const templateDisabled = (tpl: any) => !!tpl && (tpl.enabled === false || tpl.enabled === 0 ||
-  (typeof tpl.enabled === 'string' && ['false','0','no','off','nonaktif'].includes(tpl.enabled.trim().toLowerCase())));
+  ['false', '0', '00', 'no', 'tidak', 'off', 'nonaktif', 'tidak aktif', 'non aktif', 'disabled', 'mati', 'tutup'].includes(boolWord(tpl.enabled)));
 const cleanText = (value: any, fallback = '-', max = 300) => {
+  if (typeof value === 'number' && !Number.isFinite(value)) return fallback;
   if (typeof value !== 'string' && typeof value !== 'number') return fallback;
-  const t = String(value).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = foldText(value).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return t ? [...t].slice(0, max).join('') : fallback;
 };
 /** Nominal sah: angka atau string desimal/tergrup ("49.000", "Rp 349.000,00", "49,000"); selain itu 0. */
 const parseAmount = (value: any): number => {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
   if (typeof value !== 'string') return 0;
-  let t = value.normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').trim()
+  let t = foldText(value).trim()
     .replace(/^(rp\.?|idr)\s*/i, '').replace(/\s*(rupiah|,-)$/i, '').trim();
   if (/^\d{1,3}([.,]\d{3})+([.,]00)?$/.test(t)) t = t.replace(/([.,])00$/, '').replace(/[.,]/g, '');
   else if (/^\d+([.,]0+)?$/.test(t)) t = t.replace(/[.,]0+$/, '');
@@ -43,29 +52,96 @@ const parseAmount = (value: any): number => {
   const n = Number(t);
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 };
+/** Hari bonus wajib bilangan bulat utuh; pecahan tidak dibulatkan jadi hari lain. */
+const parseDays = (value: any): number => {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && /^\+?\d{1,4}(\s*(hari|days?))?$/i.test(foldText(value).trim())
+      ? Number(foldText(value).trim().replace(/\s*(hari|days?)$/i, '')) : NaN;
+  return Number.isInteger(n) && n > 0 && n <= 3650 ? n : 0;
+};
+const dateMs = (value: any): number => {
+  let ms = NaN;
+  if (typeof value === 'number' && Number.isFinite(value)) ms = value;
+  else if (typeof value === 'string') {
+    const t = foldText(value).trim();
+    if (/^\d{10}(\.\d+)?$/.test(t) || /^\d{13}$/.test(t)) ms = Number(t);
+    else {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+      if (m) {
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return NaN;
+      }
+      ms = Date.parse(t);
+    }
+  }
+  if (!Number.isFinite(ms) || ms <= 0) return NaN;
+  if (ms < 1e11) ms *= 1000; // epoch detik, bukan milidetik 1970
+  const year = new Date(ms).getUTCFullYear();
+  return year >= 2000 && year <= 2100 ? ms : NaN;
+};
 const fmtDateWib = (value: any, long = false): string => {
-  const ms = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return '-';
+  const ms = dateMs(value);
+  if (!Number.isFinite(ms)) return '-';
   try {
     return new Date(ms).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', ...(long ? { dateStyle: 'long', timeStyle: 'short' } : {}) } as any) + ' WIB';
   } catch { return '-'; }
 };
+const isPrivateHost = (host: string) => {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h === '::1' || /^fe[89ab]/.test(h) || /^f[cd]/.test(h)) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [+m[1], +m[2]];
+  return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+};
 const safeAppUrl = (value: any): string => {
   try {
-    const u = new URL(String(value || ''));
-    if (u.protocol !== 'https:' && u.hostname !== 'localhost') return 'https://portaluang.id';
-    return u.origin + u.pathname.replace(/\/+$/, '');
+    let t = foldText(value).trim();
+    const md = /^\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)$/.exec(t);
+    if (md) t = md[1];
+    t = t.replace(/^[([<]+/, '').replace(/[)\]>.,;]+$/, '');
+    const u = new URL(t);
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || isPrivateHost(u.hostname)) return 'https://portaluang.id';
+    return 'https://' + u.host + u.pathname.replace(/\/+$/, '');
   } catch { return 'https://portaluang.id'; }
 };
+/** Penerima sah saja: header/mailto/fullwidth dikanonikkan, alamat korup ditolak jujur. */
+const cleanEmailInput = (value: any): string => {
+  if (typeof value !== 'string') return '';
+  let t = foldText(value).trim();
+  const md = /^\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)$/.exec(t);
+  if (md) t = md[1];
+  const header = /<([^<>]+)>\s*[.,;]?$/.exec(t);
+  if (header) t = header[1];
+  if (/\.\.[)\]>"'`]*$/.test(t.trim())) return ''; // titik akar ganda tidak valid
+  t = t.replace(/^[([<"'`]+/, '').replace(/[)\]>"'`.,;]+$/, '').trim();
+  if (/^mailto:/i.test(t)) {
+    t = t.replace(/^mailto:/i, '').split('?')[0];
+    try { t = decodeURIComponent(t); } catch { return ''; }
+  }
+  t = t.trim().toLowerCase();
+  if (t.endsWith('..')) return '';
+  if (t.endsWith('.')) t = t.slice(0, -1);
+  return /^[^\s@<>()[\]\\.,;:"']+(\.[^\s@<>()[\]\\.,;:"']+)*@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(t) ? t : '';
+};
+const maskEmail = (email: string) => {
+  const [local, domain] = email.split('@');
+  return domain ? `${(local || '').slice(0, 1)}***@${domain}` : '***';
+};
+const normalizeResult = (result: any) => result && typeof result === 'object'
+  ? { ...result, success: result.success === true }
+  : { success: false, error: 'Layanan email tidak memberi hasil' };
 
 const cleanInvoiceLabel = (value: any) =>
-  cleanText(value, 'Pembayaran Aman Portal Uang').replace(/duitku/gi, 'Portal Uang');
+  cleanText(value, 'Pembayaran Aman Portal Uang').replace(/duit\s*[-_.]?\s*ku/gi, 'Portal Uang');
 
 export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOptions = {}): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
     try {
       invoiceData = invoiceData && typeof invoiceData === 'object' ? invoiceData : {};
-      const pin = cleanText(options.pin, '', 64);
+      const pin = (typeof options.pin === 'string' || typeof options.pin === 'number')
+        ? [...foldText(options.pin).replace(/[\u0000-\u001f\u007f]/g, '').trim()].slice(0, 64).join('') : '';
       const doc = new PDFDocument({
         margin: 42,
         compress: true,
@@ -89,13 +165,13 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       doc.on('error', reject);
 
       const isComp = strictTrue(invoiceData.isCompensation);
-      const rawStatus = cleanText(invoiceData.status ?? invoiceData.resultCode, '', 40).toUpperCase();
-      const isPaid = isComp || ['SUCCESS', 'PAID', '00', 'LUNAS'].includes(rawStatus);
-      const expiryMs = typeof invoiceData.expiresAt === 'number' ? invoiceData.expiresAt : Date.parse(String(invoiceData.expiresAt || ''));
+      const rawStatus = cleanText(invoiceData.status ?? invoiceData.resultCode, '', 40).toUpperCase().replace(/[\s-]+/g, '_');
+      const isPaid = isComp || ['SUCCESS', 'PAID', '0', '00', 'LUNAS', 'SETTLEMENT', 'CAPTURE', 'COMPLETED', 'SELESAI'].includes(rawStatus);
+      const expiryMs = dateMs(invoiceData.expiresAt);
       const isExpired =
-        ['EXPIRED', 'KEDALUWARSA'].includes(rawStatus) ||
+        ['EXPIRED', 'KEDALUWARSA', 'EXPIRE'].includes(rawStatus) ||
         (!isPaid && rawStatus === 'PENDING' && Number.isFinite(expiryMs) && expiryMs < Date.now());
-      const isFailed = ['FAILED', 'GAGAL', '02'].includes(rawStatus);
+      const isFailed = ['FAILED', 'GAGAL', '2', '02', 'CANCELLED', 'CANCELED', 'DIBATALKAN'].includes(rawStatus);
       const watermark = isPaid ? 'LUNAS' : isExpired ? 'KEDALUWARSA' : isFailed ? 'GAGAL' : 'BELUM LUNAS';
       const statusLabel = isPaid ? 'LUNAS / PAID' : isExpired ? 'KEDALUWARSA / EXPIRED' : isFailed ? 'GAGAL / FAILED' : 'MENUNGGU PEMBAYARAN / PENDING';
       const statusColor = isPaid ? '#059669' : isExpired || isFailed ? '#DC2626' : '#D97706';
@@ -136,24 +212,24 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       const rows: Array<[string, string]> = [
         ['Nomor tagihan / Invoice no.', cleanText(invoiceData.merchantOrderId, '-', 80)],
         ...(cleanText(invoiceData.reference, '', 80) ? [['Referensi pembayaran / Payment ref.', cleanText(invoiceData.reference, '', 80)] as [string, string]] : []),
-        ['Tanggal terbit / Issued', fmtDateWib(invoiceData.createdAt || invoiceData.paidAt || Date.now())],
+        ['Tanggal terbit / Issued', fmtDateWib(Number.isFinite(dateMs(invoiceData.createdAt)) ? invoiceData.createdAt : Number.isFinite(dateMs(invoiceData.paidAt)) ? invoiceData.paidAt : Date.now())],
         ...(isPaid && invoiceData.paidAt
           ? [['Tanggal lunas / Paid at', fmtDateWib(invoiceData.paidAt)] as [string, string]]
           : []),
         ...(!isPaid && invoiceData.expiresAt
           ? [['Batas pembayaran / Pay before', fmtDateWib(invoiceData.expiresAt)] as [string, string]]
           : []),
-        ['Pelanggan / Customer', `${cleanText(invoiceData.customerName, cleanText(invoiceData.email))} (${cleanText(invoiceData.email, '-', 120)})`],
+        ['Pelanggan / Customer', `${cleanText(invoiceData.customerName, cleanText(invoiceData.email))} (${cleanEmailInput(invoiceData.email) || cleanText(invoiceData.email, '-', 120)})`],
         ['Paket langganan / Plan', cleanInvoiceLabel(invoiceData.planName || '-')],
         ['Metode pembayaran / Payment method', cleanInvoiceLabel(invoiceData.paymentMethodName)],
       ];
-      const paymentType = String(invoiceData.paymentType || '').toLowerCase();
-      if (paymentType === 'retail' && (invoiceData.paymentCode || invoiceData.vaNumber)) {
+      const paymentType = foldText(invoiceData.paymentType).trim().toLowerCase();
+      if (paymentType === 'retail' && cleanText(invoiceData.paymentCode || invoiceData.vaNumber, '', 60)) {
         rows.push(['Kode bayar gerai / Retail payment code', cleanText(invoiceData.paymentCode || invoiceData.vaNumber, '-', 60)]);
-      } else if (invoiceData.vaNumber) {
+      } else if (cleanText(invoiceData.vaNumber, '', 60)) {
         rows.push(['Nomor akun virtual / Virtual account', cleanText(invoiceData.vaNumber, '-', 60)]);
       }
-      const bonusDays = parseAmount(invoiceData.bonusDays);
+      const bonusDays = parseDays(invoiceData.bonusDays);
       if (isComp && bonusDays > 0 && bonusDays <= 3650) rows.push(['Tambahan masa aktif / Bonus days', `+${bonusDays} hari (days)`]);
       if (invoiceData.reason) rows.push(['Keterangan / Note', cleanInvoiceLabel(invoiceData.reason)]);
       if (invoiceData.newExpiresAt) {
@@ -180,7 +256,7 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
       doc.font('Helvetica').fontSize(9).fillColor('#475569')
         .text(isPaid ? 'Total pembayaran / Total paid' : 'Total tagihan / Total due', left + 12, y + 7);
       doc.font('Helvetica-Bold').fontSize(15).fillColor('#0F172A')
-        .text(isComp ? 'Rp 0 (kompensasi / compensation)' : `Rp ${parseAmount(invoiceData.amount).toLocaleString('id-ID')}`, left + 12, y + 19);
+        .text(isComp ? 'Rp 0 (kompensasi / compensation)' : parseAmount(invoiceData.amount) > 0 ? `Rp ${parseAmount(invoiceData.amount).toLocaleString('id-ID')}` : 'Rp -', left + 12, y + 19);
       doc.font('Helvetica-Bold').fontSize(11).fillColor(statusColor)
         .text(watermark, left, y + 14, { width: width - 12, align: 'right' });
       y += 54;
@@ -198,7 +274,7 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
         y += 12;
         const lines: string[] = [];
         if (cleanText(options.address, '', 200)) lines.push(cleanText(options.address, '', 200));
-        if (cleanText(options.contactEmail, '', 120)) lines.push(cleanText(options.contactEmail, '', 120));
+        if (cleanEmailInput(options.contactEmail)) lines.push(cleanEmailInput(options.contactEmail));
         for (const s of socials) lines.push(`${s.label}: ${s.username}`);
         doc.font('Helvetica').fontSize(8.5).fillColor('#475569');
         for (const line of lines) {
@@ -225,22 +301,26 @@ export const generateInvoicePDFBuffer = (invoiceData: any, options: InvoicePdfOp
 
 export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool?: any) => {
   try {
-    const cfg = await getEmailConfig(pool);
-    const templates = await getEmailTemplates(pool);
-    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
-    const tpl = templates.invoice;
+    invoiceData = invoiceData && typeof invoiceData === 'object' ? invoiceData : {};
+    const recipient = cleanEmailInput(userEmail);
+    if (!recipient) return { success: false, error: 'Alamat email penerima tidak valid' };
+    const cfg = (await getEmailConfig(pool)) || {};
+    const appName = cleanText(cfg.appName, 'Portal Uang', 80);
+    const templates = (await getEmailTemplates(pool)) || {};
+    const lang = await resolveEmailLanguage(pool, recipient, invoiceData);
+    const tpl = templates.invoice || {};
     if (templateDisabled(tpl)) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
     }
 
     const vars: Record<string, string> = {
-      name: cleanText(invoiceData.customerName, cleanText(userEmail, '-', 120), 120),
-      email: String(userEmail),
+      name: cleanText(invoiceData.customerName, recipient, 120),
+      email: recipient,
       planName: cleanInvoiceLabel(invoiceData.planName || 'Pro'),
       amount: parseAmount(invoiceData.amount).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: cleanText(invoiceData.merchantOrderId, '-', 80),
-      appName: cfg.appName,
-      appVersion: cfg.appVersion,
+      appName,
+      appVersion: cleanText(cfg.appVersion, '', 40),
       appUrl: safeAppUrl(cfg.appUrl),
     };
     const localized = localizedEmailTemplate(tpl, lang);
@@ -249,36 +329,40 @@ export const sendInvoiceEmail = async (userEmail: string, invoiceData: any, pool
     const plainBody = renderTemplateText(localized.body, vars, false) + (lang === 'en' ? '\n\nYour Portal Uang invoice PDF is available in Profile & Subscription. The file is encrypted and opens only with your Portal Uang PIN; set your PIN there first if you have not yet.' : '\n\nFile PDF invoice Portal Uang tersedia di menu Profil & Langganan. File terenkripsi dan hanya terbuka dengan PIN Portal Uang kamu; buat PIN dulu di menu itu bila belum ada.');
 
     const result = await sendEmail(pool, {
-      to: userEmail,
+      to: recipient,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, textToHtmlParagraphs(plainBody), safeAppUrl(cfg.appUrl), lang),
+      html: wrapEmailLayout(appName, title, textToHtmlParagraphs(plainBody), safeAppUrl(cfg.appUrl), lang),
     });
 
     if (result && result.success === true) {
-      console.log(`[Email Service] Invoice sent via ${result.provider} to ${userEmail}`);
+      console.log(`[Email Service] Invoice sent via ${result.provider} to ${maskEmail(recipient)}`);
     } else {
-      console.warn(`[Email Service] Could not send invoice to ${userEmail}: ${result.error}`);
+      console.warn(`[Email Service] Could not send invoice to ${maskEmail(recipient)}: ${result?.error}`);
     }
-    return result;
+    return normalizeResult(result);
   } catch (error) {
-    console.error(`[Email Service] Failed to send invoice to ${userEmail}:`, error);
+    console.error(`[Email Service] Failed to send invoice to ${maskEmail(recipient)}:`, error);
     return { success: false, error: String(error) };
   }
 };
 
 export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: any, pool?: any) => {
   try {
-    const cfg = await getEmailConfig(pool);
-    const templates = await getEmailTemplates(pool);
-    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
-    const tpl = templates.checkout_invoice;
+    invoiceData = invoiceData && typeof invoiceData === 'object' ? invoiceData : {};
+    const recipient = cleanEmailInput(userEmail);
+    if (!recipient) return { success: false, error: 'Alamat email penerima tidak valid' };
+    const cfg = (await getEmailConfig(pool)) || {};
+    const appName = cleanText(cfg.appName, 'Portal Uang', 80);
+    const templates = (await getEmailTemplates(pool)) || {};
+    const lang = await resolveEmailLanguage(pool, recipient, invoiceData);
+    const tpl = templates.checkout_invoice || {};
     if (templateDisabled(tpl)) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
     }
 
     let instructionParts: string[] = [];
-    const retailCode = cleanText(invoiceData.paymentCode || (invoiceData.paymentType === 'retail' ? invoiceData.vaNumber : ''), '', 60) || undefined;
+    const retailCode = cleanText(invoiceData.paymentCode || (foldText(invoiceData.paymentType).trim().toLowerCase() === 'retail' ? invoiceData.vaNumber : ''), '', 60) || undefined;
     if (retailCode) {
       instructionParts.push(lang === 'en' ? `Retail outlet payment code: ${retailCode}` : `Kode Pembayaran Gerai Retail: ${retailCode}`);
       instructionParts.push(lang === 'en' ? `Show this payment code to the cashier at the nearest ${cleanInvoiceLabel(invoiceData.paymentMethodName || 'retail outlet')} before it expires.` : `Tunjukkan kode pembayaran di atas kepada kasir gerai ${cleanInvoiceLabel(invoiceData.paymentMethodName || 'Retail')} terdekat sebelum masa berlaku berakhir.`);
@@ -293,15 +377,15 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
     instructionParts.push(lang === 'en' ? `Invoice payment page: ${checkoutUrl}` : `Halaman Pembayaran Invoice: ${checkoutUrl}`);
 
     const vars: Record<string, string> = {
-      name: cleanText(invoiceData.customerName, cleanText(userEmail, '-', 120), 120),
-      email: String(userEmail),
+      name: cleanText(invoiceData.customerName, recipient, 120),
+      email: recipient,
       planName: cleanInvoiceLabel(invoiceData.planName || 'Pro'),
       amount: parseAmount(invoiceData.amount).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: cleanText(invoiceData.merchantOrderId, '-', 80),
       paymentMethodName: cleanInvoiceLabel(invoiceData.paymentMethodName || invoiceData.paymentMethod),
       paymentInstruction: instructionParts.join('\n'),
-      appName: cfg.appName,
-      appVersion: cfg.appVersion,
+      appName,
+      appVersion: cleanText(cfg.appVersion, '', 40),
       appUrl: safeAppUrl(cfg.appUrl),
     };
 
@@ -317,20 +401,20 @@ export const sendCheckoutInvoiceEmail = async (userEmail: string, invoiceData: a
     `;
 
     const result = await sendEmail(pool, {
-      to: userEmail,
+      to: recipient,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, safeAppUrl(cfg.appUrl), lang),
+      html: wrapEmailLayout(appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, safeAppUrl(cfg.appUrl), lang),
     });
 
     if (result && result.success === true) {
-      console.log(`[Email Service] Checkout invoice sent via ${result.provider} to ${userEmail}`);
+      console.log(`[Email Service] Checkout invoice sent via ${result.provider} to ${maskEmail(recipient)}`);
     } else {
-      console.warn(`[Email Service] Could not send checkout invoice to ${userEmail}: ${result.error}`);
+      console.warn(`[Email Service] Could not send checkout invoice to ${maskEmail(recipient)}: ${result?.error}`);
     }
-    return result;
+    return normalizeResult(result);
   } catch (error) {
-    console.error(`[Email Service] Failed to send checkout invoice to ${userEmail}:`, error);
+    console.error(`[Email Service] Failed to send checkout invoice to ${maskEmail(recipient)}:`, error);
     return { success: false, error: String(error) };
   }
 };
@@ -342,10 +426,14 @@ export const sendPaymentStatusEmail = async (
   pool?: any
 ) => {
   try {
-    const cfg = await getEmailConfig(pool);
-    const templates = await getEmailTemplates(pool);
-    const lang = await resolveEmailLanguage(pool, userEmail, invoiceData);
-    const tpl = templates.payment_status;
+    invoiceData = invoiceData && typeof invoiceData === 'object' ? invoiceData : {};
+    const recipient = cleanEmailInput(userEmail);
+    if (!recipient) return { success: false, error: 'Alamat email penerima tidak valid' };
+    const cfg = (await getEmailConfig(pool)) || {};
+    const appName = cleanText(cfg.appName, 'Portal Uang', 80);
+    const templates = (await getEmailTemplates(pool)) || {};
+    const lang = await resolveEmailLanguage(pool, recipient, invoiceData);
+    const tpl = templates.payment_status || {};
     if (templateDisabled(tpl)) {
       return { success: true, messageId: 'skipped_disabled_by_admin' };
     }
@@ -360,16 +448,16 @@ export const sendPaymentStatusEmail = async (
         : 'Transaksi tidak dapat diselesaikan atau dibatalkan sebelum pelunasan.';
 
     const vars: Record<string, string> = {
-      name: cleanText(invoiceData.customerName, cleanText(userEmail, '-', 120), 120),
-      email: String(userEmail),
+      name: cleanText(invoiceData.customerName, recipient, 120),
+      email: recipient,
       planName: cleanInvoiceLabel(invoiceData.planName || 'Pro'),
       amount: parseAmount(invoiceData.amount).toLocaleString(lang === 'en' ? 'en-GB' : 'id-ID'),
       invoiceId: cleanText(invoiceData.merchantOrderId, '-', 80),
       paymentMethodName: cleanInvoiceLabel(invoiceData.paymentMethodName || invoiceData.paymentMethod),
       statusLabel,
       statusDetail,
-      appName: cfg.appName,
-      appVersion: cfg.appVersion,
+      appName,
+      appVersion: cleanText(cfg.appVersion, '', 40),
       appUrl: safeAppUrl(cfg.appUrl),
     };
 
@@ -386,18 +474,18 @@ export const sendPaymentStatusEmail = async (
     `;
 
     const result = await sendEmail(pool, {
-      to: userEmail,
+      to: recipient,
       subject,
       text: plainBody,
-      html: wrapEmailLayout(cfg.appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, safeAppUrl(cfg.appUrl), lang),
+      html: wrapEmailLayout(appName, title, `${textToHtmlParagraphs(plainBody)}${ctaHtml}`, safeAppUrl(cfg.appUrl), lang),
     });
 
     if (result && result.success === true) {
-      console.log(`[Email Service] Payment status (${status}) sent via ${result.provider} to ${userEmail}`);
+      console.log(`[Email Service] Payment status (${status}) sent via ${result.provider} to ${maskEmail(recipient)}`);
     }
-    return result;
+    return normalizeResult(result);
   } catch (error) {
-    console.error(`[Email Service] Failed sending payment status (${status}) to ${userEmail}:`, error);
+    console.error(`[Email Service] Failed sending payment status (${status}) to ${maskEmail(recipient)}:`, error);
     return { success: false, error: String(error) };
   }
 };
@@ -415,16 +503,21 @@ export const sendCompensationEmail = async (
   pool?: any
 ) => {
   try {
-    const cfg = await getEmailConfig(pool);
-    const lang = await resolveEmailLanguage(pool, userEmail, data);
-    const bonusDays = Math.min(3650, parseAmount(data.bonusDays));
-    const reason = cleanText(data.reason, '-', 300);
+    data = data && typeof data === 'object' ? data : ({} as any);
+    const recipient = cleanEmailInput(userEmail);
+    if (!recipient) return { success: false, error: 'Alamat email penerima tidak valid' };
+    const bonusDays = parseDays(data.bonusDays);
+    if (bonusDays <= 0) return { success: false, error: 'Tambahan masa aktif kompensasi tidak valid' };
+    const cfg = (await getEmailConfig(pool)) || {};
+    const appName = cleanText(cfg.appName, 'Portal Uang', 80);
+    const lang = await resolveEmailLanguage(pool, recipient, data);
+    const reason = cleanInvoiceLabel(data.reason);
     const expiryFormatted = fmtDateWib(data.newExpiresAt, true);
 
     const plainBody = (lang === 'en' ? [
-      `Hello ${cleanText(data.customerName, cleanText(userEmail, '-', 120), 120)},`,
+      `Hello ${cleanText(data.customerName, recipient, 120)},`,
       ``,
-      `As appreciation and compensation for ${cfg.appName} system maintenance/updates, we have added +${bonusDays} days to your subscription.`,
+      `As appreciation and compensation for ${appName} system maintenance/updates, we have added +${bonusDays} days to your subscription.`,
       ``,
       `Compensation details:`,
       `- Extra duration: +${bonusDays} days`,
@@ -433,11 +526,11 @@ export const sendCompensationEmail = async (
       data.invoiceData?.merchantOrderId ? `- Compensation invoice number: ${cleanText(data.invoiceData.merchantOrderId, '-', 80)} (Rp 0 / PAID)` : '',
       ``,
       `The compensation invoice is available in your Profile and Subscription menu.`,
-      `Thank you for your trust and patience while using ${cfg.appName}.`,
+      `Thank you for your trust and patience while using ${appName}.`,
     ] : [
-      `Halo ${cleanText(data.customerName, cleanText(userEmail, '-', 120), 120)},`,
+      `Halo ${cleanText(data.customerName, recipient, 120)},`,
       ``,
-      `Sebagai bentuk apresiasi dan kompensasi atas pemeliharaan/pembaruan sistem ${cfg.appName}, kami telah menambahkan masa aktif langgananmu sebanyak +${bonusDays} Hari.`,
+      `Sebagai bentuk apresiasi dan kompensasi atas pemeliharaan/pembaruan sistem ${appName}, kami telah menambahkan masa aktif langgananmu sebanyak +${bonusDays} Hari.`,
       ``,
       `Rincian Kompensasi:`,
       `- Tambahan Durasi: +${bonusDays} Hari`,
@@ -446,7 +539,7 @@ export const sendCompensationEmail = async (
       data.invoiceData?.merchantOrderId ? `- Nomor tagihan kompensasi: ${cleanText(data.invoiceData.merchantOrderId, '-', 80)} (Rp 0 / LUNAS)` : '',
       ``,
       `Tagihan kompensasi sudah tersedia di menu Profil dan Langganan pada akunmu.`,
-      `Terima kasih atas kepercayaan dan kesabaranmu menggunakan ${cfg.appName}.`,
+      `Terima kasih atas kepercayaan dan kesabaranmu menggunakan ${appName}.`,
     ])
       .filter(Boolean)
       .join('\n');
@@ -454,11 +547,11 @@ export const sendCompensationEmail = async (
     const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [];
 
     const result = await sendEmail(pool, {
-      to: userEmail,
-      subject: lang === 'en' ? `[${cfg.appName}] Subscription Compensation +${bonusDays} Days` : `[${cfg.appName}] Kompensasi Perpanjangan Langganan +${bonusDays} Hari`,
+      to: recipient,
+      subject: lang === 'en' ? `[${appName}] Subscription Compensation +${bonusDays} Days` : `[${appName}] Kompensasi Perpanjangan Langganan +${bonusDays} Hari`,
       text: plainBody,
       html: wrapEmailLayout(
-        cfg.appName,
+        appName,
         lang === 'en' ? `Subscription Compensation +${bonusDays} Days Active` : `Kompensasi Langganan +${bonusDays} Hari Aktif`,
         textToHtmlParagraphs(plainBody),
         safeAppUrl(cfg.appUrl),
@@ -467,9 +560,9 @@ export const sendCompensationEmail = async (
       attachments: attachments.length > 0 ? attachments : undefined,
     });
 
-    return result;
+    return normalizeResult(result);
   } catch (error) {
-    console.error(`[Email Service] Failed sending compensation email to ${userEmail}:`, error);
+    console.error(`[Email Service] Failed sending compensation email to ${maskEmail(recipient)}:`, error);
     return { success: false, error: String(error) };
   }
 };

@@ -34,11 +34,32 @@ const CHART_COLORS = ['#2563EB', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#0
 // sumbu meloncat atau batang terbalik. String tergrup sah dari data
 // lama ("49.000", "Rp 349.000,00", "49,000") tetap terbaca benar;
 // hex/notasi ilmiah ditolak jadi 0, selaras parser nominal lane lain.
+// Digit non-Latin (Arab-Indic/Devanagari/Bengali/Thai) hasil salin-tempel
+// impor tidak dilipat NFKC; tanpa ini nominal sah terbaca 0 di grafik.
+const foldDigits = (s: string): string =>
+  s.replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (ch) => {
+    const code = ch.codePointAt(0) || 48;
+    const zero = code >= 0x0e50 ? 0x0e50 : code >= 0x09e6 ? 0x09e6 : code >= 0x0966 ? 0x0966 : code >= 0x06f0 ? 0x06f0 : 0x0660;
+    return String(code - zero);
+  });
+
+const SUFFIX_MULTIPLIER: Record<string, number> = {
+  rb: 1e3, ribu: 1e3, k: 1e3, jt: 1e6, juta: 1e6, miliar: 1e9, milyar: 1e9,
+};
+
 const chartAmount = (val: unknown): number => {
   if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : 0;
   if (typeof val !== 'string') return 0;
-  const s = val.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+  const s = foldDigits(val.normalize('NFKC'))
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, '').trim()
     .replace(/^(?:rp\.?|idr)\s*/i, '').replace(/\s*(?:rupiah)$/i, '').trim();
+  // Singkatan nominal data lama/impor ("50rb", "1,5jt", "2 miliar")
+  // sebelumnya terbaca 0 sehingga batang/irisan hilang diam-diam.
+  const suffixed = s.match(/^\+?(\d+(?:[.,]\d{1,3})?)\s*(rb|ribu|k|jt|juta|miliar|milyar)$/i);
+  if (suffixed) {
+    const n = Number(suffixed[1].replace(',', '.')) * SUFFIX_MULTIPLIER[suffixed[2].toLowerCase()];
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
   if (!/^\+?\d{1,3}(?:[., ]\d{3})+(?:[.,]\d{1,2})?$|^\+?\d+(?:[.,]\d{1,2})?$/.test(s)) return 0;
   const grouped = s.replace(/^\+/, '').replace(/[., ](?=\d{3}(?:[., ]|$))/g, '');
   const n = Number(grouped.replace(',', '.'));
@@ -47,7 +68,12 @@ const chartAmount = (val: unknown): number => {
 
 const cleanLabel = (val: unknown, fallback: string): string => {
   if (typeof val !== 'string') return fallback;
-  const s = val.replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, '').trim();
+  // NFKC melipat fullwidth; bidi override salin-tempel dulu lolos dan
+  // bisa membalik tampilan label bulan/kategori di tooltip + aria.
+  const s = val.normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return s ? Array.from(s).slice(0, 40).join('') : fallback;
 };
 
@@ -152,17 +178,30 @@ export const ExpenseDonutChart: React.FC<{ data: ExpenseSlice[] }> = ({ data }) 
     // Nama kategori sama digabung satu irisan (sebelumnya dua irisan
     // terbaca sebagai kategori berbeda di tooltip), nama non-string
     // tidak tampil "[object Object]".
-    const byName = new Map<string, number>();
+    // Kunci gabung dinormalisasi: "Makanan", " makanan ", dan fullwidth
+    // adalah kategori yang sama; sebelumnya jadi irisan terpisah.
+    const byName = new Map<string, { name: string; value: number }>();
     for (const slice of Array.isArray(data) ? data : []) {
       if (!slice || typeof slice !== 'object') continue;
       const value = chartAmount(slice.value);
       if (value <= 0) continue;
       const name = cleanLabel(slice.name, 'Lainnya');
-      byName.set(name, (byName.get(name) || 0) + value);
+      const key = name.toLowerCase();
+      const existing = byName.get(key);
+      if (existing) existing.value += value;
+      else byName.set(key, { name, value });
     }
-    return Array.from(byName, ([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 12);
+    const sorted = Array.from(byName.values()).sort((a, b) => b.value - a.value);
+    if (sorted.length <= 12) return sorted;
+    // Irisan ke-13 dst sebelumnya dibuang diam-diam: persen tooltip dan
+    // ringkasan aria dihitung dari total yang lebih kecil dari aslinya.
+    // Sisa digabung ke "Lainnya" agar total tetap utuh.
+    const top = sorted.slice(0, 11);
+    const restTotal = sorted.slice(11).reduce((sum, s) => sum + s.value, 0);
+    const lainnya = top.find((s) => s.name.toLowerCase() === 'lainnya');
+    if (lainnya) lainnya.value += restTotal;
+    else top.push({ name: 'Lainnya', value: restTotal });
+    return top.sort((a, b) => b.value - a.value);
   }, [data]);
   const total = safeData.reduce((sum, s) => sum + s.value, 0);
   return (

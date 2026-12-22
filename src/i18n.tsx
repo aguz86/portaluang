@@ -11,9 +11,17 @@ export type Language = 'id' | 'en';
 const LANG_KEY = 'portaluang_language';
 const LANG_EVENT = 'portaluang-language-change';
 
+const FORMAT_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
+function cleanToken(raw: unknown): string {
+  return typeof raw === 'string' ? raw.normalize('NFKC').replace(FORMAT_CHARS, '').trim().toLowerCase() : '';
+}
+
 export function normalizeLanguage(raw?: string | null): Language {
-  /* Nilai server lama bisa berbentuk locale penuh ("en-US"/"en_GB"). */
-  return typeof raw === 'string' && /^en($|[-_])/.test(raw.trim().toLowerCase()) ? 'en' : 'id';
+  /* Nilai server lama bisa berbentuk locale penuh ("en-US"/"en_GB"),
+     nama bahasa ("English"), atau salin-tempel fullwidth/zero-width
+     ("ｅｎ") yang dulu jatuh ke ID walau pilihan user EN. */
+  const value = cleanToken(raw);
+  return /^(en|eng|english)($|[-_.])/.test(value) ? 'en' : 'id';
 }
 
 function currentUserEmail(): string | null {
@@ -23,30 +31,48 @@ function currentUserEmail(): string | null {
   return identity.key || null;
 }
 
+function cleanPathname(pathname: unknown): string {
+  if (typeof pathname !== 'string') return '/';
+  let path = pathname.normalize('NFKC').replace(FORMAT_CHARS, '');
+  try { path = decodeURIComponent(path); } catch { /* biarkan apa adanya */ }
+  path = `/${path.replace(/^\/+/, '')}`.replace(/\/{2,}/g, '/');
+  return path.toLowerCase();
+}
+
 export function languageScope(pathname: string): string {
-  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const host = typeof window !== 'undefined'
+    ? window.location.hostname.toLowerCase().replace(/\.$/, '') : '';
+  const path = cleanPathname(pathname);
+  const inArea = (base: string) => path === base || path.startsWith(`${base}/`);
+  /* Pathname kapital/ter-encode ("/APP", "/%61ffiliate") dulu jatuh scope
+     landing sehingga bahasa per user bocor/berubah; host titik akar FQDN
+     affiliate juga dulu tidak dikenali. */
   const userArea = host === 'affiliate.portaluang.id'
-    || pathname.startsWith('/app') || pathname.startsWith('/affiliate') || pathname.startsWith('/checkout');
+    || inArea('/app') || inArea('/affiliate') || inArea('/checkout');
   const email = userArea ? currentUserEmail() : null;
   return email ? `user:${email}` : 'landing';
 }
 
 export function getStoredLanguage(scope: string): Language {
+  const safeScope = typeof scope === 'string' && scope ? scope : 'landing';
   try {
-    const own = localStorage.getItem(`${LANG_KEY}:${scope}`);
+    const own = localStorage.getItem(`${LANG_KEY}:${safeScope}`);
     if (own) return normalizeLanguage(own);
     // Area user/afiliasi yang belum pernah memilih bahasa mengikuti pilihan
     // landing terakhir, supaya toggle EN tidak kembali Indonesia saat pindah
     // halaman. Pilihan eksplisit tetap tersimpan per user.
-    if (scope !== 'landing') return normalizeLanguage(localStorage.getItem(`${LANG_KEY}:landing`));
+    if (safeScope !== 'landing') return normalizeLanguage(localStorage.getItem(`${LANG_KEY}:landing`));
     return 'id';
   } catch { return 'id'; }
 }
 
 export function persistLanguage(lang: Language, scope: string) {
+  const safeLang = normalizeLanguage(lang);
+  const safeScope = typeof scope === 'string' && scope ? scope : 'landing';
+  try { localStorage.setItem(`${LANG_KEY}:${safeScope}`, safeLang); } catch { /* kuota/privat */ }
+  /* Event tetap dikirim walau penyimpanan gagal, agar tab ini konsisten. */
   try {
-    localStorage.setItem(`${LANG_KEY}:${scope}`, lang);
-    window.dispatchEvent(new CustomEvent(LANG_EVENT, { detail: { lang, scope } }));
+    window.dispatchEvent(new CustomEvent(LANG_EVENT, { detail: { lang: safeLang, scope: safeScope } }));
   } catch { /* abaikan */ }
 }
 
@@ -181,12 +207,31 @@ interface LanguageContextValue {
 }
 
 function safeFormatNumber(value: number, locale: string): string {
-  return (typeof value === 'number' && Number.isFinite(value) ? value : 0).toLocaleString(locale);
+  /* Runtime bisa menerima string tergrup ("49.000") dari payload server;
+     dulu tampil 0. Boolean/hex/notasi ilmiah tetap 0. */
+  const raw: unknown = value;
+  let num = typeof raw === 'number' && Number.isFinite(raw) ? raw : Number.NaN;
+  if (!Number.isFinite(num) && typeof raw === 'string') {
+    const text = raw.normalize('NFKC').replace(FORMAT_CHARS, '').trim()
+      .replace(/^(?:rp|idr)\s*/i, '').replace(/,-$/, '');
+    if (/^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(text)) num = Number(text.replace(/\./g, '').replace(',', '.'));
+    else if (/^-?\d+(?:[.,]\d+)?$/.test(text)) num = Number(text.replace(',', '.'));
+  }
+  return (Number.isFinite(num) ? num : 0).toLocaleString(locale);
 }
 function safeFormatDate(value: Date | string, locale: string, options?: Intl.DateTimeFormatOptions): string {
   /* Runtime bisa menerima epoch angka; opsi rusak (timeZone tidak sah)
-     sebelumnya melempar RangeError dan menjatuhkan halaman pemanggil. */
+     sebelumnya melempar RangeError dan menjatuhkan halaman pemanggil.
+     Tanggal ISO mustahil ("2026-02-31") dulu di-rollover Date ke 3 Mar. */
   const raw: unknown = value;
+  if (typeof raw === 'string') {
+    const iso = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/);
+    if (iso) {
+      const [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+      const probe = new Date(Date.UTC(y, m - 1, d));
+      if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return '';
+    }
+  }
   const date = raw instanceof Date ? raw
     : typeof raw === 'number' && Number.isFinite(raw) ? new Date(raw)
     : typeof raw === 'string' && raw.trim() ? new Date(raw)
@@ -375,7 +420,9 @@ function escapeRegExp(text: string): string {
 /* Angka Rupiah: pemisah ribuan mengikuti locale EN (1.000.000 -> 1,000,000),
    mata uang tetap Rp/IDR. Hanya pola berawalan Rp/IDR yang diubah. */
 function localizeAmounts(text: string): string {
-  return text.replace(/\b(Rp|IDR)\s?(-?\d{1,3}(?:\.\d{3})+(?:,\d+)?|-?\d+,\d+)\b/g, (_m, cur, num) => {
+  /* Ekor ",-" khas Indonesia ikut dibuang di EN ("Rp49.000,-" dulu jadi
+     "Rp 49,000,-"). */
+  return text.replace(/\b(Rp|IDR)\s?(-?\d{1,3}(?:\.\d{3})+(?:,\d+)?|-?\d+,\d+)(?:,-)?(?!\d)/g, (_m, cur, num) => {
     const normalized = String(num).replace(/\./g, ',').replace(/,(\d{1,2})$/, '.$1');
     return `${cur} ${normalized}`;
   });
@@ -518,7 +565,8 @@ function restoreOriginals() {
    yang sekaligus mengembalikan teks Indonesia asli. */
 function startAutoTranslate(): () => void {
   if (typeof document === 'undefined') return () => {};
-  if (window.location.pathname.startsWith('/admin')) return () => {};
+  const path = cleanPathname(window.location.pathname);
+  if (path === '/admin' || path.startsWith('/admin/')) return () => {};
   originalTitle = document.title;
   const applyTitle = () => {
     const translated = translateTextToEnglish(originalTitle || document.title);
@@ -580,9 +628,17 @@ function startAutoTranslate(): () => void {
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
   const scope = languageScope(location.pathname);
-  const [lang, setLang] = useState<Language>(() => getStoredLanguage(scope));
+  const [state, setState] = useState<{ scope: string; lang: Language }>(
+    () => ({ scope, lang: getStoredLanguage(scope) }),
+  );
+  /* Scope berganti (landing <-> user): bahasa scope lama tidak boleh
+     tampil sesaat sebelum effect jalan (flash + auto-translate salah). */
+  const lang = state.scope === scope ? state.lang : getStoredLanguage(scope);
+  const setLang = useCallback((next: Language) => {
+    setState({ scope, lang: normalizeLanguage(next) });
+  }, [scope]);
 
-  useEffect(() => { setLang(getStoredLanguage(scope)); }, [scope]);
+  useEffect(() => { setState({ scope, lang: getStoredLanguage(scope) }); }, [scope]);
   useEffect(() => { document.documentElement.lang = lang === 'en' ? 'en' : 'id'; }, [lang]);
   useEffect(() => {
     if (lang !== 'en') return undefined;
@@ -600,7 +656,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     /* Tab lain mengubah bahasa scope yang sama: ikut berubah tanpa reload.
        Scope user lain/landing tidak ikut, jadi bahasa tidak bocor. */
     const onStorage = (e: StorageEvent) => {
-      if (e.key === `${LANG_KEY}:${scope}`) setLang(normalizeLanguage(e.newValue));
+      /* clear() di tab lain: e.key null, bahasa lama jangan menetap. */
+      if (e.key === null) setLang(getStoredLanguage(scope));
+      else if (e.key === `${LANG_KEY}:${scope}`) setLang(normalizeLanguage(e.newValue));
     };
     window.addEventListener('storage', onStorage);
     return () => {

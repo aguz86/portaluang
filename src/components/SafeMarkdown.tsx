@@ -34,17 +34,81 @@ const extractTextFromReactNode = (node: React.ReactNode): string => {
   return '';
 };
 
+const FORMAT_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
+
+/** Teks atribut (title/alt): buang kontrol/bidi/format, cap per code point. */
+const cleanText = (value: unknown, max: number): string =>
+  typeof value === 'string'
+    ? Array.from(
+        value
+          .normalize('NFKC')
+          .replace(FORMAT_CHARS, '')
+          .replace(/[\u0000-\u001f\u007f]/g, ' ')
+          .trim()
+      )
+        .slice(0, max)
+        .join('')
+        .trim()
+    : '';
+
+const isPrivateHost = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+  // IPv6: hostname URL menyertakan kurung siku ("[::1]").
+  const v6 = host.replace(/^\[|\]$/g, '');
+  if (v6 === '::1' || v6 === '::') return true;
+  const first = v6.split(':')[0];
+  const firstVal = /^[0-9a-f]{1,4}$/.test(first) ? parseInt(first, 16) : NaN;
+  // fc00::/7 unik-lokal dan fe80::/10 link-local bukan host publik.
+  if ((firstVal & 0xfe00) === 0xfc00 || (firstVal & 0xffc0) === 0xfe80 || (firstVal & 0xffc0) === 0xfec0) return true;
+  // Mapped IPv4 "::ffff:7f00:1" (= 127.0.0.1) sesudah normalisasi URL.
+  const mapped = v6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mapped) {
+    const hi = parseInt(mapped[1], 16);
+    const lo = parseInt(mapped[2], 16);
+    return isPrivateHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  return false;
+};
+
 /**
  * URL konten CMS lebih ketat dari isSafeUrl umum:
  * - "/\host-lain" dan "//host-lain" ditolak (browser membacanya
  *   sebagai protocol-relative ke host lain).
  * - backslash dan karakter kontrol di mana pun ditolak.
  * - skema hanya http/https/mailto/tel; path relatif/fragment boleh.
+ * - selaras isSafeUrl (CMS security v43): kredensial tertanam
+ *   ("https://portal-uang@host-lain") dan host lokal/privat ditolak —
+ *   tautan/gambar markdown tidak melewati hook sanitizeHtml, jadi
+ *   gerbangnya di sini. Bentuk IP desimal/heksa ("http://2130706433")
+ *   dinormalisasi URL menjadi 127.0.0.1 lalu ikut tertolak.
+ * - salin-tempel fullwidth/zero-width dinormalisasi NFKC dulu.
  */
 const parseContentUrl = (raw: unknown): { href: string; external: boolean } | null => {
   if (typeof raw !== 'string') return null;
-  const href = raw.trim();
-  if (!href || /[\u0000-\u0020\u007f\\]/.test(href)) return null;
+  const href = raw.normalize('NFKC').replace(FORMAT_CHARS, '').trim();
+  if (!href || href.length > 2048 || /[\u0000-\u0020\u007f\\]/.test(href)) return null;
   if (href.startsWith('//')) return null;
   if (href.startsWith('#') || href.startsWith('?')) return { href, external: false };
   if (href.startsWith('/')) return { href, external: false };
@@ -52,11 +116,43 @@ const parseContentUrl = (raw: unknown): { href: string; external: boolean } | nu
   const scheme = href.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
   if (scheme) {
     if (!['http', 'https', 'mailto', 'tel'].includes(scheme)) return null;
-    if (scheme === 'mailto' || scheme === 'tel') return { href, external: false };
+    if (scheme === 'mailto') {
+      // "mailto:" kosong / bukan email dulu tampil sebagai tautan mati;
+      // parameter selain subject dibuang (bcc/cc tidak ikut terkirim).
+      const rest = href.slice(scheme.length + 1);
+      const qIndex = rest.indexOf('?');
+      const addrRaw = qIndex >= 0 ? rest.slice(0, qIndex) : rest;
+      const queryRaw = qIndex >= 0 ? rest.slice(qIndex + 1) : '';
+      let addr = addrRaw;
+      try {
+        addr = decodeURIComponent(addrRaw);
+      } catch {
+        return null;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr) || addr.includes('..')) return null;
+      const subject = queryRaw
+        ? new URLSearchParams(queryRaw).get('subject')
+        : null;
+      const cleanSubject = cleanText(subject, 200);
+      return {
+        href: `mailto:${addr}${cleanSubject ? `?subject=${encodeURIComponent(cleanSubject)}` : ''}`,
+        external: false,
+      };
+    }
+    if (scheme === 'tel') {
+      const rest = href.slice(scheme.length + 1);
+      if (!/^\+?[\d().-]{5,24}$/.test(rest)) return null;
+      const digits = rest.replace(/\D/g, '');
+      if (digits.length < 5 || digits.length > 15) return null;
+      return { href: `tel:${rest.startsWith('+') ? '+' : ''}${digits}`, external: false };
+    }
     try {
       const parsed = new URL(href);
-      const sameHost = ['portaluang.id', 'www.portaluang.id'].includes(parsed.hostname.toLowerCase());
-      return { href, external: !sameHost };
+      if (parsed.username || parsed.password) return null;
+      if (isPrivateHost(parsed.hostname)) return null;
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+      const sameHost = ['portaluang.id', 'www.portaluang.id'].includes(host);
+      return { href: parsed.href, external: !sameHost };
     } catch {
       return null;
     }
@@ -65,12 +161,23 @@ const parseContentUrl = (raw: unknown): { href: string; external: boolean } | nu
   return { href, external: false };
 };
 
-const cleanTitle = (title: unknown): string | undefined =>
-  typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : undefined;
+const cleanTitle = (title: unknown): string | undefined => cleanText(title, 200) || undefined;
 
 const cleanDimension = (value: unknown): number | undefined => {
-  const n = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(n) && n > 0 && n <= 10000 ? Math.round(n) : undefined;
+  // Hanya bilangan bulat asli / string digit polos (fullwidth terbaca);
+  // boolean true, hex "0x10", notasi ilmiah, dan array dulu lolos
+  // Number() menjadi dimensi gambar yang tidak ditulis penulis.
+  const text =
+    typeof value === 'number'
+      ? Number.isInteger(value)
+        ? String(value)
+        : ''
+      : typeof value === 'string'
+        ? value.normalize('NFKC').replace(FORMAT_CHARS, '').trim()
+        : '';
+  if (!/^\d{1,5}$/.test(text)) return undefined;
+  const n = Number(text);
+  return n > 0 && n <= 10000 ? n : undefined;
 };
 
 export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className, theme = 'dark' }) => {
@@ -155,7 +262,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
             return (
               <img
                 src={parsed.href}
-                alt={typeof alt === 'string' && alt.trim() ? alt.trim().slice(0, 300) : isEn ? 'Image' : 'Gambar'}
+                alt={cleanText(alt, 300) || (isEn ? 'Image' : 'Gambar')}
                 title={cleanTitle(title)}
                 width={cleanDimension(width)}
                 height={cleanDimension(height)}
@@ -194,11 +301,43 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
               {pChildren}
             </pre>
           ),
-          code: ({ children: cChildren, className: codeClassName }: any) => (
-            <code className={`${typeof codeClassName === 'string' ? codeClassName : ''} break-words`}>
-              {cChildren}
-            </code>
-          ),
+          code: ({ children: cChildren, className: codeClassName }: any) => {
+            // Class mentah dari HTML CMS tidak diteruskan: hanya penanda
+            // bahasa markdown yang sah, bukan utility layout sembarang.
+            const langClass =
+              typeof codeClassName === 'string'
+                ? codeClassName
+                    .split(/\s+/)
+                    .find((c: string) => /^language-[a-z0-9][a-z0-9+.-]*$/i.test(c))
+                : undefined;
+            return (
+              <code className={`${langClass || ''} break-words`}>
+                {cChildren}
+              </code>
+            );
+          },
+          // Tag polos dirender tanpa atribut mentah: class/id/style dari
+          // HTML CMS (sanitize mengizinkan class) tidak boleh menjadi
+          // overlay/layout sembarang di halaman publik; tipografi tetap
+          // dari prose induk.
+          p: ({ children: c }: any) => <p>{c}</p>,
+          span: ({ children: c }: any) => <span>{c}</span>,
+          ul: ({ children: c }: any) => <ul>{c}</ul>,
+          ol: ({ children: c }: any) => <ol>{c}</ol>,
+          li: ({ children: c }: any) => <li>{c}</li>,
+          strong: ({ children: c }: any) => <strong>{c}</strong>,
+          em: ({ children: c }: any) => <em>{c}</em>,
+          b: ({ children: c }: any) => <b>{c}</b>,
+          i: ({ children: c }: any) => <i>{c}</i>,
+          u: ({ children: c }: any) => <u>{c}</u>,
+          del: ({ children: c }: any) => <del>{c}</del>,
+          sup: ({ children: c }: any) => <sup>{c}</sup>,
+          sub: ({ children: c }: any) => <sub>{c}</sub>,
+          thead: ({ children: c }: any) => <thead>{c}</thead>,
+          tbody: ({ children: c }: any) => <tbody>{c}</tbody>,
+          tr: ({ children: c }: any) => <tr>{c}</tr>,
+          hr: () => <hr />,
+          br: () => <br />,
           // Blok kolom/galeri CMS: class penanda dari editor dipetakan ke
           // layout aman di sini. Class lain dari konten tidak diteruskan,
           // jadi konten tidak bisa menyuntikkan gaya sembarang.

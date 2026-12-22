@@ -6,7 +6,7 @@ import { canonicalEmailKey, getCurrentAuthIdentity } from "../utils/auth";
 import { UserFeedbackHost, userConfirm, userToast } from './UserFeedback';
 import { encryptData, decryptData } from "../utils/crypto";
 import { getDriveToken, uploadToDrive, listBackupFiles, downloadFromDrive } from "../utils/googleDrive";
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { BudgetCategory, BudgetGroup, Transaction, budgetGroupLabel, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput, formatDateToDDMMYYYY_HHMM , jakartaMonthStr } from '../utils/format';
 import {
@@ -29,9 +29,78 @@ interface ZeroBasedBudgetViewProps {
   onBulkUpdateCategories: (updates: { id: string; planned: number }[]) => void;
   onAddCategory: (group: BudgetGroup, name: string, planned: number) => void;
   onDeleteCategory: (id: string) => void;
-  unassignedCash: number;
+  safeUnassigned: number;
   onRestoreBudget?: (budgetCategories: BudgetCategory[], transactions: Transaction[]) => void;
 }
+
+
+// --- Normalisasi data korup (v49) -------------------------------------
+// Props dari state/sync bisa berisi baris null, nominal string tergrup/
+// fullwidth, boolean/hex, nama objek, grup kapital, tipe "Income".
+// Dulu itu membuat total NaN, banner "melebihi RpNaN", atau crash render
+// (objek sebagai child). Semua tampilan/total/ekspor memakai salinan aman.
+const ZB_GROUPS: BudgetGroup[] = [
+  'Pemasukan', 'Tagihan Tetap', 'Pengeluaran Variabel',
+  'Pos Sinking Fund', 'Pelunasan Utang', 'Tabungan & Investasi',
+];
+const zbFold = (v: string): string => v.normalize('NFKC')
+  .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+  .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06F0))
+  .replace(/[\u0966-\u096F]/g, (c) => String(c.charCodeAt(0) - 0x0966))
+  .replace(/[\u09E6-\u09EF]/g, (c) => String(c.charCodeAt(0) - 0x09E6))
+  .replace(/[\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) - 0x0E50))
+  .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, '');
+const zbText = (v: unknown, cap = 200): string => typeof v === 'string'
+  ? [...zbFold(v).replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()]
+      .slice(0, cap).join('')
+  : '';
+const zbNameKey = (v: unknown): string => zbText(v).toLowerCase();
+const zbMoney = (v: unknown): number => {
+  if (typeof v === 'number') {
+    return Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 0), 1e15) : 0;
+  }
+  if (typeof v !== 'string') return 0;
+  let t = zbFold(v).trim().replace(/^(?:rp|idr)\s*/i, '').replace(/\s+/g, '');
+  if (!t || /^-/.test(t) || /^0x/i.test(t) || /e[+-]?\d/i.test(t)) return 0;
+  t = t.replace(/,-$/, '');
+  // Tergrup ribuan titik/koma + sen nol: 49.000 / 49,000 / Rp49.000,00
+  const grouped = /^(\d{1,3}(?:[.,]\d{3})+)(?:[.,]0{1,2})?$/.exec(t);
+  if (grouped) t = grouped[1].replace(/[.,]/g, '');
+  else if (/^\d+(?:[.,]0{1,2})?$/.test(t)) t = t.replace(/[.,]0{1,2}$/, '');
+  if (!/^\d+$/.test(t)) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.min(n, 1e15) : 0;
+};
+const zbGroupOf = (v: unknown): BudgetGroup | null => {
+  const k = zbNameKey(v).replace(/[_-]+/g, ' ');
+  const map: Record<string, BudgetGroup> = {
+    'pemasukan': 'Pemasukan', 'income': 'Pemasukan',
+    'tagihan tetap': 'Tagihan Tetap',
+    'pengeluaran variabel': 'Pengeluaran Variabel',
+    'pengeluaran tidak tetap': 'Pengeluaran Variabel',
+    'pos sinking fund': 'Pos Sinking Fund',
+    'tabungan tujuan': 'Pos Sinking Fund', 'sinking fund': 'Pos Sinking Fund',
+    'pelunasan utang': 'Pelunasan Utang',
+    'tabungan & investasi': 'Tabungan & Investasi',
+    'tabungan dan investasi': 'Tabungan & Investasi',
+    'tabungan investasi': 'Tabungan & Investasi',
+  };
+  return map[k] ?? null;
+};
+const zbTypeOf = (v: unknown): string => {
+  const k = zbNameKey(v).replace(/[\s-]+/g, '_');
+  if (k === 'pemasukan') return 'income';
+  if (k === 'pengeluaran') return 'expense';
+  return ['expense', 'income', 'transfer', 'sinking_fund'].includes(k) ? k : '';
+};
+const zbDateOk = (v: unknown): v is string => {
+  if (typeof v !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+    d.getUTCDate() === +m[3];
+};
 
 export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   budgetCategories,
@@ -73,6 +142,56 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     type: 'csv',
   });
   const [printDateRange, setPrintDateRange] = useState<{ start: string; end: string } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [plannedDrafts, setPlannedDrafts] = useState<Record<string, string>>({});
+  const submitGuardRef = useRef(false);
+  const exportGuardRef = useRef(false);
+
+  // Salinan aman: baris korup/grup tak dikenal/id dobel dibuang agar
+  // total banner selalu sama dengan pos yang terlihat & bisa diedit.
+  const safeCats: BudgetCategory[] = (() => {
+    if (!Array.isArray(budgetCategories)) return [];
+    const seen = new Set<string>();
+    const out: BudgetCategory[] = [];
+    for (const raw of budgetCategories as unknown[]) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const r = raw as Record<string, unknown>;
+      const id = zbText(r.id, 500);
+      const name = zbText(r.name, 200);
+      const group = zbGroupOf(r.group);
+      if (!id || !name || !group || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ ...(r as unknown as BudgetCategory), id, name, group,
+        planned: zbMoney(r.planned) });
+    }
+    return out;
+  })();
+  const safeTxs: Transaction[] = (() => {
+    if (!Array.isArray(transactions)) return [];
+    const out: Transaction[] = [];
+    for (const raw of transactions as unknown[]) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const r = raw as Record<string, unknown>;
+      const type = zbTypeOf(r.type);
+      const category = zbText(r.category, 200);
+      if (!type || !category || !zbDateOk(r.date)) continue;
+      out.push({ ...(r as unknown as Transaction), type: type as Transaction['type'],
+        category, date: r.date, amount: zbMoney(r.amount) });
+    }
+    return out;
+  })();
+
+  // Escape menutup modal tambah/edit (dulu hanya tombol X/Batal).
+  useEffect(() => {
+    if (!isAdding && !editingCat) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat) return;
+      setIsAdding(false);
+      setEditingCat(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isAdding, editingCat]);
 
   const handleDataAction = (
     action: 'print_pdf' | 'backup_local' | 'backup_drive' | 'restore_drive' | 'import_local'
@@ -221,7 +340,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
         d.getUTCDate() === +m[3];
     };
-    const categoryOk = (r: any): boolean => nestedOwnerOk(r) &&
+    const categoryOk = (r: any): boolean => nestedOwnerOk(r) && reqStr(r.id) &&
       ['Pemasukan', 'Tagihan Tetap', 'Pengeluaran Variabel',
         'Pos Sinking Fund', 'Pelunasan Utang', 'Tabungan & Investasi'].includes(r.group) &&
       reqStr(r.name) && nonNegMoney(r.planned) &&
@@ -229,7 +348,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       (!('icon' in r) || r.icon === undefined ||
         (typeof r.icon === 'string' && r.icon.length <= 100)) &&
       extraFieldsOk(r, ['id', 'group', 'name', 'planned', 'actual', 'icon']);
-    const transactionOk = (r: any): boolean => nestedOwnerOk(r) &&
+    const transactionOk = (r: any): boolean => nestedOwnerOk(r) && reqStr(r.id) &&
       validDateStr(r.date) && nonNegMoney(r.amount) &&
       ['expense', 'income', 'transfer', 'sinking_fund'].includes(r.type) &&
       reqStr(r.category) && reqStr(r.accountId) && reqStr(r.payee) &&
@@ -252,7 +371,12 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     if (!decrypted || typeof decrypted !== 'object' || Array.isArray(decrypted) ||
         !plainList(decrypted.budgetCategories) || !plainList(decrypted.transactions) ||
         !decrypted.budgetCategories.every(categoryOk) ||
-        !decrypted.transactions.every(transactionOk)) {
+        !decrypted.transactions.every(transactionOk) ||
+        // Id dobel membuat edit/hapus mengenai dua pos sekaligus.
+        new Set(decrypted.budgetCategories.map((r: any) => r.id)).size !==
+          decrypted.budgetCategories.length ||
+        new Set(decrypted.transactions.map((r: any) => r.id)).size !==
+          decrypted.transactions.length) {
       return 'PIN salah atau format file rusak.';
     }
     // Owner hadir tetapi rusak/kosong bukan cadangan lama tanpa owner.
@@ -316,14 +440,22 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     };
 
     if (action === 'backup_local') {
-      const encrypted = encryptData(dataToBackup, pin);
-      const blob = new Blob([encrypted], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const encrypted = encryptData(dataToBackup, pin);
+        const blob = new Blob([encrypted], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        // Revoke langsung bisa membatalkan unduhan di Safari.
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (err) {
+        console.error(err);
+        userToast('Gagal membuat file cadangan. Silakan ulangi.', 'error');
+      }
     } else if (action === 'backup_drive') {
       try {
         const encrypted = encryptData(dataToBackup, pin);
@@ -435,20 +567,40 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   };
 
   const executePrint = (startDate: string, endDate: string) => {
+    if (exportGuardRef.current) return;
+    exportGuardRef.current = true;
     setPrintDateRange({ start: startDate, end: endDate });
     setTimeout(() => {
-      import('../utils/pdfGenerator').then(({ generatePDF }) => {
-        generatePDF('zero-based-budget-view', `Laporan_Anggaran_${formatDateToDDMMYYYY_HHMM()}.pdf`);
-        setTimeout(() => setPrintDateRange(null), 500);
-      });
+      import('../utils/pdfGenerator')
+        .then(({ generatePDF }) =>
+          generatePDF('zero-based-budget-view', `Laporan_Anggaran_${formatDateToDDMMYYYY_HHMM()}.pdf`))
+        .catch((err) => {
+          console.error(err);
+          userToast('Gagal membuat PDF laporan. Silakan ulangi.', 'error');
+        })
+        .finally(() => {
+          // Dulu kegagalan import meninggalkan rentang cetak aktif:
+          // realisasi bulan ini tampak menyusut tanpa penjelasan.
+          setTimeout(() => setPrintDateRange(null), 500);
+          exportGuardRef.current = false;
+        });
     }, 300);
   };
 
   const executeExportGoogleSheets = (startDate: string, endDate: string) => {
+    if (exportGuardRef.current) return;
+    exportGuardRef.current = true;
     setPrintDateRange({ start: startDate, end: endDate });
     setTimeout(() => {
-      exportGoogleSheetsInternal();
-      setTimeout(() => setPrintDateRange(null), 500);
+      try {
+        exportGoogleSheetsInternal();
+      } catch (err) {
+        console.error(err);
+        userToast('Gagal membuat file tabel anggaran. Silakan ulangi.', 'error');
+      } finally {
+        setTimeout(() => setPrintDateRange(null), 500);
+        exportGuardRef.current = false;
+      }
     }, 300);
   };
 
@@ -482,21 +634,21 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           foreignOwner(value, depth + 1);
       });
     };
-    if (budgetCategories.some((c) => foreignOwner(c)) ||
-        budgetCategories.some((c) => !Number.isFinite(Number(c.planned)))) {
+    if (safeCats.some((c) => foreignOwner(c))) {
       userToast('Ada kategori ber-metadata pemilik akun lain atau nominal rusak, unduhan dibatalkan.', 'warning');
       return;
     }
     const headers = ['Kelompok Kategori', 'Nama Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Sisa Anggaran (IDR)', 'Owner Email'];
-    const rows = budgetCategories.map((c) => {
-      const actual = getActualForCategory(c.name);
+    const rows = safeCats.map((c) => {
+      const actual = c.group === 'Pemasukan'
+        ? getActualIncomeForCategory(c) : getActualForCategory(c);
       const remaining = c.planned - actual;
       const esc = (v: any) => {
         const text = String(v ?? '');
         const safe = /^[\t\r ]*[=+\-@|%]/.test(text) ? `'${text}` : text;
         return `"${safe.replace(/"/g, '""')}"`;
       };
-      return [esc(c.group), esc(c.name), Number(c.planned), actual, remaining, esc(identity.email)].join(',');
+      return [esc(c.group), esc(c.name), c.planned, actual, remaining, esc(identity.email)].join(',');
     });
 
     // Blob, bukan data URI encodeURI: nama kategori ber-# dulu
@@ -509,101 +661,149 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
   };
 
-  const GROUPS: BudgetGroup[] = [
-    'Pemasukan',
-    'Tagihan Tetap',
-    'Pengeluaran Variabel',
-    'Pos Sinking Fund',
-    'Pelunasan Utang',
-    'Tabungan & Investasi',
-  ];
+  const GROUPS = ZB_GROUPS;
 
   const currentMonth = jakartaMonthStr();
   const effectiveTransactions = printDateRange
-    ? transactions.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)
-    : transactions;
+    ? safeTxs.filter((t) => t.date >= printDateRange.start && t.date <= printDateRange.end)
+    : safeTxs;
 
   const monthTransactions = printDateRange
     ? effectiveTransactions
-    : transactions.filter((t) => t.date?.startsWith(currentMonth));
+    : safeTxs.filter((t) => t.date.startsWith(currentMonth));
 
-  const getActualForCategory = (catName: string) => {
+  // Cocok tanpa peka kapital/spasi tepi. Nama pos dobel: realisasi
+  // hanya dihitung di pos pertama, dulu total grup menghitung dua kali.
+  const actualFor = (cat: BudgetCategory, type: 'expense' | 'income') => {
+    const key = zbNameKey(cat.name);
+    const first = safeCats.find((c) => zbNameKey(c.name) === key &&
+      (type === 'income') === (c.group === 'Pemasukan'));
+    if (first && first.id !== cat.id) return 0;
     return monthTransactions
-      .filter((t) => t.category === catName && t.type === 'expense')
+      .filter((t) => zbNameKey(t.category) === key && t.type === type)
       .reduce((sum, t) => sum + t.amount, 0);
   };
+  const getActualForCategory = (cat: BudgetCategory) => actualFor(cat, 'expense');
+  const getActualIncomeForCategory = (cat: BudgetCategory) => actualFor(cat, 'income');
 
-  const getActualIncomeForCategory = (catName: string) => {
-    return monthTransactions
-      .filter((t) => t.category === catName && t.type === 'income')
-      .reduce((sum, t) => sum + t.amount, 0);
-  };
-
-  const totalPlannedIncome = budgetCategories
+  const totalPlannedIncome = safeCats
     .filter((c) => c.group === 'Pemasukan')
     .reduce((sum, c) => sum + c.planned, 0);
 
-  const totalPlannedAllocations = budgetCategories
+  const totalPlannedAllocations = safeCats
     .filter((c) => c.group !== 'Pemasukan')
     .reduce((sum, c) => sum + c.planned, 0);
 
+  const safeUnassigned = typeof unassignedCash === 'number' &&
+    Number.isFinite(unassignedCash)
+    ? Math.min(Math.max(unassignedCash, -1e15), 1e15)
+    : totalPlannedIncome - totalPlannedAllocations;
+
+  const plannedFromInput = (raw: string): number | null => {
+    const n = parseRpInput(zbFold(raw));
+    if (!Number.isFinite(n) || n > 1e15) {
+      userToast('Nominal anggaran terlalu besar, periksa lagi.', 'warning');
+      return null;
+    }
+    return n;
+  };
+  const duplicateName = (name: string, exceptId?: string) =>
+    safeCats.some((c) => c.id !== exceptId && zbNameKey(c.name) === zbNameKey(name));
+
   const handleCreateCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
-    onAddCategory(newCatGroup, newCatName.trim(), parseRpInput(newCatPlanned) || 0);
-    setNewCatName('');
-    setIsAdding(false);
+    if (submitGuardRef.current) return;
+    const name = zbText(newCatName, 100);
+    if (!name) { userToast('Nama pos anggaran wajib diisi.', 'warning'); return; }
+    if (duplicateName(name)) {
+      userToast('Nama pos itu sudah ada, pakai nama lain agar realisasi tidak tercampur.', 'warning');
+      return;
+    }
+    const planned = plannedFromInput(newCatPlanned);
+    if (planned === null) return;
+    submitGuardRef.current = true;
+    try {
+      onAddCategory(newCatGroup, name, planned);
+      setNewCatName('');
+      setIsAdding(false);
+    } finally {
+      setTimeout(() => { submitGuardRef.current = false; }, 400);
+    }
   };
 
   const handleEditCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCat || !editCatName.trim()) return;
-    onEditCategoryDetail(editingCat.id, editCatGroup, editCatName.trim(), parseRpInput(editCatPlanned) || 0);
-    setEditingCat(null);
+    if (submitGuardRef.current || !editingCat) return;
+    const name = zbText(editCatName, 100);
+    if (!name) { userToast('Nama pos anggaran wajib diisi.', 'warning'); return; }
+    if (duplicateName(name, editingCat.id)) {
+      userToast('Nama pos itu sudah ada, pakai nama lain agar realisasi tidak tercampur.', 'warning');
+      return;
+    }
+    const planned = plannedFromInput(editCatPlanned);
+    if (planned === null) return;
+    submitGuardRef.current = true;
+    try {
+      onEditCategoryDetail(editingCat.id, editCatGroup, name, planned);
+      setEditingCat(null);
+    } finally {
+      setTimeout(() => { submitGuardRef.current = false; }, 400);
+    }
   };
 
   const openEditModal = (cat: BudgetCategory) => {
     setEditingCat(cat);
     setEditCatName(cat.name);
     setEditCatGroup(cat.group);
-    setEditCatPlanned(cat.planned.toString());
+    setEditCatPlanned(formatRpInput(zbMoney(cat.planned)));
   };
 
-  const handleApplyPreset = () => {
-    if (totalPlannedIncome <= 0) return;
-    const needs = totalPlannedIncome * 0.5;
-    const wants = totalPlannedIncome * 0.3;
-    const savings = totalPlannedIncome * 0.2;
-
-    const updates: { id: string; planned: number }[] = [];
-
-    const fixedList = budgetCategories.filter((c) => c.group === 'Tagihan Tetap');
-    if (fixedList.length) {
-      const share = needs / fixedList.length;
-      fixedList.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
+  const handleApplyPreset = async () => {
+    if (submitGuardRef.current) return;
+    if (totalPlannedIncome <= 0) {
+      userToast('Isi rencana pemasukan dulu sebelum memakai pola 50/30/20.', 'warning');
+      return;
     }
-
-    const varList = budgetCategories.filter((c) => c.group === 'Pengeluaran Variabel');
-    if (varList.length) {
-      const share = wants / varList.length;
-      varList.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
+    const buckets: { weight: number; list: BudgetCategory[] }[] = [
+      { weight: 0.5, list: safeCats.filter((c) => c.group === 'Tagihan Tetap') },
+      { weight: 0.3, list: safeCats.filter((c) => c.group === 'Pengeluaran Variabel') },
+      { weight: 0.2, list: safeCats.filter((c) =>
+        c.group === 'Tabungan & Investasi' || c.group === 'Pos Sinking Fund' ||
+        c.group === 'Pelunasan Utang') },
+    ].filter((b) => b.list.length > 0);
+    if (!buckets.length) {
+      userToast('Belum ada pos alokasi, tambah pos dulu sebelum memakai pola 50/30/20.', 'warning');
+      return;
     }
-
-    const savList = budgetCategories.filter(
-      (c) =>
-        c.group === 'Tabungan & Investasi' ||
-        c.group === 'Pos Sinking Fund' ||
-        c.group === 'Pelunasan Utang'
+    const confirmed = await userConfirm(
+      'Pola 50/30/20 akan mengganti rencana semua pos alokasi. Lanjutkan?',
+      { title: 'Otomatis 50/30/20', confirmLabel: 'Ya, terapkan' },
     );
-    if (savList.length) {
-      const share = savings / savList.length;
-      savList.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
+    if (!confirmed) return;
+    submitGuardRef.current = true;
+    try {
+      // Grup kosong dulu membuat jatahnya hilang (sisa tidak nol).
+      // Bobot grup yang ada dinormalisasi ulang agar total = pemasukan.
+      const weightSum = buckets.reduce((sum, b) => sum + b.weight, 0);
+      const updates: { id: string; planned: number }[] = [];
+      for (const b of buckets) {
+        const share = (totalPlannedIncome * b.weight) / weightSum / b.list.length;
+        b.list.forEach((c) => updates.push({ id: c.id, planned: Math.floor(share) }));
+      }
+      let remainder = Math.round(totalPlannedIncome) -
+        updates.reduce((sum, u) => sum + u.planned, 0);
+      for (let i = 0; remainder > 0 && updates.length; i = (i + 1) % updates.length) {
+        updates[i].planned += 1;
+        remainder -= 1;
+      }
+      onBulkUpdateCategories(updates);
+      userToast('Pola 50/30/20 diterapkan ke pos alokasi.', 'success');
+    } finally {
+      setTimeout(() => { submitGuardRef.current = false; }, 400);
     }
-
-    if (updates.length > 0) onBulkUpdateCategories(updates);
   };
 
   return (
@@ -613,7 +813,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         isOpen={exportModalConfig.isOpen}
         onClose={() => setExportModalConfig({ ...exportModalConfig, isOpen: false })}
         onConfirm={exportModalConfig.type === 'pdf' ? executePrint : executeExportGoogleSheets}
-        transactions={transactions}
+        transactions={safeTxs}
         exportType={exportModalConfig.type}
       />
 
@@ -621,9 +821,9 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         {/* Zero-Based Master Equation Banner */}
         <div
           className={`p-5 sm:p-6 rounded-3xl border shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all ${
-            Math.abs(unassignedCash) < 1
+            Math.abs(safeUnassigned) < 1
               ? 'bg-emerald-50/70 border-emerald-200'
-              : unassignedCash > 0
+              : safeUnassigned > 0
               ? 'bg-white border-slate-200/80'
               : 'bg-rose-50/70 border-rose-200'
           }`}
@@ -660,16 +860,16 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
               <div
                 className={`px-4 py-2.5 rounded-2xl text-center border font-mono font-bold tabular-nums ${
-                  Math.abs(unassignedCash) < 1
+                  Math.abs(safeUnassigned) < 1
                     ? 'bg-emerald-100/80 border-emerald-300 text-emerald-800'
-                    : unassignedCash > 0
+                    : safeUnassigned > 0
                     ? 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
                     : 'bg-rose-100/80 border-rose-300 text-rose-800'
                 }`}
               >
                 <div className="text-[10px] opacity-80 font-sans font-semibold uppercase">Sisa Belum Dialokasi</div>
                 <div className="text-lg font-extrabold">
-                  {unassignedCash > 0 ? `+${formatRupiah(unassignedCash)}` : formatRupiah(unassignedCash)}
+                  {safeUnassigned > 0 ? `+${formatRupiah(safeUnassigned)}` : formatRupiah(safeUnassigned)}
                 </div>
               </div>
             </div>
@@ -677,17 +877,17 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
           <div className="mt-5 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between text-xs gap-3">
             <div className="flex items-center gap-2">
-              {Math.abs(unassignedCash) < 1 ? (
+              {Math.abs(safeUnassigned) < 1 ? (
                 <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">
                   <CheckCircle2 className="w-4 h-4" /> Anggaran Berbasis Nol Sempurna! Seluruh gaji memiliki pos tugas.
                 </span>
-              ) : unassignedCash > 0 ? (
+              ) : safeUnassigned > 0 ? (
                 <span className="flex items-center gap-1.5 text-[#2563EB] font-semibold">
-                  <AlertTriangle className="w-4 h-4" /> Masih ada {formatRupiah(unassignedCash)} yang siap dialokasikan.
+                  <AlertTriangle className="w-4 h-4" /> Masih ada {formatRupiah(safeUnassigned)} yang siap dialokasikan.
                 </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-rose-700 font-semibold">
-                  <AlertTriangle className="w-4 h-4" /> Alokasi melebihi pemasukan sebesar {formatRupiah(Math.abs(unassignedCash))}.
+                  <AlertTriangle className="w-4 h-4" /> Alokasi melebihi pemasukan sebesar {formatRupiah(Math.abs(safeUnassigned))}.
                 </span>
               )}
             </div>
@@ -725,19 +925,21 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
         {/* Add Category Modal */}
         {isAdding && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn overflow-y-auto" onClick={() => setIsAdding(false)}>
             <form
+              onClick={(e) => e.stopPropagation()}
               onSubmit={handleCreateCategory}
-              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
+              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-slate-900 text-lg">Buat Jenis Anggaran Baru</h3>
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
+                  aria-label="Tutup tambah pos anggaran"
+                  className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
               <div className="space-y-4">
@@ -746,7 +948,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   <select id="zb-field-1"
                     value={newCatGroup}
                     onChange={(e) => setNewCatGroup(e.target.value as BudgetGroup)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base min-h-[44px] text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                   >
                     {GROUPS.map((g) => (
                       <option key={g} value={g}>
@@ -761,8 +963,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                     type="text"
                     value={newCatName}
                     onChange={(e) => setNewCatName(e.target.value)}
-                    placeholder="misal: Belanja Bulanan, Transportasi, Gym"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    placeholder="misal: Belanja Bulanan, Transportasi, Gym" maxLength={100} autoComplete="off"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base min-h-[44px] text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
                 </div>
@@ -774,7 +976,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                     value={newCatPlanned}
                     onChange={(e) => setNewCatPlanned(formatRpInput(e.target.value))}
                     placeholder="500.000"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base min-h-[44px] font-mono text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
                 </div>
@@ -783,13 +985,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
+                  className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
+                  className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
                 >
                   Simpan
                 </button>
@@ -800,19 +1002,21 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
         {/* Edit Category Modal */}
         {editingCat && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn overflow-y-auto" onClick={() => setEditingCat(null)}>
             <form
+              onClick={(e) => e.stopPropagation()}
               onSubmit={handleEditCategory}
-              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md"
+              className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-slate-900 text-lg">Edit Jenis Anggaran</h3>
                 <button
                   type="button"
                   onClick={() => setEditingCat(null)}
-                  className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
+                  aria-label="Tutup edit pos anggaran"
+                  className="w-11 h-11 shrink-0 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
               <div className="space-y-4">
@@ -821,7 +1025,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                   <select id="zb-field-4"
                     value={editCatGroup}
                     onChange={(e) => setEditCatGroup(e.target.value as BudgetGroup)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base min-h-[44px] text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                   >
                     {GROUPS.map((g) => (
                       <option key={g} value={g}>
@@ -836,7 +1040,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                     type="text"
                     value={editCatName}
                     onChange={(e) => setEditCatName(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-base min-h-[44px] text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                     required
                   />
                 </div>
@@ -850,7 +1054,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                       value={formatRpInput(parseRpInput(editCatPlanned))}
                       onChange={(e) => setEditCatPlanned(e.target.value)}
                       placeholder="0"
-                      className="w-full bg-transparent text-sm font-mono text-slate-900 focus:outline-none"
+                      className="w-full bg-transparent text-base font-mono text-slate-900 focus:outline-none"
                       required
                     />
                   </div>
@@ -860,13 +1064,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingCat(null)}
-                  className="flex-1 py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
+                  className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
+                  className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-[#2563EB] text-white text-sm font-bold hover:bg-[#1D4ED8] transition-colors shadow-sm"
                 >
                   Simpan
                 </button>
@@ -875,15 +1079,30 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           </div>
         )}
 
+        {safeCats.length === 0 && (
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-6 text-center space-y-3">
+            <p className="text-sm text-slate-700">
+              Belum ada pos anggaran. Tambah pos pemasukan dan alokasi agar sisa dana bisa dihitung sampai Rp0.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsAdding(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold"
+            >
+              Tambah Pos Pertama
+            </button>
+          </div>
+        )}
+
         {/* Budget Groups */}
         <div className="space-y-5">
           {GROUPS.map((group) => {
-            const groupCategories = budgetCategories.filter((c) => c.group === group);
+            const groupCategories = safeCats.filter((c) => c.group === group);
             const isIncomeGroup = group === 'Pemasukan';
 
             const groupTotalPlanned = groupCategories.reduce((sum, c) => sum + c.planned, 0);
             const groupTotalActual = groupCategories.reduce(
-              (sum, c) => sum + (isIncomeGroup ? getActualIncomeForCategory(c.name) : getActualForCategory(c.name)),
+              (sum, c) => sum + (isIncomeGroup ? getActualIncomeForCategory(c) : getActualForCategory(c)),
               0
             );
 
@@ -919,9 +1138,13 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <div className="divide-y divide-slate-100">
                   {groupCategories.map((cat) => {
                     const actual = isIncomeGroup
-                      ? getActualIncomeForCategory(cat.name)
-                      : getActualForCategory(cat.name);
-                    const percent = cat.planned > 0 ? Math.min(Math.round((actual / cat.planned) * 100), 200) : 0;
+                      ? getActualIncomeForCategory(cat)
+                      : getActualForCategory(cat);
+                    const percent = cat.planned > 0
+                      ? Math.min(Math.round((actual / cat.planned) * 100), 200)
+                      : actual > 0 ? 100 : 0;
+                    const percentLabel = cat.planned > 0 ? `${percent}%`
+                      : actual > 0 ? '100%+' : '0%';
                     const isOver = !isIncomeGroup && actual > cat.planned;
 
                     return (
@@ -936,12 +1159,12 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                               <span className="font-semibold text-slate-900 text-sm truncate">{cat.name}</span>
                             </span>
                             <span className="text-xs font-mono text-slate-700 tabular-nums shrink-0">
-                              {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percent}%)
+                              {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percentLabel})
                             </span>
                           </div>
 
                           {!isIncomeGroup && (
-                            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-label={`Realisasi ${cat.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(percent, 100)}>
                               <div
                                 className={`h-full rounded-full transition-all duration-300 ${
                                   isOver ? 'bg-rose-500' : percent > 85 ? 'bg-amber-500' : 'bg-[#2563EB]'
@@ -953,15 +1176,31 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 focus-within:border-[#2563EB] focus-within:bg-white rounded-xl px-3 py-1.5">
+                          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 focus-within:border-[#2563EB] focus-within:bg-white rounded-xl px-3 min-h-[44px]">
                             <span className="text-slate-600 text-xs font-mono">Rp</span>
                             <input
                               type="text"
                               inputMode="numeric"
                               aria-label={`Rencana anggaran ${cat.name} (Rp)`}
-                              value={formatRpInput(cat.planned)}
-                              onChange={(e) => onUpdateCategory(cat.id, parseRpInput(e.target.value))}
-                              className="w-28 bg-transparent text-xs text-slate-900 font-mono font-bold text-right focus:outline-none tabular-nums"
+                              value={plannedDrafts[cat.id] ?? formatRpInput(cat.planned)}
+                              onChange={(e) => {
+                                // Dulu mengosongkan kolom langsung jadi Rp0
+                                // dan angka baru tidak bisa diketik dari kosong.
+                                const raw = e.target.value;
+                                setPlannedDrafts((d) => ({ ...d, [cat.id]: raw }));
+                                if (/\d/.test(zbFold(raw))) {
+                                  const n = parseRpInput(zbFold(raw));
+                                  if (Number.isFinite(n) && n <= 1e15) onUpdateCategory(cat.id, n);
+                                }
+                              }}
+                              onBlur={() => {
+                                setPlannedDrafts((d) => {
+                                  const next = { ...d };
+                                  delete next[cat.id];
+                                  return next;
+                                });
+                              }}
+                              className="w-28 min-h-[44px] bg-transparent text-base text-slate-900 font-mono font-bold text-right focus:outline-none tabular-nums"
                             />
                           </div>
 
@@ -972,16 +1211,30 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                             title="Edit Jenis Anggaran"
                             aria-label={`Ubah pos ${cat.name}`}
                           >
-                            <PenLine className="w-4 h-4" />
+                            <PenLine className="w-4 h-4" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => onDeleteCategory(cat.id)}
-                            className="w-11 h-11 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors"
+                            onClick={() => {
+                              // Dulu sekali klik langsung menghapus pos.
+                              if (confirmDeleteId === cat.id) {
+                                setConfirmDeleteId(null);
+                                onDeleteCategory(cat.id);
+                              } else {
+                                setConfirmDeleteId(cat.id);
+                                setTimeout(() => setConfirmDeleteId((cur) =>
+                                  cur === cat.id ? null : cur), 4000);
+                              }
+                            }}
+                            className={confirmDeleteId === cat.id
+                              ? 'min-h-[44px] px-3 inline-flex items-center justify-center text-rose-700 bg-rose-50 rounded-xl text-xs font-bold transition-colors'
+                              : 'w-11 h-11 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors'}
                             title="Hapus Jenis Anggaran"
-                            aria-label={`Hapus pos ${cat.name}`}
+                            aria-label={confirmDeleteId === cat.id
+                              ? `Yakin hapus pos ${cat.name}` : `Hapus pos ${cat.name}`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {confirmDeleteId === cat.id
+                              ? 'Yakin?' : <Trash2 className="w-4 h-4" aria-hidden="true" />}
                           </button>
                         </div>
                       </div>

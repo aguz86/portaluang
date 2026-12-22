@@ -8,6 +8,61 @@ import { saveSelectedPlan, useSubscriptionPlansVersion } from "../utils/subscrip
 import { useLanguage } from "../i18n";
 import { CheckCircle2, Shield, Zap, Lock, Timer, ArrowRight } from "lucide-react";
 
+
+const foldDigits = (v: string) => v.normalize("NFKC").replace(/[٠-٩۰-۹०-९০-৯০-৯௦-௯౦-౯೦-೯൦-൯๐-๙໐-໙]/g, (c) => String(c.codePointAt(0)! % 10));
+const cleanText = (v: unknown, cap: number): string => {
+  if (typeof v !== "string") return "";
+  const t = v.normalize("NFKC").replace(/[\u200B-\u200C\u200E-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+  return Array.from(t).slice(0, cap).join("");
+};
+const boolValue = (v: unknown): boolean => {
+  if (v === true || v === 1) return true;
+  if (typeof v !== "string") return false;
+  return ["1", "001", "true", "aktif", "active", "enabled", "ya", "yes", "on"].includes(foldDigits(v).trim().toLowerCase());
+};
+const isExplicitFalse = (v: unknown): boolean => {
+  if (v === false || v === 0) return true;
+  if (typeof v !== "string") return false;
+  return ["0", "000", "false", "nonaktif", "inactive", "disabled", "tidak", "no", "off", "habis", "sold out"].includes(foldDigits(v).trim().toLowerCase());
+};
+const parseMoney = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 && v <= 1e12 ? Math.round(v) : null;
+  if (typeof v !== "string") return null;
+  let t = foldDigits(v).trim().toLowerCase().replace(/^(rp\.?|idr)\s*/, "").replace(/\s+/g, "");
+  let mult = 1;
+  const suf = t.match(/(rb|ribu|k|jt|juta)$/);
+  if (suf) { mult = /^(jt|juta)$/.test(suf[1]) ? 1e6 : 1e3; t = t.slice(0, -suf[1].length); }
+  let n: number;
+  if (/^\d{1,3}([.,]\d{3})+([.,]00)?$/.test(t)) n = Number(t.replace(/[.,]\d{2}$/, (m) => t.includes(m) && /[.,]\d{3}/.test(t.slice(0, -3)) ? "" : m).replace(/[.,]/g, ""));
+  else if (/^\d+([.,]\d{1,2})?$/.test(t)) n = Number(t.replace(",", "."));
+  else return null;
+  const out = Math.round(n * mult);
+  return Number.isFinite(out) && out >= 0 && out <= 1e12 ? out : null;
+};
+const parseMinutes = (v: unknown): number => {
+  let n: number | null = null;
+  if (typeof v === "number" && Number.isFinite(v)) n = v;
+  else if (typeof v === "string") { const m = foldDigits(v).trim().match(/^(\d+(?:[.,]\d+)?)\s*(menit|min|m)?$/i); if (m) n = Number(m[1].replace(",", ".")); }
+  if (n === null || n <= 0) return 15;
+  return Math.min(1440, Math.max(1, Math.round(n)));
+};
+const unwrapData = (data: any): any => {
+  if (!data || data.success !== true) return null;
+  let d = data.data;
+  if (typeof d === "string") { try { d = JSON.parse(d); } catch { return null; } }
+  return d ?? null;
+};
+const pickProPlanPrice = (rows: unknown): number | null => {
+  if (!Array.isArray(rows)) return null;
+  const cands = rows.filter((r: any) => r && typeof r === "object" && !Array.isArray(r))
+    .map((r: any) => ({ r, price: parseMoney(r.price), id: foldDigits(String(r.id ?? "")).trim().toLowerCase(), name: foldDigits(String(r.name ?? "")).trim().toLowerCase(), days: parseMoney(r.durationDays) }))
+    .filter((c) => c.price !== null && c.price > 0 && !isExplicitFalse(c.r.isActive) && !isExplicitFalse(c.r.active) && !isExplicitFalse(c.r.available))
+    .filter((c) => !/\b(trial|free|gratis|promo|produk)\b/.test(c.name) && c.id !== "free_trial" && c.id !== "trial");
+  const score = (c: any) => (c.id === "monthly" || c.id === "pro" ? 4 : 0) + (/\b(pro|monthly|bulanan)\b/.test(c.name) ? 2 : 0) + (c.days !== null && c.days >= 28 && c.days <= 31 ? 1 : 0);
+  const best = cands.map((c) => ({ c, s: score(c) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s)[0];
+  return best ? best.c.price : null;
+};
+
 export default function ProLanding() {
   useSubscriptionPlansVersion(); // rerender saat harga admin tersinkron
   const { lang } = useLanguage();
@@ -28,71 +83,69 @@ export default function ProLanding() {
 
   const [bumpSelected, setBumpSelected] = useState(false);
   const [timeLeft, setTimeLeft] = useState(15 * 60);
-  const [basePrice, setBasePrice] = useState(49000);
+  const [basePrice, setBasePrice] = useState<number | null>(null);
 
   useEffect(() => {
-    const fetchSettings = async () => {
+    let cancelled = false;
+    const fetchJson = async (url: string) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      try { return await safeParseJson(await fetch(url, { cache: "no-store", signal: ctrl.signal })); }
+      finally { clearTimeout(timer); }
+    };
+    (async () => {
       try {
-        const res = await fetch("/api/public-marketing");
-        const data = await safeParseJson(res);
-        if (data?.success && data.data) {
-          const d = data.data;
-          if (d.headline) setHeadline(d.headline);
-          if (d.subHeadline) setSubHeadline(d.subHeadline);
-          if (d.scarcityEnabled) {
+        const d = unwrapData(await fetchJson("/api/public-marketing"));
+        if (!cancelled && d && typeof d === "object" && !Array.isArray(d)) {
+          const h = cleanText(d.headline, 200); if (h) setHeadline(h);
+          const sh = cleanText(d.subHeadline, 500); if (sh) setSubHeadline(sh);
+          if (boolValue(d.scarcityEnabled)) {
+            const mins = parseMinutes(d.countdownMinutes);
             setScarcityEnabled(true);
-            setScarcityText(d.scarcityText);
-            setCountdownMinutes(d.countdownMinutes || 15);
-            setTimeLeft((d.countdownMinutes || 15) * 60);
+            setScarcityText(cleanText(d.scarcityText, 200));
+            setCountdownMinutes(mins);
+            setTimeLeft(mins * 60);
           }
-          if (d.bumpEnabled) {
+          const bp = parseMoney(d.bumpPrice);
+          const bt = cleanText(d.bumpTitle, 200);
+          if (boolValue(d.bumpEnabled) && bt && bp !== null) {
             setBumpEnabled(true);
-            setBumpTitle(d.bumpTitle);
-            setBumpDescription(d.bumpDescription);
-            setBumpPrice(d.bumpPrice);
+            setBumpTitle(bt);
+            setBumpDescription(cleanText(d.bumpDescription, 500));
+            setBumpPrice(bp);
           }
         }
-      } catch (err) {
-        console.error("Failed to fetch marketing settings", err);
-      }
-    };
-
-    const fetchPlans = async () => {
+      } catch { /* harga/teks bawaan jujur tetap tampil */ }
       try {
-        const res = await fetch("/api/pricing", { cache: "no-store" });
-        const data = await safeParseJson(res);
-        const list = Array.isArray(data?.plans) ? data.plans : data?.data;
-        if (data?.success && Array.isArray(list) && list.length > 0) {
-          // Harga monthly live dari /api/pricing (sumber sama Pricing/artikel).
-          const proPlan = list.find((p: any) => p.id === "monthly") || list.find((p: any) => Number(p.price) > 0);
-          if (proPlan) {
-            setBasePrice(proPlan.price);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to fetch plans", err);
-      }
-    };
-
-    fetchSettings();
-    fetchPlans();
+        // Harga monthly live dari /api/pricing head (sumber sama Pricing),
+        // dipilih/diparse ketat ala v54; gagal = tetap null, bukan basi.
+        const rows = unwrapData(await fetchJson("/api/pricing"));
+        const price = pickProPlanPrice(rows);
+        if (!cancelled && price !== null) setBasePrice(price);
+      } catch { /* basePrice tetap null: tampil strip, bukan harga basi */ }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
-    if (!scarcityEnabled) return;
+    if (!scarcityEnabled || timeLeft <= 0) return;
     const interval = setInterval(() => {
       setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(interval);
-  }, [scarcityEnabled, countdownMinutes]);
+  }, [scarcityEnabled, countdownMinutes, timeLeft > 0]);
 
   const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+    const t = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+    const h = Math.floor(t / 3600);
+    const m = Math.floor((t % 3600) / 60);
+    const s = t % 60;
+    const mm = m.toString().padStart(2, "0");
+    const ss = s.toString().padStart(2, "0");
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   };
-
-  const total = basePrice + (bumpSelected ? bumpPrice : 0);
+  const money = (v: number | null) => (v === null ? "—" : `Rp ${v.toLocaleString(en ? "en-US" : "id-ID")}`);
+  const total = basePrice === null ? null : basePrice + (bumpSelected ? bumpPrice : 0);
 
   return (
     <LandingLayout>
@@ -133,9 +186,9 @@ export default function ProLanding() {
             <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-2xl mb-5 flex flex-col items-center justify-center text-center">
               <div className="flex items-center gap-2 mb-1 font-bold text-xs uppercase tracking-wider">
                 <Timer className="w-4 h-4" />
-                <span>{scarcityText}</span>
+                <span>{scarcityText || (en ? "Limited-time offer" : "Penawaran terbatas")}</span>
               </div>
-              <div className="text-3xl font-extrabold font-mono tabular-nums tracking-wider">{formatTime(timeLeft)}</div>
+              <div role="timer" aria-label={en ? "Offer countdown" : "Hitung mundur penawaran"} className="text-3xl font-extrabold font-mono tabular-nums tracking-wider">{formatTime(timeLeft)}</div>
             </div>
           )}
 
@@ -143,7 +196,7 @@ export default function ProLanding() {
             <div className="flex justify-between items-center mb-6 pb-4 border-b border-slate-100">
               <span className="text-xl font-extrabold text-slate-900">{settings.appName} Pro</span>
               <span className="text-2xl sm:text-3xl font-extrabold text-[#2563EB] tabular-nums">
-                Rp {Math.floor(basePrice / 1000)}k
+                {money(basePrice)}
                 <span className="text-sm text-slate-500 font-medium">{en ? "/mo" : "/bln"}</span>
               </span>
             </div>
@@ -152,6 +205,7 @@ export default function ProLanding() {
               <button
                 type="button"
                 aria-pressed={bumpSelected}
+                aria-label={bumpTitle}
                 className={`mb-6 w-full min-h-[44px] p-4 rounded-2xl border-2 cursor-pointer text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   bumpSelected ? "bg-blue-50 border-[#2563EB]" : "bg-slate-50 border-slate-200 hover:border-slate-300"
                 }`}
@@ -172,7 +226,7 @@ export default function ProLanding() {
                     </h4>
                     <p className="text-xs text-slate-600 mt-1">{bumpDescription}</p>
                     <p className="text-xs font-bold text-[#1D4ED8] mt-1.5 tabular-nums">
-                      + Rp {bumpPrice.toLocaleString("id-ID")}
+                      + {money(bumpPrice)}
                     </p>
                   </div>
                 </div>
@@ -183,17 +237,17 @@ export default function ProLanding() {
               <h4 className="text-xs font-bold text-slate-500 mb-3 uppercase tracking-wider">{en ? "Order Summary" : "Ringkasan Order"}</h4>
               <div className="flex justify-between mb-2 text-sm text-slate-700">
                 <span>{en ? "Pro Subscription (1 Month)" : "Langganan Pro (1 Bulan)"}</span>
-                <span className="tabular-nums font-medium">Rp {basePrice.toLocaleString("id-ID")}</span>
+                <span className="tabular-nums font-medium">{money(basePrice)}</span>
               </div>
               {bumpSelected && (
                 <div className="flex justify-between mb-2 text-sm text-slate-700">
                   <span>{en ? "1-on-1 Consultation" : "Konsultasi 1-on-1"}</span>
-                  <span className="tabular-nums font-medium">Rp {bumpPrice.toLocaleString("id-ID")}</span>
+                  <span className="tabular-nums font-medium">{money(bumpPrice)}</span>
                 </div>
               )}
               <div className="border-t border-slate-200 my-3 pt-3 flex justify-between font-extrabold text-slate-900 text-base sm:text-lg">
                 <span>Total</span>
-                <span className="tabular-nums text-[#2563EB]">Rp {total.toLocaleString("id-ID")}</span>
+                <span className="tabular-nums text-[#2563EB]">{money(total)}</span>
               </div>
             </div>
 

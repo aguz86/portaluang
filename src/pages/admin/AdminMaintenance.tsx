@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AdminRealtimeBadge, useAdminRealtime } from './AdminRealtime';
 import { adminToast } from '../../components/admin/AdminFeedback';
 import {
@@ -51,6 +51,112 @@ interface CompensationLog {
   }>;
 }
 
+
+const FORMAT_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+const cleanText = (v: unknown, cap: number): string =>
+  typeof v === 'string'
+    ? Array.from(v.normalize('NFKC').replace(FORMAT_RE, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')).slice(0, cap).join('')
+    : '';
+const serverError = (data: any, fallback: string): string => cleanText(data?.error, 300).trim() || fallback;
+// Boolean bentuk kata/angka dari DB/spreadsheet: "false"/"0"/"nonaktif" tidak boleh jadi true.
+const boolValue = (v: unknown, fallback = false): boolean => {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : fallback;
+  if (typeof v === 'string') {
+    const t = v.normalize('NFKC').replace(FORMAT_RE, '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    if (['true', '1', '01', '001', 'ya', 'aktif', 'on', 'enabled', 'yes'].includes(t)) return true;
+    if (['false', '0', '00', '000', 'tidak', 'nonaktif', 'off', 'disabled', 'no', ''].includes(t)) return false;
+  }
+  return fallback;
+};
+const foldDigits = (v: string): string =>
+  v.normalize('NFKC').replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) % 10));
+const strictCount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+  if (typeof v === 'string') {
+    const t = foldDigits(v).replace(FORMAT_RE, '').trim();
+    if (/^\d{1,3}([.,]\d{3})+$/.test(t)) return Number(t.replace(/[.,]/g, ''));
+    if (/^\d+$/.test(t)) return Number(t);
+  }
+  return 0;
+};
+const parseDateMs = (v: unknown): number => {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v < 1e11 ? v * 1000 : v;
+  if (typeof v !== 'string') return NaN;
+  const t = foldDigits(v).replace(FORMAT_RE, '').trim();
+  if (/^\d{9,13}$/.test(t)) { const n = Number(t); return n < 1e11 ? n * 1000 : n; }
+  const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/);
+  if (iso) {
+    const [, y, mo, d] = iso;
+    const check = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+    if (check.getUTCFullYear() !== Number(y) || check.getUTCMonth() !== Number(mo) - 1 || check.getUTCDate() !== Number(d)) return NaN;
+  }
+  return new Date(t).getTime();
+};
+const normKey = (v: unknown): string => cleanText(v, 80).trim().toLowerCase().replace(/[\s_-]+/g, '');
+const isTrialPlan = (planId: unknown, planName: unknown): boolean =>
+  ['freetrial', 'trial', 'uji', 'ujicoba'].includes(normKey(planId)) || /trial|uji coba/i.test(cleanText(planName, 80));
+const normalizeUsers = (raw: unknown): ManagedUser[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>(); const out: ManagedUser[] = [];
+  for (const u of raw) {
+    if (!u || typeof u !== 'object' || Array.isArray(u)) continue;
+    const email = cleanText((u as any).email, 254).trim();
+    const key = email.toLowerCase();
+    if (!email || !email.includes('@') || seen.has(key)) continue;
+    seen.add(key);
+    const sub = (u as any).subscription;
+    out.push({
+      id: cleanText((u as any).id, 80) || email,
+      name: cleanText((u as any).name, 100).trim() || email,
+      email,
+      subscription: sub && typeof sub === 'object' && !Array.isArray(sub) ? {
+        planId: cleanText(sub.planId, 60), planName: cleanText(sub.planName, 80),
+        status: cleanText(sub.status, 40), expiresAt: typeof sub.expiresAt === 'string' || typeof sub.expiresAt === 'number' ? String(sub.expiresAt) : undefined,
+        durationDays: strictCount(sub.durationDays),
+      } : null,
+      createdAt: typeof (u as any).createdAt === 'string' ? (u as any).createdAt : null,
+    });
+    if (out.length >= 5000) break;
+  }
+  return out;
+};
+const normalizeLogs = (raw: unknown): CompensationLog[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>(); const out: CompensationLog[] = [];
+  for (const l of raw) {
+    if (!l || typeof l !== 'object' || Array.isArray(l)) continue;
+    const id = cleanText((l as any).id, 80) || `log-${out.length}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const samples = Array.isArray((l as any).sampleInvoices) ? (l as any).sampleInvoices : [];
+    out.push({
+      id,
+      createdAt: typeof (l as any).createdAt === 'string' || typeof (l as any).createdAt === 'number' ? String((l as any).createdAt) : '',
+      bonusDays: strictCount((l as any).bonusDays),
+      targetMode: cleanText((l as any).targetMode, 60),
+      reason: cleanText((l as any).reason, 300),
+      affectedCount: strictCount((l as any).affectedCount),
+      invoicesCreated: strictCount((l as any).invoicesCreated),
+      emailsSent: strictCount((l as any).emailsSent),
+      telegramSent: strictCount((l as any).telegramSent),
+      sampleInvoices: samples.filter((x: any) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 10).map((x: any) => ({
+        email: cleanText(x.email, 254), name: cleanText(x.name, 100),
+        invoiceId: cleanText(x.invoiceId, 80).trim() || null,
+        newExpiresAt: typeof x.newExpiresAt === 'string' ? x.newExpiresAt : '',
+      })),
+    });
+    if (out.length >= 200) break;
+  }
+  return out;
+};
+const fetchTimeout = async (url: string, init: RequestInit = {}): Promise<Response> => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try { return await fetch(url, { ...init, signal: ctrl.signal }); }
+  finally { clearTimeout(timer); }
+};
+
 export const AdminMaintenance: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -73,6 +179,7 @@ export const AdminMaintenance: React.FC = () => {
   // Extend Subscription State
   const [targetMode, setTargetMode] = useState<'active_paid' | 'active_all' | 'all_users' | 'selected'>('active_paid');
   const [bonusDays, setBonusDays] = useState<number>(1);
+  const [bonusDaysText, setBonusDaysText] = useState('1');
   const [reason, setReason] = useState('Kompensasi Maintenance Server');
   const [createInvoice, setCreateInvoice] = useState(true);
   const [sendEmailNotification, setSendEmailNotification] = useState(true);
@@ -91,34 +198,47 @@ export const AdminMaintenance: React.FC = () => {
     details?: any;
   } | null>(null);
 
-  const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+  const dirtyRef = useRef(false);
+  const busyRef = useRef(false);
+  const markDirty = () => { dirtyRef.current = true; };
+  const getToken = () => { try { return localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''; } catch { return ''; } };
 
-  const fetchOverview = async (silent = false) => {
+  // silent = polling realtime (tanpa spinner); force = timpa editan belum
+  // disimpan (hanya Coba Lagi eksplisit). Dua sumbu berbeda, jangan dicampur.
+  const fetchOverview = async (silent = false, force = false) => {
     if (!silent) { setLoading(true); setLoadError(null); }
     try {
-      const res = await fetch('/api/admin/maintenance-compensation', {
+      const res = await fetchTimeout('/api/admin/maintenance-compensation', {
         headers: { Authorization: `Bearer ${getToken()}` },
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Gagal memuat pengaturan perawatan.');
+      if (!res.ok || data?.success !== true) {
+        throw new Error(serverError(data, 'Gagal memuat pengaturan perawatan.'));
       }
-      if (data.config) {
-        setMaintenance(Boolean(data.config.maintenance));
-        setMaintenanceTitle(typeof data.config.maintenanceTitle === 'string' && data.config.maintenanceTitle ? data.config.maintenanceTitle : 'Sistem Sedang Dalam Pemeliharaan');
-        setMaintenanceMessage(typeof data.config.maintenanceMessage === 'string' ? data.config.maintenanceMessage : '');
-        setMaintenanceEstimatedEnd(typeof data.config.maintenanceEstimatedEnd === 'string' ? data.config.maintenanceEstimatedEnd : '');
-        setCompensationBannerEnabled(Boolean(data.config.compensationBannerEnabled));
-        setCompensationBannerText(typeof data.config.compensationBannerText === 'string' ? data.config.compensationBannerText : '');
+      // Editan admin yang belum disimpan tidak tertimpa refresh/polling.
+      if ((force || !dirtyRef.current) && data.config && typeof data.config === 'object' && !Array.isArray(data.config)) {
+        setMaintenance(boolValue(data.config.maintenance));
+        setMaintenanceTitle(cleanText(data.config.maintenanceTitle, 160).trim() || 'Sistem Sedang Dalam Pemeliharaan');
+        setMaintenanceMessage(cleanText(data.config.maintenanceMessage, 2000));
+        setMaintenanceEstimatedEnd(cleanText(data.config.maintenanceEstimatedEnd, 120));
+        setCompensationBannerEnabled(boolValue(data.config.compensationBannerEnabled));
+        setCompensationBannerText(cleanText(data.config.compensationBannerText, 2000));
+        dirtyRef.current = false;
       }
-      setUsers(Array.isArray(data.users) ? data.users.filter((u: any) => u && typeof u.email === 'string' && u.email) : []);
-      setLogs(Array.isArray(data.logs) ? data.logs.filter((l: any) => l && typeof l === 'object') : []);
+      const nextUsers = normalizeUsers(data.users);
+      setUsers(nextUsers);
+      // Pilihan user yang sudah tidak ada di daftar tidak ikut terhitung/terkirim.
+      setSelectedEmails((prev) => {
+        const valid = new Set(nextUsers.map((u) => u.email.toLowerCase()));
+        return prev.filter((e) => valid.has(e.toLowerCase()));
+      });
+      setLogs(normalizeLogs(data.logs));
       setLoaded(true);
       setLoadError(null);
     } catch (err: any) {
       console.error('Failed to load maintenance overview', err);
       setLoaded(false);
-      setLoadError(err?.message || 'Gagal memuat pengaturan perawatan. Simpan dan proses kompensasi diblokir sampai muat ulang berhasil.');
+      setLoadError(cleanText(err?.message, 300) || 'Gagal memuat pengaturan perawatan. Simpan dan proses kompensasi diblokir sampai muat ulang berhasil.');
     } finally {
       setLoading(false);
     }
@@ -127,18 +247,19 @@ export const AdminMaintenance: React.FC = () => {
   const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(() => fetchOverview(true));
 
   const handleSaveMaintenance = async (overrideMaintenance?: boolean) => {
-    if (!loaded || savingMaint) {
+    if (!loaded || savingMaint || busyRef.current) {
       if (!loaded) setMaintToast({ type: 'error', text: 'Data belum termuat. Muat ulang dulu agar pengaturan asli tidak tertimpa.' });
       return;
     }
     const prevMaintenance = maintenance;
+    busyRef.current = true;
     setSavingMaint(true);
     setMaintToast(null);
     const nextMaint = overrideMaintenance !== undefined ? overrideMaintenance : maintenance;
     if (overrideMaintenance !== undefined) setMaintenance(overrideMaintenance);
 
     try {
-      const res = await fetch('/api/admin/maintenance-compensation', {
+      const res = await fetchTimeout('/api/admin/maintenance-compensation', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -146,15 +267,16 @@ export const AdminMaintenance: React.FC = () => {
         },
         body: JSON.stringify({
           maintenance: nextMaint,
-          maintenanceTitle,
-          maintenanceMessage,
-          maintenanceEstimatedEnd,
+          maintenanceTitle: cleanText(maintenanceTitle, 160).trim() || 'Sistem Sedang Dalam Pemeliharaan',
+          maintenanceMessage: cleanText(maintenanceMessage, 2000),
+          maintenanceEstimatedEnd: cleanText(maintenanceEstimatedEnd, 120).trim(),
           compensationBannerEnabled,
-          compensationBannerText,
+          compensationBannerText: cleanText(compensationBannerText, 2000),
         }),
       });
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
+      if (res.ok && data?.success === true) {
+        dirtyRef.current = false;
         setMaintToast({
           type: 'success',
           text: nextMaint
@@ -163,12 +285,13 @@ export const AdminMaintenance: React.FC = () => {
         });
       } else {
         setMaintenance(prevMaintenance);
-        setMaintToast({ type: 'error', text: data?.error || 'Gagal menyimpan pengaturan.' });
+        setMaintToast({ type: 'error', text: serverError(data, 'Gagal menyimpan pengaturan.') });
       }
     } catch {
       setMaintenance(prevMaintenance);
       setMaintToast({ type: 'error', text: 'Gagal menghubungi server. Pengaturan tidak berubah.' });
     } finally {
+      busyRef.current = false;
       setSavingMaint(false);
     }
   };
@@ -180,7 +303,7 @@ export const AdminMaintenance: React.FC = () => {
   };
 
   const filteredUsers = users.filter((u) => {
-    const q = userSearch.toLowerCase();
+    const q = cleanText(userSearch, 200).trim().toLowerCase();
     return (
       u.email.toLowerCase().includes(q) ||
       (typeof u.name === 'string' ? u.name : '').toLowerCase().includes(q) ||
@@ -202,9 +325,10 @@ export const AdminMaintenance: React.FC = () => {
       setExtendResult({ type: 'error', text: 'Data belum termuat. Muat ulang dulu sebelum memproses kompensasi massal.' });
       return;
     }
-    if (extending) return;
-    const days = Math.min(3650, Math.max(1, Math.floor(Number(bonusDays) || 0)));
-    if (!days || days !== Number(bonusDays)) {
+    if (extending || busyRef.current) return;
+    const daysText = foldDigits(bonusDaysText).replace(FORMAT_RE, '').trim();
+    const days = /^\d+$/.test(daysText) ? Number(daysText) : NaN;
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
       setExtendResult({ type: 'error', text: 'Jumlah hari harus bilangan bulat 1–3650.' });
       return;
     }
@@ -221,9 +345,10 @@ export const AdminMaintenance: React.FC = () => {
       return;
     }
 
+    busyRef.current = true;
     setExtending(true);
     try {
-      const res = await fetch('/api/admin/subscriptions/extend', {
+      const res = await fetchTimeout('/api/admin/subscriptions/extend', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -233,7 +358,7 @@ export const AdminMaintenance: React.FC = () => {
           days,
           targetMode,
           selectedEmails,
-          reason: reason.trim(),
+          reason: cleanText(reason, 300).trim(),
           createInvoice,
           sendEmailNotification,
           sendTelegramNotification,
@@ -241,42 +366,52 @@ export const AdminMaintenance: React.FC = () => {
         }),
       });
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) {
+      if (res.ok && data?.success === true) {
         setExtendResult({
           type: 'success',
-          text: `Berhasil menambah +${days} hari untuk ${Number(data.affectedCount) || 0} user (${Number(data.invoicesCreated) || 0} invoice dibuat, ${Number(data.emailsSent) || 0} email, ${Number(data.telegramSent) || 0} Telegram).`,
-          details: data,
+          text: `Berhasil menambah +${days} hari untuk ${strictCount(data.affectedCount)} user (${strictCount(data.invoicesCreated)} invoice dibuat, ${strictCount(data.emailsSent)} email, ${strictCount(data.telegramSent)} Telegram).`,
+          details: { ...data, results: Array.isArray(data.results) ? data.results.filter((r: any) => r && typeof r === 'object' && !Array.isArray(r)).slice(0, 50).map((r: any) => ({ email: cleanText(r.email, 254), invoiceId: cleanText(r.invoiceId, 80).trim() || null })) : [] },
         });
         await fetchOverview();
       } else {
-        setExtendResult({ type: 'error', text: data?.error || 'Gagal memperpanjang langganan.' });
+        setExtendResult({ type: 'error', text: serverError(data, 'Gagal memperpanjang langganan.') });
       }
     } catch {
       setExtendResult({ type: 'error', text: 'Gagal menghubungi server. Periksa riwayat sebelum mencoba lagi agar tidak dobel.' });
     } finally {
+      busyRef.current = false;
       setExtending(false);
     }
   };
 
+  const downloadingRef = useRef(false);
   const handleDownloadAdminInvoicePdf = async (invoiceId: string) => {
+    const id = cleanText(invoiceId, 80).trim();
+    if (!id || downloadingRef.current) return;
+    downloadingRef.current = true;
     try {
-      const res = await fetch(`/api/user/invoice-pdf/${encodeURIComponent(invoiceId)}`, {
+      const res = await fetchTimeout(`/api/user/invoice-pdf/${encodeURIComponent(id)}`, {
         headers: { Authorization: `Bearer ${getToken()}` },
       });
       if (!res.ok) throw new Error('Gagal mengunduh PDF');
       const blob = await res.blob();
+      const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+      const isPdf = head.length === 4 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46;
+      if (!isPdf || blob.size > 32 * 1024 * 1024) throw new Error('Berkas bukan PDF yang sah');
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Invoice_${invoiceId}.pdf`;
+      a.download = `Invoice_${id.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.URL.revokeObjectURL(url);
+      setTimeout(() => window.URL.revokeObjectURL(url), 4000);
     } catch (err) {
       console.error(err);
       adminToast('Gagal mengunduh file tagihan PDF.', 'error');
       setExtendResult({ type: 'error', text: 'Gagal mengunduh file tagihan PDF.' });
+    } finally {
+      downloadingRef.current = false;
     }
   };
 
@@ -284,18 +419,10 @@ export const AdminMaintenance: React.FC = () => {
     const now = Date.now();
     if (targetMode === 'selected') return selectedEmails.length;
     if (targetMode === 'all_users') return users.length;
-    if (targetMode === 'active_all') {
-      return users.filter(
-        (u) => u.subscription?.status === 'active' && u.subscription?.expiresAt && new Date(u.subscription.expiresAt).getTime() > now
-      ).length;
-    }
-    return users.filter(
-      (u) =>
-        u.subscription?.status === 'active' &&
-        u.subscription?.planId !== 'free_trial' &&
-        u.subscription?.expiresAt &&
-        new Date(u.subscription.expiresAt).getTime() > now
-    ).length;
+    const isActive = (u: ManagedUser) =>
+      ['active', 'aktif'].includes(normKey(u.subscription?.status)) && parseDateMs(u.subscription?.expiresAt) > now;
+    if (targetMode === 'active_all') return users.filter(isActive).length;
+    return users.filter((u) => isActive(u) && !isTrialPlan(u.subscription?.planId, u.subscription?.planName)).length;
   };
 
   return (
@@ -329,7 +456,7 @@ export const AdminMaintenance: React.FC = () => {
       {loadError && (
         <div role="alert" className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-sm text-rose-300 flex flex-wrap items-center gap-3">
           <span className="flex-1 min-w-[200px]">{loadError} Simpan, aktif/nonaktif maintenance, dan proses kompensasi diblokir sampai muat ulang berhasil.</span>
-          <button type="button" onClick={() => fetchOverview()} disabled={loading} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">Coba Lagi</button>
+          <button type="button" onClick={() => fetchOverview(false, true)} disabled={loading} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">Coba Lagi</button>
         </div>
       )}
 
@@ -390,7 +517,7 @@ export const AdminMaintenance: React.FC = () => {
                 id="maint-title"
                 type="text"
                 value={maintenanceTitle}
-                onChange={(e) => setMaintenanceTitle(e.target.value)}
+                maxLength={160} onChange={(e) => { markDirty(); setMaintenanceTitle(e.target.value); }}
                 className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-stone-100 focus:outline-none focus:border-[#2563EB]"
               />
             </div>
@@ -400,7 +527,7 @@ export const AdminMaintenance: React.FC = () => {
                 id="maint-message"
                 rows={3}
                 value={maintenanceMessage}
-                onChange={(e) => setMaintenanceMessage(e.target.value)}
+                maxLength={2000} onChange={(e) => { markDirty(); setMaintenanceMessage(e.target.value); }}
                 className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-stone-100 focus:outline-none focus:border-[#2563EB]"
               />
             </div>
@@ -411,7 +538,7 @@ export const AdminMaintenance: React.FC = () => {
                 type="text"
                 placeholder="Contoh: 26 Nov 2026 pukul 06:00 WIB"
                 value={maintenanceEstimatedEnd}
-                onChange={(e) => setMaintenanceEstimatedEnd(e.target.value)}
+                maxLength={120} onChange={(e) => { markDirty(); setMaintenanceEstimatedEnd(e.target.value); }}
                 className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-stone-100 focus:outline-none focus:border-[#2563EB]"
               />
             </div>
@@ -427,7 +554,7 @@ export const AdminMaintenance: React.FC = () => {
                 <input
                   type="checkbox"
                   checked={compensationBannerEnabled}
-                  onChange={(e) => setCompensationBannerEnabled(e.target.checked)}
+                  onChange={(e) => { markDirty(); setCompensationBannerEnabled(e.target.checked); }}
                   className="w-4 h-4 accent-[#2563EB] rounded"
                 />
                 <span className="text-xs font-semibold text-stone-300">
@@ -442,7 +569,7 @@ export const AdminMaintenance: React.FC = () => {
               aria-label="Teks banner notifikasi kompensasi"
               rows={4}
               value={compensationBannerText}
-              onChange={(e) => setCompensationBannerText(e.target.value)}
+              maxLength={2000} onChange={(e) => { markDirty(); setCompensationBannerText(e.target.value); }}
               placeholder="Contoh: Atas maintenance selama 1 hari, seluruh pelanggan aktif mendapatkan kompensasi tambahan masa aktif +2 hari."
               className="w-full bg-stone-900 border border-stone-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-stone-100 focus:outline-none focus:border-[#2563EB]"
             />
@@ -578,7 +705,7 @@ export const AdminMaintenance: React.FC = () => {
               ) : (
                 filteredUsers.map((u) => {
                   const checked = selectedEmails.includes(u.email);
-                  const expDate = u.subscription?.expiresAt ? new Date(u.subscription.expiresAt) : null;
+                  const expMs = parseDateMs(u.subscription?.expiresAt); const expDate = Number.isFinite(expMs) ? new Date(expMs) : null;
                   const expText = expDate && !Number.isNaN(expDate.getTime())
                     ? expDate.toLocaleDateString('id-ID', {
                         day: 'numeric',
@@ -630,11 +757,10 @@ export const AdminMaintenance: React.FC = () => {
               <input
                 aria-label="Jumlah tambahan durasi dalam hari"
                 inputMode="numeric"
-                type="number"
-                min={1}
-                max={3650}
-                value={bonusDays}
-                onChange={(e) => setBonusDays(Math.min(3650, Math.max(1, Math.floor(Number(e.target.value) || 1))))}
+                type="text"
+                value={bonusDaysText}
+                maxLength={10}
+                onChange={(e) => { setBonusDaysText(e.target.value); const t = foldDigits(e.target.value).trim(); if (/^\d+$/.test(t)) setBonusDays(Number(t)); }}
                 className="w-32 bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-base font-black text-[#2563EB] focus:outline-none focus:border-[#2563EB]"
               />
               <span className="text-sm font-semibold text-stone-300">Hari</span>
@@ -644,7 +770,7 @@ export const AdminMaintenance: React.FC = () => {
                 <button
                   key={preset}
                   type="button"
-                  onClick={() => setBonusDays(preset)}
+                  onClick={() => { setBonusDays(preset); setBonusDaysText(String(preset)); }}
                   className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
                     bonusDays === preset
                       ? 'bg-[#2563EB] text-white border-[#2563EB]'
@@ -666,7 +792,7 @@ export const AdminMaintenance: React.FC = () => {
               type="text"
               required
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              maxLength={300} onChange={(e) => setReason(e.target.value)}
               placeholder="Contoh: Kompensasi Maintenance 1 Hari (25 Nov 2026)"
               className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-stone-100 focus:outline-none focus:border-[#2563EB]"
             />
@@ -748,7 +874,7 @@ export const AdminMaintenance: React.FC = () => {
             <CalendarPlus className="w-4 h-4" />
             {extending
               ? 'Memproses Penambahan Durasi...'
-              : `Proses Tambah +${bonusDays} Hari & Buat Invoice (${getTargetCountPreview()} User)`}
+              : `Proses Tambah +${bonusDaysText.trim() || '?'} Hari & Buat Invoice (${getTargetCountPreview()} User)`}
           </button>
         </div>
       </form>
@@ -788,11 +914,11 @@ export const AdminMaintenance: React.FC = () => {
                 logs.map((log) => (
                   <tr key={log.id} className="hover:bg-stone-800/40">
                     <td className="px-6 py-4 whitespace-nowrap text-xs text-stone-300">
-                      {(() => { const d = new Date(log.createdAt); return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }); })()}
+                      {(() => { const ms = parseDateMs(log.createdAt); return Number.isFinite(ms) ? new Date(ms).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }) : '-'; })()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span className="px-2.5 py-1 rounded-full bg-[#2563EB]/15 border border-[#2563EB]/40 text-[#2563EB] text-xs font-extrabold">
-                        +{Number(log.bonusDays) || 0} Hari
+                        +{log.bonusDays} Hari
                       </span>
                     </td>
                     <td className="px-6 py-4">

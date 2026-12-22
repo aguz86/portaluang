@@ -31,10 +31,21 @@ export function clampHeroTypingSpeed(value: unknown): number {
   // dan mengubah efek ketik hero tanpa admin mengatur, padahal
   // server sudah menolaknya ke bawaan 380 ms. Nilai sah, default,
   // dan batas clamp 120-1200 tidak berubah — hero dikunci.
+  // Tempelan admin fullwidth/digit non-Latin/"380 ms" sebelumnya
+  // ditolak ke bawaan 380 padahal nilainya sah; fold dulu, pola
+  // ketat tetap (hex/notasi ilmiah/boolean tetap ditolak).
+  const folded = typeof value === 'string'
+    ? value.normalize('NFKC').replace(/[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59]/g,
+        (c) => { const cp = c.codePointAt(0)!;
+          const base = cp >= 0x0E50 ? 0x0E50 : cp >= 0x09E6 ? 0x09E6
+            : cp >= 0x0966 ? 0x0966 : cp >= 0x06F0 ? 0x06F0 : 0x0660;
+          return String(cp - base); }).replace(/[\u200B-\u200F\u2060\uFEFF]/g, '').trim()
+        .replace(/\s*ms$/i, '')
+    : '';
   const raw = typeof value === 'number'
     ? value
-    : typeof value === 'string' && /^[+-]?\d+(\.\d+)?$/.test(value.trim())
-      ? Number(value.trim())
+    : /^[+-]?\d+(\.\d+)?$/.test(folded)
+      ? Number(folded)
       : NaN;
   const n = Math.round(raw);
   if (!Number.isFinite(n)) return HERO_TYPING_SPEED_DEFAULT_MS;
@@ -73,7 +84,11 @@ const SOCIAL_PLATFORMS = new Set<string>([
   'telegram', 'x', 'whatsapp', 'threads',
 ]);
 
-const INVISIBLE_CHARS = /[\u200B\u200C\u200E\u200F\u2060\uFEFF]/g; // ZWJ (\u200D) dipertahankan: penggabung emoji
+const INVISIBLE_CHARS = /[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g; // ZWJ (\u200D) dipertahankan: penggabung emoji; bidi override dibuang agar tagline tidak tampil terbalik
+
+function foldText(value: string): string {
+  return value.normalize('NFKC').replace(INVISIBLE_CHARS, '');
+}
 
 function cleanText(value: unknown, fallback: string, max = 300): string {
   // Objek/array dari data admin rusak sebelumnya bisa crash render footer.
@@ -81,7 +96,7 @@ function cleanText(value: unknown, fallback: string, max = 300): string {
   // Karakter tak terlihat salin-tempel dibuang; potong per code point
   // agar emoji di tepi batas tidak terbelah jadi karakter rusak
   // (selaras server dashboard v28).
-  const text = [...value.replace(INVISIBLE_CHARS, '').trim()].slice(0, max).join('').trim();
+  const text = [...foldText(value).trim()].slice(0, max).join('').trim();
   // Tagline/alamat simbol/emoji saja ("---", "!!!") bukan teks tampil;
   // server menolaknya, client jatuh ke bawaan yang sama.
   if (!/[\p{L}\p{N}]/u.test(text)) return fallback;
@@ -95,7 +110,19 @@ function cleanContactEmail(value: unknown): string {
   // lokal 1-64 tanpa titik tepi/dobel, label domain rapi, TLD huruf
   // >=2 atau punycode xn--..., total <=254; rusak = email bawaan.
   if (typeof value !== 'string') return DEFAULT_SITE_SETTINGS.contactEmail;
-  const email = value.replace(INVISIBLE_CHARS, '').trim().toLowerCase();
+  // Tempelan header "Nama <a@b.co>", mailto:, fullwidth, dan titik
+  // akar FQDN sebelumnya jatuh ke email bawaan walau alamat admin
+  // sah (selaras lane auth/afiliator); ekstrak dulu, validasi ketat
+  // di bawah tetap, titik akar ganda tetap tidak valid.
+  let email = foldText(value).trim().toLowerCase();
+  const header = email.match(/<([^<>]+)>\s*[.,;]?$/);
+  if (header) email = header[1].trim();
+  if (email.startsWith('mailto:')) {
+    email = email.slice(7).split('?')[0];
+    try { email = decodeURIComponent(email); } catch { /* biarkan, validasi menolak */ }
+  }
+  email = email.replace(/^[(["'\u201C\u2018]+|[)\]"'\u201D\u2019,;]+$/g, '').trim();
+  if (email.endsWith('.') && !email.endsWith('..')) email = email.slice(0, -1);
   if (!email || email.length > 254) return DEFAULT_SITE_SETTINGS.contactEmail;
   const parts = email.split('@');
   if (parts.length !== 2) return DEFAULT_SITE_SETTINGS.contactEmail;
@@ -124,8 +151,8 @@ function cleanBool(value: unknown): boolean {
   // walau admin mengaktifkan. "false"/0 tetap nonaktif.
   if (value === true || value === 1) return true;
   if (typeof value === 'string') {
-    return ['true', '1', 'ya', 'aktif', 'on', 'yes'].includes(
-      value.replace(INVISIBLE_CHARS, '').trim().toLowerCase());
+    const v = foldText(value).trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return ['true', '1', '001', 'ya', 'aktif', 'on', 'yes', 'enabled', 'enable'].includes(v);
   }
   return false;
 }
@@ -140,11 +167,19 @@ export function normalizeSiteSettings(raw: unknown): SiteSettings {
         // Platform kapital/ber-spasi ("Instagram") sebelumnya dibuang
         // di hook sehingga ikon hilang, padahal server dashboard v28
         // dan SocialIcons header menerimanya.
-        const platform = typeof e.platform === 'string'
-          ? e.platform.replace(INVISIBLE_CHARS, '').trim().toLowerCase() : '';
+        // Alias admin (ig/fb/wa/yt/tg/twitter) dan fullwidth
+        // sebelumnya dibuang di hook sehingga ikon hilang walau
+        // SocialIcons mengenal aliasnya; kanonikkan di sini.
+        const rawPlatform = typeof e.platform === 'string'
+          ? foldText(e.platform).trim().toLowerCase().replace(/[\s_-]+/g, '') : '';
+        const platform = ({
+          ig: 'instagram', insta: 'instagram', fb: 'facebook',
+          wa: 'whatsapp', yt: 'youtube', tg: 'telegram',
+          twitter: 'x', tt: 'tiktok',
+        } as Record<string, string>)[rawPlatform] || rawPlatform;
         if (!SOCIAL_PLATFORMS.has(platform)) return [];
         if (typeof e.url !== 'string') return [];
-        const url = e.url.replace(INVISIBLE_CHARS, '').trim();
+        const url = foldText(e.url).trim();
         // URL >500 karakter sebelumnya dipotong jadi alamat lain yang
         // tetap ditaut ikon; sekarang utuh sampai cap 2048 yang sama
         // dengan SocialIcons/float, selebihnya entri dilewati.
@@ -156,11 +191,15 @@ export function normalizeSiteSettings(raw: unknown): SiteSettings {
         }];
       })
     : [];
+  // Entri platform dobel (impor admin) dulu jadi ikon kembar di
+  // footer; simpan kemunculan pertama, cap 16 entri.
+  const seen = new Set<string>();
+  const deduped = socials.filter((l) => !seen.has(l.platform) && seen.add(l.platform)).slice(0, 16);
   return {
     tagline: cleanText(data.tagline, DEFAULT_SITE_SETTINGS.tagline),
     contactEmail: cleanContactEmail(data.contactEmail),
     address: cleanText(data.address, DEFAULT_SITE_SETTINGS.address),
-    socials,
+    socials: deduped,
     // Kecepatan ketik hero: clamp/default lama tidak diubah (hero dikunci).
     heroTypingSpeedMs: clampHeroTypingSpeed(data.heroTypingSpeedMs),
   };
@@ -192,21 +231,44 @@ export function useSiteSettings(): SiteSettings {
         if (!active || mySeq !== seq || !resOk || data?.success !== true
           || !data.settings || typeof data.settings !== 'object'
           || Array.isArray(data.settings)) return;
-        const next = normalizeSiteSettings(data.settings);
-        // Polling 20 detik tanpa perubahan tidak me-render ulang konsumen.
-        setSettings((prev) => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+        // Respons parsial (field hilang) dulu mereset tagline/
+        // sosmed ke bawaan dan ikon hilang sesaat; field yang
+        // tidak dikirim dipertahankan dari pengaturan kini,
+        // field yang dikirim (termasuk socials: []) tetap menang.
+        setSettings((prev) => {
+          const merged = { ...prev, ...data.settings };
+          const next = normalizeSiteSettings(merged);
+          // Polling 20 detik tanpa perubahan tidak me-render ulang konsumen.
+          return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+        });
       } catch { /* abaikan, tetap pakai bawaan */ }
     };
     load();
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') load();
     }, 20_000);
-    const onFocus = () => load();
-    window.addEventListener('focus', onFocus);
+    // Balik ke tab di HP sering hanya visibilitychange tanpa
+    // focus, dan sesudah offline data basi sampai interval
+    // berikutnya; refresh ketiganya dengan dedupe 1 detik agar
+    // focus+visibility bersamaan tidak fetch dobel.
+    let lastLoadAt = Date.now();
+    const refresh = () => {
+      const now = Date.now();
+      if (now - lastLoadAt < 1000) return;
+      lastLoadAt = now;
+      load();
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
+      seq += 1;
       clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 

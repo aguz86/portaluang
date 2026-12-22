@@ -85,14 +85,104 @@ RETURNS TIMESTAMPTZ
 LANGUAGE plpgsql
 IMMUTABLE
 AS $$
+DECLARE
+  v TEXT;
+  ts TIMESTAMPTZ;
 BEGIN
-  IF value IS NULL OR btrim(value) = '' OR btrim(value) ~ '^[0-9]+$' THEN
+  IF value IS NULL THEN
     RETURN NULL;
   END IF;
-  IF EXTRACT(YEAR FROM value::TIMESTAMPTZ) NOT BETWEEN 2020 AND 2100 THEN
+  -- Tempelan fullwidth/zero-width dikanonikkan dulu; epoch detik (10
+  -- digit) dan milidetik (13 digit) dulu ditolak sehingga tanggal
+  -- dibuat jatuh NOW() dan urutan DISTINCT ON ikut salah.
+  v := btrim(replace(replace(replace(
+    translate(value, '０１２３４５６７８９', '0123456789'),
+    chr(8203), ''), chr(8204), ''), chr(65279), ''));
+  IF v = '' THEN
     RETURN NULL;
   END IF;
-  RETURN value::TIMESTAMPTZ;
+  IF v ~ '^[0-9]{13}$' THEN
+    ts := to_timestamp(v::BIGINT / 1000.0);
+  ELSIF v ~ '^[0-9]{10}$' THEN
+    ts := to_timestamp(v::BIGINT);
+  ELSIF v ~ '^[0-9]+$' THEN
+    RETURN NULL;
+  ELSE
+    ts := v::TIMESTAMPTZ;
+  END IF;
+  IF EXTRACT(YEAR FROM ts) NOT BETWEEN 2020 AND 2100 THEN
+    RETURN NULL;
+  END IF;
+  RETURN ts;
+EXCEPTION WHEN OTHERS THEN
+  RETURN NULL;
+END;
+$$;
+
+-- Email pemilik dari payload koleksi: bentuk header/mailto/fullwidth/
+-- titik akar tunggal dulu jadi NULL sehingga mirror kehilangan pemilik.
+CREATE OR REPLACE FUNCTION portal_clean_email(value TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v TEXT;
+BEGIN
+  IF value IS NULL THEN
+    RETURN NULL;
+  END IF;
+  v := btrim(replace(replace(replace(
+    translate(value, '＠．', '@.'),
+    chr(8203), ''), chr(8204), ''), chr(65279), ''));
+  IF v ~* '^mailto:' THEN
+    v := split_part(btrim(regexp_replace(v, '^mailto:', '', 'i')), '?', 1);
+  END IF;
+  IF position('<' in v) > 0 AND position('>' in v) > position('<' in v) THEN
+    v := btrim(substr(v, position('<' in v) + 1,
+                      position('>' in v) - position('<' in v) - 1));
+  END IF;
+  v := lower(btrim(v));
+  IF right(v, 1) = '.' THEN
+    v := left(v, -1);
+  END IF;
+  IF v ~ ${EMAIL_SQL} THEN
+    RETURN v;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+-- Nominal pembayaran: tempelan tergrup Indonesia/Inggris, awalan Rp,
+-- dan digit fullwidth dulu jadi NULL di mirror padahal sah.
+CREATE OR REPLACE FUNCTION portal_safe_amount(value TEXT)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v TEXT;
+BEGIN
+  IF value IS NULL THEN
+    RETURN NULL;
+  END IF;
+  v := btrim(replace(replace(replace(
+    translate(value, '０１２３４５６７８９', '0123456789'),
+    chr(8203), ''), chr(8204), ''), chr(65279), ''));
+  v := btrim(regexp_replace(v, '^rp\\s*', '', 'i'));
+  IF v ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' THEN
+    RETURN v::NUMERIC;
+  END IF;
+  IF v ~ '^[0-9]{1,3}(\\.[0-9]{3})+(,[0-9]{1,2})?$' THEN
+    RETURN replace(replace(v, '.', ''), ',', '.')::NUMERIC;
+  END IF;
+  IF v ~ '^[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]{1,2})?$' THEN
+    RETURN replace(v, ',', '')::NUMERIC;
+  END IF;
+  IF v ~ '^[0-9]{1,12},[0-9]{1,2}$' THEN
+    RETURN replace(v, ',', '.')::NUMERIC;
+  END IF;
+  RETURN NULL;
 EXCEPTION WHEN OTHERS THEN
   RETURN NULL;
 END;
@@ -224,7 +314,10 @@ SELECT
   COALESCE(data, '{}'::jsonb)
     - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret'
     - 'accessToken' - 'refreshToken' - 'sessionToken' - 'otp' - 'pin' - 'pinHash'
-    - 'phoneNumber' - 'phone' - 'whatsapp',
+    - 'phoneNumber' - 'phone' - 'whatsapp'
+    - 'access_token' - 'refresh_token' - 'session_token' - 'api_key'
+    - 'privateKey' - 'clientSecret' - 'otpCode' - 'totpSecret'
+    - 'twoFactorSecret' - 'recoveryCodes' - 'backupCodes',
   updated_at
 FROM app_state
 WHERE owner_email IS NOT NULL
@@ -259,7 +352,10 @@ SELECT
   COALESCE(data, '{}'::jsonb)
     - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret'
     - 'accessToken' - 'refreshToken' - 'sessionToken' - 'otp' - 'pin' - 'pinHash'
-    - 'phoneNumber' - 'phone' - 'whatsapp',
+    - 'phoneNumber' - 'phone' - 'whatsapp'
+    - 'access_token' - 'refresh_token' - 'session_token' - 'api_key'
+    - 'privateKey' - 'clientSecret' - 'otpCode' - 'totpSecret'
+    - 'twoFactorSecret' - 'recoveryCodes' - 'backupCodes',
   updated_at
 FROM app_state
 WHERE owner_email IS NOT NULL
@@ -279,21 +375,23 @@ INSERT INTO portal_payments (
   payment_method, payment_type, expires_at, paid_at, payload,
   created_at, updated_at
 )
-SELECT DISTINCT ON (tx->>'merchantOrderId')
-  tx->>'merchantOrderId',
-  CASE WHEN lower(COALESCE(tx->>'email', tx->>'userId', '')) ~ ${EMAIL_SQL}
-       THEN lower(COALESCE(tx->>'email', tx->>'userId')) END,
-  NULLIF(tx->>'status', ''),
-  NULLIF(tx->>'planId', ''),
-  CASE WHEN tx->>'amount' ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$'
-       THEN (tx->>'amount')::NUMERIC END,
-  NULLIF(tx->>'paymentMethod', ''),
-  NULLIF(tx->>'paymentType', ''),
+SELECT DISTINCT ON (btrim(tx->>'merchantOrderId'))
+  btrim(tx->>'merchantOrderId'),
+  COALESCE(portal_clean_email(tx->>'email'),
+           portal_clean_email(tx->>'userId')),
+  NULLIF(btrim(tx->>'status'), ''),
+  NULLIF(btrim(tx->>'planId'), ''),
+  portal_safe_amount(tx->>'amount'),
+  NULLIF(btrim(tx->>'paymentMethod'), ''),
+  NULLIF(btrim(tx->>'paymentType'), ''),
   portal_safe_timestamptz(tx->>'expiresAt'),
   portal_safe_timestamptz(tx->>'paidAt'),
   tx - 'phoneNumber' - 'phone' - 'qrString' - 'paymentUrl' - 'vaNumber'
      - 'paymentCode' - 'duitkuResponse' - 'token' - 'apiKey' - 'secret'
-     - 'password' - 'passwordHash' - 'otp' - 'pin' - 'pinHash',
+     - 'password' - 'passwordHash' - 'otp' - 'pin' - 'pinHash'
+     - 'qr_string' - 'payment_url' - 'va_number' - 'payment_code'
+     - 'access_token' - 'refresh_token' - 'session_token' - 'api_key'
+     - 'privateKey' - 'clientSecret' - 'otpCode' - 'totpSecret',
   COALESCE(portal_safe_timestamptz(tx->>'createdAt'), NOW()),
   NOW()
 FROM app_state,
@@ -302,8 +400,8 @@ FROM app_state,
      ) AS tx
 WHERE id = 'duitku_transactions'
   AND jsonb_typeof(tx) = 'object'
-  AND COALESCE(tx->>'merchantOrderId', '') <> ''
-ORDER BY tx->>'merchantOrderId',
+  AND COALESCE(btrim(tx->>'merchantOrderId'), '') <> ''
+ORDER BY btrim(tx->>'merchantOrderId'),
          COALESCE(portal_safe_timestamptz(tx->>'createdAt'), NOW()) DESC
 ON CONFLICT (merchant_order_id) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
@@ -324,13 +422,15 @@ WHERE portal_payments.payload IS DISTINCT FROM EXCLUDED.payload`,
 INSERT INTO portal_contact_tickets (
   ticket_number, owner_email, status, subject, payload, created_at, updated_at
 )
-SELECT DISTINCT ON (ticket->>'ticketNumber')
-  ticket->>'ticketNumber',
-  CASE WHEN lower(COALESCE(ticket->>'email', '')) ~ ${EMAIL_SQL}
-       THEN lower(ticket->>'email') END,
-  NULLIF(ticket->>'status', ''),
-  NULLIF(ticket->>'subject', ''),
-  ticket - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp',
+SELECT DISTINCT ON (btrim(ticket->>'ticketNumber'))
+  btrim(ticket->>'ticketNumber'),
+  portal_clean_email(ticket->>'email'),
+  NULLIF(btrim(ticket->>'status'), ''),
+  NULLIF(btrim(ticket->>'subject'), ''),
+  ticket - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp'
+     - 'access_token' - 'refresh_token' - 'session_token' - 'api_key'
+     - 'privateKey' - 'clientSecret' - 'otpCode' - 'totpSecret'
+     - 'twoFactorSecret' - 'recoveryCodes' - 'backupCodes' - 'pin' - 'pinHash',
   COALESCE(portal_safe_timestamptz(ticket->>'createdAt'), NOW()),
   COALESCE(portal_safe_timestamptz(ticket->>'updatedAt'), NOW())
 FROM app_state,
@@ -340,8 +440,8 @@ FROM app_state,
      ) AS ticket
 WHERE id = 'contact_tickets'
   AND jsonb_typeof(ticket) = 'object'
-  AND COALESCE(ticket->>'ticketNumber', '') <> ''
-ORDER BY ticket->>'ticketNumber',
+  AND COALESCE(btrim(ticket->>'ticketNumber'), '') <> ''
+ORDER BY btrim(ticket->>'ticketNumber'),
          COALESCE(portal_safe_timestamptz(ticket->>'updatedAt'), NOW()) DESC
 ON CONFLICT (ticket_number) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
@@ -357,14 +457,18 @@ WHERE portal_contact_tickets.payload IS DISTINCT FROM EXCLUDED.payload`,
 INSERT INTO portal_reviews (
   id, owner_email, status, rating, payload, created_at, updated_at
 )
-SELECT DISTINCT ON (review->>'id')
-  review->>'id',
-  CASE WHEN lower(COALESCE(review->>'email', '')) ~ ${EMAIL_SQL}
-       THEN lower(review->>'email') END,
-  NULLIF(review->>'status', ''),
-  CASE WHEN review->>'rating' ~ '^[1-5]$'
-       THEN (review->>'rating')::SMALLINT END,
-  review - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp',
+SELECT DISTINCT ON (btrim(review->>'id'))
+  btrim(review->>'id'),
+  portal_clean_email(review->>'email'),
+  NULLIF(btrim(review->>'status'), ''),
+  CASE WHEN btrim(translate(COALESCE(review->>'rating', ''),
+             '０１２３４５６７８９', '0123456789')) ~ '^[1-5](\\.0+)?$'
+       THEN left(btrim(translate(review->>'rating',
+             '０１２３４５６７８９', '0123456789')), 1)::SMALLINT END,
+  review - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp'
+     - 'access_token' - 'refresh_token' - 'session_token' - 'api_key'
+     - 'privateKey' - 'clientSecret' - 'otpCode' - 'totpSecret'
+     - 'twoFactorSecret' - 'recoveryCodes' - 'backupCodes' - 'pin' - 'pinHash',
   COALESCE(portal_safe_timestamptz(review->>'createdAt'), NOW()),
   COALESCE(
     portal_safe_timestamptz(review->>'moderatedAt'),
@@ -377,8 +481,8 @@ FROM app_state,
      ) AS review
 WHERE id = 'user_reviews'
   AND jsonb_typeof(review) = 'object'
-  AND COALESCE(review->>'id', '') <> ''
-ORDER BY review->>'id',
+  AND COALESCE(btrim(review->>'id'), '') <> ''
+ORDER BY btrim(review->>'id'),
          COALESCE(portal_safe_timestamptz(review->>'createdAt'), NOW()) DESC
 ON CONFLICT (id) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
@@ -457,7 +561,7 @@ WHERE EXISTS (
     SELECT 1
     FROM app_state, LATERAL jsonb_array_elements(data) AS tx
     WHERE id = 'duitku_transactions'
-      AND tx->>'merchantOrderId' = p.merchant_order_id
+      AND btrim(tx->>'merchantOrderId') = p.merchant_order_id
   )`,
   },
   {
@@ -473,7 +577,7 @@ WHERE EXISTS (
     SELECT 1
     FROM app_state, LATERAL jsonb_array_elements(data->'tickets') AS ticket
     WHERE id = 'contact_tickets'
-      AND ticket->>'ticketNumber' = t.ticket_number
+      AND btrim(ticket->>'ticketNumber') = t.ticket_number
   )`,
   },
   {
@@ -487,7 +591,7 @@ WHERE EXISTS (
   AND NOT EXISTS (
     SELECT 1
     FROM app_state, LATERAL jsonb_array_elements(data) AS review
-    WHERE id = 'user_reviews' AND review->>'id' = r.id
+    WHERE id = 'user_reviews' AND btrim(review->>'id') = r.id
   )`,
   },
 ];
@@ -495,7 +599,14 @@ WHERE EXISTS (
 let running = false;
 let scheduled = false;
 const relationalOff = () =>
-  ['off', 'false', '0', 'no'].includes((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase());
+  ['off', 'false', '0', 'no', 'nonaktif', 'tidak-aktif', 'disabled', 'mati'].includes(
+    (process.env.RELATIONAL_SCHEMA || '')
+      .normalize('NFKC')
+      .replace(/[\u200b-\u200d\ufeff]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_]+/g, '-'),
+  );
 
 export async function ensureRelationalSchema(pool: any): Promise<boolean> {
   if (!pool || !(process.env.DATABASE_URL || '').trim()) return false;

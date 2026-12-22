@@ -8,29 +8,46 @@ import { CheckCircle2, Clock, Gift, HelpCircle, RotateCcw, Sparkles, TimerOff, X
  * - Menunggu: kuning
  * - Kedaluwarsa: merah
  * - Gagal: merah tua (teks putih)
- * Label bahasa Indonesia awam; mode EN diterjemahkan kamus i18n.
+ * Label bawaan ID/EN langsung dari komponen (kamus i18n belum memuat
+ * semua label, mis. "Dikembalikan"/"Status Lain").
  */
 export type PaymentStatusKind = 'paid' | 'pending' | 'expired' | 'failed' | 'free_trial' | 'compensation' | 'refunded' | 'unknown';
 
-export function paymentStatusKind(status?: string | null): PaymentStatusKind {
-  // Status salin-tempel/API: fullwidth, zero-width, spasi, dan tanda
-  // hubung dinormalisasi ("free trial"/"free-trial" = FREE_TRIAL,
-  // "awaiting transfer" = AWAITING_TRANSFER). Non-string = unknown,
-  // bukan "[object Object]".
-  const s = (typeof status === 'string' ? status : '')
+export function paymentStatusKind(status?: unknown): PaymentStatusKind {
+  // Status salin-tempel/API/impor: fullwidth, zero-width, camelCase
+  // ("awaitingTransfer"), pemisah titik/slash/kolon ("payment.success",
+  // "status: paid"), dan tanda baca ekor ("paid.") dinormalisasi.
+  // Non-string = unknown, bukan "[object Object]".
+  let s = (typeof status === 'string' ? status : '')
     .normalize('NFKC')
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .trim()
     .toUpperCase()
-    .replace(/[\s-]+/g, '_');
-  if (['SUCCESS', 'PAID', 'LUNAS', 'SETTLEMENT', 'CAPTURE', 'APPROVED', 'DISETUJUI', 'AVAILABLE', 'TERSEDIA', 'CLEARED', 'TRANSFERRED', 'SUDAH_DITRANSFER'].includes(s)) return 'paid';
-  if (['PENDING', 'MENUNGGU', 'WAITING', 'UNPAID', 'FLAGGED', 'DITINJAU', 'PROCESSING', 'DIPROSES', 'IN_PROGRESS', 'AWAITING_TRANSFER', 'TRANSFER_PENDING', 'MENUNGGU_TRANSFER'].includes(s)) return 'pending';
-  if (['EXPIRED', 'KEDALUWARSA', 'KADALUARSA'].includes(s)) return 'expired';
-  if (['FAILED', 'FAILURE', 'GAGAL', 'CANCELLED', 'CANCELED', 'DENY', 'REJECTED', 'DITOLAK', 'TRANSFER_FAILED', 'TRANSFER_GAGAL'].includes(s)) return 'failed';
-  if (['FREE_TRIAL', 'TRIAL'].includes(s)) return 'free_trial';
-  if (['COMPENSATION', 'KOMPENSASI'].includes(s)) return 'compensation';
-  if (['REFUND', 'REFUNDED', 'PENGEMBALIAN', 'DIKEMBALIKAN', 'VOID', 'VOIDED', 'CHARGEBACK'].includes(s)) return 'refunded';
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  // Awalan konteks generik bukan statusnya: payment_success = SUCCESS,
+  // transaction_failed = FAILED, status_paid = PAID. TRANSFER_ tidak
+  // dibuang karena transfer_failed/transfer_pending bermakna sendiri.
+  s = s.replace(/^(?:PAYMENT|TRANSACTION|INVOICE|STATUS)_/, '');
+  if (['SUCCESS', 'SUCCEEDED', 'PAID', 'PAID_IN_FULL', 'FULLY_PAID', 'LUNAS', 'SETTLEMENT', 'SETTLED', 'CAPTURE', 'CAPTURED', 'APPROVED', 'DISETUJUI', 'AVAILABLE', 'TERSEDIA', 'CLEARED', 'TRANSFERRED', 'SUDAH_DITRANSFER', 'COMPLETED', 'COMPLETE', 'DONE', 'BERHASIL', 'SELESAI'].includes(s)) return 'paid';
+  if (['PENDING', 'MENUNGGU', 'WAITING', 'UNPAID', 'BELUM_DIBAYAR', 'FLAGGED', 'DITINJAU', 'UNDER_REVIEW', 'REVIEW', 'PROCESSING', 'DIPROSES', 'IN_PROGRESS', 'AWAITING_TRANSFER', 'TRANSFER_PENDING', 'MENUNGGU_TRANSFER', 'AWAITING_PAYMENT', 'MENUNGGU_PEMBAYARAN', 'AWAITING_APPROVAL', 'MENUNGGU_PERSETUJUAN', 'CREATED', 'INITIATED', 'OPEN', 'INCOMPLETE', 'REQUIRES_ACTION', 'REQUIRES_CONFIRMATION', 'ON_HOLD', 'HOLD', 'HELD', 'MASA_TAHAN', 'QUEUED', 'ANTRE', 'ANTRI', 'SCHEDULED', 'REFUND_PENDING', 'REFUND_PROCESSING'].includes(s)) return 'pending';
+  if (['EXPIRED', 'EXPIRY', 'KEDALUWARSA', 'KADALUARSA', 'TIMEOUT', 'TIMED_OUT'].includes(s)) return 'expired';
+  if (['FAILED', 'FAILURE', 'GAGAL', 'TIDAK_BERHASIL', 'UNSUCCESSFUL', 'DECLINED', 'ERROR', 'ERRORED', 'ABORTED', 'CANCELLED', 'CANCELED', 'DIBATALKAN', 'BATAL', 'DENY', 'DENIED', 'REJECTED', 'DITOLAK', 'TRANSFER_FAILED', 'TRANSFER_GAGAL'].includes(s)) return 'failed';
+  if (['FREE_TRIAL', 'TRIAL', 'TRIALING', 'TRIAL_ACTIVE', 'FREE_TRIAL_ACTIVE', 'UJI_COBA', 'UJI_COBA_GRATIS'].includes(s)) return 'free_trial';
+  if (['COMPENSATION', 'COMPENSATED', 'KOMPENSASI', 'KOMPENSASI_DIBERIKAN'].includes(s)) return 'compensation';
+  if (['REFUND', 'REFUNDED', 'PARTIAL_REFUND', 'PARTIALLY_REFUNDED', 'PENGEMBALIAN', 'DIKEMBALIKAN', 'VOID', 'VOIDED', 'CHARGEBACK'].includes(s)) return 'refunded';
   return 'unknown';
+}
+
+function isEnglish(): boolean {
+  try {
+    const lang = document.documentElement.lang || localStorage.getItem('portaluang_language') || '';
+    return /^en\b/i.test(lang.normalize('NFKC').trim());
+  } catch {
+    return false;
+  }
 }
 
 const LABELS: Record<PaymentStatusKind, string> = {
@@ -42,6 +59,17 @@ const LABELS: Record<PaymentStatusKind, string> = {
   compensation: 'Kompensasi',
   refunded: 'Dikembalikan',
   unknown: 'Status belum diketahui',
+};
+
+const LABELS_EN: Record<PaymentStatusKind, string> = {
+  paid: 'Paid',
+  pending: 'Pending',
+  expired: 'Expired',
+  failed: 'Failed',
+  free_trial: 'Free Trial',
+  compensation: 'Compensation',
+  refunded: 'Refunded',
+  unknown: 'Other Status',
 };
 
 const LIGHT: Record<PaymentStatusKind, string> = {
@@ -78,12 +106,12 @@ const ICONS: Record<PaymentStatusKind, React.ComponentType<{ className?: string;
 };
 
 interface PaymentStatusBadgeProps {
-  status?: string | null;
+  status?: unknown;
   /** Teks pengganti, misalnya "Menunggu Pembayaran" atau "Lunas / Aktif". */
-  label?: string;
+  label?: unknown;
   /** dark untuk dashboard admin berlatar gelap. */
-  variant?: 'light' | 'dark';
-  className?: string;
+  variant?: string;
+  className?: unknown;
 }
 
 export const PaymentStatusBadge: React.FC<PaymentStatusBadgeProps> = ({
@@ -94,18 +122,24 @@ export const PaymentStatusBadge: React.FC<PaymentStatusBadgeProps> = ({
 }) => {
   const kind = paymentStatusKind(status);
   const Icon = ICONS[kind];
-  const colors = variant === 'dark' ? DARK[kind] : LIGHT[kind];
+  const colors = (typeof variant === 'string' && variant.normalize('NFKC').trim().toLowerCase() === 'dark') ? DARK[kind] : LIGHT[kind];
   // Label kosong/hanya spasi/format sebelumnya tampil badge kosong;
   // label non-string bisa crash render. Bersihkan + cap 80 code point,
   // kosong jatuh ke label bawaan status.
   const cleanLabel = (typeof label === 'string' ? label : '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' ')
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const shownLabel = cleanLabel ? [...cleanLabel].slice(0, 80).join('') : LABELS[kind];
+  const labelChars = [...cleanLabel];
+  // Potongan diberi elipsis + title utuh, tidak diam-diam mengubah arti.
+  const shownLabel = cleanLabel
+    ? (labelChars.length > 80 ? `${labelChars.slice(0, 79).join('')}…` : cleanLabel)
+    : (isEnglish() ? LABELS_EN[kind] : LABELS[kind]);
   const safeClassName = typeof className === 'string' ? className : '';
   return (
     <span
+      title={cleanLabel && labelChars.length > 80 ? cleanLabel : undefined}
       className={`inline-flex max-w-full items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${colors} ${safeClassName}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
