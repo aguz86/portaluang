@@ -1,0 +1,124 @@
+import React, { useEffect, useState } from 'react';
+
+const rp = (n: number) => 'Rp' + Math.round(n || 0).toLocaleString('id-ID');
+const deviceId = () => {
+  let id = localStorage.getItem('pu_device_id');
+  if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pu_device_id', id); }
+  return id;
+};
+
+export default function Affiliate() {
+  const [email, setEmail] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('auraledger_user_profile') || '{}').email || ''; } catch { return ''; }
+  });
+  const [pin, setPin] = useState('');
+  const [token, setToken] = useState(() => sessionStorage.getItem('affiliate_token') || '');
+  const [data, setData] = useState<any>(null);
+  const [msg, setMsg] = useState('');
+  const [payoutId, setPayoutId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [confirm, setConfirm] = useState(false);
+
+  const load = async (t = token) => {
+    if (!t) return;
+    const r = await fetch('/api/affiliate/me', { headers: { Authorization: `Bearer ${t}` } });
+    const d = await r.json();
+    if (d.success) setData(d); else { setMsg(d.error || 'Sesi berakhir.'); setToken(''); sessionStorage.removeItem('affiliate_token'); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const login = async () => {
+    setMsg('');
+    const r = await fetch('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, pin, deviceId: deviceId() }) });
+    const d = await r.json();
+    if (!d.success) return setMsg(d.error || 'Gagal masuk.');
+    sessionStorage.setItem('affiliate_token', d.token); setToken(d.token); load(d.token);
+  };
+
+  const payout = async () => {
+    setMsg('');
+    const r = await fetch('/api/affiliate/payout', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ payoutId, amount: Number(amount), pin: confirmPin, confirm }) });
+    const d = await r.json();
+    setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu approval admin.` : d.error);
+    if (d.success) load();
+  };
+
+  const link = data ? `https://portaluang.id/register?ref=${data.code}` : '';
+  const promo = data ? `Kelola uang lebih tenang bareng Portal Uang. Catat transaksi, anggaran anti overbudget, dan target tabungan dalam satu aplikasi. Daftar lewat link saya: ${link}` : '';
+  const copy = (t: string) => { navigator.clipboard?.writeText(t); setMsg('Tersalin.'); };
+
+  return (
+    <main className="min-h-screen bg-[#F4F7FC] p-4 sm:p-8">
+      <div className="max-w-3xl mx-auto space-y-4">
+        <header className="bg-white rounded-2xl p-5 shadow-sm">
+          <h1 className="text-2xl font-bold">Dashboard Afiliator Portal Uang</h1>
+          <p className="text-sm text-slate-600 mt-1">Komisi 30% dari pembayaran langganan terverifikasi. Saldo komisi ini terpisah dari saldo dompet member kamu.</p>
+        </header>
+        {msg && <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
+        {!data ? (
+          <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+            <h2 className="font-semibold">Login sama, lebih terproteksi</h2>
+            <p className="text-sm text-slate-600">Pakai email member Portal Uang yang sama, ditambah PIN afiliator 6 digit dan sesi terpisah 12 jam. Pertama kali masuk, PIN yang kamu isi menjadi PIN afiliator kamu.</p>
+            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+            <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={login}>Masuk Dashboard Afiliator</button>
+          </section>
+        ) : (
+          <>
+            <section className="grid grid-cols-3 gap-3">
+              {[['Tersedia', data.balance.available], ['Masa tahan', data.balance.pending], ['Sudah cair', data.balance.paid]].map(([label, v]: any) => (
+                <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
+                  <div className="text-xs text-slate-500">Saldo komisi {label}</div>
+                  <div className="font-bold tabular-nums">{rp(v)}</div>
+                </div>
+              ))}
+            </section>
+            <p className="text-xs text-slate-500">Komisi masa tahan {data.holdDays} hari untuk antisipasi refund. Minimal pencairan {rp(data.minPayout)}.</p>
+
+            <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+              <h2 className="font-semibold">Marketing Kits khusus kamu</h2>
+              <div className="text-sm">Kode referral: <strong>{data.code}</strong></div>
+              <div className="flex gap-2"><input readOnly className="flex-1 border rounded-xl p-3 text-sm" value={link} />
+                <button className="px-4 rounded-xl bg-slate-900 text-white" onClick={() => copy(link)}>Salin link</button></div>
+              <textarea readOnly className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
+              <button className="px-4 py-3 rounded-xl bg-slate-900 text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
+              <div className="rounded-2xl bg-emerald-600 text-white p-5">
+                <div className="font-bold text-lg">Portal Uang</div>
+                <div className="text-sm">Uang yang tenang, keputusan yang jelas.</div>
+                <div className="text-xs mt-2 break-all">{link}</div>
+              </div>
+              <p className="text-xs text-slate-500">Banner di atas bisa di-screenshot untuk dibagikan. Dilarang janji keuntungan, spam, atau memakai kode sendiri.</p>
+            </section>
+
+            <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+              <h2 className="font-semibold">Ajukan pencairan</h2>
+              <input className="w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="ID pencairan, contoh J203900" value={payoutId} onChange={(e) => setPayoutId(e.target.value.toUpperCase())} />
+              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
+              <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
+                Saya konfirmasi ID pencairan dan nominal di atas benar.</label>
+              <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={payout}>Ajukan Pencairan</button>
+            </section>
+
+            <section className="bg-white rounded-2xl p-5 shadow-sm">
+              <h2 className="font-semibold mb-2">Referral ({data.referrals.length}) dan komisi</h2>
+              {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi muncul setelah referral membayar langganan dan callback terverifikasi.</p> :
+                data.commissions.map((c: any) => (
+                  <div key={c.id} className="flex justify-between border-b py-2 text-sm">
+                    <span>{c.buyerEmail} · {c.planId} · {c.status}</span><strong className="tabular-nums">{rp(c.commission)}</strong>
+                  </div>))}
+              {data.payouts.map((p: any) => (
+                <div key={p.id} className="flex justify-between border-b py-2 text-sm">
+                  <span>Pencairan {p.payoutId} · {p.status}</span><strong className="tabular-nums">{rp(p.amount)}</strong>
+                </div>))}
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

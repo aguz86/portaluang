@@ -33,6 +33,7 @@ const ADMIN_NAV = [
   { path: '/admin/ai-settings', label: 'Nama & Karakter AI', icon: <Bot className="w-5 h-5" /> },
   { path: '/admin/users', label: 'Pengguna', icon: <Users className="w-5 h-5" /> },
   { path: '/admin/reviews', label: 'Review Pengguna', icon: <Star className="w-5 h-5" /> },
+  { path: '/admin/affiliate', label: 'Manajemen Afiliasi', icon: <Megaphone className="w-5 h-5" /> },
   { path: '/admin/transactions', label: 'Transaksi', icon: <ReceiptText className="w-5 h-5" /> },
   { path: '/admin/subscriptions', label: 'Paket Langganan', icon: <PackageSearch className="w-5 h-5" /> },
   { path: '/admin/coupons', label: 'Kupon Diskon', icon: <Ticket className="w-5 h-5" /> },

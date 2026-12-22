@@ -37,6 +37,7 @@ export interface DuitkuTransaction {
   bonusDays?: number;
   reason?: string;
   newExpiresAt?: string;
+  affiliateCode?: string;
 }
 
 export function resolveTransactionExpiryISO(tx: Pick<DuitkuTransaction, 'expiresAt' | 'createdAt' | 'paymentType' | 'paymentMethod' | 'paymentMethodName'>): string {

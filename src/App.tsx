@@ -13,6 +13,7 @@ const ProLanding = lazy(() => import('./pages/ProLanding'));
 const Features = lazy(() => import('./pages/Features'));
 const About = lazy(() => import('./pages/About'));
 const VisionMission = lazy(() => import('./pages/VisionMission'));
+const Affiliate = lazy(() => import('./pages/Affiliate'));
 const FAQ = lazy(() => import('./pages/FAQ'));
 const Blog = lazy(() => import('./pages/Blog'));
 const Contact = lazy(() => import('./pages/Contact'));
@@ -47,6 +48,7 @@ const AdminMaintenance = lazy(() => import('./pages/admin/AdminMaintenance').the
 const AdminPayloadCMS = lazy(() => import('./pages/admin/AdminPayloadCMS').then((m) => ({ default: m.AdminPayloadCMS })));
 const AdminConnectionMonitor = lazy(() => import('./pages/admin/AdminConnectionMonitor').then((m) => ({ default: m.AdminConnectionMonitor })));
 const AdminReviews = lazy(() => import('./pages/admin/AdminReviews').then((m) => ({ default: m.AdminReviews })));
+const AdminAffiliate = lazy(() => import('./pages/admin/AdminAffiliate').then((m) => ({ default: m.AdminAffiliate })));
 
 const RouteFallback = () => {
   const theme = getThemeMeta(getStoredThemeMode());
@@ -65,6 +67,22 @@ const RouteFallback = () => {
 };
 
 export default function App() {
+  const isAffiliateHost = window.location.hostname === 'affiliate.portaluang.id';
+  const ref = new URLSearchParams(window.location.search).get('ref');
+  if (ref) localStorage.setItem('pu_affiliate_ref', ref.trim().toUpperCase());
+  const storedRef = localStorage.getItem('pu_affiliate_ref');
+  if (storedRef) {
+    try {
+      const profile = JSON.parse(localStorage.getItem('auraledger_user_profile') || '{}');
+      if (profile.email && !sessionStorage.getItem('pu_affiliate_attributed')) {
+        sessionStorage.setItem('pu_affiliate_attributed', '1');
+        let deviceId = localStorage.getItem('pu_device_id');
+        if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem('pu_device_id', deviceId); }
+        fetch('/api/affiliate/attribute', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: storedRef, email: profile.email, deviceId }) }).catch(() => {});
+      }
+    } catch {}
+  }
   return (
     <BrowserRouter>
       <MetaPixel />
@@ -72,7 +90,8 @@ export default function App() {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public Landing Pages */}
-            <Route path="/" element={<Home />} />
+            <Route path="/" element={isAffiliateHost ? <Affiliate /> : <Home />} />
+            <Route path="/affiliate" element={<Affiliate />} />
             <Route path="/pricing" element={<Pricing />} />
             <Route path="/landing/pro" element={<ProLanding />} />
             <Route path="/features" element={<Features />} />
@@ -107,6 +126,7 @@ export default function App() {
               <Route path="ai-settings" element={<AdminAiSettings />} />
               <Route path="users" element={<AdminUsers />} />
               <Route path="reviews" element={<AdminReviews />} />
+              <Route path="affiliate" element={<AdminAffiliate />} />
               <Route path="transactions" element={<AdminTransactions />} />
               <Route path="subscriptions" element={<AdminSubscriptions />} />
               <Route path="payments" element={<AdminPayments />} />

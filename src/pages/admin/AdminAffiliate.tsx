@@ -1,0 +1,75 @@
+import React, { useEffect, useState } from 'react';
+
+const rp = (n: number) => 'Rp' + Math.round(n || 0).toLocaleString('id-ID');
+
+export const AdminAffiliate: React.FC = () => {
+  const [data, setData] = useState<any>(null);
+  const [msg, setMsg] = useState('');
+  const token = localStorage.getItem('admin_token');
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  const load = async () => {
+    const r = await fetch('/api/admin/affiliate', { headers });
+    const d = await r.json();
+    if (d.success) setData(d); else setMsg(d.error || 'Gagal memuat afiliasi.');
+  };
+  useEffect(() => { load(); }, []);
+  const act = async (url: string, body: any) => {
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const d = await r.json();
+    setMsg(d.success ? 'Berhasil disimpan.' : d.error);
+    if (d.success) load();
+  };
+  if (!data) return <div className="p-6">{msg || 'Memuat manajemen afiliasi...'}</div>;
+  const s = data.stats;
+  return (
+    <div className="p-4 sm:p-6 space-y-4">
+      <h1 className="text-2xl font-bold">Manajemen & Monitoring Afiliasi</h1>
+      <p className="text-sm text-slate-600">Privasi user dijaga: halaman ini hanya statistik agregat dan saldo komisi afiliator untuk pencairan. Saldo dompet member per user tidak ditampilkan.</p>
+      {msg && <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">{msg}</div>}
+      <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {[['Total user', s.totalUsers], ['Total afiliator', s.totalAffiliates], ['Total referral', s.totalReferrals],
+          ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)]]
+          .map(([label, v]: any) => (
+            <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
+              <div className="text-xs text-slate-500">{label}</div><div className="font-bold tabular-nums">{v}</div>
+            </div>))}
+      </section>
+
+      <section className="bg-white rounded-2xl p-5 shadow-sm">
+        <h2 className="font-semibold mb-2">Approval pencairan</h2>
+        {data.payouts.length === 0 ? <p className="text-sm text-slate-500">Belum ada pencairan.</p> :
+          data.payouts.map((p: any) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+              <span>{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} · {p.status}</span>
+              {p.status === 'pending' && <span className="flex gap-2">
+                <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' })}>Approve</button>
+                <button className="px-3 py-2 rounded-lg bg-red-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'rejected' })}>Tolak</button>
+              </span>}
+            </div>))}
+      </section>
+
+      <section className="bg-white rounded-2xl p-5 shadow-sm">
+        <h2 className="font-semibold mb-2">Afiliator</h2>
+        {data.affiliates.map((a: any) => (
+          <div key={a.code} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+            <span>{a.email} · {a.code} · referral {a.referrals} · komisi tersedia {rp(a.balance.available)} · {a.status}</span>
+            <button className="px-3 py-2 rounded-lg bg-slate-900 text-white"
+              onClick={() => act(`/api/admin/affiliate/${a.code}/status`, { status: a.status === 'active' ? 'suspended' : 'active' })}>
+              {a.status === 'active' ? 'Tangguhkan' : 'Aktifkan'}</button>
+          </div>))}
+      </section>
+
+      <section className="bg-white rounded-2xl p-5 shadow-sm">
+        <h2 className="font-semibold mb-2">Komisi & anti-fraud</h2>
+        {data.commissions.map((c: any) => (
+          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+            <span>{c.affiliateEmail} dari {c.buyerEmail} · {c.planId} · {rp(c.commission)} · {c.status}</span>
+            {['flagged', 'pending'].includes(c.status) && <span className="flex gap-2">
+              {c.status === 'flagged' && <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/commission/${c.id}/decision`, { decision: 'release' })}>Lepaskan</button>}
+              <button className="px-3 py-2 rounded-lg bg-red-600 text-white" onClick={() => act(`/api/admin/affiliate/commission/${c.id}/decision`, { decision: 'cancel' })}>Batalkan</button>
+            </span>}
+          </div>))}
+      </section>
+    </div>
+  );
+};

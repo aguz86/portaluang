@@ -48,6 +48,7 @@ import {
   generateInvoicePDFBuffer,
   sendCompensationEmail
 } from './server/emailService';
+import { registerAffiliateRoutes, recordAffiliateCommission, cancelAffiliateCommission } from './server/affiliate';
 import {
   getEmailConfig,
   extractSenderEmailAddress,
@@ -671,6 +672,8 @@ async function startServer() {
     if (req.path === '/track-user' || req.path === '/track-login') return next();
     return adminAuthMiddleware(req, res, next);
   });
+
+  registerAffiliateRoutes(app, pool);
 
   // Verify current admin Bearer token is still valid
   app.get('/api/admin/session-check', (_req, res) => {
@@ -4147,7 +4150,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         paymentUrl,
         createdAt: now.toISOString(),
         duitkuResponse: duitkuResponseData,
-        env: config.env
+        env: config.env,
+        affiliateCode: String((req.body as any)?.affiliateCode || '').trim().toUpperCase() || undefined
       };
 
       await saveTransaction(pool, tx);
@@ -4246,6 +4250,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
 
         if (updatedTx) {
           const actResult = await activateDuitkuSubscriptionInDb(updatedTx);
+          if (!wasAlreadyPaid) await recordAffiliateCommission(pool, updatedTx);
           if (!wasAlreadyPaid && updatedTx.email) {
             sendInvoiceEmail(updatedTx.email, updatedTx, pool).catch(err => {
               console.error(`[Email Service] Async invoice email sending failed for ${updatedTx.email}:`, err);
@@ -4275,6 +4280,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         const existingTx = existingList.find((t) => t.merchantOrderId === merchantOrderId);
         const wasAlreadyFailed = existingTx?.status === 'FAILED';
         const failedTx = await updateTransactionStatus(pool, merchantOrderId, 'FAILED');
+        await cancelAffiliateCommission(pool, merchantOrderId, 'payment_failed');
         if (failedTx && !wasAlreadyFailed && failedTx.email) {
           sendPaymentStatusEmail(failedTx.email, failedTx, 'FAILED', pool).catch((err) => {
             console.error(`[Email Service] Async failed status email error for ${failedTx.email}:`, err);

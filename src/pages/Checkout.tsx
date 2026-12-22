@@ -476,6 +476,7 @@ export default function Checkout() {
           email: userProfile.email || "user@portaluang.id",
           customerName: userProfile.name || "Pengguna Portal Uang",
           phoneNumber: normalizedPhone || "08123456789",
+          affiliateCode: localStorage.getItem('pu_affiliate_ref') || '',
         }),
       });
 
