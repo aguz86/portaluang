@@ -353,6 +353,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
               <li><Link to="/about" className="hover:text-[#2563EB] transition-colors">Tentang Kami</Link></li>
               <li><Link to="/visi-misi" className="hover:text-[#2563EB] transition-colors">Visi Misi</Link></li>
               <li><Link to="/blog" className="hover:text-[#2563EB] transition-colors">Blog</Link></li>
+              <li><Link to="/program-afiliasi" className="hover:text-[#2563EB] transition-colors">Program Afiliasi</Link></li>
               <li><Link to="/contact" className="hover:text-[#2563EB] transition-colors">Kontak</Link></li>
               <li><Link to="/faq" className="hover:text-[#2563EB] transition-colors">FAQ</Link></li>
             </ul>

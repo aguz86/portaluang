@@ -3,7 +3,9 @@ import type express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 
 // Program afiliasi Portal Uang.
-// Komisi 30% HANYA dari pembayaran langganan yang terverifikasi callback
+// Komisi 30% RECURRING: berlaku di pembayaran pertama DAN setiap perpanjangan
+// downline selama ia masih berlangganan, ke afiliator first-touch yang sama.
+// Komisi HANYA dari pembayaran langganan yang terverifikasi callback
 // Duitku (signature + nominal + order dikenal), bukan trial/kompensasi.
 // Saldo komisi afiliator disimpan terpisah total dari saldo/dompet member
 // (tidak pernah membaca atau menulis data dompet member).
@@ -102,7 +104,7 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
     const store = await loadStore(pool);
     if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return; // idempotent
     const attr = store.attributions[buyer];
-    const code = String(tx.affiliateCode || attr?.code || '').toUpperCase();
+    const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
     const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code);
     if (!affiliate || affiliate.status !== 'active') return;
     if (affiliate.email === buyer) { audit(store, 'commission_rejected_self', buyer, tx.merchantOrderId); await saveStore(pool, store); return; }
@@ -112,7 +114,10 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       (attr?.deviceHash && affiliate.deviceHash && attr.deviceHash === affiliate.deviceHash),
     );
     const now = new Date();
+    const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
     store.commissions.push({
+      recurringCount: priorCount + 1,
+      isRenewal: priorCount > 0,
       id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
       merchantOrderId: tx.merchantOrderId,
       affiliateEmail: affiliate.email,
@@ -125,7 +130,7 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       createdAt: now.toISOString(),
       availableAt: new Date(now.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
     });
-    audit(store, flagged ? 'commission_flagged' : 'commission_pending', affiliate.email, tx.merchantOrderId);
+    audit(store, flagged ? 'commission_flagged' : 'commission_pending', affiliate.email, `${tx.merchantOrderId}:recurring-${priorCount + 1}`);
     await saveStore(pool, store);
   } catch (e) { console.error('[affiliate] record commission failed', e); }
 }
@@ -159,6 +164,22 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     const r = await pool.query('SELECT id FROM app_state WHERE id = $1 OR id = $2', ['user_profile_' + email, email]);
     return r.rows.length > 0;
   };
+
+  // Validasi kode referral untuk kolom opsional di form pendaftaran.
+  app.get('/api/affiliate/validate', strict, async (req, res) => {
+    try {
+      const code = String(req.query?.code || '').trim().toUpperCase();
+      const email = String(req.query?.email || '').toLowerCase().trim();
+      if (!/^[A-Z0-9-]{4,20}$/.test(code))
+        return res.json({ success: true, valid: false, error: 'Format kode referral tidak valid.' });
+      const store = await loadStore(pool);
+      const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code && a.status === 'active');
+      if (!affiliate) return res.json({ success: true, valid: false, error: 'Kode referral tidak ditemukan.' });
+      if (email && affiliate.email === email)
+        return res.json({ success: true, valid: false, error: 'Tidak bisa memakai kode referral sendiri.' });
+      res.json({ success: true, valid: true, code });
+    } catch { res.status(500).json({ success: false, error: 'Gagal memeriksa kode referral.' }); }
+  });
 
   // Atribusi referral first-touch: satu akun pembeli hanya satu afiliator, tidak bisa diganti.
   app.post('/api/affiliate/attribute', strict, async (req, res) => {

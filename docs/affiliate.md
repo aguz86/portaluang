@@ -1,6 +1,8 @@
 # Afiliasi Portal Uang — affiliate.portaluang.id
 
-Komisi 30% dari pembayaran langganan yang terverifikasi callback Duitku.
+Komisi 30% RECURRING dari pembayaran langganan yang terverifikasi callback Duitku:
+pembayaran pertama dan setiap perpanjangan downline selama ia masih berlangganan,
+ke afiliator first-touch yang sama (atribusi tidak bisa diganti/dibajak kode lain).
 Trial, kupon gratis, dan kompensasi tidak menghasilkan komisi.
 Saldo komisi afiliator terpisah total dari saldo/dompet member.
 
@@ -30,3 +32,15 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
   oleh admin di luar sistem (tidak ada transfer otomatis).
 - Admin hanya melihat statistik agregat dan saldo komisi afiliator;
   saldo dompet member per user tidak ditampilkan.
+
+## QR, kolom referral, artikel
+
+- Dashboard afiliator: QR link referral dibuat otomatis dari link unik,
+  bisa diunduh PNG dan linknya disalin.
+- Form pendaftaran punya kolom Kode Referral opsional (tidak wajib),
+  terisi otomatis dari link/QR `?ref=KODE`, divalidasi server
+  (`GET /api/affiliate/validate`), self-referral ditolak.
+- Artikel publik: https://portaluang.id/program-afiliasi — CTA daftar
+  afiliator, skema komisi 30% recurring, contoh hitungan jujur, aturan anti spam.
+- Komisi dicatat per invoice (idempotent), ditandai `recurringCount` dan
+  `isRenewal` untuk pembayaran perpanjangan.

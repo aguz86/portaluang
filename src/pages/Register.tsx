@@ -43,6 +43,9 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [city, setCity] = useState("");
+  const [referralCode, setReferralCode] = useState(() =>
+    (searchParams.get("ref") || localStorage.getItem("pu_affiliate_ref") || "").trim().toUpperCase());
+  const [referralMsg, setReferralMsg] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(defaultPlan);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -121,6 +124,18 @@ export default function Register() {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
     saveUserRegistration(cleanName, cleanEmail, selectedPlanId, city.trim());
+
+    const cleanRef = referralCode.trim().toUpperCase();
+    if (cleanRef) {
+      localStorage.setItem("pu_affiliate_ref", cleanRef);
+      let deviceId = localStorage.getItem("pu_device_id");
+      if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem("pu_device_id", deviceId); }
+      fetch("/api/affiliate/attribute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: cleanRef, email: cleanEmail, deviceId }),
+      }).catch(() => {});
+    }
 
     fetch("/api/notify/signup", {
       method: "POST",
@@ -234,6 +249,22 @@ export default function Register() {
     if (!selectedPlanId) {
       setError("Wajib memilih salah satu paket berlangganan untuk melanjutkan");
       return;
+    }
+
+    const cleanRef = referralCode.trim().toUpperCase();
+    if (cleanRef) {
+      if (!/^[A-Z0-9-]{4,20}$/.test(cleanRef)) {
+        setError("Format kode referral tidak valid. Kosongkan saja bila tidak punya kode, kolom ini tidak wajib.");
+        return;
+      }
+      try {
+        const vr = await fetch(`/api/affiliate/validate?code=${encodeURIComponent(cleanRef)}&email=${encodeURIComponent(email.trim().toLowerCase())}`);
+        const vd = await safeParseJson(vr);
+        if (vd && vd.valid === false) {
+          setError(`${vd.error || "Kode referral tidak valid."} Perbaiki kodenya atau kosongkan, kolom ini tidak wajib.`);
+          return;
+        }
+      } catch { /* server tidak terjangkau: pendaftaran tetap jalan, atribusi dicoba lagi setelah daftar */ }
     }
 
     setError("");
@@ -479,6 +510,35 @@ export default function Register() {
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all"
                   placeholder="Contoh: Jakarta"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Kode Referral <span className="text-slate-400 font-medium">(tidak wajib)</span>
+                </label>
+                <input
+                  type="text"
+                  value={referralCode}
+                  onChange={(e) => { setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "")); setReferralMsg(""); }}
+                  onBlur={async () => {
+                    const code = referralCode.trim().toUpperCase();
+                    if (!code) return;
+                    try {
+                      const r = await fetch(`/api/affiliate/validate?code=${encodeURIComponent(code)}&email=${encodeURIComponent(email.trim().toLowerCase())}`);
+                      const d = await safeParseJson(r);
+                      setReferralMsg(d?.valid ? "Kode referral valid, terima kasih sudah mendukung afiliator kamu." : (d?.error || "Kode referral tidak ditemukan."));
+                    } catch { setReferralMsg(""); }
+                  }}
+                  className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm sm:text-base outline-none transition-all uppercase"
+                  placeholder="Contoh: PUABC123 (boleh dikosongkan)"
+                  autoComplete="off"
+                />
+                <div className="text-xs text-slate-500 mt-1.5">
+                  Punya kode dari teman atau afiliator? Isi di sini. Tidak punya? Kosongkan saja, pendaftaran tetap jalan.
+                </div>
+                {referralMsg && (
+                  <div className={`text-xs mt-1.5 font-medium ${referralMsg.includes("valid,") ? "text-emerald-600" : "text-rose-600"}`}>{referralMsg}</div>
+                )}
               </div>
 
               <div>

@@ -15,6 +15,7 @@ const Features = lazy(() => import('./pages/Features'));
 const About = lazy(() => import('./pages/About'));
 const VisionMission = lazy(() => import('./pages/VisionMission'));
 const Affiliate = lazy(() => import('./pages/Affiliate'));
+const AffiliateArticle = lazy(() => import('./pages/AffiliateArticle'));
 const FAQ = lazy(() => import('./pages/FAQ'));
 const Blog = lazy(() => import('./pages/Blog'));
 const Contact = lazy(() => import('./pages/Contact'));
@@ -95,6 +96,7 @@ export default function App() {
             {/* Public Landing Pages */}
             <Route path="/" element={isAffiliateHost ? <Affiliate /> : <Home />} />
             <Route path="/affiliate" element={<Affiliate />} />
+            <Route path="/program-afiliasi" element={<AffiliateArticle />} />
             <Route path="/pricing" element={<Pricing />} />
             <Route path="/landing/pro" element={<ProLanding />} />
             <Route path="/features" element={<Features />} />
