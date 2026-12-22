@@ -41,7 +41,7 @@ export default function AffiliateArticle() {
             </div>
             <p className="text-xs text-slate-500">
               Syaratnya: daftar Portal Uang dan validasi email terdaftar dulu, setelah
-              tervalidasi tombol Daftar JargonPayment muncul. Daftar di jargonpayment.com
+              tervalidasi tombol Daftar JargonPayment muncul. Daftar di jargonpayment.com/register
               untuk mengambil ID pencairan (J00001 sampai J10000), karena komisi dicairkan
               ke JargonPayment sebagai saldo e-wallet. Login afiliator memakai email member
               yang sama ditambah PIN afiliator 6 digit.
@@ -101,7 +101,7 @@ export default function AffiliateArticle() {
               <li>Daftar Portal Uang dulu. Email kamu harus terdaftar di database Portal Uang.</li>
               <li>Validasi email terdaftar di halaman afiliator.</li>
               <li>Email tervalidasi, tombol Daftar JargonPayment muncul.</li>
-              <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com</a>.</li>
+              <li>Daftar <a className="font-semibold text-emerald-700 underline underline-offset-2" href="https://jargonpayment.com/register" target="_blank" rel="noreferrer">JargonPayment di jargonpayment.com/register</a>.</li>
               <li>Ambil ID pencairan kamu, format J00001 sampai J10000. Komisi nanti masuk ke sana sebagai saldo e-wallet.</li>
               <li>Gabung afiliasi dengan PIN afiliator 6 digit.</li>
               <li>Kamu dapat link dan QR referral untuk dibagikan, plus materi promosi siap salin. Downline bisa juga mengisi kode referral kamu manual di kolom referral saat pendaftaran, kolom itu tidak wajib.</li>

@@ -126,7 +126,7 @@ export default function Affiliate() {
               <>
                 <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 space-y-3">
                   <p>Email terdaftar di Portal Uang. Langkah berikutnya: daftar JargonPayment dan ambil ID pencairan kamu (J00001 sampai J10000). ID itu dipakai mencairkan komisi jadi saldo e-wallet JargonPayment.</p>
-                  <a href="https://jargonpayment.com" target="_blank" rel="noreferrer"
+                  <a href="https://jargonpayment.com/register" target="_blank" rel="noreferrer"
                      className="min-h-[48px] flex items-center justify-center rounded-xl bg-emerald-600 text-white font-bold">
                     Daftar JargonPayment
                   </a>
@@ -178,7 +178,7 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.payout')}</h2>
               <input className="w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="ID pencairan, contoh J00002" maxLength={6} value={payoutId} onChange={(e) => setPayoutId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ""))} />
-              <p className="text-xs text-slate-500">Isi ID pencairan dari akun JargonPayment kamu, format J diikuti 5 digit, dari J00001 sampai J10000. Belum punya? Daftar di jargonpayment.com dulu untuk mengambil ID-nya. Setelah approval admin, komisi masuk ke JargonPayment sebagai saldo e-wallet. ID yang sudah dipakai tidak bisa dipakai lagi.</p>
+              <p className="text-xs text-slate-500">Isi ID pencairan dari akun JargonPayment kamu, format J diikuti 5 digit, dari J00001 sampai J10000. Belum punya? Daftar di jargonpayment.com/register dulu untuk mengambil ID-nya. Setelah approval admin, komisi masuk ke JargonPayment sebagai saldo e-wallet. ID yang sudah dipakai tidak bisa dipakai lagi.</p>
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />

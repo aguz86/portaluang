@@ -30,7 +30,7 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
 - Flow gabung: daftar Portal Uang → validasi email terdaftar di database Portal Uang
   (`POST /api/affiliate/validate-email`, rate limit 10/15 menit per IP, jawaban hanya
   ya/tidak tanpa membocorkan daftar email; login afiliator tetap memeriksa ulang di
-  server) → daftar JargonPayment di https://jargonpayment.com untuk mengambil ID
+  server) → daftar JargonPayment di https://jargonpayment.com/register untuk mengambil ID
   pencairan (format J00001 sampai J10000) → gabung afiliasi → komisi recurring 30%
   → pencairan saldo e-wallet JargonPayment setelah approval admin.
 - Pencairan: form ID pencairan JargonPayment `J` + 5 digit, rentang J00001 sampai

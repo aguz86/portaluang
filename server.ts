@@ -1066,7 +1066,7 @@ async function startServer() {
   const AFFILIATE_FLOW_NOTE =
     'Alur pendaftaran afiliasi: 1) Daftar Portal Uang. 2) Validasi email terdaftar ' +
     'di halaman afiliator. 3) Email tervalidasi, tombol Daftar JargonPayment muncul. ' +
-    '4) Daftar di jargonpayment.com. 5) Ambil ID pencairan J00001 sampai J10000. ' +
+    '4) Daftar di jargonpayment.com/register. 5) Ambil ID pencairan J00001 sampai J10000. ' +
     '6) Gabung afiliasi. 7) Kamu dapat link dan QR referral.\n' +
     'Alur pencairan komisi: 1) Downline membayar atau memperpanjang langganan. ' +
     '2) Komisi 30% recurring masuk masa tahan 14 hari. 3) Saldo tersedia, minimal ' +
@@ -1084,7 +1084,7 @@ async function startServer() {
       .replace(/[^.\n]*Rp\s?25\.000[^.\n]*5\s*referral[^.\n]*(\.|$)/gi, '')
       // Flowchart lama generik: langkah salin link referral diganti alur resmi.
       .replace(/[^.\n]*salin link referral[^.\n]*(\.|$)/gi,
-        'Daftar Portal Uang, validasi email terdaftar, tombol Daftar JargonPayment muncul, daftar di jargonpayment.com, ambil ID pencairan J00001 sampai J10000, gabung afiliasi, lalu kamu dapat link dan QR referral.')
+        'Daftar Portal Uang, validasi email terdaftar, tombol Daftar JargonPayment muncul, daftar di jargonpayment.com/register, ambil ID pencairan J00001 sampai J10000, gabung afiliasi, lalu kamu dapat link dan QR referral.')
       // Tujuan pencairan lama rekening/e-wallet diganti saldo e-wallet JargonPayment.
       .replace(/rekening\s*(bank\s*)?(\/|atau|dan)\s*e-?wallet/gi, 'saldo e-wallet JargonPayment')
       .replace(/e-?wallet\s*(\/|atau|dan)\s*rekening(\s*bank)?/gi, 'saldo e-wallet JargonPayment')

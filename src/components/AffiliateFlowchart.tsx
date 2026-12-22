@@ -31,7 +31,7 @@ export default function AffiliateFlowchart() {
           'Daftar Portal Uang dulu, email kamu terdaftar di database Portal Uang.',
           'Validasi email di halaman afiliator.',
           'Email tervalidasi, tombol Daftar JargonPayment muncul.',
-          'Daftar di jargonpayment.com, ambil ID pencairan kamu (J00001 sampai J10000).',
+          'Daftar di jargonpayment.com/register, ambil ID pencairan kamu (J00001 sampai J10000).',
           'Gabung afiliasi dengan PIN afiliator 6 digit.',
           'Kamu dapat link dan QR referral untuk dibagikan.',
         ]}
