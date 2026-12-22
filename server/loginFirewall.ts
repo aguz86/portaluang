@@ -18,8 +18,9 @@ import crypto from 'crypto';
 //   pernah permanen; admin bisa membuka kunci manual dari dashboard.
 // - Honeypot: field tersembunyi "website" terisi = bot -> ditolak dan
 //   dihitung gagal. User-Agent scanner dikenal ditolak di endpoint login.
-// Hitungan kunci sengaja di memori proses (ephemeral, reset saat restart =
-// tidak mengunci siapa pun selamanya); auditnya persisten di Supabase.
+// Hitungan kunci persisten di Supabase (login_firewall_state) agar restart
+// deploy tidak menghapus kunci brute-force; kunci tetap selalu sementara
+// dan bisa dibuka admin. Audit juga persisten di Supabase.
 
 export type LoginScope = 'admin' | 'user' | 'affiliate_pin';
 
@@ -37,8 +38,58 @@ const entries = new Map<string, Entry>();
 let auditPool: any = null;
 const AUDIT_KEY = 'login_firewall_audit';
 const AUDIT_MAX = 500;
+const STATE_KEY = 'login_firewall_state';
+let stateLoadedAt = 0;
+let saveQueue: Promise<unknown> = Promise.resolve();
 
-export function initLoginFirewall(pool: any) { auditPool = pool; }
+export function initLoginFirewall(pool: any) {
+  auditPool = pool;
+  void loadState(true).catch(() => {});
+}
+
+// Muat hitungan kunci dari Supabase dan gabungkan dengan memori (ambil
+// lockedUntil terbesar + gabungan waktu gagal) agar restart/instance lain
+// tidak melemahkan kunci. Cache 5 detik agar tidak query tiap percobaan.
+async function loadState(force = false): Promise<void> {
+  if (!auditPool || (!force && Date.now() - stateLoadedAt < 5000)) return;
+  stateLoadedAt = Date.now();
+  try {
+    const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [STATE_KEY]);
+    let d = r.rows[0]?.data;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+    const saved = d?.entries && typeof d.entries === 'object' ? d.entries : {};
+    const now = Date.now();
+    for (const [key, raw] of Object.entries<any>(saved)) {
+      const lockedUntil = Number(raw?.lockedUntil || 0);
+      const fails = Array.isArray(raw?.fails) ? raw.fails.map(Number).filter((t: number) => now - t < 60 * 60e3) : [];
+      if (lockedUntil <= now && !fails.length) continue;
+      const cur = get(key);
+      cur.lockedUntil = Math.max(cur.lockedUntil, lockedUntil);
+      cur.lockCount = Math.max(cur.lockCount, Number(raw?.lockCount || 0));
+      cur.fails = [...new Set([...cur.fails, ...fails])].sort((a, b) => a - b).slice(-50);
+    }
+  } catch { /* DB sesaat gagal: kunci memori tetap berlaku */ }
+}
+
+function saveState(): void {
+  if (!auditPool) return;
+  const now = Date.now();
+  const out: Record<string, Entry> = {};
+  for (const [key, e] of entries) {
+    if (e.lockedUntil > now || e.fails.some((t) => now - t < 60 * 60e3)) out[key] = e;
+    if (Object.keys(out).length >= 5000) break;
+  }
+  const snapshot = JSON.stringify({ entries: out, savedAt: new Date().toISOString() });
+  saveQueue = saveQueue.then(async () => {
+    try {
+      await auditPool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+        [STATE_KEY, snapshot],
+      );
+    } catch { /* simpan berikutnya akan mencoba lagi */ }
+  });
+}
 
 const maskEmail = (email: string) => {
   const [u, d] = String(email || '').split('@');
@@ -55,15 +106,21 @@ async function audit(scope: LoginScope, ip: string, email: string, result: strin
   console.warn(`[LoginFirewall] ${scope} ${result} ${reason} email=${row.email} ip=${ip}`);
   if (!auditPool) return;
   try {
-    const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [AUDIT_KEY]);
-    let d = r.rows[0]?.data;
-    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
-    const list = Array.isArray(d?.entries) ? d.entries : [];
-    list.push(row);
+    // Append atomik di SQL: percobaan bersamaan tidak saling menimpa audit.
     await auditPool.query(
-      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      [AUDIT_KEY, JSON.stringify({ entries: list.slice(-AUDIT_MAX) })],
+      `INSERT INTO app_state (id, data, updated_at)
+       VALUES ($1, jsonb_build_object('entries', jsonb_build_array($2::jsonb)), NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         data = jsonb_build_object('entries', (
+           SELECT COALESCE(jsonb_agg(e ORDER BY ord), '[]'::jsonb) FROM (
+             SELECT e, ord FROM jsonb_array_elements(
+               COALESCE(app_state.data->'entries', '[]'::jsonb) || jsonb_build_array($2::jsonb)
+             ) WITH ORDINALITY AS t(e, ord)
+             ORDER BY ord DESC LIMIT ${AUDIT_MAX}
+           ) kept
+         )),
+         updated_at = NOW()`,
+      [AUDIT_KEY, JSON.stringify(row)],
     );
   } catch { /* audit gagal tidak boleh menghalangi login sah */ }
 }
@@ -106,6 +163,7 @@ export async function checkLoginAttempt(
   const ip = String(req.ip || '');
   const cleanEmail = String(email || '').trim().toLowerCase();
   const now = Date.now();
+  await loadState();
   sweep(now);
 
   if (String(req.body?.website || '').trim()) {
@@ -167,6 +225,7 @@ export async function recordLoginFailure(
     retryAfterSec = Math.max(retryAfterSec, Math.ceil(rule.ipLockMs / 1000));
   }
 
+  saveState();
   await audit(scope, ip, cleanEmail, locked ? 'locked_now' : 'failed', reason);
   const n = pair.fails.length;
   const delayMs = n >= 5 ? 4000 : n === 4 ? 2000 : n === 3 ? 1000 : 0;
@@ -177,6 +236,7 @@ export async function recordLoginSuccess(scope: LoginScope, req: any, email: str
   const ip = String(req.ip || '');
   const cleanEmail = String(email || '').trim().toLowerCase();
   entries.delete(`${scope}:${ip}:${cleanEmail}`);
+  saveState();
   await audit(scope, ip, cleanEmail, 'success', 'ok');
 }
 
@@ -188,6 +248,7 @@ export function unlockLogin(scope: LoginScope, email: string, ip?: string) {
     if (key.startsWith(`${scope}:`) && key.endsWith(`:${cleanEmail}`)) { entries.delete(key); removed++; }
     if (ip && key === `${scope}:ip:${ip}`) { entries.delete(key); removed++; }
   }
+  if (removed) saveState();
   return removed;
 }
 

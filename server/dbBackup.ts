@@ -44,9 +44,10 @@ const RESTORE_CONFIRM_TEXT = 'PULIHKAN';
 
 // Baris yang tidak pernah masuk backup: kredensial admin, secret 2FA,
 // kode OTP, dan backup itu sendiri.
-const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa']);
+const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa', 'admin_session_state', 'login_firewall_state', 'login_firewall_audit']);
+const isTotpReplayRow = (id: string) => id.startsWith('admin_totp_replay_');
 const isExcludedRowId = (id: string): boolean =>
-  EXCLUDED_KEYS.has(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX)
+  EXCLUDED_KEYS.has(id) || isTotpReplayRow(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX)
   || id.startsWith('user_auth_') || id.startsWith('invoice_pin_')
   || id === 'cms_studio_lock' || id.startsWith('cms_media_blob_');
 // Backup terenkripsi AES-256-GCM; kunci turunan secret server yang sudah ada.
@@ -97,6 +98,47 @@ export type BackupSettings = {
   nextRunAt: string | null;
 };
 
+// --- Offsite (di luar Supabase yang sama) ---
+// Dua jalur Rp0: (1) admin mengunduh berkas backup terenkripsi dari menu
+// Backup Database lalu menyimpannya sendiri di tempat lain; (2) bila
+// BACKUP_OFFSITE_URL diisi Sam di env hosting, setiap backup terenkripsi
+// juga di-PUT (HTTPS) ke endpoint itu dengan Bearer BACKUP_OFFSITE_TOKEN
+// bila ada. Token/URL tidak pernah ditampilkan ke UI/log. Endpoint harus
+// menerima PUT JSON {id, createdAt, checksum, envelope} dan mengembalikan
+// berkas yang sama pada GET untuk restore offsite.
+const offsiteUrl = (): string => (process.env.BACKUP_OFFSITE_URL || '').trim();
+export const isOffsiteConfigured = (): boolean => Boolean(offsiteUrl());
+const assertOffsiteUrlSafe = (raw: string): URL => {
+  const u = new URL(raw);
+  const host = u.hostname.toLowerCase();
+  const privateIp = /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1$|fc|fd|fe80)/.test(host);
+  if (u.protocol !== 'https:' || host === 'localhost' || host.endsWith('.local') || privateIp) {
+    throw new Error('BACKUP_OFFSITE_URL harus HTTPS publik, bukan alamat lokal/private.');
+  }
+  return u;
+};
+async function uploadOffsite(meta: { id: string; createdAt: string; checksum: string }, envelope: string): Promise<void> {
+  const url = assertOffsiteUrlSafe(offsiteUrl());
+  const token = (process.env.BACKUP_OFFSITE_TOKEN || '').trim();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const res = await fetch(url, {
+      method: 'PUT',
+      redirect: 'manual',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Backup-Id': meta.id,
+        'X-Backup-Checksum': meta.checksum,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ...meta, envelope: JSON.parse(envelope) }),
+    });
+    if (!res.ok) throw new Error(`Endpoint offsite menolak backup (HTTP ${res.status}).`);
+  } finally { clearTimeout(timer); }
+}
+
 export type BackupMeta = {
   id: string;
   createdAt: string;
@@ -107,6 +149,8 @@ export type BackupMeta = {
   sizeBytes: number;
   checksum: string;
   error: string;
+  offsite?: 'uploaded' | 'failed' | 'not_configured';
+  offsiteError?: string;
 };
 
 const DEFAULT_SETTINGS: BackupSettings = {
@@ -280,15 +324,27 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
     }
     const checksum = crypto.createHash('sha256').update(serialized).digest('hex');
     const userCount = new Set(rows.map((row: any) => emailOfRowId(row.id)).filter(Boolean)).size;
+    const envelope = encryptBackup(serialized);
     await pool.query(
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
        ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-      [PAYLOAD_PREFIX + id, encryptBackup(serialized)],
+      [PAYLOAD_PREFIX + id, envelope],
     );
     const meta: BackupMeta = {
       id, createdAt, trigger, status: 'success',
       rowCount: rows.length, userCount, sizeBytes, checksum, error: '',
+      offsite: isOffsiteConfigured() ? 'failed' : 'not_configured', offsiteError: '',
     };
+    if (isOffsiteConfigured()) {
+      try {
+        await uploadOffsite({ id, createdAt, checksum }, envelope);
+        meta.offsite = 'uploaded';
+      } catch (offErr: any) {
+        // Backup lokal tetap sah; status offsite dicatat jujur di riwayat.
+        meta.offsiteError = safeError(offErr);
+        console.error('[DB Backup] Upload offsite gagal:', meta.offsiteError);
+      }
+    }
     const settings = await loadSettings(pool);
     const index = await loadIndex(pool);
     await saveIndex(pool, [meta, ...index]);
@@ -323,23 +379,21 @@ async function runBackup(pool: any, trigger: BackupTrigger): Promise<BackupMeta>
   }
 }
 
-async function restoreBackup(pool: any, backupId: string): Promise<{ restoredRows: number; safetyBackupId: string }> {
-  if (!hasRealDb()) {
-    throw new Error('DATABASE_URL Supabase belum terpasang, restore tidak bisa dijalankan.');
-  }
-  const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [PAYLOAD_PREFIX + backupId]);
-  let payload: any;
-  try { payload = decryptBackup(parseJson(r.rows[0]?.data)); }
-  catch { throw new Error('Backup gagal didekripsi (kunci berubah atau isi rusak). Restore dibatalkan, data saat ini tidak diubah.'); }
-  // Verifikasi checksum metadata sebelum menyentuh data.
-  const index = await loadIndex(pool);
-  const meta = index.find((b) => b.id === backupId);
-  if (meta?.checksum) {
-    const actual = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-    if (actual !== meta.checksum) throw new Error('Checksum backup tidak cocok. Restore dibatalkan, data saat ini tidak diubah.');
-  }
+// Snapshot restore PENUH: baris yang dibuat sesudah backup dan termasuk
+// cakupan backup dihapus, baris backup ditulis kembali, semuanya dalam
+// satu pernyataan atomik. Baris kredensial/OTP/backup/blob CMS tidak
+// disentuh (di luar cakupan snapshot). Backup pengaman dibuat dulu.
+const ELIGIBLE_SQL = `id NOT IN ('admin_auth_credentials','admin_2fa','admin_session_state','login_firewall_state','login_firewall_audit','cms_studio_lock')
+  AND id NOT LIKE 'otp_%' AND id NOT LIKE 'db_backup_%' AND id NOT LIKE 'user_auth_%'
+  AND id NOT LIKE 'invoice_pin_%' AND id NOT LIKE 'cms_media_blob_%' AND id NOT LIKE 'admin_totp_replay_%'`;
+
+async function restorePayload(pool: any, payload: any, expectedChecksum?: string): Promise<{ restoredRows: number; deletedRows: number; safetyBackupId: string }> {
   if (!payload || !Array.isArray(payload.rows)) {
     throw new Error('Backup tidak ditemukan atau isinya rusak. Restore dibatalkan, data saat ini tidak diubah.');
+  }
+  if (expectedChecksum) {
+    const actual = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    if (actual !== expectedChecksum) throw new Error('Checksum backup tidak cocok. Restore dibatalkan, data saat ini tidak diubah.');
   }
   const rows = payload.rows
     .map((row: any) => ({ id: String(row?.id || ''), data: sanitizeRowData(String(row?.id || ''), row?.data ?? null) }))
@@ -347,18 +401,71 @@ async function restoreBackup(pool: any, backupId: string): Promise<{ restoredRow
   if (!rows.length) {
     throw new Error('Backup ini tidak berisi baris database yang sah. Restore dibatalkan.');
   }
-  // Backup pengaman kondisi saat ini dulu, agar restore bisa dibatalkan
-  // dengan memulihkan backup pengaman tersebut.
   const safety = await runBackup(pool, 'pre-restore');
-  // Satu pernyataan atomik: semua baris kembali bersamaan atau tidak sama sekali.
-  await pool.query(
-    `INSERT INTO app_state (id, data, updated_at)
-     SELECT x.id, x.data, NOW()
-     FROM jsonb_to_recordset($1::jsonb) AS x(id text, data jsonb)
-     ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+  const r = await pool.query(
+    `WITH incoming AS (
+       SELECT x.id, x.data FROM jsonb_to_recordset($1::jsonb) AS x(id text, data jsonb)
+     ), deleted AS (
+       DELETE FROM app_state WHERE ${ELIGIBLE_SQL}
+         AND id NOT IN (SELECT id FROM incoming) RETURNING id
+     ), upserted AS (
+       INSERT INTO app_state (id, data, updated_at)
+       SELECT id, data, NOW() FROM incoming
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+       RETURNING id
+     )
+     SELECT (SELECT COUNT(*) FROM deleted)::int AS deleted,
+            (SELECT COUNT(*) FROM upserted)::int AS restored`,
     [JSON.stringify(rows)],
   );
-  return { restoredRows: rows.length, safetyBackupId: safety.id };
+  return {
+    restoredRows: Number(r.rows[0]?.restored || rows.length),
+    deletedRows: Number(r.rows[0]?.deleted || 0),
+    safetyBackupId: safety.id,
+  };
+}
+
+async function restoreBackup(pool: any, backupId: string) {
+  if (!hasRealDb()) {
+    throw new Error('DATABASE_URL Supabase belum terpasang, restore tidak bisa dijalankan.');
+  }
+  const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [PAYLOAD_PREFIX + backupId]);
+  let payload: any;
+  try { payload = decryptBackup(parseJson(r.rows[0]?.data)); }
+  catch { throw new Error('Backup gagal didekripsi (kunci berubah atau isi rusak). Restore dibatalkan, data saat ini tidak diubah.'); }
+  const index = await loadIndex(pool);
+  const meta = index.find((b) => b.id === backupId);
+  return restorePayload(pool, payload, meta?.checksum || undefined);
+}
+
+async function restoreOffsite(pool: any) {
+  if (!hasRealDb()) throw new Error('DATABASE_URL Supabase belum terpasang, restore tidak bisa dijalankan.');
+  if (!isOffsiteConfigured()) throw new Error('BACKUP_OFFSITE_URL belum diisi di env hosting. Restore offsite belum bisa dijalankan.');
+  const url = assertOffsiteUrlSafe(offsiteUrl());
+  const token = (process.env.BACKUP_OFFSITE_TOKEN || '').trim();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  let text = '';
+  let headerChecksum = '';
+  try {
+    const res = await fetch(url, {
+      method: 'GET', redirect: 'manual', signal: ctrl.signal,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error(`Endpoint offsite menolak unduhan backup (HTTP ${res.status}).`);
+    headerChecksum = String(res.headers.get('x-backup-checksum') || '');
+    text = await res.text();
+  } finally { clearTimeout(timer); }
+  if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES * 2) {
+    throw new Error('Berkas backup offsite terlalu besar. Restore dibatalkan.');
+  }
+  let wrapper: any;
+  try { wrapper = JSON.parse(text); } catch { throw new Error('Berkas backup offsite bukan JSON yang sah. Restore dibatalkan.'); }
+  const envelope = wrapper?.envelope ?? wrapper;
+  let payload: any;
+  try { payload = decryptBackup(envelope); }
+  catch { throw new Error('Backup offsite gagal didekripsi (kunci berubah atau isi rusak). Restore dibatalkan.'); }
+  return restorePayload(pool, payload, String(wrapper?.checksum || headerChecksum || '') || undefined);
 }
 
 export function registerDbBackupRoutes(app: express.Express, pool: any) {
@@ -372,6 +479,7 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
         success: true,
         dbConnected: hasRealDb(),
         storage: hasRealDb() ? 'supabase' : 'not_configured',
+        offsiteConfigured: isOffsiteConfigured(),
         autoIntervalMinutes: AUTO_BACKUP_INTERVAL_MINUTES,
         busy,
         settings,
@@ -447,6 +555,37 @@ export function registerDbBackupRoutes(app: express.Express, pool: any) {
         });
       }
       const result = await withLock(() => restoreBackup(pool, backupId));
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: safeError(err) });
+    }
+  });
+
+  // Unduh berkas backup TERENKRIPSI untuk disimpan offsite oleh admin
+  // sendiri (Rp0, tanpa layanan tambahan). Isi tidak pernah plaintext.
+  app.get('/api/admin/db-backup/:id/download', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').replace(/[^a-zA-Z0-9-]/g, '');
+      const r = await pool.query('SELECT data FROM app_state WHERE id = $1', [PAYLOAD_PREFIX + id]);
+      if (!r.rows.length) return res.status(404).json({ success: false, error: 'Backup tidak ditemukan.' });
+      const stored = parseJson(r.rows[0].data);
+      const index = await loadIndex(pool);
+      const meta = index.find((b) => b.id === id);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="portaluang-backup-${id}.json"`);
+      return res.send(JSON.stringify({ id, createdAt: meta?.createdAt || null, checksum: meta?.checksum || '', envelope: stored }));
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: safeError(err) });
+    }
+  });
+
+  app.post('/api/admin/db-backup/restore-offsite', async (req, res) => {
+    try {
+      if (String(req.body?.confirm || '').trim() !== RESTORE_CONFIRM_TEXT) {
+        return res.status(400).json({ success: false, error: `Restore dibatalkan. Ketik persis ${RESTORE_CONFIRM_TEXT} untuk mengonfirmasi.` });
+      }
+      const result = await withLock(() => restoreOffsite(pool));
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ success: false, error: safeError(err) });

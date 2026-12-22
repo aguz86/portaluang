@@ -165,9 +165,25 @@ let pool: any = null;
 
 if (process.env.DATABASE_URL) {
   const { Pool } = require('pg');
+  // TLS database: verifikasi sertifikat penuh bila CA Supabase dipasang
+  // Sam di DATABASE_SSL_CA (PEM, boleh satu baris dengan \n) atau
+  // DATABASE_URL memakai sslmode=verify-ca/verify-full, atau
+  // DATABASE_SSL_REJECT_UNAUTHORIZED=true. Tanpa CA, koneksi tetap
+  // terenkripsi tetapi identitas server belum terverifikasi — dicatat
+  // jujur di log, bukan diklaim aman penuh.
+  const dbUrlRaw = String(process.env.DATABASE_URL || '');
+  const dbCa = String(process.env.DATABASE_SSL_CA || '').replace(/\\n/g, '\n').trim();
+  const dbVerifyTls = Boolean(dbCa)
+    || /sslmode=verify-(ca|full)/i.test(dbUrlRaw)
+    || String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase() === 'true';
+  if (!dbVerifyTls) {
+    console.warn('[DB] TLS terenkripsi tanpa verifikasi sertifikat. Pasang DATABASE_SSL_CA dari dashboard Supabase untuk verifikasi penuh.');
+  }
   const pgPool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
+    ssl: dbVerifyTls
+      ? { rejectUnauthorized: true, ...(dbCa ? { ca: dbCa } : {}) }
+      : { rejectUnauthorized: false },
     // Satu instance Altare (125% CPU): pool kecil yang terukur, timeout
     // tegas agar query Supabase yang macet tidak menggantung request dan
     // membuat app terlihat tidak merespons. Transaction pooler Supabase
@@ -456,7 +472,26 @@ async function startServer() {
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    // CSP ketat: script hanya dari origin sendiri + Google Identity
+    // (GSI untuk Drive). 'unsafe-inline' script masih diperlukan skrip
+    // PWA inline di index.html; style inline dipakai React. Gambar HTTPS
+    // diizinkan untuk banner/CMS yang diatur admin.
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "font-src 'self' data:",
+      "connect-src 'self' https://accounts.google.com https://www.googleapis.com",
+      "frame-src https://accounts.google.com",
+      "worker-src 'self' blob:",
+      "manifest-src 'self'",
+      "media-src 'self' data: blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '));
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     let decoded = req.path;
     try { decoded = decodeURIComponent(req.path); } catch { /* keep raw */ }
@@ -494,17 +529,17 @@ async function startServer() {
     return { isMalicious: false };
   };
 
-  // Rate limiting keyed per logged-in user where identity is known, so one
-  // active user (or a shared NAT IP) cannot lock out everyone else. Identity
-  // comes from the x-user-id header, the /sync/:userId path, or a body email.
+  // Rate limiting TIDAK percaya identitas klaim klien (x-user-id/email
+  // body/path bisa dipalsukan untuk menghindari limiter atau mengunci
+  // user lain). Kunci = IP + hash token Authorization bila ada: sesi sah
+  // berbeda di NAT yang sama tidak saling mengunci, token acak tetap
+  // dibatasi plafon per-IP di bawah.
   const userKey = (req: any) => {
-    const headerId = String(req.headers?.['x-user-id'] || '').trim().toLowerCase();
-    if (headerId) return `user:${headerId}`;
-    const syncMatch = String(req.path || '').match(/^\/sync\/(.+)$/);
-    if (syncMatch) return `user:${decodeURIComponent(syncMatch[1]).toLowerCase()}`;
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    if (email) return `user:${email}`;
-    return ipKeyGenerator(req.ip || '');
+    const ip = ipKeyGenerator(req.ip || '');
+    const auth = String(req.headers?.authorization || '').trim();
+    if (!auth) return ip;
+    const digest = crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16);
+    return `${ip}:${digest}`;
   };
 
   // Global app limiter: generous for normal app reads/writes per user.
@@ -561,6 +596,13 @@ async function startServer() {
     message: { success: false, error: 'Terlalu banyak percobaan login admin. Coba lagi dalam beberapa menit.' },
   });
   app.use('/api/admin/login', adminLoginLimiter);
+  const adminLoginIpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `admin-ip:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak percobaan login admin. Coba lagi dalam beberapa menit.' },
+  });
+  app.use('/api/admin/login', adminLoginIpLimiter);
+  app.use('/api/admin/bootstrap', adminLoginIpLimiter);
 
   // Stricter rate limit for AI API
   const aiLimiter = rateLimit({
@@ -587,6 +629,14 @@ async function startServer() {
   app.use('/api/auth/reset-password', otpLimiter);
   app.use('/api/auth/register', otpLimiter);
   app.use('/api/auth/login', otpLimiter);
+  const authIpLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 100, standardHeaders: true, legacyHeaders: false,
+    keyGenerator: (req: any) => `auth-ip:${ipKeyGenerator(req.ip || '')}`,
+    message: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.' },
+  });
+  for (const p of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/reset-password', '/api/auth/register', '/api/auth/login']) {
+    app.use(p, authIpLimiter);
+  }
 
   // Initialize Gemini server-side client lazily/safely
   // Initialize Gemini server-side client lazily/safely
@@ -709,14 +759,45 @@ async function startServer() {
   // dashboard admin (Supabase), berlaku login berikutnya. Token lama
   // deterministik tanpa kedaluwarsa tidak lagi diterima: admin wajib
   // login ulang dengan kode Authenticator 6 digit.
+  // Revocation token admin: versi sesi di Supabase. Menaikkan versi
+  // (logout semua / tombol cabut / kode pemulihan / enrollment ulang)
+  // langsung membatalkan semua token admin lama. Token lama tanpa tv
+  // ditolak — admin login ulang sekali dengan Authenticator.
+  let adminSessionVersionCache = { version: 1, loadedAt: 0 };
+  const loadAdminSessionVersion = async (force = false): Promise<number> => {
+    if (!force && Date.now() - adminSessionVersionCache.loadedAt < 5000) {
+      return adminSessionVersionCache.version;
+    }
+    try {
+      const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['admin_session_state']);
+      let d = r.rows[0]?.data;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+      const version = Math.max(1, Number(d?.version) || 1);
+      adminSessionVersionCache = { version, loadedAt: Date.now() };
+      return version;
+    } catch {
+      return adminSessionVersionCache.version;
+    }
+  };
+  const bumpAdminSessionVersion = async (): Promise<number> => {
+    const next = (await loadAdminSessionVersion(true)) + 1;
+    await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
+      ['admin_session_state', JSON.stringify({ version: next, revokedAt: new Date().toISOString() })],
+    );
+    adminSessionVersionCache = { version: next, loadedAt: Date.now() };
+    return next;
+  };
   const issueAdminToken = async (email: string) => {
     const cfg = await loadSessionSettings(pool);
     const exp = Date.now() + cfg.adminMinutes * 60e3;
-    const payload = Buffer.from(JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true })).toString('base64url');
+    const tv = await loadAdminSessionVersion();
+    const payload = Buffer.from(JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true, tv, jti: crypto.randomUUID() })).toString('base64url');
     const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
     return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), adminMinutes: cfg.adminMinutes };
   };
-  const verifyAdminToken = (raw: string): { email: string; exp: number } | null => {
+  const verifyAdminToken = async (raw: string): Promise<{ email: string; exp: number } | null> => {
     const [payload, sig] = String(raw || '').split('.');
     if (!payload || !sig) return null;
     const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
@@ -724,8 +805,33 @@ async function startServer() {
     try {
       const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (d.scope !== 'admin' || d.twoFactor !== true || !d.exp || Date.now() > d.exp) return null;
+      if (Number(d.tv) !== await loadAdminSessionVersion()) return null;
       return { email: String(d.email || ''), exp: d.exp };
     } catch { return null; }
+  };
+  // Anti-replay TOTP: kode yang sama tidak bisa dipakai dua kali dalam
+  // jendela validasinya. Klaim atomik per langkah waktu di Supabase.
+  const claimTotpCode = async (secret: string, code: string): Promise<boolean> => {
+    const clean = String(code || '').replace(/\D/g, '');
+    if (!/^\d{6}$/.test(clean) || !secret) return false;
+    let delta: number | null = null;
+    try { delta = buildTotp(secret).validate({ token: clean, window: 1 }); } catch { return false; }
+    if (delta === null) return false;
+    const step = Math.floor(Date.now() / 30000) + delta;
+    const hash = crypto.createHash('sha256').update(`totp-replay:${step}:${clean}`).digest('hex');
+    const inserted = await pool.query(
+      `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
+       ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [`admin_totp_replay_${hash}`, JSON.stringify({ exp: Date.now() + 5 * 60e3 })],
+    );
+    if (!inserted.rows.length) return false;
+    // Bersihkan klaim kedaluwarsa sesekali (tidak kritis bila gagal).
+    pool.query(
+      `DELETE FROM app_state WHERE id LIKE 'admin_totp_replay_%'
+         AND COALESCE((data->>'exp')::bigint, 0) < $1`,
+      [Date.now()],
+    ).catch(() => {});
+    return true;
   };
   const envTotpSecretRaw = (process.env.ADMIN_TOTP_SECRET || '').trim();
   const envTotpSecretValid = isValidBase32Secret(envTotpSecretRaw);
@@ -1133,7 +1239,7 @@ async function startServer() {
       }
 
       const code = String(twoFactor || '');
-      if (verifyTotpCode(totp.secret, code)) {
+      if (verifyTotpCode(totp.secret, code) && await claimTotpCode(totp.secret, code)) {
         await recordLoginSuccess('admin', req, cleanEmail);
         const issued = await issueAdminToken(cleanEmail);
         return res.json({ success: true, token: issued.token, expiresAt: issued.expiresAt, totpEnabled: true });
@@ -1147,6 +1253,8 @@ async function startServer() {
           hashes[idx].usedAt = new Date().toISOString();
           state.recoveryCodeHashes = hashes;
           await saveAppState('admin_2fa', state);
+          // Kode pemulihan dipakai = sesi lama dicabut semua.
+          await bumpAdminSessionVersion().catch(() => {});
           await recordLoginSuccess('admin', req, cleanEmail);
           const issuedRec = await issueAdminToken(cleanEmail);
           return res.json({ success: true, token: issuedRec.token, expiresAt: issuedRec.expiresAt, totpEnabled: true, usedRecoveryCode: true });
@@ -1161,9 +1269,9 @@ async function startServer() {
     }
   });
 
-  const adminAuthMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const adminAuthMiddleware = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-    const session = verifyAdminToken(raw);
+    const session = await verifyAdminToken(raw);
     if (session) {
       (req as any).adminSession = session;
       next();
@@ -1191,6 +1299,24 @@ async function startServer() {
 
   // Verify current admin Bearer token is still valid. totpEnabled=false
   // memicu banner enrollment di dashboard admin (admin lama tidak terkunci).
+  // Cabut semua sesi admin (termasuk token yang sedang dipakai).
+  app.post('/api/admin/session/revoke-all', async (_req, res) => {
+    try {
+      const version = await bumpAdminSessionVersion();
+      res.json({ success: true, version, message: 'Semua sesi admin dicabut. Login kembali dengan kode Authenticator.' });
+    } catch {
+      res.status(500).json({ success: false, error: 'Gagal mencabut sesi admin.' });
+    }
+  });
+  app.post('/api/admin/logout', async (_req, res) => {
+    try {
+      await bumpAdminSessionVersion();
+      res.json({ success: true, message: 'Sesi admin dicabut. Login kembali untuk masuk dashboard.' });
+    } catch {
+      res.status(500).json({ success: false, error: 'Gagal mencabut sesi admin.' });
+    }
+  });
+
   app.get('/api/admin/session-check', async (req, res) => {
     try {
       const totp = await getEffectiveTotp();
@@ -3470,14 +3596,17 @@ async function startServer() {
       }
 
       const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:${validPurpose}:${cleanOtp}`).digest('hex');
-      const isMatch = crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.hash));
+      const storedHash = String(record.hash || '');
+      const isMatch = storedHash.length === candidateHash.length
+        && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
 
       if (!isMatch) {
-        record.attempts = (record.attempts || 0) + 1;
         await pool.query(
-          `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-          [otpKey, JSON.stringify(record)]
-        );
+          `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
+             to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
+           WHERE id = $1`,
+          [otpKey],
+        ).catch(() => {});
         const fOtp = await recordLoginFailure('user', req, cleanEmail, 'bad_otp');
         await firewallSleep(fOtp.delayMs);
         return res.status(400).json({ success: false, error: 'Kode OTP salah. Silakan periksa kembali emailmu.' });
@@ -3505,8 +3634,10 @@ async function startServer() {
       const cleanOtp = String(otp || '').trim();
       const password = String(newPassword || '');
 
-      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || password.length < 4) {
-        return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru wajib diisi.' });
+      const strongPassword = password.length >= 8 && password.length <= 64
+        && /[a-z]/.test(password) && /[A-Z]/.test(password) && /\d/.test(password) && /[^A-Za-z0-9]/.test(password);
+      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp) || !strongPassword) {
+        return res.status(400).json({ success: false, error: 'Email, kode OTP 6 digit, dan kata sandi baru minimal 8 karakter dengan huruf besar, huruf kecil, angka, dan karakter spesial wajib diisi.' });
       }
 
       const fwReset = await checkLoginAttempt('user', req, cleanEmail);
@@ -3524,10 +3655,22 @@ async function startServer() {
       if (record.used || !record.expiresAt || Date.now() > record.expiresAt) {
         return res.status(400).json({ success: false, error: 'Kode OTP sudah kadaluarsa. Silakan minta kode baru.' });
       }
+      if ((record.attempts || 0) >= 5) {
+        return res.status(429).json({ success: false, error: 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.' });
+      }
 
       const candidateHash = crypto.createHash('sha256').update(`${cleanEmail}:reset_password:${cleanOtp}`).digest('hex');
-      const isMatch = crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.hash));
+      const storedHash = String(record.hash || '');
+      const isMatch = storedHash.length === candidateHash.length
+        && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
       if (!isMatch) {
+        // Naikkan attempts atomik di SQL agar percobaan bersamaan terhitung.
+        await pool.query(
+          `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
+             to_jsonb(COALESCE((data->>'attempts')::int, 0) + 1)), updated_at = NOW()
+           WHERE id = $1`,
+          [otpKey],
+        ).catch(() => {});
         const fReset = await recordLoginFailure('user', req, cleanEmail, 'bad_otp_reset');
         await firewallSleep(fReset.delayMs);
         return res.status(400).json({ success: false, error: 'Kode OTP salah.' });
@@ -4394,7 +4537,7 @@ async function startServer() {
     try {
       const { merchantOrderId } = req.params;
       const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
-      const isAdmin = Boolean(verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
+      const isAdmin = Boolean(await verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);
