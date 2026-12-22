@@ -19,9 +19,14 @@ const awaitingAiQuestionMap = new Map<string, number>();
 type ReceiptDraft = {
   userId: string; tx: any; notes: string; expiresAt: number;
   accountName: string; categoryAgreed: boolean;
+  photoMessageId?: number; draftMessageId?: number;
   categories: { name: string; group: string }[]; subOptions: string[];
 };
 const pendingReceiptDrafts = new Map<string, ReceiptDraft>();
+// Bot message log + scheduled deletions (in-memory; Telegram deleteMessage limits apply)
+const botMessageLog = new Map<string, { id: number; at: number }[]>();
+const scheduledDeletions: { chatId: string; messageId: number; dueAt: number }[] = [];
+const autoCleanChats = new Map<string, boolean>();
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
@@ -300,13 +305,50 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       disable_web_page_preview: true,
     };
     if (replyMarkup) payload.reply_markup = replyMarkup;
-    const res = await tgApi(token, 'sendMessage', payload);
+    let res = await tgApi(token, 'sendMessage', payload);
     if (res && !res.ok && String(res.description || '').includes('parse entities')) {
       delete payload.parse_mode;
       payload.text = text.replace(/<[^>]+>/g, '');
-      await tgApi(token, 'sendMessage', payload);
+      res = await tgApi(token, 'sendMessage', payload);
     }
+    const sentId = res?.result?.message_id;
+    if (sentId) {
+      const log = botMessageLog.get(chatId) || [];
+      log.push({ id: sentId, at: Date.now() });
+      botMessageLog.set(chatId, log.slice(-200));
+    }
+    return sentId as number | undefined;
   };
+
+  const scheduleMessageDeletion = (chatId: string, messageId?: number, delayMs = 5 * 60 * 1000) => {
+    if (!messageId) return;
+    scheduledDeletions.push({ chatId, messageId, dueAt: Date.now() + delayMs });
+  };
+
+  // Janitor: due deletions every 30s; auto-clean bot messages older than 30 min for opted-in chats
+  const janitor = setInterval(async () => {
+    try {
+      const now = Date.now();
+      const due = scheduledDeletions.filter((d) => d.dueAt <= now);
+      for (const d of due) scheduledDeletions.splice(scheduledDeletions.indexOf(d), 1);
+      const info = due.length || autoCleanChats.size ? await getTelegramBotInfo() : null;
+      if (!info?.token) return;
+      for (const d of due) {
+        const r = await tgApi(info.token, 'deleteMessage', { chat_id: d.chatId, message_id: d.messageId });
+        if (!r?.ok) console.warn('[Telegram] deleteMessage ditolak:', r?.description || 'unknown');
+      }
+      for (const [chatId, on] of autoCleanChats) {
+        if (!on) continue;
+        const log = botMessageLog.get(chatId) || [];
+        const old = log.filter((m) => now - m.at >= 30 * 60 * 1000);
+        for (const m of old) await tgApi(info.token, 'deleteMessage', { chat_id: chatId, message_id: m.id });
+        botMessageLog.set(chatId, log.filter((m) => now - m.at < 30 * 60 * 1000));
+      }
+    } catch (err) {
+      console.warn('[Telegram] janitor:', err);
+    }
+  }, 30 * 1000);
+  if (typeof janitor.unref === 'function') janitor.unref();
 
   const editOrSendReply = async (
     token: string,
@@ -326,10 +368,10 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       if (replyMarkup) editPayload.reply_markup = replyMarkup;
       const res = await tgApi(token, 'editMessageText', editPayload);
       if (res?.ok || String(res?.description || '').includes('message is not modified')) {
-        return;
+        return messageId;
       }
     }
-    await sendReply(token, chatId, text, replyMarkup);
+    return sendReply(token, chatId, text, replyMarkup);
   };
 
   // --- Screen Builders (shared between commands and inline callbacks) ---
@@ -741,6 +783,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     const u = ensureUserDataShape(rawUser);
     const ns = u.notificationSettings;
     const enabled = Boolean(ns.dailyReminderEnabled);
+    const autoClean = Boolean(ns.telegramAutoClean30m);
     const timeStr = ns.dailyReminderTime || '08:00';
     const note = ns.dailyReminderNote || 'Jangan impulsif buying, jangan lapar mata, ingat goals';
 
@@ -749,7 +792,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       `• Status Pengingat Harian: <b>${enabled ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n` +
       `• Jadwal Kirim: <b>${escapeHtml(timeStr)} WIB</b>\n` +
       `• Pengingat Jatuh Tempo Tagihan: <b>H-${ns.dueReminderDays || 3}</b>\n` +
-      `• Catatan Checklist:\n<i>"${escapeHtml(note)}"</i>\n\n` +
+      `• Catatan Checklist:\n<i>"${escapeHtml(note)}"</i>\n` +
+      `• Auto Bersihkan Chat 30 Menit: <b>${autoClean ? '✅ AKTIF' : '⏸️ NONAKTIF'}</b>\n\n` +
       `<i>Untuk mengubah jam kirim atau teks catatan, Anda dapat mengaturnya dari halaman Pengaturan web.</i>`;
 
     return {
@@ -757,6 +801,7 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
       markup: {
         inline_keyboard: [
           [{ text: enabled ? '⏸️ Nonaktifkan Pengingat Harian' : '✅ Aktifkan Pengingat Harian', callback_data: 'notif:toggle' }],
+          [{ text: autoClean ? '🧹 Matikan Auto Bersihkan Chat' : '🧹 Nyalakan Auto Bersihkan Chat 30 Menit', callback_data: 'notif:autoclean' }],
           BACK_TO_MENU_ROW,
         ],
       },
@@ -856,7 +901,8 @@ export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
     userId: string,
     rawUser: any,
     fileId: string,
-    caption: string
+    caption: string,
+    photoMessageId?: number
   ) => {
     const gemini = getGeminiClient();
     if (!gemini) {
@@ -1001,10 +1047,10 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         userId, tx: newTx, notes: String(parsed.notes || '-'),
         expiresAt: Date.now() + 10 * 60 * 1000,
         accountName: targetAccount?.name || 'Rekening Utama',
-        categoryAgreed: false, categories, subOptions: [],
+        categoryAgreed: false, categories, subOptions: [], photoMessageId,
       };
       pendingReceiptDrafts.set(chatId, draft);
-      await sendReply(
+      draft.draftMessageId = await sendReply(
         token,
         chatId,
         receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(finalCategory)}</b>${subcategory ? ` / subkategori <b>${escapeHtml(subcategory)}</b>` : ''}?</b>`),
@@ -1061,6 +1107,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           return res.status(200).json({ ok: true });
         }
 
+        autoCleanChats.set(chatId, Boolean((linked.userData as any)?.notificationSettings?.telegramAutoClean30m));
         const [action, arg1, arg2] = data.split(':');
 
         if (action === 'receipt') {
@@ -1147,6 +1194,9 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           }
 
           pendingReceiptDrafts.delete(chatId);
+          // Receipt photo file is never stored on our server/DB; schedule message cleanup 5 min after recorded.
+          scheduleMessageDeletion(chatId, draft.photoMessageId, 5 * 60 * 1000);
+          scheduleMessageDeletion(chatId, draft.draftMessageId || messageId, 5 * 60 * 1000);
           const u = ensureUserDataShape(linked.userData);
           u.transactions = [tx, ...u.transactions];
           u.accounts = u.accounts.map((acc: any) => {
@@ -1166,7 +1216,8 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
               `✅ Subkategori: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
               `✅ Rekening: <b>${escapeHtml(acc?.name || 'Rekening Utama')}</b>` + (acc ? ` (Sisa: ${formatRp(acc.balance)})` : '') +
-              `\n\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`,
+              `\n\n🧹 <i>Pesan foto struk dan pesan draft ini dijadwalkan dihapus 5 menit lagi. File foto tidak disimpan di server kami; penghapusan pesan mengikuti izin Telegram, dan salinan di server Telegram di luar kendali bot.</i>` +
+              `\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`,
             { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
           );
           return res.status(200).json({ ok: true });
@@ -1558,6 +1609,20 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
           return res.status(200).json({ ok: true });
         }
 
+        // Toggle auto-clean chat every 30 minutes (per user)
+        if (action === 'notif' && arg1 === 'autoclean') {
+          const u = ensureUserDataShape(linked.userData);
+          u.notificationSettings.telegramAutoClean30m = !Boolean(u.notificationSettings.telegramAutoClean30m);
+          autoCleanChats.set(chatId, Boolean(u.notificationSettings.telegramAutoClean30m));
+          await saveUserAppState(pool, linked.userId, u);
+          const v = buildPengingatView(u);
+          await editOrSendReply(botInfo.token, chatId, messageId,
+            (u.notificationSettings.telegramAutoClean30m
+              ? `🧹 <b>Auto bersihkan chat AKTIF.</b>\nPesan bot yang lebih tua dari 30 menit dibersihkan berkala, sebatas yang Telegram izinkan. Pesan Anda sendiri tidak bisa dihapus bot di chat pribadi.\n\n`
+              : `🧹 <b>Auto bersihkan chat NONAKTIF.</b>\n\n`) + v.text, v.markup);
+          return res.status(200).json({ ok: true });
+        }
+
         // Receipt Transaction Undo / Edit Account / Edit Category callbacks
         if (action === 'txdel' && arg1) {
           const u = ensureUserDataShape(linked.userData);
@@ -1862,7 +1927,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
       if (receiptFileId) {
         awaitingAiQuestionMap.delete(chatId);
-        await handleReceiptPhotoUpload(botInfo.token, chatId, linked.userId, linked.userData, receiptFileId, rawText);
+        await handleReceiptPhotoUpload(botInfo.token, chatId, linked.userId, linked.userData, receiptFileId, rawText, message.message_id);
         return res.status(200).json({ ok: true });
       }
 
