@@ -78,6 +78,12 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ placement, previewBa
   const trField = (idText: string, enText?: string) =>
     lang === 'en' && !location.pathname.startsWith('/admin') && enText?.trim() ? enText : tr(idText);
   const [banners, setBanners] = useState<HomeBanner[]>(previewBanners ?? []);
+  const [, setDictTick] = useState(0);
+  useEffect(() => {
+    const onDict = () => setDictTick((v) => v + 1);
+    window.addEventListener('portaluang-dict-loaded', onDict);
+    return () => window.removeEventListener('portaluang-dict-loaded', onDict);
+  }, []);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchX = useRef<number | null>(null);

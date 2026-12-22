@@ -170,7 +170,7 @@ export default function Affiliate() {
             <li>Uji coba gratis tidak menghasilkan komisi.</li>
             <li>Komisi ditahan selama <strong>14 hari</strong> untuk mengantisipasi pengembalian dana, kemudian masuk ke saldo yang siap dicairkan.</li>
             <li>Minimal pencairan <strong>Rp20.000</strong>.</li>
-            <li>Contoh: jika pengguna yang kamu ajak memilih paket 1 Tahun seharga Rp249.000, komisimu Rp74.700 setiap tahun ia memperpanjang. Untuk paket Bulanan seharga Rp29.000, komisimu Rp8.700 setiap bulan ia memperpanjang.</li>
+            <li>Contoh: jika pengguna yang kamu ajak memilih paket 1 Tahun seharga Rp349.000, komisimu Rp104.700 setiap tahun ia memperpanjang. Untuk paket Bulanan seharga Rp49.000, komisimu Rp14.700 setiap bulan ia memperpanjang.</li>
           </ul>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
             Komisi dapat dicairkan ke mana? <strong>Ditransfer sebagai saldo JargonPayment</strong>,

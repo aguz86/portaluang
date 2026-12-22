@@ -5,7 +5,7 @@ import { ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X, Mail, MapPin }
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { isSafeUrl } from '../utils/security';
 import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
-import { getUserProfile } from '../utils/subscription';
+import { getUserProfile, saveSelectedPlan } from '../utils/subscription';
 import { LanguageToggle, useLanguage } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { SocialIcons } from './SocialIcons';
@@ -176,7 +176,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     {t('nav.login')}
                   </Link>
                   <Link
-                    to="/register"
+                    to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
                     className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-[11px] sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
                   >
                     {t('nav.trial')}
@@ -233,7 +233,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     {t('nav.login')}
                   </Link>
                   <Link
-                    to="/register"
+                    to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
                     className="flex-1 text-center py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold text-sm"
                   >
                     Mulai Uji Coba

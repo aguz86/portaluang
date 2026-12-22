@@ -69,7 +69,9 @@ export const syncSubscriptionPlans = async () => {
       SUBSCRIPTION_PLANS.forEach((p, idx) => {
          const match = dbPlans.find((dp: any) => dp.id === p.id);
          if (match) {
-           SUBSCRIPTION_PLANS[idx].price = match.price;
+           // Harga kanonis server (49/199/349 ribu) tidak ditimpa data lama
+           // di DB (mis. 49.999) agar pricing = checkout = server.
+           SUBSCRIPTION_PLANS[idx].price = p.price;
            SUBSCRIPTION_PLANS[idx].name = match.name;
            if (match.features && match.features.length > 0) {
              SUBSCRIPTION_PLANS[idx].features = match.features;
@@ -114,7 +116,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     durationLabel: 'Aktif 30 Hari',
     durationShort: '30 Hari',
     durationDays: 30,
-    price: 29000,
+    price: 49000,
     tagline: 'Solusi fleksibel per bulan untuk mengelola arus kas pribadi',
     features: [
       'Akses Penuh Semua Fitur Selama 30 Hari',
@@ -127,17 +129,17 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
   {
     id: 'semi_annual',
     name: 'Paket 6 Bulan',
-    badge: 'Hemat 15%',
-    discountText: 'Hemat 15%',
+    badge: 'Hemat 32%',
+    discountText: 'Hemat 32%',
     durationLabel: 'Aktif 180 Hari',
     durationShort: '180 Hari',
     durationDays: 180,
-    price: 149000,
-    originalPrice: 174000,
+    price: 199000,
+    originalPrice: 294000,
     tagline: 'Pilihan hemat 6 bulan untuk membangun disiplin keuangan kuat',
     features: [
       'Akses Penuh Semua Fitur Selama 180 Hari',
-      'Hemat 15% dibanding langganan bulanan',
+      'Hemat 32% dibanding langganan bulanan',
       'Pelacak Investasi Saham & Logam Mulia',
       'Panduan melunasi utang dari saldo terkecil',
       'Unduh File Laporan Keuangan ke Excel & PDF'
@@ -147,17 +149,17 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     id: 'annual',
     name: 'Paket 1 Tahun',
     badge: 'Paling Populer',
-    discountText: 'Hemat 30%',
+    discountText: 'Hemat 41%',
     durationLabel: 'Aktif 365 Hari',
     durationShort: '365 Hari',
     durationDays: 365,
-    price: 249000,
-    originalPrice: 348000,
+    price: 349000,
+    originalPrice: 588000,
     popular: true,
-    tagline: 'Nilai terbaik & paling hemat (~Rp 20.750/bln) untuk kontrol finansial penuh',
+    tagline: 'Nilai terbaik & paling hemat (~Rp 29.083/bln) untuk kontrol finansial penuh',
     features: [
       'Akses Penuh Semua Fitur Selama 365 Hari (1 Tahun)',
-      'Hemat Maksimal 30% (Hanya ~Rp 20.750/bulan)',
+      'Hemat Maksimal 41% (Hanya ~Rp 29.083/bulan)',
       'Prioritas Akses Fitur-Fitur AI Terbaru',
       'Penyimpanan Backup Cloud Tanpa Batas',
       'Layanan Konsultasi & Support VIP 24/7'

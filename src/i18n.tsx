@@ -321,6 +321,7 @@ function loadPhraseDictionaries(): Promise<boolean> {
       Object.assign(phraseDict, landing.landingDict, dashboard.dashboardDict, account.accountDict);
       rebuildPhraseIndex();
       phraseDictLoaded = true;
+      try { window.dispatchEvent(new Event('portaluang-dict-loaded')); } catch {}
       return true;
     }).catch(() => {
       // Gagal memuat kamus tidak boleh memblokir aplikasi; frasa inti
@@ -401,12 +402,15 @@ function translateTextNode(node: Text) {
   if (shouldSkip(node)) return;
   const current = node.nodeValue || '';
   const tracked = trackedText.get(node);
-  if (tracked && current === tracked.translated) return;
-  const translated = translateTextToEnglish(current);
+  // Terjemahkan ulang dari teks asli: terjemahan sebagian sebelum kamus
+  // lengkap termuat (banner/simulasi/tabel/review/pricing) harus dilengkapi.
+  const source = tracked && (current === tracked.translated || current === tracked.original)
+    ? tracked.original : current;
+  const translated = translateTextToEnglish(source);
   if (translated !== current) {
-    trackedText.set(node, { original: current, translated });
+    trackedText.set(node, { original: source, translated });
     node.nodeValue = translated;
-  } else if (tracked && current !== tracked.original) {
+  } else if (tracked && current !== tracked.original && current !== tracked.translated) {
     trackedText.delete(node);
   }
 }
@@ -418,11 +422,12 @@ function translateElementAttrs(el: Element) {
     if (!current) continue;
     let perEl = trackedAttrs.get(el);
     const tracked = perEl?.get(attr);
-    if (tracked && current === tracked.translated) continue;
-    const translated = translateTextToEnglish(current);
+    const source = tracked && (current === tracked.translated || current === tracked.original)
+      ? tracked.original : current;
+    const translated = translateTextToEnglish(source);
     if (translated !== current) {
       if (!perEl) { perEl = new Map(); trackedAttrs.set(el, perEl); }
-      perEl.set(attr, { original: current, translated });
+      perEl.set(attr, { original: source, translated });
       el.setAttribute(attr, translated);
     }
   }

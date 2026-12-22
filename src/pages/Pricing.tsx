@@ -2,11 +2,13 @@ import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { LandingLayout } from "../components/LandingLayout";
 import { Check, Clock, Shield, ArrowRight } from "lucide-react";
-import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan } from "../utils/subscription";
+import { SUBSCRIPTION_PLANS, getSavedSelectedPlan, saveSelectedPlan, getUserProfile, hasUserUsedTrial } from "../utils/subscription";
 import { checkIsAuthenticated } from "../utils/auth";
 
 export default function Pricing() {
   const isAuth = checkIsAuthenticated();
+  const trialUsed = isAuth && hasUserUsedTrial(getUserProfile()?.email);
+  const visiblePlans = SUBSCRIPTION_PLANS.filter((p) => !(trialUsed && p.id === "free_trial"));
   // Preload the next step so choosing a plan does not stall on this page
   // while the checkout/register chunk downloads.
   useEffect(() => {
@@ -33,7 +35,7 @@ export default function Pricing() {
         </div>
 
         <div className="flex gap-4 items-stretch overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 lg:overflow-visible">
-          {SUBSCRIPTION_PLANS.map((plan) => {
+          {visiblePlans.map((plan) => {
             const isPopular = plan.popular;
             const isTrial = plan.id === "free_trial";
 

@@ -728,6 +728,10 @@ export default function Checkout() {
     }
 
     const cleanCode = voucherCode.trim().toUpperCase();
+    if (!cleanCode) {
+      setVoucherError("Masukkan kode kupon dulu.");
+      return;
+    }
     if (cleanCode === "HEMAT20" || cleanCode === "DISKON20") {
       setAppliedVoucher({ code: cleanCode, discount: 20, type: "percent" });
       setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 20% diterapkan.");
@@ -1123,7 +1127,7 @@ export default function Checkout() {
                       >
                         <span className="text-[10px] uppercase">{p.durationShort}</span>
                         <span className="text-[11px] font-bold leading-none mt-0.5 tabular-nums">
-                          {p.id === "monthly" ? "29rb" : p.id === "semi_annual" ? "149rb" : "249rb"}
+                          {p.id === "monthly" ? "49rb" : p.id === "semi_annual" ? "199rb" : "349rb"}
                         </span>
                       </button>
                     );

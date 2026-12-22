@@ -24,7 +24,7 @@ export default function ProLanding() {
 
   const [bumpSelected, setBumpSelected] = useState(false);
   const [timeLeft, setTimeLeft] = useState(15 * 60);
-  const [basePrice, setBasePrice] = useState(29000);
+  const [basePrice, setBasePrice] = useState(49000);
 
   useEffect(() => {
     const fetchSettings = async () => {

@@ -2015,7 +2015,10 @@ async function startServer() {
     try {
       const result = await pool.query("SELECT data FROM app_state WHERE id = 'subscriptions'");
       if (result.rows.length > 0) {
-        res.json({ success: true, data: result.rows[0].data });
+        const canonical: Record<string, number> = { free_trial: 0, monthly: 49000, semi_annual: 199000, annual: 349000 };
+        const raw = result.rows[0].data;
+        const plans = Array.isArray(raw) ? raw.map((p: any) => canonical[p?.id] !== undefined ? { ...p, price: canonical[p.id] } : p) : raw;
+        res.json({ success: true, data: plans });
       } else {
         res.json({ success: true, data: [] });
       }
@@ -4993,7 +4996,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       }
 
       // Server-authoritative plan pricing: never trust the client amount alone.
-      const PLAN_PRICES: Record<string, number> = { monthly: 29000, semi_annual: 149000, annual: 249000 };
+      const PLAN_PRICES: Record<string, number> = { monthly: 49000, semi_annual: 199000, annual: 349000 };
       const planPrice = PLAN_PRICES[String(planId)];
       if (!planPrice) {
         return res.status(400).json({ success: false, error: 'Paket tidak valid untuk pembayaran berbayar.' });
