@@ -177,8 +177,25 @@ if (process.env.DATABASE_URL) {
   pool = {
     end: () => pgPool.end(),
     query: async (text: string, params?: any[]) => {
+      // Retry aman khusus query idempoten (SELECT / upsert app_state):
+      // koneksi Supabase yang putus sesaat (restart deploy, pooler
+      // memutus koneksi idle) tidak boleh menggagalkan verifikasi 2FA
+      // yang kodenya sudah benar. Query tulis non-idempoten tidak diulang.
+      const idempotent = /^\s*SELECT\b/i.test(text) || /ON CONFLICT/i.test(text);
+      const transient = (e: any) => ['ECONNRESET','ETIMEDOUT','EPIPE','ENOTFOUND','EAI_AGAIN','57P01','57P02','57P03','08000','08003','08006','08001','08004'].includes(String(e?.code||''))
+        || /connection terminated|timeout expired|terminating connection|server closed the connection/i.test(String(e?.message||''));
+      let lastErr: any = null;
+      for (let attempt = 0; attempt < (idempotent ? 3 : 1); attempt++) {
+        try {
+          return await pgPool.query(text, params);
+        } catch (err: any) {
+          lastErr = err;
+          if (!idempotent || !transient(err) || attempt === 2) break;
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 900));
+        }
+      }
       try {
-        return await pgPool.query(text, params);
+        throw lastErr;
       } catch (err: any) {
         if (err && err.code === 'ENETUNREACH' && err.message && err.message.includes(':')) {
             err.message = 'Koneksi database gagal (IPv6 tidak didukung di environment ini). Jika Anda mengatur DATABASE_URL secara manual ke Supabase, gunakan IPv4 connection string (transaction pooler port 6543) atau aktifkan add-on IPv4. Detail: ' + err.message;
@@ -735,11 +752,11 @@ async function startServer() {
     secret: OTPAuth.Secret.fromBase32(normalizeBase32Secret(secret)),
   });
 
-  const verifyTotpCode = (secret: string, code: string): boolean => {
+  const verifyTotpCode = (secret: string, code: string, window = 1): boolean => {
     const clean = String(code || '').replace(/\D/g, '');
     if (!/^\d{6}$/.test(clean) || !secret) return false;
     try {
-      return buildTotp(secret).validate({ token: clean, window: 1 }) !== null;
+      return buildTotp(secret).validate({ token: clean, window }) !== null;
     } catch {
       return false;
     }
@@ -767,15 +784,27 @@ async function startServer() {
   // Selesaikan enrollment: secret pending menjadi aktif, kode pemulihan
   // dibuat dan hanya hash-nya yang disimpan. Kode polos dikembalikan
   // sekali ini saja untuk ditampilkan ke admin.
-  const complete2faEnrollment = async (code: string): Promise<{ ok: boolean; recoveryCodes?: string[]; error?: string }> => {
+  const complete2faEnrollment = async (code: string): Promise<{ ok: boolean; recoveryCodes?: string[]; alreadyEnabled?: boolean; error?: string }> => {
     const state = await loadAdmin2fa();
+    // Idempoten: bila percobaan sebelumnya sebenarnya tersimpan tetapi
+    // responsnya hilang (server restart deploy / koneksi putus), kode
+    // yang benar terhadap secret aktif tetap diterima, bukan gagal.
+    if (state.enabled && state.secretEnc) {
+      const activeSecret = decryptAdminSecret(state.secretEnc, adminSecretSeed);
+      if (activeSecret && verifyTotpCode(activeSecret, code, 2)) {
+        return { ok: true, alreadyEnabled: true, recoveryCodes: [] };
+      }
+      return { ok: false, error: '2FA sudah aktif. Login dengan kode 6 digit terbaru dari Authenticator.' };
+    }
     const pendingSecret = state.pendingSecretEnc
       ? decryptAdminSecret(state.pendingSecretEnc, adminSecretSeed)
       : '';
     if (!pendingSecret) {
       return { ok: false, error: 'Sesi enrollment tidak ditemukan. Muat ulang QR code lalu coba lagi.' };
     }
-    if (!verifyTotpCode(pendingSecret, code)) {
+    // Window 2 (±60 detik): kode benar tidak gagal hanya karena request
+    // lambat/berulang melewati batas 30 detik.
+    if (!verifyTotpCode(pendingSecret, code, 2)) {
       return { ok: false, error: 'Kode 6 digit tidak valid. Pastikan jam HP dan aplikasi Authenticator sudah benar.' };
     }
     const recoveryCodes = generateRecoveryCodes(8);
@@ -969,15 +998,20 @@ async function startServer() {
       if (!result.ok) {
         return res.status(400).json({ success: false, error: result.error });
       }
-      const cred = await loadAppState('admin_auth_credentials');
-      if (cred?.passwordHash) {
-        cred.mustEnroll2fa = false;
-        await saveAppState('admin_auth_credentials', cred);
-      }
+      // Pembaruan flag ini tidak kritis: kegagalan DB sesaat di sini
+      // tidak boleh membatalkan enrollment yang sudah berhasil.
+      try {
+        const cred = await loadAppState('admin_auth_credentials');
+        if (cred?.passwordHash && cred.mustEnroll2fa) {
+          cred.mustEnroll2fa = false;
+          await saveAppState('admin_auth_credentials', cred);
+        }
+      } catch { /* enrollment tetap sah */ }
       const issuedBoot = await issueAdminToken(email);
-      return res.json({ success: true, token: issuedBoot.token, expiresAt: issuedBoot.expiresAt, recoveryCodes: result.recoveryCodes });
-    } catch {
-      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      return res.json({ success: true, token: issuedBoot.token, expiresAt: issuedBoot.expiresAt, recoveryCodes: result.recoveryCodes, alreadyEnabled: Boolean(result.alreadyEnabled) });
+    } catch (err: any) {
+      console.error('[2FA enrollment] gagal:', err?.code || err?.message || 'unknown');
+      return res.status(503).json({ success: false, retryable: true, error: 'Koneksi ke database Supabase sedang lambat atau terputus. Kode Authenticator kamu tidak salah — tunggu beberapa detik lalu tekan Verifikasi lagi dengan kode terbaru.' });
     }
   });
 
@@ -1177,9 +1211,10 @@ async function startServer() {
         cred.mustEnroll2fa = false;
         await saveAppState('admin_auth_credentials', cred);
       }
-      return res.json({ success: true, enabled: true, recoveryCodes: result.recoveryCodes });
-    } catch {
-      return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
+      return res.json({ success: true, enabled: true, recoveryCodes: result.recoveryCodes, alreadyEnabled: Boolean(result.alreadyEnabled) });
+    } catch (err: any) {
+      console.error('[2FA verify] gagal:', err?.code || err?.message || 'unknown');
+      return res.status(503).json({ success: false, retryable: true, error: 'Koneksi ke database Supabase sedang lambat atau terputus. Kode Authenticator kamu tidak salah — tunggu beberapa detik lalu coba lagi dengan kode terbaru.' });
     }
   });
 

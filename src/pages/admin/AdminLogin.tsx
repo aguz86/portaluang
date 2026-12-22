@@ -46,6 +46,34 @@ export const AdminLogin: React.FC = () => {
 
   const isPasswordValid = Object.values(criteria).every(Boolean);
 
+  // Fetch dengan timeout + satu kali ulangan otomatis bila koneksi putus
+  // atau server sedang restart deploy (respons non-JSON / 503). Kode
+  // Authenticator yang benar tidak boleh gagal hanya karena koneksi.
+  const fetchJsonRetry = async (url: string, init: RequestInit): Promise<any> => {
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25000);
+        const res = await fetch(url, { ...init, signal: ctrl.signal });
+        clearTimeout(timer);
+        const text = await res.text();
+        let data: any = null;
+        try { data = JSON.parse(text); } catch { data = null; }
+        if (!data) throw new Error('non-json');
+        if (res.status === 503 && data.retryable && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        return data;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    throw lastErr || new Error('network');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -58,12 +86,11 @@ export const AdminLogin: React.FC = () => {
       const endpoint = needsBootstrap ? '/api/admin/bootstrap' : '/api/admin/login';
       const bodyPayload = needsBootstrap ? { email, password, website: honeypot } : { email, password, twoFactor, website: honeypot };
 
-      const res = await fetch(endpoint, {
+      const data = await fetchJsonRetry(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyPayload),
       });
-      const data = await res.json();
 
       if (data.success && data.needs2faEnrollment) {
         // Instalasi baru: wajib enrollment QR Authenticator dulu,
@@ -81,7 +108,7 @@ export const AdminLogin: React.FC = () => {
         setError(data.error || 'Invalid credentials or IP not whitelisted.');
       }
     } catch {
-      setError('Koneksi gagal ke server backend.');
+      setError('Koneksi ke server terputus (server mungkin sedang restart). Kode kamu tidak salah — tunggu beberapa detik lalu coba lagi dengan kode terbaru.');
     } finally {
       setSubmitting(false);
     }
@@ -93,21 +120,25 @@ export const AdminLogin: React.FC = () => {
     setError('');
     setSubmitting(true);
     try {
-      const res = await fetch('/api/admin/bootstrap/2fa-verify', {
+      const data = await fetchJsonRetry('/api/admin/bootstrap/2fa-verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enrollmentToken: enrollment.token, code: enrollCode }),
       });
-      const data = await res.json();
       if (data.success && data.token) {
+        if (!Array.isArray(data.recoveryCodes) || data.recoveryCodes.length === 0) {
+          localStorage.setItem('admin_token', data.token);
+          navigate('/admin/dashboard');
+          return;
+        }
         setPendingToken(data.token);
-        setRecoveryCodes(Array.isArray(data.recoveryCodes) ? data.recoveryCodes : []);
+        setRecoveryCodes(data.recoveryCodes);
         setEnrollment(null);
       } else {
         setError(data.error || 'Kode 2FA tidak valid.');
       }
     } catch {
-      setError('Koneksi gagal ke server backend.');
+      setError('Koneksi ke server terputus (server mungkin sedang restart). Kode kamu tidak salah — tunggu beberapa detik lalu coba lagi dengan kode terbaru.');
     } finally {
       setSubmitting(false);
     }
