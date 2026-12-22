@@ -47,7 +47,7 @@ export default function Affiliate() {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ payoutId, amount: Number(amount), pin: confirmPin, confirm }) });
     const d = await r.json();
-    setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu approval admin.` : d.error);
+    setMsg(d.success ? `Pencairan ${d.payout.payoutId} diajukan, menunggu approval admin. Setelah disetujui, komisi masuk ke JargonPayment sebagai saldo e-wallet.` : d.error);
     if (d.success) load();
   };
 
@@ -79,6 +79,12 @@ export default function Affiliate() {
           <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
             <h2 className="font-semibold">Login sama, lebih terproteksi</h2>
             <p className="text-sm text-slate-600">Pakai email member Portal Uang yang sama, ditambah PIN afiliator 6 digit dan sesi terpisah 12 jam. Pertama kali masuk, PIN yang kamu isi menjadi PIN afiliator kamu.</p>
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
+              Syarat daftar afiliasi: daftar <strong>JargonPayment</strong> dulu untuk mengambil ID pencairan
+              (format J00001 sampai J10000). ID itu dipakai saat mencairkan komisi, dan komisi yang
+              disetujui admin masuk ke JargonPayment sebagai saldo e-wallet.
+              <span className="block text-xs text-emerald-700 mt-1">Tautan pendaftaran JargonPayment menyusul dari admin.</span>
+            </div>
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member" value={email} onChange={(e) => setEmail(e.target.value)} />
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
             <button className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold" onClick={login}>Masuk Halaman Utama Afiliator</button>
@@ -124,7 +130,7 @@ export default function Affiliate() {
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
               <h2 className="font-semibold">{t('affiliate.payout')}</h2>
               <input className="w-full border rounded-xl p-3 min-h-[48px] uppercase" placeholder="ID pencairan, contoh J00002" maxLength={6} value={payoutId} onChange={(e) => setPayoutId(e.target.value.toUpperCase().replace(/[^J0-9]/g, ""))} />
-              <p className="text-xs text-slate-500">ID pencairan format J diikuti 5 digit, dari J00001 sampai J10000. ID yang sudah dipakai tidak bisa dipakai lagi.</p>
+              <p className="text-xs text-slate-500">Isi ID pencairan dari akun JargonPayment kamu, format J diikuti 5 digit, dari J00001 sampai J10000. Belum punya? Daftar JargonPayment dulu untuk mengambil ID-nya (tautan menyusul dari admin). Setelah approval admin, komisi masuk ke JargonPayment sebagai saldo e-wallet. ID yang sudah dipakai tidak bisa dipakai lagi.</p>
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="number" placeholder="Nominal pencairan" value={amount} onChange={(e) => setAmount(e.target.value)} />
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />

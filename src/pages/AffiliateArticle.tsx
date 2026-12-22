@@ -39,8 +39,10 @@ export default function AffiliateArticle() {
               </Link>
             </div>
             <p className="text-xs text-slate-500">
-              Login afiliator memakai email member yang sama ditambah PIN afiliator 6 digit.
-              Belum jadi member? Daftar member dulu, lalu masuk halaman afiliator.
+              Syaratnya: daftar JargonPayment dulu untuk mengambil ID pencairan
+              (J00001 sampai J10000), karena komisi dicairkan ke JargonPayment sebagai
+              saldo e-wallet. Login afiliator memakai email member yang sama ditambah
+              PIN afiliator 6 digit. Tautan pendaftaran JargonPayment menyusul dari admin.
             </p>
           </header>
 
@@ -51,7 +53,7 @@ export default function AffiliateArticle() {
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Satu akun hanya terhubung ke satu afiliator (yang pertama), jadi tidak ada perebutan downline.</li>
               <li>Komisi melewati masa tahan 14 hari untuk antisipasi pengembalian dana, lalu tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(50000)}, diajukan dari dashboard afiliator dan disetujui admin sebelum dibayar manual.</li>
+              <li>Minimal pencairan {rp(50000)}, diajukan dari dashboard afiliator memakai ID pencairan JargonPayment kamu. Setelah approval admin, komisi masuk ke JargonPayment sebagai saldo e-wallet.</li>
               <li>Saldo komisi afiliator terpisah dari saldo dompet member kamu.</li>
             </ul>
             <div className="overflow-x-auto">
@@ -92,8 +94,9 @@ export default function AffiliateArticle() {
           </section>
 
           <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 space-y-4">
-            <h2 className="text-xl font-extrabold text-slate-900">Cara mulai, 4 langkah</h2>
+            <h2 className="text-xl font-extrabold text-slate-900">Cara mulai, 5 langkah</h2>
             <ol className="space-y-2 text-sm text-slate-700 leading-relaxed list-decimal pl-5">
+              <li>Daftar JargonPayment dulu untuk mengambil ID pencairan kamu (format J00001 sampai J10000). Komisi nanti masuk ke sana sebagai saldo e-wallet. Tautan pendaftarannya menyusul dari admin.</li>
               <li>Daftar atau login sebagai member Portal Uang.</li>
               <li>Buka dashboard afiliator, buat PIN afiliator 6 digit. Kode dan link referral kamu langsung jadi.</li>
               <li>Ambil materi promosi di dashboard: link unik, QR referral siap unduh, dan teks promosi siap salin.</li>

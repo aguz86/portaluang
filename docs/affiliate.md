@@ -27,10 +27,14 @@ Saldo komisi afiliator terpisah total dari saldo/dompet member.
 - Sinyal IP/device sama antara afiliator dan pembeli → komisi flagged,
   admin melepas atau membatalkan di Manajemen Afiliasi.
 - Refund/chargeback/gagal → komisi belum cair dibatalkan.
-- Pencairan: form ID `J` + 5 digit, rentang J00001 sampai J10000 (contoh J00002),
-  ID tidak boleh dobel, minimal Rp50.000,
-  konfirmasi ulang PIN + centang persetujuan → approval admin → dibayar manual
-  oleh admin di luar sistem (tidak ada transfer otomatis).
+- Syarat daftar afiliasi: daftar JargonPayment dulu untuk mengambil ID pencairan
+  (format J00001 sampai J10000). Tautan pendaftaran JargonPayment menyusul dari Sam,
+  belum ada di repo, jangan mengarang URL.
+- Pencairan: form ID pencairan JargonPayment `J` + 5 digit, rentang J00001 sampai
+  J10000 (contoh J00002), ID tidak boleh dobel, minimal Rp50.000,
+  konfirmasi ulang PIN + centang persetujuan → approval admin → komisi masuk ke
+  JargonPayment sebagai saldo e-wallet (dibayar manual oleh admin, tidak ada
+  transfer otomatis dari sistem ini).
 - Admin hanya melihat statistik agregat dan saldo komisi afiliator;
   saldo dompet member per user tidak ditampilkan.
 
