@@ -765,8 +765,8 @@ body { background-color: #F7F8FA; color: #0F172A; }
   --ut-header-bg: rgba(255,255,255,0.94);
   --ut-border: rgba(100,116,139,0.32); --ut-border-soft: rgba(100,116,139,0.18);
   --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #5B6B80;
-  --ut-income: #15803D; --ut-income-soft: rgba(21,128,61,0.10);
-  --ut-expense: #DC2626; --ut-expense-soft: rgba(220,38,38,0.09);
+  --ut-income: #166534; --ut-income-soft: rgba(22,101,52,0.10);
+  --ut-expense: #B91C1C; --ut-expense-soft: rgba(185,28,28,0.09);
   --ut-warning: #92400E; --ut-warning-soft: rgba(217,119,6,0.13);
   --ut-chart-grid: rgba(100,116,139,0.22); --ut-chart-tick: #5B6B80;
   --ut-tooltip-bg: #FFFFFF; --ut-tooltip-border: #CBD5E1;
@@ -818,14 +818,14 @@ body { background-color: #F7F8FA; color: #0F172A; }
   --ut-tooltip-bg: #162B28; --ut-tooltip-border: #2D5A5F;
 }
 
-/* Aksen di tema gelap: versi terang agar kontras terbaca
-   (mengalahkan var inline terang dari accentCssVars). */
-.user-theme-scope[data-theme-dark="true"][data-accent="blue"]   { --ut-accent:#3B82F6 !important; --ut-accent-hover:#2563EB !important; --ut-accent-ink:#93C5FD !important; --ut-accent-soft:rgba(59,130,246,0.18) !important; }
-.user-theme-scope[data-theme-dark="true"][data-accent="emerald"]{ --ut-accent:#059669 !important; --ut-accent-hover:#047857 !important; --ut-accent-ink:#6EE7B7 !important; --ut-accent-soft:rgba(5,150,105,0.20) !important; }
-.user-theme-scope[data-theme-dark="true"][data-accent="violet"] { --ut-accent:#7C3AED !important; --ut-accent-hover:#6D28D9 !important; --ut-accent-ink:#C4B5FD !important; --ut-accent-soft:rgba(124,58,237,0.20) !important; }
-.user-theme-scope[data-theme-dark="true"][data-accent="rose"]   { --ut-accent:#E11D48 !important; --ut-accent-hover:#BE123C !important; --ut-accent-ink:#FDA4AF !important; --ut-accent-soft:rgba(225,29,72,0.18) !important; }
-.user-theme-scope[data-theme-dark="true"][data-accent="amber"]  { --ut-accent:#D97706 !important; --ut-accent-hover:#B45309 !important; --ut-accent-ink:#FCD34D !important; --ut-accent-soft:rgba(217,119,6,0.20) !important; }
-.user-theme-scope[data-theme-dark="true"][data-accent="teal"]   { --ut-accent:#0D9488 !important; --ut-accent-hover:#0F766E !important; --ut-accent-ink:#5EEAD4 !important; --ut-accent-soft:rgba(13,148,136,0.20) !important; }
+/* Aksen di tema gelap: latar tombol tetap cukup gelap untuk teks
+   putih >=4,5:1; --ut-accent-ink versi terang untuk teks di surface. */
+.user-theme-scope[data-theme-dark="true"][data-accent="blue"]   { --ut-accent:#2563EB !important; --ut-accent-hover:#1D4ED8 !important; --ut-accent-ink:#93C5FD !important; --ut-accent-soft:rgba(59,130,246,0.18) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="emerald"]{ --ut-accent:#047857 !important; --ut-accent-hover:#065F46 !important; --ut-accent-ink:#6EE7B7 !important; --ut-accent-soft:rgba(5,150,105,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="violet"] { --ut-accent:#6D28D9 !important; --ut-accent-hover:#5B21B6 !important; --ut-accent-ink:#C4B5FD !important; --ut-accent-soft:rgba(124,58,237,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="rose"]   { --ut-accent:#BE123C !important; --ut-accent-hover:#9F1239 !important; --ut-accent-ink:#FDA4AF !important; --ut-accent-soft:rgba(225,29,72,0.18) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="amber"]  { --ut-accent:#B45309 !important; --ut-accent-hover:#92400E !important; --ut-accent-ink:#FCD34D !important; --ut-accent-soft:rgba(217,119,6,0.20) !important; }
+.user-theme-scope[data-theme-dark="true"][data-accent="teal"]   { --ut-accent:#0F766E !important; --ut-accent-hover:#115E59 !important; --ut-accent-ink:#5EEAD4 !important; --ut-accent-soft:rgba(13,148,136,0.20) !important; }
 .user-theme-scope[data-theme-dark="true"][data-accent="slate"]  { --ut-accent:#475569 !important; --ut-accent-hover:#334155 !important; --ut-accent-ink:#CBD5E1 !important; --ut-accent-soft:rgba(100,116,139,0.24) !important; }
 
 /* Makna warna satu pintu: kelas semantik lama dipetakan ke token,
@@ -1115,3 +1115,9 @@ body .sm\:text-\[10px\], body .sm\:text-\[11px\] {
 .portal-range::-moz-range-track { height:8px; border-radius:999px; background:#CBD5E1; }
 .portal-range::-moz-range-thumb { width:18px; height:18px; border-radius:999px; background:#1D4ED8; border:3px solid #FFFFFF; box-shadow:0 1px 4px rgba(15,23,42,.35); }
 .portal-range:focus-visible { outline:2px solid #1D4ED8; outline-offset:2px; border-radius:12px; }
+
+/* worker6-qc: semua slider sentuh 44px di mobile (bukan hanya
+   simulasi landing), termasuk dashboard/admin. Desktop tetap ringkas. */
+@media (max-width: 640px) {
+  input[type="range"] { min-height: 44px; accent-color: var(--ut-accent, #1D4ED8); }
+}
