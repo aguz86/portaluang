@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck, Plus, Trash2, ArrowUp, ArrowDown, Save, ListChecks } from 'lucide-react';
+import { Check, Clock3, Loader2, Mail, RefreshCw, Search, Ticket, X, CheckCheck, Plus, Trash2, ArrowUp, ArrowDown, Save, ListChecks, Send, MessageSquareReply } from 'lucide-react';
 
 type TicketStatus = 'pending' | 'approved' | 'done' | 'rejected';
 type SubjectOption = { label: string; labelEn: string };
@@ -17,6 +17,7 @@ type ContactTicket = {
   message: string;
   status: TicketStatus;
   adminNote: string;
+  replies?: { id: string; message: string; at: string }[];
   createdAt: string;
   updatedAt: string;
   history: { status: TicketStatus; at: string }[];
@@ -57,6 +58,9 @@ export const AdminContactTickets: React.FC = () => {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyStatus, setReplyStatus] = useState<'' | TicketStatus>('');
+  const [replyingId, setReplyingId] = useState('');
   const [savingId, setSavingId] = useState('');
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const [defaultSubjects, setDefaultSubjects] = useState<SubjectOption[]>([]);
@@ -138,6 +142,54 @@ export const AdminContactTickets: React.FC = () => {
     }
   };
 
+  const sendReply = async (ticket: ContactTicket) => {
+    const message = replyDraft.trim();
+    if (message.length < 5 || replyingId) return;
+    setReplyingId(ticket.id);
+    setError('');
+    setNotice('');
+    try {
+      const clientRequestId =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `reply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const res = await fetch(`/api/admin/contact-tickets/${encodeURIComponent(ticket.id)}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+        body: JSON.stringify({
+          message,
+          clientRequestId,
+          ...(replyStatus ? { status: replyStatus } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Gagal mengirim balasan.');
+      setTickets((prev) => prev.map((t) => (t.id === ticket.id ? data.ticket : t)));
+      if (replyStatus && replyStatus !== ticket.status) {
+        setCounts((prev) => ({
+          ...prev,
+          [ticket.status]: Math.max(0, (prev as any)[ticket.status] - 1),
+          [replyStatus]: (prev as any)[replyStatus] + 1,
+        }));
+      }
+      setReplyDraft('');
+      setReplyStatus('');
+      const mail = data.notifications?.userEmail;
+      setNotice(
+        `Balasan tiket ${ticket.ticketNumber} tersimpan dan tampil untuk pengguna di halaman kontak.` +
+        (data.duplicate ? ' Balasan yang sama tidak dikirim ulang.'
+          : mail === 'sent' ? ' Email balasan terkirim ke pengguna.'
+          : mail === 'skipped' ? ' Email balasan belum terkirim: layanan email belum dikonfigurasi, pengguna tetap bisa membaca balasan di halaman kontak.'
+          : mail === 'failed' ? ' Email balasan gagal terkirim, pengguna tetap bisa membaca balasan di halaman kontak.'
+          : ''),
+      );
+    } catch (e: any) {
+      setError(e.message || 'Gagal mengirim balasan.');
+    } finally {
+      setReplyingId('');
+    }
+  };
+
   const saveSubjects = async (next: SubjectOption[]) => {
     const cleaned = next
       .map((x) => ({ label: x.label.trim(), labelEn: x.labelEn.trim() || x.label.trim() }))
@@ -175,6 +227,8 @@ export const AdminContactTickets: React.FC = () => {
   const openDetail = (ticket: ContactTicket) => {
     setSelectedId(ticket.id);
     setNoteDraft(ticket.adminNote || '');
+    setReplyDraft('');
+    setReplyStatus('');
   };
 
   const filterTabs: { key: 'all' | TicketStatus; label: string; count: number }[] = [
@@ -388,6 +442,7 @@ export const AdminContactTickets: React.FC = () => {
                         {t.notifications.map((n) => {
                           const kind = n.kind === 'created_user' ? 'konfirmasi pengguna'
                             : n.kind === 'created_admin' ? 'pemberitahuan admin'
+                            : n.kind === 'reply_user' ? 'balasan pengguna'
                             : 'update status pengguna';
                           const result = n.success ? 'terkirim' : n.notConfigured ? 'belum dikonfigurasi' : 'gagal';
                           return `${kind}: ${result} (${formatTime(n.at)})`;
@@ -395,15 +450,70 @@ export const AdminContactTickets: React.FC = () => {
                       </div>
                     )}
                   </div>
+                  {Array.isArray(t.replies) && t.replies.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-stone-400 inline-flex items-center gap-1.5">
+                        <MessageSquareReply className="w-4 h-4 text-emerald-400" />
+                        Balasan terkirim ke pengguna ({t.replies.length})
+                      </div>
+                      {t.replies.map((r) => (
+                        <div key={r.id} className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2.5">
+                          <p className="text-sm text-stone-100 leading-relaxed whitespace-pre-wrap break-words">{r.message}</p>
+                          <div className="text-xs text-stone-500 mt-1">{formatTime(r.at)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <label className="block">
+                      <span className="text-xs font-bold uppercase tracking-wider text-stone-400">
+                        Balasan untuk pengguna (tampil di halaman kontak + dikirim via email)
+                      </span>
+                      <textarea
+                        rows={3}
+                        maxLength={2000}
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        placeholder="Tulis jawaban untuk pengguna. Jangan cantumkan kata sandi, PIN, atau kode OTP…"
+                        className="mt-1.5 w-full rounded-xl border border-stone-800 bg-stone-900 px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-stone-400">
+                        Status sekalian:
+                        <select
+                          value={replyStatus}
+                          onChange={(e) => setReplyStatus(e.target.value as '' | TicketStatus)}
+                          className="min-h-[44px] rounded-xl border border-stone-800 bg-stone-900 px-3 text-sm text-stone-100 outline-none focus:border-emerald-500"
+                        >
+                          <option value="">Tetap {STATUS_LABEL[t.status]}</option>
+                          <option value="pending">Pending (Menunggu)</option>
+                          <option value="approved">Approve (Disetujui)</option>
+                          <option value="done">Selesai</option>
+                          <option value="rejected">Ditolak</option>
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={replyingId === t.id || replyDraft.trim().length < 5}
+                        onClick={() => sendReply(t)}
+                        className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-bold inline-flex items-center gap-1.5"
+                      >
+                        {replyingId === t.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        Kirim Balasan
+                      </button>
+                      <span className="text-xs text-stone-500">{replyDraft.trim().length}/2000 · minimal 5 karakter</span>
+                    </div>
+                  </div>
                   <label className="block">
                     <span className="text-xs font-bold uppercase tracking-wider text-stone-400">
-                      Catatan admin (tersimpan saat status diubah)
+                      Catatan admin internal (tidak dikirim ke pengguna, tersimpan saat status diubah)
                     </span>
                     <textarea
                       rows={2}
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Contoh: sudah dibalas lewat email, menunggu balasan pengguna…"
+                      placeholder="Contoh: menunggu balasan pengguna…"
                       className="mt-1.5 w-full rounded-xl border border-stone-800 bg-stone-900 px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-rose-500"
                     />
                   </label>

@@ -3,6 +3,7 @@ import type express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import {
   notifyTicketCreated,
+  notifyTicketReply,
   notifyTicketStatusChanged,
   type TicketNotificationLog,
 } from './contactTicketNotifications';
@@ -17,14 +18,20 @@ import {
 // dalam proses + baca-ubah-tulis pada penyimpanan memori.
 //
 // Admin memonitoring case lewat /api/admin/contact-tickets (di belakang
-// adminAuthMiddleware global /api/admin) dan mengubah status manual:
+// adminAuthMiddleware global /api/admin), mengubah status manual:
 // pending (Menunggu) -> approved (Disetujui) -> done (Selesai), atau
-// rejected (Ditolak). Endpoint ini tidak pernah membaca saldo/data user.
+// rejected (Ditolak), dan membalas user lewat .../:id/reply. Balasan admin
+// (replies) memang untuk user: tampil di cek status (nomor tiket + email
+// pengirim wajib cocok) dan dikirim via email. Catatan admin (adminNote)
+// tetap internal dan tidak pernah diekspos ke user. Endpoint ini tidak
+// pernah membaca saldo/data user.
 
 const STORE_KEY = 'contact_tickets';
 const SUBJECTS_KEY = 'contact_ticket_subjects';
 const MAX_TICKETS_KEPT = 1000;
 const MAX_RESERVATIONS_KEPT = 500;
+const MAX_REPLIES_PER_TICKET = 50;
+const MAX_REPLY_LENGTH = 2000;
 const RESERVATION_TTL_MS = 2 * 60 * 60 * 1000;
 export const OTHER_SUBJECT = 'Lainnya';
 export const OTHER_SUBJECT_EN = 'Other';
@@ -47,6 +54,14 @@ const defaultSubjectEn = (label: string) =>
 export const CONTACT_TICKET_STATUSES = ['pending', 'approved', 'done', 'rejected'] as const;
 export type ContactTicketStatus = (typeof CONTACT_TICKET_STATUSES)[number];
 
+// Balasan admin untuk user. id berasal dari clientRequestId admin agar
+// kirim ulang / dobel klik tidak menggandakan balasan maupun emailnya.
+export type ContactTicketReply = {
+  id: string;
+  message: string;
+  at: string;
+};
+
 export type ContactTicket = {
   id: string;
   ticketNumber: string;
@@ -61,6 +76,7 @@ export type ContactTicket = {
   message: string;
   lang?: 'id' | 'en';
   notifications?: TicketNotificationLog[];
+  replies?: ContactTicketReply[];
   status: ContactTicketStatus;
   adminNote: string;
   createdAt: string;
@@ -248,6 +264,7 @@ async function createTicket(
     message: input.message,
     lang: input.lang === 'en' ? 'en' as const : 'id' as const,
     notifications: [] as TicketNotificationLog[],
+    replies: [] as ContactTicketReply[],
     status: 'pending' as ContactTicketStatus,
     adminNote: '',
     createdAt: now,
@@ -373,6 +390,94 @@ async function updateTicketStatus(
   });
 }
 
+
+// Tempel balasan admin ke tiket secara atomik. Balasan dengan id yang
+// sama (kirim ulang) tidak digandakan: duplicate=true dan pemanggil tidak
+// mengirim email lagi. Status boleh sekalian diubah dalam satu aksi;
+// riwayat status hanya ditambah bila status benar berubah.
+async function appendTicketReply(
+  pool: any,
+  id: string,
+  reply: ContactTicketReply,
+  nextStatus: ContactTicketStatus | undefined,
+): Promise<{ ticket: ContactTicket; duplicate: boolean } | null> {
+  const now = reply.at;
+
+  if (hasRealDb()) {
+    const before = (await loadStore(pool)).tickets.find(
+      (t) => t.id === id || t.ticketNumber === id,
+    );
+    if (!before) return null;
+    const existingReplies = Array.isArray(before.replies) ? before.replies : [];
+    if (existingReplies.some((r) => r.id === reply.id)) {
+      return { ticket: before, duplicate: true };
+    }
+    if (existingReplies.length >= MAX_REPLIES_PER_TICKET) {
+      throw new Error('REPLY_LIMIT');
+    }
+    const statusChanged = Boolean(nextStatus && nextStatus !== before.status);
+    const patch: Record<string, unknown> = { updatedAt: now };
+    if (statusChanged) patch.status = nextStatus;
+    const r = await pool.query(
+      `UPDATE app_state SET
+         data = jsonb_set(data, '{tickets}', (
+           SELECT COALESCE(jsonb_agg(
+             CASE WHEN t->>'id' = $2 OR t->>'ticketNumber' = $2
+               THEN t || $3::jsonb || jsonb_build_object(
+                 'replies', COALESCE(t->'replies', '[]'::jsonb) || $4::jsonb,
+                 'history', COALESCE(t->'history', '[]'::jsonb) || $5::jsonb)
+               ELSE t END
+             ORDER BY (t->>'seq')::int), '[]'::jsonb)
+           FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
+         )),
+         updated_at = NOW()
+       WHERE id = $1 AND EXISTS (
+         SELECT 1 FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
+         WHERE t->>'id' = $2 OR t->>'ticketNumber' = $2
+       )
+       RETURNING data`,
+      [
+        STORE_KEY,
+        id,
+        JSON.stringify(patch),
+        JSON.stringify([reply]),
+        JSON.stringify(statusChanged ? [{ status: nextStatus, at: now }] : []),
+      ],
+    );
+    if (!r.rows.length) return null;
+    const ticket = parseStore(r.rows[0]?.data).tickets.find(
+      (t) => t.id === id || t.ticketNumber === id,
+    );
+    return ticket ? { ticket, duplicate: false } : null;
+  }
+
+  return withLock(async () => {
+    const store = await loadStore(pool);
+    const idx = store.tickets.findIndex((t) => t.id === id || t.ticketNumber === id);
+    if (idx < 0) return null;
+    const prev = store.tickets[idx];
+    const existingReplies = Array.isArray(prev.replies) ? prev.replies : [];
+    if (existingReplies.some((r) => r.id === reply.id)) {
+      return { ticket: prev, duplicate: true };
+    }
+    if (existingReplies.length >= MAX_REPLIES_PER_TICKET) {
+      throw new Error('REPLY_LIMIT');
+    }
+    const statusChanged = Boolean(nextStatus && nextStatus !== prev.status);
+    const updated: ContactTicket = {
+      ...prev,
+      status: statusChanged ? (nextStatus as ContactTicketStatus) : prev.status,
+      replies: [...existingReplies, reply],
+      updatedAt: now,
+      history: statusChanged
+        ? [...(Array.isArray(prev.history) ? prev.history : []), { status: nextStatus as ContactTicketStatus, at: now }]
+        : prev.history,
+    };
+    store.tickets[idx] = updated;
+    await saveStore(pool, store);
+    return { ticket: updated, duplicate: false };
+  });
+}
 
 // Catat hasil pengiriman notifikasi email ke tiket (maks 20 entri terakhir)
 // agar admin bisa melihat apakah email user/admin benar terkirim, dilewati
@@ -501,6 +606,11 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
           createdAt: ticket.createdAt,
           updatedAt: ticket.updatedAt,
           history: Array.isArray(ticket.history) ? ticket.history : [],
+          // Balasan admin memang untuk user ini (email sudah cocok).
+          // Catatan admin internal dan log notifikasi tidak ikut diekspos.
+          replies: (Array.isArray(ticket.replies) ? ticket.replies : [])
+            .filter((r) => r && typeof r.message === 'string' && r.message)
+            .map((r) => ({ message: r.message, at: r.at })),
         },
       });
     } catch (err) {
@@ -695,6 +805,84 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
     } catch (err) {
       console.error('Admin update contact ticket error:', err);
       res.status(500).json({ success: false, error: 'Gagal memperbarui status tiket.' });
+    }
+  });
+
+  // Admin: balas user. Balasan tersimpan di tiket, tampil di cek status
+  // user (nomor + email cocok), dan dikirim via email ke pengirim.
+  // Di belakang adminAuthMiddleware global /api/admin. HTML dibuang,
+  // clientRequestId membuat kirim ulang tidak menggandakan balasan/email.
+  app.post('/api/admin/contact-tickets/:id/reply', async (req, res) => {
+    try {
+      const message = cleanText(req.body?.message, MAX_REPLY_LENGTH);
+      if (message.length < 5) {
+        return res.status(400).json({
+          success: false,
+          error: 'Isi balasan minimal 5 karakter agar pengguna memahami jawabannya.',
+        });
+      }
+      let nextStatus: ContactTicketStatus | undefined;
+      if (req.body?.status !== undefined && String(req.body.status || '') !== '') {
+        const status = String(req.body.status) as ContactTicketStatus;
+        if (!(CONTACT_TICKET_STATUSES as readonly string[]).includes(status)) {
+          return res.status(400).json({ success: false, error: 'Status tidak dikenal.' });
+        }
+        nextStatus = status;
+      }
+      const clientRequestId = cleanOneLine(req.body?.clientRequestId, 80);
+      const reply: ContactTicketReply = {
+        id: /^[A-Za-z0-9_-]{8,80}$/.test(clientRequestId) ? clientRequestId : crypto.randomUUID(),
+        message,
+        at: new Date().toISOString(),
+      };
+      const ticketId = String(req.params.id || '');
+      let result: { ticket: ContactTicket; duplicate: boolean } | null;
+      try {
+        result = await appendTicketReply(pool, ticketId, reply, nextStatus);
+      } catch (err: any) {
+        if (err?.message === 'REPLY_LIMIT') {
+          return res.status(409).json({
+            success: false,
+            error: `Tiket ini sudah mencapai batas ${MAX_REPLIES_PER_TICKET} balasan.`,
+          });
+        }
+        throw err;
+      }
+      if (!result) {
+        return res.status(404).json({ success: false, error: 'Tiket kontak tidak ditemukan.' });
+      }
+      if (result.duplicate) {
+        return res.json({
+          success: true,
+          ticket: result.ticket,
+          duplicate: true,
+          message: 'Balasan ini sudah tersimpan sebelumnya, tidak dikirim ulang.',
+        });
+      }
+      // Email balasan ke user. Kegagalan email tidak menggagalkan balasan:
+      // balasan tetap terbaca user di halaman kontak, hasil email dicatat.
+      let ticket = result.ticket;
+      let notifications: { userEmail: string } = { userEmail: 'failed' };
+      const notification = await notifyTicketReply(pool, ticket, reply).catch((err) => {
+        console.error('Notify contact ticket reply error:', err);
+        return null;
+      });
+      if (notification) {
+        notifications = notification.summary;
+        ticket = (await appendNotificationLogs(pool, ticket.id, notification.logs).catch((err) => {
+          console.error('Append ticket notification log error:', err);
+          return null;
+        })) || ticket;
+      }
+      res.status(201).json({
+        success: true,
+        ticket,
+        notifications,
+        message: 'Balasan tersimpan dan tampil untuk pengguna di halaman kontak.',
+      });
+    } catch (err) {
+      console.error('Admin reply contact ticket error:', err);
+      res.status(500).json({ success: false, error: 'Gagal mengirim balasan. Coba lagi sebentar lagi.' });
     }
   });
 

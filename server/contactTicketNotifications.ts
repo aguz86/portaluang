@@ -1,6 +1,6 @@
 import { getEmailConfig, sendEmail, wrapEmailLayout } from './email';
 import { getErrorMonitorConfig, parseDeveloperEmails } from './errorMonitor';
-import type { ContactTicket, ContactTicketStatus } from './contactTickets';
+import type { ContactTicket, ContactTicketReply, ContactTicketStatus } from './contactTickets';
 
 // Notifikasi email tiket kontak Portal Uang.
 //
@@ -8,6 +8,9 @@ import type { ContactTicket, ContactTicketStatus } from './contactTickets';
 //   tautan cek status) dan email pemberitahuan ke admin (email kontak dari
 //   Pengaturan Situs + email developer dari Monitor Error, bila terisi).
 // - Status diubah admin: email update status ke pengirim.
+// - Admin membalas: email berisi balasan admin ke pengirim. Balasan yang
+//   sama juga tampil di cek status halaman kontak (nomor + email cocok),
+//   jadi user tetap bisa membacanya walau email gagal/belum dikonfigurasi.
 //
 // Keamanan:
 // - Isi pesan TIDAK diulang ke email pengirim (bila alamat salah ketik,
@@ -20,7 +23,7 @@ import type { ContactTicket, ContactTicketStatus } from './contactTickets';
 // - Bila layanan email belum dikonfigurasi, hasil dicatat jujur sebagai
 //   notConfigured, bukan diklaim terkirim.
 
-export type TicketNotificationKind = 'created_user' | 'created_admin' | 'status_user';
+export type TicketNotificationKind = 'created_user' | 'created_admin' | 'status_user' | 'reply_user';
 
 export type TicketNotificationLog = {
   kind: TicketNotificationKind;
@@ -258,5 +261,58 @@ export async function notifyTicketStatusChanged(
   return {
     logs: [log],
     summary: { userEmail: summarize([log], 'status_user') as TicketNotificationSummary['userEmail'] },
+  };
+}
+
+// Admin membalas tiket: email balasan ke pengirim. Isi balasan di-escape,
+// pesan asli user dan catatan admin internal tidak ikut dikirim.
+export async function notifyTicketReply(
+  pool: any,
+  ticket: ContactTicket,
+  reply: ContactTicketReply,
+): Promise<{ logs: TicketNotificationLog[]; summary: TicketNotificationSummary }> {
+  const cfg = await getEmailConfig(pool).catch(() => null);
+  const appName = cfg?.appName || 'Portal Uang';
+  const appUrl = (cfg?.appUrl || process.env.APP_URL || 'https://portaluang.id').replace(/\/+$/, '');
+  const en = ticket.lang === 'en';
+  const statusLabel = STATUS_LABEL[ticket.status][en ? 'en' : 'id'];
+  const subjectText = en ? (ticket.subjectEn || ticket.subject) : ticket.subject;
+  const checkUrl = `${appUrl}/contact`;
+  const subject = en
+    ? `[${ticket.ticketNumber}] Reply from our team - ${appName}`
+    : `[${ticket.ticketNumber}] Balasan dari tim kami - ${appName}`;
+  const title = en ? 'Our team replied to your ticket' : 'Tim kami membalas tiket kamu';
+  const intro = en
+    ? `Hi ${ticket.name}, our team replied to your support ticket ${ticket.ticketNumber} (${subjectText}). Current status: ${statusLabel}.`
+    : `Halo ${ticket.name}, tim kami membalas tiket bantuan kamu ${ticket.ticketNumber} (${subjectText}). Status saat ini: ${statusLabel}.`;
+  const bodyHtml = `
+    <p>${escapeHtml(intro)}</p>
+    <p style="color:#a8a29e;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">${en ? 'Reply from our team' : 'Balasan tim kami'}</p>
+    <div style="white-space:pre-wrap;background-color:#0c0a09;border:1px solid #292524;border-radius:12px;padding:16px;color:#e7e5e4;">${escapeHtml(reply.message)}</div>
+    <p>${en
+      ? 'You can also read this reply on the contact page using your ticket number and this email address.'
+      : 'Balasan ini juga bisa kamu baca di halaman kontak memakai nomor tiket dan alamat email ini.'}</p>
+    <p style="margin-top:20px;"><a href="${escapeHtml(checkUrl)}" style="display:inline-block;padding:12px 24px;background-color:#2563eb;color:#ffffff;font-weight:800;text-decoration:none;border-radius:10px;">${en ? 'View Ticket & Reply' : 'Lihat Tiket & Balasan'}</a></p>
+    <p style="font-size:12px;color:#a8a29e;">${en
+      ? 'If you did not send this message, you can ignore this email.'
+      : 'Bila kamu tidak merasa mengirim pesan ini, abaikan email ini.'}</p>
+  `;
+  const text = [
+    intro,
+    '',
+    en ? 'Reply from our team:' : 'Balasan tim kami:',
+    reply.message,
+    '',
+    en ? `View ticket: ${checkUrl}` : `Lihat tiket: ${checkUrl}`,
+  ].join('\n');
+  const log = await sendSafe(
+    pool,
+    'reply_user',
+    { to: ticket.email, subject, html: wrapEmailLayout(appName, title, bodyHtml, appUrl), text },
+    ticket.status,
+  );
+  return {
+    logs: [log],
+    summary: { userEmail: summarize([log], 'reply_user') as TicketNotificationSummary['userEmail'] },
   };
 }

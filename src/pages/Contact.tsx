@@ -15,6 +15,7 @@ type TicketStatusInfo = {
   createdAt: string;
   updatedAt: string;
   history: { status: string; at: string }[];
+  replies?: { message: string; at: string }[];
 };
 const STATUS_TEXT: Record<string, { id: string; en: string; badge: string }> = {
   pending: { id: "Pending (Menunggu)", en: "Pending", badge: "bg-amber-100 border-amber-300 text-amber-800" },
@@ -305,8 +306,8 @@ export default function Contact() {
               </div>
               <p className="text-xs text-slate-500 leading-relaxed mb-3">
                 {en
-                  ? "Enter your ticket number and sender email to see the latest status."
-                  : "Masukkan nomor tiket dan email pengirim untuk melihat status terbaru."}
+                  ? "Enter your ticket number and sender email to see the latest status and our team's reply."
+                  : "Masukkan nomor tiket dan email pengirim untuk melihat status terbaru dan balasan tim kami."}
               </p>
               <form className="space-y-2" onSubmit={checkStatus}>
                 <input
@@ -358,6 +359,25 @@ export default function Contact() {
                     <div className="text-xs text-slate-600 leading-relaxed">
                       {en ? "Status history" : "Riwayat status"}:{" "}
                       {statusInfo.history.map((h) => `${en ? (STATUS_TEXT[h.status]?.en || h.status) : (STATUS_TEXT[h.status]?.id || h.status)} (${formatTicketTime(h.at)})`).join(" → ")}
+                    </div>
+                  )}
+                  {Array.isArray(statusInfo.replies) && statusInfo.replies.length > 0 ? (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        {en ? "Reply from our team" : "Balasan tim kami"} ({statusInfo.replies.length})
+                      </div>
+                      {statusInfo.replies.map((r, i) => (
+                        <div key={i} className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5">
+                          <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">{r.message}</p>
+                          <div className="text-xs text-slate-500 mt-1">{formatTicketTime(r.at)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-600 leading-relaxed">
+                      {en
+                        ? "No reply from our team yet. We will email you when there is an update."
+                        : "Belum ada balasan dari tim kami. Kami akan mengabari lewat email bila ada pembaruan."}
                     </div>
                   )}
                 </div>
