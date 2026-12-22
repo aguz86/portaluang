@@ -38,6 +38,7 @@ export default function Register() {
 
   const formSectionRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const otpInputRef = useRef<HTMLInputElement>(null);
 
   const initialPlanParam = searchParams.get("plan") as SubscriptionPlanId;
   const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
@@ -79,6 +80,27 @@ export default function Register() {
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
+  // Halaman registrasi harus selalu bisa di-scroll mouse/touch. Kunci
+  // scroll latar dari sheet/modal halaman sebelumnya (body overflow
+  // hidden yang tertinggal sesudah pindah route) dibersihkan saat masuk;
+  // modal OTP di bawah memasang kuncinya sendiri dan memulihkannya.
+  useEffect(() => {
+    document.body.style.overflow = "";
+    document.documentElement.style.overflow = "";
+  }, []);
+
+  // Modal OTP: latar terkunci, modalnya sendiri yang scroll (wheel di
+  // backdrop maupun di kartu), fokus tanpa melompatkan halaman belakang.
+  useEffect(() => {
+    if (!otpModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    otpInputRef.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [otpModalOpen]);
+
   const isTrialUsedForEmail = email.trim().length > 5 && hasUserUsedTrial(email);
 
   const scrollToForm = () => {
@@ -86,7 +108,7 @@ export default function Register() {
       formSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
       setTimeout(() => {
         if (nameInputRef.current) {
-          nameInputRef.current.focus();
+          nameInputRef.current.focus({ preventScroll: true });
         }
       }, 400);
     }
@@ -503,7 +525,7 @@ export default function Register() {
           <div
             ref={formSectionRef}
             id="account-info-section"
-            className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 scroll-mt-6"
+            className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 scroll-mt-24"
           >
             <div className="lg:col-span-2 bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-5">
               <div className="border-b border-slate-100 pb-4 flex items-center justify-between">
@@ -759,8 +781,14 @@ export default function Register() {
 
       {/* Email OTP Verification Modal */}
       {otpModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onKeyDown={(e) => { if (e.key === "Escape") setOtpModalOpen(false); }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="register-otp-title" className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-6 sm:p-8 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="register-otp-title"
+          className="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain touch-pan-y p-4 bg-slate-900/50 backdrop-blur-sm"
+          onKeyDown={(e) => { if (e.key === "Escape") setOtpModalOpen(false); }}
+        >
+          <div className="mx-auto mt-auto sm:m-auto bg-white border border-slate-200 rounded-3xl w-full max-w-md [max-height:none!important] touch-pan-y p-6 sm:p-8 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
@@ -773,8 +801,10 @@ export default function Register() {
               </div>
               <button
                 type="button"
+                data-modal-close
+                aria-label="Tutup verifikasi OTP"
                 onClick={() => setOtpModalOpen(false)}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label="Tutup verifikasi OTP" data-modal-close
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -800,6 +830,7 @@ export default function Register() {
                   Masukkan 6 Digit Kode verifikasi (OTP)
                 </label>
                 <input
+                  ref={otpInputRef}
                   id="register-otp"
                   name="otp"
                   autoComplete="one-time-code"
@@ -807,7 +838,6 @@ export default function Register() {
                   type="text"
                   inputMode="numeric"
                   maxLength={6}
-                  autoFocus
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
                   placeholder="••••••"

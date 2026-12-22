@@ -334,7 +334,7 @@ const rangeSep = String.raw`(?:\s*[-\u2013\u2014~]\s*|\s+(?:s\.?\/?d\.?|sampai|h
 const claimGap = String.raw`(?:(?!\b(?:cashback|bonus)\b)[^%\d]){0,24}`;
 const notCashback = String.raw`(?<!\b(?:cashback|bonus)(?:\s+\w+){0,2}\s+)`;
 const percentClaimRe = new RegExp(
-  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|off|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun)\b${claimGap}(?:${pctNum}\s*${pctUnit}${rangeSep}${pctNum}\s*${pctUnit}|${pctNum}(?:${rangeSep}${pctNum})?\s*${pctUnit})\+?(?:\s+off(?![-\w]))?`
+  String.raw`${notCashback}(?<!\bharga\s+sebelum\s)(?:hemat(?:nya)?|diskon(?:nya)?|discounted|discount|potongan(?:nya)?|penghematan(?:nya)?|save|off|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun|tambahan|ekstra)\b${claimGap}(?:${pctNum}\s*${pctUnit}${rangeSep}${pctNum}\s*${pctUnit}|${pctNum}(?:${rangeSep}${pctNum})?\s*${pctUnit})\+?(?:\s+off(?![-\w]))?`
   // "Cheaper by 41%" / "Price slashed by 41%" / "Marked down 41%"
   // shipped stale: only reduced/cut-by was anchored.
   + String.raw`|(?:reduced|cut|slashed|dropped|cheaper|lower|marked\s+down|turun)\s+(?:by\s+)?${pctNum}\s*${pctUnit}\+?`
@@ -346,7 +346,7 @@ const percentClaimRe = new RegExp(
   // only "41%" is a claim too, anchored whole-field so prose percents
   // ("tingkat keberhasilan 41%") are not rewritten.
   // "Pay 41% less" / "41% lower price" / "41% markdown" too.
-  + String.raw`|${notCashback}(?<!\d)${pctNum}\s*${pctUnit}\s*(?:off|diskon|discounted|discount|cheaper|additional\s+savings?|savings?|reduction|price\s+(?:cut|drop)|markdown|slashed|(?:less|lower)(?:\s+price)?|lebih\s+(?:hemat|murah))\b\+?`
+  + String.raw`|${notCashback}(?<!\d)${pctNum}\s*${pctUnit}\s*(?:off|diskon|discounted|discount|cheaper|additional\s+savings?|savings?|reduction|price\s+(?:cut|drop)|markdown|slashed|(?:extra|additional|ekstra)\s+(?:off|diskon|discounted|discount)|(?:more|further)\s+(?:off|discount|diskon)|bonus\s+(?:discount|diskon|off)|ekstra|tambahan|(?:less|lower)(?:\s+price)?|lebih\s+(?:hemat|murah)|potongan|hemat|penghematan)\b\+?`
   + String.raw`|^\s*${pctNum}\s*${pctUnit}\s*$`, 'gi');
 // "potongan harga Rp199.000" (harga between keyword and amount) and a
 // trailing ",-" used to slip past / leave residue. Amount ranges
@@ -362,11 +362,14 @@ const amountClaimRe = new RegExp(
   // "Savings of Rp300.000" / "Total savings: Rp300.000" / "Price
   // reduction Rp300.000" / "Discount: Rp300.000" (colon) shipped
   // stale: savings/reduction were percent-only, colon unallowed.
-  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun)\b\s*:?\s*(?:harga\s+|sebesar\s*|of\s+|hingga\s+|sampai\s+|up\s+to\s+|tambahan\s+|additional\s+|extra\s+|between\s+|antara\s+){0,2}${amountCore}`
+  String.raw`${notCashback}(?<!\bharga\s)(?<!\bharga\s+sebelum\s)(?:hemat(?:nya)?|diskon(?:nya)?|discounted|discount|potongan(?:nya)?|penghematan(?:nya)?|save|promo|sale|savings?|reduction|price\s+(?:cut|drop)|markdown|lebih\s+murah|harga\s+turun)\b\s*:?\s*(?:harga\s+|sebesar\s*|of\s+|hingga\s+|sampai\s+|up\s+to\s+|tambahan\s+|ekstra\s+|additional\s+|extra\s+|between\s+|antara\s+){0,2}${amountCore}`
   + String.raw`(?:${rangeSep}(?:(?:rp\.?|idr)\s*)?\d(?:[\d.,]*\d)?(?:[ ]?${amountUnit}\b)?)?(?:\s+(?:rupiah|idr))?(?:\s*,-|-an\b)?`
   // "Reduced by Rp300.000" and bare "Rp300.000 off" / "300k off".
   + String.raw`|(?:reduced|cut|slashed|cheaper|lower|turun)\s+(?:by\s+)?${amountCore}(?:\s+(?:rupiah|idr))?`
   + String.raw`|${notCashback}(?:(?:hingga|sampai|up\s+to)\s+)?${amountCore}\s*(?:off|discount|markdown)\b`
+  // "Rp250rb lebih murah" / "250 ribu lebih hemat": amount first,
+  // comparison after, shipped stale whole.
+  + String.raw`|${notCashback}${amountCore}\s+lebih\s+(?:murah|hemat)\b`
   // Bare first endpoint ("Hemat 50-100rb") has no unit of its own.
   + String.raw`|(?:hemat|diskon|discount|potongan|save|promo|sale)\b\s*:?\s*(?:harga\s+|sebesar\s*)?\d[\d.,]*${rangeSep}\d[\d.,]*\s*${amountUnit}\b(?:\s*,-|-an\b)?`, 'gi');
 // Number-word claims ("Hemat empat puluh satu persen", "hemat dua
@@ -384,21 +387,22 @@ const enNumWordSeq = String.raw`${enNumWord}(?:[-\s]+${enNumWord}){0,3}`;
 // (or garbled via the amount branch); a/an + thousand/seribu tokens,
 // optional colon and a bare capped branch close them.
 const wordPercentClaimRe = new RegExp(
-  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|markdown|price\s+drop|lebih\s+murah|harga\s+turun)\b\s*:?\s+(?:hingga\s+|sampai\s+|up\s+to\s+)?(?:${numWordSeq}(?:\s+(?:sampai|hingga|s\.?\/?d\.?)\s+${numWordSeq}|\s*[-\u2013\u2014~]\s*${numWordSeq})?\s+(?:persen|percent)\b|(?:a\s+|an\s+)?${enNumWordSeq}(?:\s+to\s+${enNumWordSeq}|\s*[-\u2013\u2014~]\s*${enNumWordSeq})?\s+(?:percent|persen|pct)\b)`
-  + String.raw`|${notCashback}(?:hingga|sampai|up\s+to)\s+(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\b(?:\s+off)?`
+  String.raw`${notCashback}(?:hemat(?:nya)?|diskon(?:nya)?|discounted|discount|potongan(?:nya)?|penghematan(?:nya)?|save|promo|sale|savings?|reduction|markdown|price\s+drop|lebih\s+murah|harga\s+turun|tambahan|ekstra)\b\s*:?\s+(?:tambahan\s+|ekstra\s+|extra\s+|additional\s+)?(?:hingga\s+|sampai\s+|up\s+to\s+)?(?:${numWordSeq}(?:\s+(?:sampai|hingga|s\.?\/?d\.?)\s+${numWordSeq}|\s*[-\u2013\u2014~]\s*${numWordSeq})?\s+(?:persen|percent)\b|(?:\ba\s+|\ban\s+)?${enNumWordSeq}(?:\s+to\s+${enNumWordSeq}|\s*[-\u2013\u2014~]\s*${enNumWordSeq})?\s+(?:percent|persen|pct)\b)`
+  + String.raw`|${notCashback}(?:hingga|sampai|up\s+to)\s+(?:${numWordSeq}|(?:\ba\s+|\ban\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\b(?:\s+off)?`
   // "Cheaper by forty-one percent" word twin of the digit branch.
-  + String.raw`|${notCashback}(?:reduced|cut|slashed|dropped|cheaper|lower|marked\s+down)\s+(?:by\s+)?(?:a\s+|an\s+)?${enNumWordSeq}\s+(?:percent|persen|pct)\b`
+  + String.raw`|${notCashback}(?:reduced|cut|slashed|dropped|cheaper|lower|marked\s+down)\s+(?:by\s+)?(?:\ba\s+|\ban\s+)?${enNumWordSeq}\s+(?:percent|persen|pct)\b`
   // Bare word claims ("Forty-one percent off today") and a badge that
   // is only the word percent ("Empat puluh satu persen") shipped
   // stale; the pure form is anchored whole-field like digit "41%".
-  + String.raw`|${notCashback}(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s+(?:off|diskon|discount|savings?|markdown|(?:less|lower)(?:\s+price)?)\b`
-  + String.raw`|^\s*(?:${numWordSeq}|(?:a\s+|an\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s*$`, 'gi');
+  + String.raw`|${notCashback}\b(?:${numWordSeq}|(?:\ba\s+|\ban\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s+(?:off|diskon|discount|savings?|markdown|cheaper|lebih\s+(?:hemat|murah)|(?:extra|additional|ekstra)\s+(?:off|discount|diskon)|(?:more|further)\s+(?:off|discount)|ekstra|tambahan|(?:less|lower)(?:\s+price)?|potongan|hemat|penghematan)\b`
+  + String.raw`|^\s*(?:${numWordSeq}|(?:\ba\s+|\ban\s+)?${enNumWordSeq})\s+(?:persen|percent|pct)\s*$`, 'gi');
 // "hemat satu juta dua ratus ribu" matched only "satu juta" and left
 // "dua ratus ribu" standing; English "save two hundred thousand".
 const wordAmountClaimRe = new RegExp(
   // "Save IDR three hundred thousand" / "Hemat Rp dua ratus ribu":
   // currency before the number words slipped whole.
-  String.raw`${notCashback}(?:hemat|diskon|discounted|discount|potongan|save|promo|sale|savings?|reduction|price\s+drop|lebih\s+murah|harga\s+turun)\b\s*:?\s+(?:sebesar\s+|of\s+|tambahan\s+|additional\s+)?(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million)(?:\s+(?:rupiah|idr))?)\b`, 'gi');
+  String.raw`${notCashback}(?<!\bharga\s)(?:hemat(?:nya)?|diskon(?:nya)?|discounted|discount|potongan(?:nya)?|penghematan(?:nya)?|save|promo|sale|savings?|reduction|price\s+drop|lebih\s+murah|harga\s+turun)\b\s*:?\s+(?:sebesar\s+|of\s+|tambahan\s+|ekstra\s+|additional\s+|extra\s+)?(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million)(?:\s+(?:rupiah|idr))?)\b`
+  + String.raw`|${notCashback}(?:${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million))\s+lebih\s+(?:murah|hemat)\b`, 'gi');
 // "half-price" (hyphen) and "bayar setengahnya" slipped whole.
 const halfClaimRe = /(?:hemat|diskon|bayar)?\s*(?:setengah|separuh)(?:nya\b|\s+harga)|half[-\s](?:price|off)\b|half\s+the\s+price\b|pay\s+half\b|bayar\s+(?:setengah|separuh)\b|(?:save\s+)?1\/2\s+(?:price|off)\b/gi;
 const discountClaimRe = new RegExp(`${percentClaimRe.source}|${amountClaimRe.source}|${wordPercentClaimRe.source}|${wordAmountClaimRe.source}|${halfClaimRe.source}`, 'i');
@@ -485,13 +489,28 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
     // Discounted/Special/Promo price Rp349.000" the stale price.
     .replace(/\b(from)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s+(to)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
       (_m, from, to) => originalPrice > price ? `${from} ${rpText(originalPrice)} ${to} ${rpText(price)}` : rpText(price))
-    .replace(/\b(dari(?:\s+harga)?|harga\s+(?:normal|awal|coret)(?:nya)?|coretan(?:nya)?|was|regular\s+price|list\s+price|retail\s+price|normal\s+price|originally(?:\s+priced\s+at)?|down\s+from|regularly|msrp|list(?=\s*:))\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+    .replace(/(?<!mulai\s)\b(dari(?:\s+harga)?|harga\s+(?:normal|awal|coret|asli)(?:nya)?|harga\s+(?:sebelum(?:\s+promo)?|dulunya)|coretan(?:nya)?|coret|dicoret|was\s+priced\s+at|was|regular\s+price|list\s+price|retail\s+price|normal\s+price|originally(?:\s+priced(?:\s+at)?)?|down\s+from|regularly|msrp|rrp|awalnya|sebelumnya|previously|before|dulu|list|retail)\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
       (_m, kw) => originalPrice > price ? `${kw} ${rpText(originalPrice)}` : '')
-    .replace(/\b(jadi|sekarang(?:\s+(?:hanya|cuma))?|kini(?:\s+(?:hanya|cuma))?|now\s+only|now|only|sale\s+price|discounted\s+price|special\s+price|promo\s+price|promotional\s+price|final\s+price|your\s+price|(?<!originally\s)priced\s+at|price\s+is)\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+    .replace(/\b(jadi|sekarang(?:\s+(?:hanya|cuma))?|kini(?:\s+(?:hanya|cuma))?|now\s+only|now|only|just|hanya|cuma|cukup(?:\s+bayar)?|bayar(?:\s+(?:hanya|cuma))?|mulai(?:\s+dari)?|starting(?:\s+at)?|starts\s+at|from\s+just|as\s+low\s+as|serendah|total(?:\s+bayar)?|you\s+pay|pay|net\s+price|dibanderol(?:\s+seharga)?|dijual(?:\s+seharga)?|seharga|senilai|harganya|harga\s+jualnya|yours\s+for|get\s+(?:it|access|premium|full\s+access)\s+for|harga\s+langganan|harga(?:\s+(?:hanya|cuma|spesial|promo|akhir|jual|bersih|final))?|sale\s+price|discounted\s+price|special\s+price|promo\s+price|promotional\s+price|final\s+price|your\s+price|price(?=\s*:)|cost|biaya\s+langganan|subscription\s+fee|tarif|(?<!admin\s)fee|(?<!originally\s)(?<!was\s)priced\s+at|price\s+is)\s*:?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
       (_m, kw) => `${kw} ${rpText(price)}`)
+    // Word-number prose price ("Harga hanya tiga ratus ribu", EN
+    // "Only three hundred thousand") and word coretan ("Harga
+    // normal lima ratus ribu", "dari lima ratus ribu") carry no
+    // digit and shipped stale; keyword-anchored like digit prose.
+    .replace(new RegExp(String.raw`\b(dari(?:\s+harga)?|harga\s+(?:normal|awal|coret|asli)(?:nya)?|coretan(?:nya)?|coret|dicoret|was|regular\s+price|list\s+price|retail\s+price|normal\s+price|originally|msrp|rrp|awalnya|sebelumnya|previously|before|dulu)\s*:?\s*(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million))\b`, 'gi'),
+      (_m, kw) => originalPrice > price ? `${kw} ${rpText(originalPrice)}` : '')
+    .replace(new RegExp(String.raw`\b(jadi|sekarang(?:\s+(?:hanya|cuma))?|kini(?:\s+(?:hanya|cuma))?|now\s+only|now|only|just|hanya|cuma|cukup(?:\s+bayar)?|bayar(?:\s+(?:hanya|cuma))?|mulai(?:\s+dari)?|starting(?:\s+at)?|starts\s+at|from\s+just|as\s+low\s+as|serendah|total(?:\s+bayar)?|you\s+pay|pay|net\s+price|dibanderol(?:\s+seharga)?|dijual(?:\s+seharga)?|seharga|senilai|harganya|harga\s+jualnya|yours\s+for|get\s+(?:it|access|premium|full\s+access)\s+for|harga\s+langganan|harga(?:\s+(?:hanya|cuma|spesial|promo|akhir|jual|bersih|final))?|sale\s+price|discounted\s+price|special\s+price|promo\s+price|final\s+price|your\s+price|cost|biaya\s+langganan|subscription\s+fee|tarif|priced\s+at|price\s+is)\s*:?\s*(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million))\b`, 'gi'),
+      (_m, kw) => `${kw} ${rpText(price)}`)
+    // Bare "Biaya Rp349.000" / "Rate Rp349.000" as the whole field
+    // is the plan price; mid-prose stays ambiguous ("Biaya
+    // transfer Rp5.000" untouched), so anchor whole-field.
+    .replace(/^\s*(biaya|rate)(\s*:)?\s*(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*$/gi,
+      (_m, kw, colon) => `${kw}${colon ? ':' : ''} ${rpText(price)}`)
+    .replace(new RegExp(String.raw`^\s*(biaya|rate)(\s*:)?\s*(?:(?:rp\.?|idr)\s+)?(?:${numWordSeq}\s+juta(?:\s+${numWordSeq}\s+ribu)?|${numWordSeq}\s+(?:ribu|juta)|${enNumWordSeq}\s+(?:thousand|million))\s*$`, 'gi'),
+      (_m, kw, colon) => `${kw}${colon ? ':' : ''} ${rpText(price)}`)
     // "Billed annually Rp349.000" carries the unit before the amount;
     // "Billed every year Rp349.000" shipped stale whole.
-    .replace(/\b(billed|charged|ditagih|renews?)\s+(?:(every)\s+)?(annually|yearly|monthly|weekly|daily|tahunan|bulanan|mingguan|harian|day|week|month|year)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
+    .replace(/\b(billed|charged|ditagih|renews?)\s+(?:(every)\s+)?(annually|anually|yearly|monthly|weekly|daily|tahunan|bulanan|mingguan|harian|day|week|month|year)\s+(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?/gi,
       (_m, kw, every, adj) => {
         const factor = /^(?:daily|harian|day)$/i.test(adj) ? 1 : /^(?:weekly|mingguan|week)$/i.test(adj) ? 7
           : /^(?:monthly|bulanan|month)$/i.test(adj) ? 30 : 365;
@@ -507,6 +526,25 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
       (m, kw, n, unit) => durationWordDays(+n, unit) === durationDays ? m : `${kw} every ${durationDays} days`)
     .replace(/\b(billed|charged|ditagih|renews?|renewal)\s+every\s+(day|week|month|year)\b(?!\s+(?:rp|idr))/gi,
       (m, kw, unit) => durationWordDays(1, unit) === durationDays ? m : `${kw} every ${durationDays} days`)
+    // Per-period price with a numeric period ("Rp349.000 per 12
+    // bulan", "Rp349.000/12 bulan", "Rp29.083 tiap 30 hari", word
+    // "per dua belas bulan" / "per twelve months") shipped stale:
+    // the generic per-unit branch needs the unit right after the
+    // separator. Recompute the amount for that exact period.
+    .replace(/(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*(\/|per|setiap|tiap|every|each)\s*(\d+)\s*(hari|hr|minggu|bulan|bln|tahun|thn|jam|days?|weeks?|months?|years?|hours?)\b/gi,
+      (_m, sep, n, unit) => {
+        const period = durationWordDays(+n, unit);
+        return durationDays > 0 && Number.isFinite(period)
+          ? `${rpText(price * period / durationDays)}${sep === '/' ? '/' : ` ${sep} `}${n} ${unit}` : '';
+      })
+    .replace(new RegExp(String.raw`(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*(\/|per|setiap|tiap|every|each)\s+(?:(${numWordSeq})\s+(hari|minggu|bulan|tahun)|(${enNumWordSeq})\s+(days?|weeks?|months?|years?))\b`, 'gi'),
+      (_m, sep, idWords, idUnit, enWords, enUnit) => {
+        const period = idWords ? durationWordDays(idWordValue(idWords), idUnit)
+          : durationWordDays(enWordValue(enWords), enUnit);
+        const label = idWords ? `${idWords} ${idUnit}` : `${enWords} ${enUnit}`;
+        return durationDays > 0 && Number.isFinite(period)
+          ? `${rpText(price * period / durationDays)}${sep === '/' ? '/' : ` ${sep} `}${label}` : '';
+      })
     // Per-unit price ("Rp958/hari", "Rp29rb/bulan", "sehari",
     // "Rp10rb/minggu", "Rp588rb/tahun", "Rp795 setiap hari", EN
     // "Rp958 a day", "Rp29k/month") recomputed from price/duration;
@@ -515,22 +553,22 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
     // become a false "less than <exact>"; the cap prefix drops and
     // the exact per-unit price stands. Suffix adjectives ("Rp795
     // daily", "Rp49rb bulanan") are per-unit claims too.
-    .replace(/(?:kurang\s+dari\s+|less\s+than\s+|under\s+)?(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*(?:(?:\/\s*|per[-\s]*|setiap\s+|se|a\s+|an\s+|each\s+|every\s+)(hari|hr|minggu|bulan|bln|tahun|thn|day|week|month|year|annum)\b|\s+(harian|mingguan|bulanan|tahunan|daily|weekly|monthly|yearly|annually)\b)/gi,
-      (_m, unit, adj) => {
-        const u = (unit || adj).toLowerCase();
-        const factor = /^(?:hari|hr|day|harian|daily)$/.test(u) ? 1 : /^(?:minggu|week|mingguan|weekly)$/.test(u) ? 7
-          : /^(?:bulan|bln|month|bulanan|monthly)$/.test(u) ? 30 : 365;
-        const label = adj ? ({ harian: 'hari', mingguan: 'minggu', bulanan: 'bulan', tahunan: 'tahun', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annually: 'year' } as Record<string, string>)[u] : u === 'annum' ? 'year' : u;
+    .replace(/(?:kurang\s+dari\s+|less\s+than\s+|under\s+)?(?:rp\.?|idr)\s*\d(?:[\d.,]*\d)?(?:[ ]?(?:rb|ribu|jt|juta|k|thousand|million)\b)?\s*(?:(?:\/\s*|per[-\s]*|setiap\s+|tiap\s+|se|a\s+|an\s+|each\s+|every\s+)(hari|hr|minggu|bulan|bln|tahun|thn|days?|weeks?|months?|years?|annum|mo|yr|harian|mingguan|bulanan|tahunan|daily|weekly|monthly|yearly|annually|anually)\b|\s+(harian|mingguan|bulanan|tahunan|daily|weekly|monthly|yearly|annually|anually|pm)\b|\s+(p\.m\.))/gi,
+      (_m, unit, adj, pm) => {
+        const u = (unit || adj || pm).toLowerCase();
+        const factor = /^(?:hari|hr|days?|harian|daily)$/.test(u) ? 1 : /^(?:minggu|weeks?|mingguan|weekly)$/.test(u) ? 7
+          : /^(?:bulan|bln|months?|bulanan|monthly|mo|p\.m\.|pm)$/.test(u) ? 30 : 365;
+        const label = ({ harian: 'hari', mingguan: 'minggu', bulanan: 'bulan', tahunan: 'tahun', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annually: 'year', anually: 'year', 'p.m.': 'month', pm: 'month' } as Record<string, string>)[u] || (u === 'annum' ? 'year' : u);
         return durationDays > 0 ? `${rpText(price * factor / durationDays)}/${label}` : '';
       })
     // Bare slang per-unit without Rp ("200k per year", "200rb/bulan")
     // shipped stale; week/month/year only so "10k steps per day"
     // prose is never read as a price.
-    .replace(/\b\d[\d.,]*\s*(?:rb|ribu|jt|juta|k|thousand|million)\s*(?:\/\s*|per[-\s]+|every\s+|setiap\s+)(minggu|bulan|bln|tahun|thn|week|month|year|annum)\b/gi,
+    .replace(/\b\d[\d.,]*\s*(?:rb|ribu|jt|juta|k|thousand|million)\s*(?:\/\s*|per[-\s]+|every\s+|setiap\s+|tiap\s+|\s+(?=pm\b))(minggu|bulan|bln|tahun|thn|week|month|year|annum|mo|yr|pm)\b/gi,
       (_m, unit) => {
         const u = unit.toLowerCase();
-        const factor = /^(?:minggu|week)$/.test(u) ? 7 : /^(?:bulan|bln|month)$/.test(u) ? 30 : 365;
-        return durationDays > 0 ? `${rpText(price * factor / durationDays)}/${u === 'annum' ? 'year' : u}` : '';
+        const factor = /^(?:minggu|week)$/.test(u) ? 7 : /^(?:bulan|bln|month|mo|pm)$/.test(u) ? 30 : 365;
+        return durationDays > 0 ? `${rpText(price * factor / durationDays)}/${u === 'annum' ? 'year' : u === 'pm' ? 'month' : u}` : '';
       })
     // Price-for-duration ("Rp349.000 for 12 months", "Only Rp349.000
     // for one year" after the price rewrite): duration anchored to a
@@ -543,11 +581,54 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
         const days = words ? durationWordDays(enWordValue(words), unit) : durationWordDays(1, aUnit);
         return days === durationDays && amt === rpText(price) ? m : `${rpText(price)} for ${durationDays} days`;
       })
+    // Validity/renewal spellings shipped stale: "Valid until/till/
+    // through 12 months", "Expires 12 months after payment",
+    // "Renews/Renewal after/in 12 months", ID "Perpanjangan setelah
+    // 12 bulan", "Diperpanjang/Ditagih setiap 12 bulan", word cycle
+    // "Charged every twelve months". Guarantee/support periods are
+    // not plan duration and stay untouched.
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(valid\s+(?:until|till|through)|expires?|renews?\s+(?:after|in)|renewal\s+(?:after|in)|perpanjangan\s+setelah|(?:diperpanjang|ditagih)\s+setiap)(?:\s*:\s*|\s+)(\d+)\s*(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\b(\s+after\b)?/gi,
+      (m, kw, n, unit, after) => durationWordDays(+n, unit) === durationDays ? m
+        : `${kw} ${durationDays} ${/^(?:hari|minggu|bulan|tahun)$/i.test(unit) ? 'hari' : 'days'}${after || ''}`)
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(valid\s+(?:until|till|through)|expires?|renews?\s+(?:after|in)|renewal\s+(?:after|in))\s+(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b(\s+after\b)?`, 'gi'),
+      (m, kw, words, unit, _a, aUnit, after) => {
+        const days = words ? durationWordDays(enWordValue(words), unit) : durationWordDays(1, aUnit);
+        return days === durationDays ? m : `${kw} ${durationDays} days${after || ''}`;
+      })
+    .replace(new RegExp(String.raw`\b(billed|charged|renews?|renewal)\s+every\s+(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b(?!\s+(?:rp|idr))`, 'gi'),
+      (m, kw, words, unit) => durationWordDays(enWordValue(words), unit) === durationDays ? m
+        : `${kw} every ${durationDays} days`)
+    .replace(new RegExp(String.raw`\b(perpanjangan\s+setelah|(?:diperpanjang|ditagih)\s+setiap)\s+(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
+      (m, kw, words, unit) => durationWordDays(idWordValue(words), unit) === durationDays ? m
+        : `${kw} ${durationDays} hari`)
+    // Validity/renewal spellings shipped stale whole: EN "Valid thru/
+    // Good for/Effective/Active until/Runs for/Lasts/Duration of 12
+    // months", "Expires within/Expiry in/Ends in/Lapses after",
+    // "Renewable/Renewed/Renewals every", "Auto-renewal", "Renewal
+    // date in", "Next billing in", "Billed again in", "Billing/
+    // Payment every", "Billed per"; ID "Berlaku/Aktif untuk/maksimal",
+    // "Bertahan/Jangka/Tenor", "Masa aktifnya/Berlakunya", "Kedaluwarsa/
+    // Berakhir/Habis dalam/setelah", bare "Perpanjangan (otomatis)
+    // (setiap)", "Diperpanjang tiap/otomatis setiap", "Perpanjang
+    // setiap", "Ditagih lagi setelah", "Tagihan berikutnya", "Bayar/
+    // Pembayaran/Tagihan setiap", "Ditagih per" (digit, range, and
+    // number-word forms). Guarantee/support guard as above.
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(valid\s+(?:thru|throughout|for\s+the\s+next)|good\s+(?:for|through|thru|until)|coverage\s+for|covered\s+for|entitlement|access\s+granted\s+for|expires?\s+at|ends?|terminates?(?:\s+(?:after|in))?|termination(?:\s+(?:after|in))?|deactivates?(?:\s+(?:after|in))?|renews?|renewal\s+(?:cycle|period)|renewal|billing\s+(?:cycle|period)\s+is|next\s+(?:charge|payment)\s+(?:in|after)|pay\s+every|payment\s+cycle|recurring\s+every|recurs\s+every|effective(?:\s+for)?|in\s+effect\s+for|active\s+(?:until|through|thru)|runs\s+for|lasts(?:\s+(?:for|up\s+to))?|valid\s+up\s+to|(?:duration|term|period|validity)\s+of|expires?\s+within|expir(?:y|ing)\s+(?:in|within|after)|(?:ends?|ending|lapses?)\s+(?:in|after|within)|renewable\s+every|renewed\s+every|renewals\s+every|auto[-\s]renewal(?:\s+every)?|renewal\s+date\s+(?:in|after)|next\s+billing\s+(?:in|after)|(?:billed|charged)\s+again\s+(?:in|after)|(?:billing|bills|payment)\s+every|(?:billed|charged)\s+per|berlaku\s+(?:untuk|maksimal|selama-lamanya)|aktif\s+(?:untuk|maksimal)|bertahan|jangka|tenor|masa\s+(?:aktif|berlaku|langganan)(?:nya|\s+paket)|berlakunya|aktifnya|(?:kedaluwarsa|berakhir|habis)(?:\s+(?:dalam|setelah))?|masa\s+aktif\s+(?:berakhir|habis)(?:\s+(?:dalam|setelah))?|(?:berhenti|nonaktif|dinonaktifkan|selesai|tuntas)\s+(?:setelah|dalam)|perpanjangan(?:\s+otomatis)?(?:\s+(?:setiap|tiap))?|diperpanjang\s+(?:otomatis\s+(?:setiap|tiap)|tiap|lagi\s+(?:setelah|dalam))|perpanjang\s+(?:setiap|tiap|lagi\s+(?:setelah|dalam))|ditagih\s+(?:lagi|kembali)\s+(?:setelah|dalam)|(?:tagihan|pembayaran)\s+berikutnya(?:\s+(?:dalam|setelah))?|(?:bayar|pembayaran|tagihan)\s+(?:setiap|tiap)|bayar\s+lagi\s+(?:setelah|dalam)|siklus\s+(?:tagihan|pembayaran|perpanjangan)|ditagih\s+per)(?:\s*:\s*|\s+)(?:\d+\s*(?:[-\u2013\u2014~]|to|s\.?\/?d\.?|sampai|hingga)\s*\d+|(\d+))\s*(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\b/gi,
+      (m, kw, n, unit) => n && durationWordDays(+n, unit) === durationDays ? m
+        : `${kw} ${durationDays} ${/^(?:hari|minggu|bulan|tahun)$/i.test(unit) ? 'hari' : 'days'}`)
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(valid\s+(?:thru|throughout|for\s+the\s+next)|good\s+(?:for|through|thru|until)|coverage\s+for|covered\s+for|entitlement|access\s+granted\s+for|expires?\s+at|ends?|terminates?(?:\s+(?:after|in))?|termination(?:\s+(?:after|in))?|deactivates?(?:\s+(?:after|in))?|renews?|renewal\s+(?:cycle|period)|renewal|billing\s+(?:cycle|period)\s+is|next\s+(?:charge|payment)\s+(?:in|after)|pay\s+every|payment\s+cycle|recurring\s+every|recurs\s+every|effective(?:\s+for)?|in\s+effect\s+for|active\s+(?:until|through|thru)|runs\s+for|lasts(?:\s+(?:for|up\s+to))?|valid\s+up\s+to|(?:duration|term|period|validity)\s+of|expires?\s+within|expir(?:y|ing)\s+(?:in|within|after)|(?:ends?|ending|lapses?)\s+(?:in|after|within)|renewable\s+every|renewed\s+every|renewals\s+every|auto[-\s]renewal(?:\s+every)?|renewal\s+date\s+(?:in|after)|next\s+billing\s+(?:in|after)|(?:billed|charged)\s+again\s+(?:in|after)|(?:billing|bills|payment)\s+every|(?:billed|charged)\s+per)\s+(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b`, 'gi'),
+      (m, kw, words, unit, _a, aUnit) => {
+        const days = words ? durationWordDays(enWordValue(words), unit) : durationWordDays(1, aUnit);
+        return days === durationDays ? m : `${kw} ${durationDays} days`;
+      })
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(berlaku\s+(?:untuk|maksimal|selama-lamanya)|aktif\s+(?:untuk|maksimal)|bertahan|jangka|tenor|masa\s+(?:aktif|berlaku|langganan)(?:nya|\s+paket)|berlakunya|aktifnya|(?:kedaluwarsa|berakhir|habis)(?:\s+(?:dalam|setelah))?|masa\s+aktif\s+(?:berakhir|habis)(?:\s+(?:dalam|setelah))?|(?:berhenti|nonaktif|dinonaktifkan|selesai|tuntas)\s+(?:setelah|dalam)|perpanjangan(?:\s+otomatis)?(?:\s+(?:setiap|tiap))?|diperpanjang\s+(?:otomatis\s+(?:setiap|tiap)|tiap|lagi\s+(?:setelah|dalam))|perpanjang\s+(?:setiap|tiap|lagi\s+(?:setelah|dalam))|ditagih\s+(?:lagi|kembali)\s+(?:setelah|dalam)|(?:tagihan|pembayaran)\s+berikutnya(?:\s+(?:dalam|setelah))?|(?:bayar|pembayaran|tagihan)\s+(?:setiap|tiap)|bayar\s+lagi\s+(?:setelah|dalam)|siklus\s+(?:tagihan|pembayaran|perpanjangan)|ditagih\s+per)\s+(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
+      (m, kw, words, unit) => durationWordDays(idWordValue(words), unit) === durationDays ? m
+        : `${kw} ${durationDays} hari`)
     // Duration ranges ("selama 30-365 hari", "Aktif 30 s/d 365 Hari")
     // matched neither endpoint and shipped the stale range whole.
-    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)\s+\d+\s*(?:[-\u2013]|s\.?\/?d\.?|sampai|hingga)\s*\d+\s*(?:hari|hr|bulan|bln|tahun|thn|th)\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(selama|aktif|berlaku|jangka\s+waktu(?:\s+(?:langganan|akses))?|periode(?:\s+(?:langganan|akses|tagihan))?|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+(?:penuh|premium))?(?:\s+ke\s+semua\s+fitur)?)\s+\d+\s*(?:[-\u2013]|s\.?\/?d\.?|sampai|hingga)\s*\d+\s*(?:hari|hr|bulan|bln|tahun|thn|th)\b/gi,
       (_m, kw) => `${kw} ${durationDays} hari`)
-    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|berlaku|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)(?:\s*:\s*|\s+)(\d+)\s*(hari|hr|bulan|bln|tahun|thn|th)\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(selama|aktif(?:\s+(?:hingga|sampai))?|berlaku(?:\s+(?:hingga|sampai))?|jangka\s+waktu(?:\s+(?:langganan|akses))?|periode(?:\s+(?:langganan|akses|tagihan))?|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|berlaku|langganan)|berlangganan|langganan|premium|akses(?:\s+(?:penuh|premium))?(?:\s+ke\s+semua\s+fitur)?)(?:\s*:\s*|\s+)(\d+)\s*(hari|hr|bulan|bln|tahun|thn|th)\b/gi,
       (m, kw, n, unit) => {
         const u = unit.toLowerCase();
         const days = /^(?:hari|hr)$/.test(u) ? +n
@@ -555,7 +636,7 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
         return days === durationDays ? m : `${kw} ${durationDays} hari`;
       })
     // Word durations ("selama setahun/sebulan/satu tahun") follow too.
-    .replace(/\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?)\s+(setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari))\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(selama|aktif|berlaku|jangka\s+waktu(?:\s+(?:langganan|akses))?|periode(?:\s+(?:langganan|akses|tagihan))?|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+(?:penuh|premium))?)\s+(setahun|sebulan|seminggu|sehari|satu\s+(?:tahun|bulan|minggu|hari))\b/gi,
       (m, kw, word) => {
         const w = word.toLowerCase().replace(/\s+/g, ' ');
         const days = w === 'setahun' || w === 'satu tahun' ? 365
@@ -565,10 +646,10 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
       })
     // Number-word durations ("selama tiga puluh hari", "akses penuh
     // selama enam bulan", EN "access for thirty days") follow too.
-    .replace(new RegExp(String.raw`\b(selama|aktif|berlaku|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|langganan)|berlangganan|langganan|akses(?:\s+penuh)?(?:\s+ke\s+semua\s+fitur)?)\s+(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(selama|aktif(?:\s+(?:hingga|sampai))?|berlaku(?:\s+(?:hingga|sampai))?|jangka\s+waktu(?:\s+(?:langganan|akses))?|periode(?:\s+(?:langganan|akses|tagihan))?|durasi(?:\s+(?:langganan|berlangganan|paket))?|masa\s+(?:aktif|berlaku|langganan)|berlangganan|langganan|akses(?:\s+(?:penuh|premium))?(?:\s+ke\s+semua\s+fitur)?)\s+(${numWordSeq})\s+(hari|minggu|bulan|tahun)\b`, 'gi'),
       (m, kw, words, unit) =>
         durationWordDays(idWordValue(words), unit) === durationDays ? m : `${kw} ${durationDays} hari`)
-    .replace(new RegExp(String.raw`\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for|subscription\s+for)\s+(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'gi'),
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for|subscription\s+for)\s+(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\b`, 'gi'),
       (m, kw, words, unit) =>
         durationWordDays(enWordValue(words), unit) === durationDays ? m : `${kw} ${durationDays} days`)
     // EN numeric duration without "for" ("access valid 365 days")
@@ -582,19 +663,19 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
     // EN duration ranges ("Access for 30 to 365 days", "Valid
     // 30-365 days") matched neither endpoint and shipped stale;
     // ID ranges were already rewritten above.
-    .replace(/\b(active|access(?:\s+included)?|valid|duration|subscription(?:\s+(?:term|period|length))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period)|membership(?:\s+(?:period|term|length))?|premium|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)\d+\s*(?:[-\u2013\u2014~]|to)\s*\d+\s*(?:days?|weeks?|months?|years?)\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(active|access(?:\s+(?:included|period|length))?|valid|duration|period(?=\s*:)|length(?=\s*:)|unlimited|subscription(?:\s+(?:term|period|length|validity))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period|validity)|membership(?:\s+(?:period|term|length))?|premium|validity(?:\s+period)?|expiry|expiration|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)\d+\s*(?:[-\u2013\u2014~]|to)\s*\d+\s*(?:days?|weeks?|months?|years?)\b/gi,
       (_m, kw, forKw) => `${kw}${forKw ? ' for' : ''} ${durationDays} days`)
-    .replace(/\b(active|access(?:\s+included)?|valid|duration|subscription(?:\s+(?:term|period|length))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan(?:\s+(?:length|duration|period)|(?=\s*:))|membership\s+(?:period|term|length)|premium|membership|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(active|access(?:\s+(?:included|period|length))?|valid|duration|period(?=\s*:)|length(?=\s*:)|unlimited|subscription(?:\s+(?:term|period|length|validity))?|term(?:\s+length)?|billing\s+(?:cycle|period)|plan(?:\s+(?:length|duration|period|validity)|(?=\s*:))|membership\s+(?:period|term|length)|premium|membership|validity(?:\s+period)?|expiry|expiration|expires?\s+(?:after|in))(?:\s+(for))?(?:\s*:\s*|\s+)(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
       (m, kw, forKw, n, unit) => durationWordDays(+n, unit) === durationDays ? m
         : `${kw}${forKw ? ' for' : ''} ${durationDays} days`)
-    .replace(new RegExp(String.raw`\b(duration|subscription\s+(?:term|period|length)|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period)|membership\s+(?:period|term|length)|expires?\s+(?:after|in))(?:\s*:\s*|\s+)(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b`, 'gi'),
+    .replace(new RegExp(String.raw`(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(duration|access\s+(?:period|length)|period(?=\s*:)|length(?=\s*:)|subscription\s+(?:term|period|length)|term(?:\s+length)?|billing\s+(?:cycle|period)|plan\s+(?:length|duration|period|validity)|membership\s+(?:period|term|length)|validity(?:\s+period)?|expiry|expiration|subscription\s+validity|expires?\s+(?:after|in))(?:\s*:\s*|\s+)(?:(${enNumWordSeq})\s+(days?|weeks?|months?|years?)|(a|an)\s+(day|week|month|year))\b`, 'gi'),
       (m, kw, words, unit, _a, aUnit) => {
         const days = words ? durationWordDays(enWordValue(words), unit)
           : durationWordDays(1, aUnit);
         return days === durationDays ? m : `${kw} ${durationDays} days`;
       })
     // "Valid/access/active for a year" (a/an, not a number word).
-    .replace(/\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for)\s+(?:a|an)\s+(day|week|month|year)\b/gi,
+    .replace(/(?<!\b(?:garansi|jaminan|warranty|guarantee|support|dukungan|bantuan)(?:\s+\w+){0,2}\s)\b(active\s+for|access(?:\s+included)?\s+for|valid\s+for|premium\s+for|membership\s+for)\s+(?:a|an)\s+(day|week|month|year)\b/gi,
       (m, kw, unit) => durationWordDays(1, unit) === durationDays ? m : `${kw} ${durationDays} days`)
     // "Half a year of access" matched only "a year of" and garbled
     // into "Half 30 days of access"; half-year = 180, half-month 15.
@@ -614,13 +695,13 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
     // Hyphen before plan nouns too ("365-day plan", "One-year
     // subscription", "12-month term" in features shipped stale;
     // guarantee noun stays excluded).
-    .replace(new RegExp(String.raw`\b(${enNumWordSeq})-(days?|weeks?|months?|years?)\s+(access|akses|plan|subscription|membership|term|billing)\b`, 'gi'),
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})-(days?|weeks?|months?|years?)\s+(access|akses|plan|subscription|membership|term|billing|validity)\b`, 'gi'),
       (m, words, unit, acc) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays}-day ${acc}`)
-    .replace(/\b(\d+)-(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+(access|akses|plan|subscription|membership|term|billing)\b/gi,
+    .replace(/\b(\d+)-(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+(access|akses|plan|subscription|membership|term|billing|validity|coverage)\b/gi,
       (m, n, unit, acc) => durationWordDays(+n, unit) === durationDays ? m : `${durationDays}-day ${acc}`)
     // "Annual plan" / "Monthly billing" / "Quarterly access" /
     // "Semiannual access" / "Half-year access" shipped stale.
-    .replace(/\b(annual|yearly|monthly|weekly|daily|quarterly|semi[-\s]?annual|half[-\s]year|tahunan|bulanan|mingguan|harian|semesteran)\s+(access|akses|plan|subscription|membership|term|billing)\b/gi,
+    .replace(/\b(annual|yearly|monthly|weekly|daily|quarterly|semi[-\s]?annual|half[-\s]year|tahunan|bulanan|mingguan|harian|semesteran)\s+(access|akses|plan|subscription|membership|term|billing|validity)\b/gi,
       (m, word, acc) => {
         const key = word.toLowerCase().replace(/[-\s]+/g, '');
         const days = ({ annual: 365, yearly: 365, monthly: 30, weekly: 7, daily: 1,
@@ -633,10 +714,10 @@ const rewritePlanClaims = (rawText: string, price: number, originalPrice: any, d
     // access" / "12 months membership" slipped on the intervening
     // adjective / other noun. "Includes 365 days" / "365 days
     // included" shipped stale too.
-    .replace(/\b(\d+)\s*(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+((?:full\s+|premium\s+)?(?:access|akses)|membership|subscription|included|plan|term|langganan|masa\s+aktif)\b/gi,
+    .replace(/\b(\d+)\s*(days?|weeks?|months?|years?|hari|minggu|bulan|tahun)\s+((?:full\s+|premium\s+)?(?:access|akses)|membership|subscription|included|plan|term|langganan|masa\s+(?:aktif|berlaku)|premium|penuh|full|unlimited|pro|validity|valid|billing\s+(?:period|cycle)|period|periode)\b/gi,
       (m, n, unit, acc) => durationWordDays(+n, unit) === durationDays ? m
         : `${durationDays} ${/^(?:hari|minggu|bulan|tahun)$/i.test(unit) ? 'hari' : 'days'} ${acc}`)
-    .replace(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\s+((?:full\s+|premium\s+)?access|membership|subscription|included|plan|term)\b`, 'gi'),
+    .replace(new RegExp(String.raw`\b(${enNumWordSeq})\s+(days?|weeks?|months?|years?)\s+((?:full\s+|premium\s+)?access|membership|subscription|included|plan|term|premium|full|unlimited|pro|validity|valid|period)\b`, 'gi'),
       (m, words, unit, acc) => durationWordDays(enWordValue(words), unit) === durationDays ? m : `${durationDays} days ${acc}`)
     .replace(/\b(includes?|including)\s+(\d+)\s*(days?|weeks?|months?|years?)\b/gi,
       (m, kw, n, unit) => durationWordDays(+n, unit) === durationDays ? m : `${kw} ${durationDays} days`)

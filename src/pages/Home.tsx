@@ -34,20 +34,31 @@ export const HERO_TITLE_2_PREFIX = "kuasai laporan keuanganmu dengan ";
 function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: string; title2Prefix: string; appName: string; speedMs: number }) {
   // Mengetik teks per teks: frasa highlight tampil sebagai satu teks utuh,
   // kata lain satu per satu, kursor kedip mengikuti teks terakhir.
+  // Frasa highlight ID + EN (judul custom EN dari admin tetap satu
+  // kotak), tanda baca ekor ikut di dalam kotak — bukan token polos
+  // terpisah yang menggantung di luar highlight.
   const tokenize = (text: string) =>
-    text.trim().match(/spreadsheet rumit[.,!?]?|aplikasi berat penuh iklan[.,!?]?|laporan keuanganmu[.,!?]?|\S+/gi) || [];
+    text
+      .trim()
+      .match(
+        /(?:spreadsheet rumit|complicated spreadsheets|aplikasi berat penuh iklan|heavy apps full of ads)[.,!?]*|\S+/gi,
+      ) || [];
   const words: HeroWord[] = [
     ...tokenize(title1).map((text): HeroWord => ({
       text,
-      tone: /^spreadsheet rumit[.,!?]*$/i.test(text)
+      tone: /^(?:spreadsheet rumit|complicated spreadsheets)[.,!?]*$/i.test(text)
         ? "green"
-        : /^aplikasi berat penuh iklan[.,!?]*$/i.test(text)
+        : /^(?:aplikasi berat penuh iklan|heavy apps full of ads)[.,!?]*$/i.test(text)
           ? "red"
           : "plain",
       line: 1,
     })),
     ...tokenize(title2Prefix).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
-    { text: `${appName.trim() || "Portal Uang"}.`, tone: "blue", line: 2 },
+    // Nama aplikasi satu teks utuh: satu kotak highlight, bukan per
+    // kata. Titik ekor dari admin tidak digandakan ("Portal Uang..").
+    ...(appName.trim()
+      ? [{ text: `${appName.trim().replace(/[.\s]+$/, "")}.`, tone: "blue" as const, line: 2 as const }]
+      : []),
   ];
   const [visibleCount, setVisibleCount] = useState(0);
   const speed = clampHeroTypingSpeed(speedMs);
@@ -55,6 +66,12 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
   // Efek ketik kata demi kata mulai segera dan selalu jalan (kecepatan
   // diatur admin di Pengaturan Situs, berlaku live lewat polling).
   useEffect(() => {
+    // Hormati prefers-reduced-motion: headline tampil utuh, tidak
+    // mengetik berputar tanpa henti.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setVisibleCount(words.length);
+      return;
+    }
     let count = 0;
     let timer: number;
     const tick = () => {
@@ -83,28 +100,88 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
         {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
         {words.map((word, index) => {
           const visible = index < visibleCount;
-          const isCurrent = index === Math.max(0, visibleCount - 1);
-          const highlight =
-            word.tone === "green"
+          // Kursor hanya sesudah kata pertama terketik; saat reset
+          // (visibleCount 0) kursor tidak menempel di kata ghost.
+          const isCurrent = visibleCount > 0 && index === visibleCount - 1;
+          // Ghost (belum terketik) tetap utuh terbaca: teks gelap di atas
+          // tint terang untuk highlight, abu sedang untuk kata polos.
+          const highlight = visible
+            ? word.tone === "green"
               ? { backgroundColor: "#065F46", color: "#FFFFFF" }
               : word.tone === "red"
                 ? { backgroundColor: "#D50000", color: "#FFFFFF" }
                 : word.tone === "blue"
-                ? { backgroundColor: "#1D4ED8", color: "#FFFFFF" }
-                : undefined;
+                  ? { backgroundColor: "#1D4ED8", color: "#FFFFFF" }
+                  : undefined
+            : word.tone === "green"
+              ? { backgroundColor: "#D1FAE5", color: "#065F46" }
+              : word.tone === "red"
+                ? { backgroundColor: "#FEE2E2", color: "#991B1B" }
+                : word.tone === "blue"
+                  ? { backgroundColor: "#DBEAFE", color: "#1E40AF" }
+                  : { color: "#64748B" };
+          const isHighlight = word.tone !== "plain";
           return (
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
-              {index > 0 && word.line !== words[index - 1].line ? <br /> : index > 0 ? " " : null}
+              {index > 0 && word.line !== words[index - 1].line ? (
+                <br />
+              ) : index > 0 ? (
+                // nbsp sebelum frasa merah/biru: "dan aplikasi…" dan
+                // "dengan Portal Uang." tidak terpisah baris (bukti
+                // lapis 3: "dan" yatim di 320px; lapis 4 awal:
+                // "Portal Uang." yatim di 360px).
+                word.tone === "red" || word.tone === "blue" ? "\u00A0" : " "
+              ) : null}
               <span
-                className="relative rounded-[0.18em] px-[0.14em] -mx-[0.04em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+                className={
+                  isHighlight
+                    ? // Lapis 5 (ukur replika v4): span inline biasa
+                      // membuat tinggi kotak highlight ≈ line-height
+                      // h1 (24px kotak vs 24,65px leading di 360px) —
+                      // celah antar-kotak cuma ±1px, itulah "berantakan,
+                      // tau line spacing ga sih" yang Sam lihat.
+                      // inline-block + leading 1.12 + padding vertikal
+                      // 0.09em: tinggi kotak ≈1,30em, leading h1 1.5
+                      // menyisakan celah bersih ≈0,20em antar-kotak.
+                      // Atomik seperti nowrap (frasa pindah baris utuh),
+                      // tapi max-w-full + overflow-wrap anywhere: frasa
+                      // yang lebih lebar dari baris (280px, judul/appName
+                      // custom panjang) wrap di dalam kotaknya sendiri,
+                      // tidak overflow keluar layar (v4: 280px ID
+                      // scrollWidth 288, kotak merah keluar 8px).
+                      "inline-block max-w-full align-baseline rounded-[0.18em] px-[0.13em] py-[0.09em] leading-[1.12] [overflow-wrap:anywhere]"
+                    : undefined
+                }
                 style={{
                   ...highlight,
-                  opacity: visible ? 1 : 0.16,
+                  transition: "background-color 180ms ease, color 180ms ease",
+                  // Ghost tanpa opacity: teks belum terketik tetap terbaca
+                  // penuh (kontras warna ghost sendiri yang membedakan),
+                  // bukan pudar seperti keluhan screenshot Sam.
+                  opacity: 1,
                 }}
               >
                 {word.text}
-                {isCurrent && <span className="hero-type-cursor" aria-hidden="true" />}
               </span>
+              {isCurrent && (
+                // Kursor di luar span kata sebagai inline-block: versi
+                // absolute di dalam span highlight yang wrap menempel di
+                // akhir fragmen baris pertama (terlihat di tengah frasa).
+                <span
+                  className="hero-type-cursor"
+                  aria-hidden="true"
+                  style={{
+                    position: "static",
+                    display: "inline-block",
+                    marginLeft: "0.07em",
+                    // Margin kanan negatif = lebar kursor: tidak
+                    // menggeser kata berikut dan tidak wrap ke baris
+                    // sendiri saat baris persis penuh (360px).
+                    marginRight: "-0.16em",
+                    verticalAlign: "-0.08em",
+                  }}
+                />
+              )}
             </React.Fragment>
           );
         })}
@@ -281,34 +358,50 @@ export default function Home() {
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5 min-h-[2.35em]"
+            className="font-display font-extrabold text-slate-900 tracking-[-0.01em] leading-[1.5] [text-wrap:pretty] [overflow-wrap:break-word] px-[0.2em] max-w-4xl mx-auto mb-5"
             style={{
-              fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
+              // Sam 13:49 WIB: "kok makin gede & berantakan, tau line
+              // spacing ga sih"; 13:56 WIB: "font ini kecilin dikit
+              // tombolnya ga mobile friendly". Lapis 6: font
+              // diturunkan sedikit lagi dari v5 (360px 16 -> 15px,
+              // 768px 23 -> 21,2px, desktop mentok 26 -> 24px;
+              // lantai 0.9375rem/15px agar tidak kekecilan) dan
+              // line-height 1.5; yang membuat antarbaris benar-benar
+              // bernapas adalah kotak highlight inline-block
+              // leading 1.12 di TypedHeroTitle (celah antar-kotak
+              // v4 terukur cuma ±1px). max-w-4xl + px 0.2em: desktop
+              // tidak memenuhi tepi, kursor punya ruang utuh, layar
+              // 280px tidak kehilangan lebar; text-wrap pretty (bukan
+              // balance: balance + inline-block memutus sesudah nbsp
+              // dan membuat "Portal Uang." yatim di 360px, terukur).
+              fontSize: "clamp(0.9375rem, 0.58rem + 1.55vw, 1.5rem)",
               fontFamily: settings.heroFont || undefined,
             }}
           >
             <TypedHeroTitle title1={heroTitle1} title2Prefix={heroTitle2Prefix} appName={settings.appName} speedMs={siteSettings.heroTypingSpeedMs} />
           </h1>
 
-          <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-6">
-            Cegah pengeluaran melewati rencana dengan <strong className="text-slate-900 font-semibold">anggaran bulanan yang terencana</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
+          {/* Subtitle tetap di bawah ukuran headline di semua lebar
+              sesudah h1 lapis 6 turun (15px mobile). */}
+          <p className="text-[13px] sm:text-[15px] text-slate-600 max-w-2xl mx-auto leading-relaxed mb-7 sm:mb-8 px-1 sm:px-0">
+            Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto mb-5">
+          <div className="flex flex-col sm:flex-row items-stretch justify-center gap-3 sm:gap-3.5 w-full max-w-md sm:max-w-xl mx-auto mb-5">
             <Link
-              to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-              className="w-full sm:w-auto flex-1 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20 whitespace-normal text-center min-h-[48px]"
+              to="/register"
+              className="w-full sm:flex-1 min-h-[52px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20"
             >
-              <Zap className="w-4 h-4" />
-              <span>Mulai Uji Coba 24 Jam</span>
-              <ArrowRight className="w-4 h-4" />
+              <Zap className="w-4 h-4 shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Uji Coba 24 Jam</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </Link>
             <a
               href="#calculator"
-              className="w-full sm:w-auto px-5 py-3.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition-colors whitespace-normal text-center min-h-[48px]"
+              className="w-full sm:flex-1 min-h-[52px] px-5 py-3 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 text-slate-800 font-semibold rounded-xl text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-2 transition-colors"
             >
-              <Calculator className="w-4 h-4 text-[#2563EB]" />
-              <span>Simulasi Penghematan</span>
+              <Calculator className="w-4 h-4 shrink-0 text-[#2563EB]" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">Simulasi Penghematan</span>
             </a>
           </div>
 
@@ -366,11 +459,11 @@ export default function Home() {
                 </h2>
               </div>
               <Link
-                to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-xs sm:text-sm self-start md:self-center shrink-0 transition-colors whitespace-normal text-center"
+                to="/register"
+                className="inline-flex w-full md:w-auto min-h-[48px] items-center justify-center gap-2 px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm leading-snug text-center self-stretch md:self-center shrink-0 transition-colors"
               >
-                <span>Mulai Atur Sekarang</span>
-                <ArrowRight className="w-4 h-4" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Atur Sekarang</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </Link>
             </div>
 
@@ -398,8 +491,8 @@ export default function Home() {
                 </div>
 
                 <div>
-                  <span className="text-xs text-slate-600 font-semibold block mb-1.5">Pilihan Cepat:</span>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <span className="text-[11px] text-slate-500 font-semibold block mb-1.5">Pilihan Cepat:</span>
+                  <div className="grid grid-cols-3 gap-2">
                     {[
                       { label: "5 Jt", val: 5000000 },
                       { label: "10 Jt", val: 10000000 },
@@ -412,8 +505,7 @@ export default function Home() {
                         key={preset.val}
                         type="button"
                         onClick={() => handlePresetIncome(preset.val)}
-                        aria-pressed={monthlyIncome === preset.val}
-                        className={`py-2 px-2 rounded-xl text-xs font-bold text-center transition-colors min-h-[44px] ${
+                        className={`py-2.5 px-2 rounded-xl text-xs font-bold text-center leading-snug transition-colors min-h-[44px] ${
                           monthlyIncome === preset.val
                             ? "bg-[#2563EB] text-white shadow-sm"
                             : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
@@ -512,10 +604,10 @@ export default function Home() {
             </div>
             <Link
               to="/features"
-              className="inline-flex min-h-[44px] items-center gap-1 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
+              className="inline-flex min-h-[44px] items-center gap-1 -ml-2 px-2 text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
             >
               <span>Lihat semua fitur</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 shrink-0" />
             </Link>
           </div>
 
@@ -590,11 +682,11 @@ export default function Home() {
 
           <div className="text-center">
             <Link
-              to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 px-6 py-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-blue-600/20"
+              to="/register"
+              className="inline-flex w-full sm:w-auto max-w-md min-h-[52px] items-center justify-center gap-2 px-5 sm:px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] leading-snug text-center transition-colors shadow-sm shadow-blue-600/20"
             >
-              <span>Coba gratis sekarang selama 24 jam</span>
-              <ArrowRight className="w-4 h-4" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">Coba gratis sekarang selama 24 jam</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </Link>
           </div>
         </div>
@@ -633,7 +725,7 @@ export default function Home() {
       {/* 6. FINAL CONVERSION BANNER (COBALT GRADIENT) */}
       <section className="py-8 md:py-10 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-8 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">
+          <div className="rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#1D4ED8] to-[#2563EB] p-6 sm:p-12 text-center text-white shadow-xl shadow-blue-900/15">
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight mb-3">
               Siap memegang kendali atas keuanganmu?
             </h2>
@@ -643,12 +735,12 @@ export default function Home() {
 
             <div className="flex justify-center mb-6">
               <Link
-                to="/register?plan=free_trial" onClick={() => saveSelectedPlan('free_trial')}
-                className="px-8 py-3.5 bg-white hover:bg-blue-50 text-[#1E3A8A] font-bold rounded-xl text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-normal text-center min-h-[48px]"
+                to="/register"
+                className="w-full sm:w-auto max-w-md min-h-[52px] px-5 sm:px-8 py-3 bg-white hover:bg-blue-50 active:bg-blue-100 text-[#1E3A8A] font-bold rounded-xl text-[15px] sm:text-base leading-snug text-center inline-flex items-center justify-center gap-2 transition-colors shadow-lg"
               >
-                <Zap className="w-4 h-4 text-[#2563EB]" />
-                <span>Mulai Uji Coba 24 Jam</span>
-                <ChevronRight className="w-4 h-4" />
+                <Zap className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Uji Coba 24 Jam</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
               </Link>
             </div>
 

@@ -349,7 +349,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const notificationsButtonRef = useRef<HTMLButtonElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const sheetDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseDy: number; dy: number; peakY: number; peakWindow: { y: number; t: number }; minX: number; maxX: number; samples: { x: number; y: number; t: number; peakY: number }[] } | null>(null);
+  const sheetDragRef = useRef<{ pointerId: number; startX: number; startY: number; baseDy: number; dy: number; peakY: number; peakWindow: { y: number; t: number }; minX: number; maxX: number; samples: { x: number; y: number; t: number; peakY: number; isStart?: boolean }[] } | null>(null);
   const sheetBackdropRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
@@ -532,8 +532,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.addEventListener('compositionend', onCompositionEnd);
     mq.addEventListener('change', onMq);
     return () => {
-      document.body.style.overflow = prevOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
+      // Hanya pulihkan bila kunci ini masih yang berlaku; jangan
+      // menimpa kunci scroll yang lebih baru dari overlay lain.
+      if (document.body.style.overflow === 'hidden') {
+        document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
+      }
+      if (document.documentElement.style.overflow === 'hidden') {
+        document.documentElement.style.overflow = prevHtmlOverflow === 'hidden' ? '' : prevHtmlOverflow;
+      }
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('compositionend', onCompositionEnd);
       mq.removeEventListener('change', onMq);
@@ -1271,7 +1277,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   sheetRef.current.style.transition = 'none';
                   sheetRef.current.style.transform = `translateY(${baseDy}px)`;
                 }
-                sheetDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseDy, dy: baseDy, peakY: e.clientY, peakWindow: { y: e.clientY, t: e.timeStamp }, minX: e.clientX, maxX: e.clientX, samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp, peakY: e.clientY }] };
+                sheetDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, baseDy, dy: baseDy, peakY: e.clientY, peakWindow: { y: e.clientY, t: e.timeStamp }, minX: e.clientX, maxX: e.clientX, samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp, peakY: e.clientY, isStart: true }] };
                 try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* capture opsional */ }
                 if (sheetBackdropRef.current) sheetBackdropRef.current.style.transition = 'none';
               }}
@@ -1459,8 +1465,106 @@ export const Navbar: React.FC<NavbarProps> = ({
                     const segmentSpan = e.timeStamp - anchor.t;
                     if (segmentDy <= 0) continue;
                     if (segmentDy <= 24 && e.clientY - anchor.peakY < 4) continue;
+                    // Korroborasi lembah tidak boleh hilang hanya
+                    // karena span segmen mencapai 16ms: burst
+                    // 8–15ms dari anchor lembah tak terkorroborasi
+                    // (tertua tanpa sampel sebelumnya, atau lompatan
+                    // naik besar dari sampel sebelumnya yang basi/
+                    // segar) wajib lepas melewati puncak separuh
+                    // segmen (lapis 38–41), tetapi sampel noise yang
+                    // sama persis — menyimpang naik 20px dari posisi
+                    // tahan lalu lepas hanya 4px melewati puncak —
+                    // dulu menutup sheet bila lepasnya 16ms sesudah
+                    // sampel noise, bukan 15ms (segmen 24px,
+                    // velocity 1,5px/ms). Satu sampel menyimpang
+                    // tidak menjadi lembah asli hanya karena
+                    // ditunggu 1ms lebih lama. Segmen span >=16ms
+                    // dari lembah tak terkorroborasi wajib melewati
+                    // puncak minimal seperempat segmen (dan >=8px)
+                    // — lebih ringan dari separuh segmen jalur burst
+                    // karena posisi lembah itu bertahan >=16ms
+                    // sebelum lepas, tetapi lepas yang hanya kembali
+                    // beberapa px melewati puncak tetap snap-back.
+                    //
+                    // Anchor di bawah puncak yang terbentuk saat
+                    // posisi kembali dari lembah noise yang lebih
+                    // dalam juga wajib terkorroborasi: sheet ditahan
+                    // di puncak, satu sampel menyimpang naik 20px,
+                    // sampel berikutnya kembali ke 8px di bawah
+                    // puncak, lalu lepas hanya 4px melewati puncak.
+                    // Anchor lembah noise-nya sendiri terblokir di
+                    // atas, tetapi anchor kembali itu dulu lolos
+                    // karena sampel sebelumnya berada di bawahnya
+                    // (lompatan naiknya negatif), terbaca segmen
+                    // 12px dan menutup sheet yang sedang ditahan —
+                    // bypass persis untuk pola yang ditolak lapis
+                    // 38–42, hanya bergeser satu sampel. Anchor di
+                    // bawah puncak >4px yang lepasnya belum melewati
+                    // ambang puncak (separuh segmen untuk burst
+                    // <16ms, seperempat segmen untuk span >=16ms)
+                    // kini hanya sah bila sampel sebelumnya dekat
+                    // posisi anchor: lembah yang dicapai bertahap
+                    // dari sisi puncak atau posisi lembah yang
+                    // bertahan. Sampel sebelumnya yang jauh di
+                    // bawah anchor adalah perjalanan kembali dari
+                    // lembah yang lebih dalam, bukan bukti anchor
+                    // ini lembah yang bertahan; lembah dalam yang
+                    // asli tetap bisa menutup lewat anchor lembahnya
+                    // sendiri bila dicapai bertahap, dan posisi
+                    // kembali yang benar-benar ditahan menghasilkan
+                    // sampel berikutnya yang dekat anchor itu.
+                    // Anchor di puncak dan flick dari pointerdown
+                    // tidak berubah.
+                    //
+                    // Kedekatan sampel sebelumnya saja belum cukup
+                    // bila sampel itu berada di bawah anchor:
+                    // perjalanan kembali dari lembah noise bisa
+                    // berhenti di dalam allowance umum (4px basi,
+                    // sampai 8px segar 16ms) atau kembali dalam
+                    // dua langkah kecil, lalu lepas hanya 4px
+                    // melewati puncak terbaca segmen 16px dan
+                    // menutup sheet yang ditahan — bypass lapis 43
+                    // yang hanya bergeser jarak kembalinya.
+                    // Sampel sebelumnya di bawah anchor adalah
+                    // arah kembali, bukan arah masuk lembah:
+                    // allowance-nya dicap 2px (jitter posisi yang
+                    // benar-benar ditahan), sedangkan sampel
+                    // sebelumnya di atas anchor (lembah dicapai
+                    // bertahap dari sisi puncak) memakai allowance
+                    // umum yang sama. Posisi kembali yang ditahan
+                    // tetap sah lewat sampel berikutnya yang
+                    // posisinya sama dengan anchor itu.
+                    const valleyDepth = anchor.peakY - anchor.y;
+                    const releasePastPeak = e.clientY - anchor.peakY;
+                    const valleyPeakThreshold = segmentSpan >= 16
+                      ? Math.max(8, segmentDy / 4)
+                      : Math.max(segmentDy > 24 ? 12 : 8, segmentDy / 2);
+                    if (valleyDepth > 4 && releasePastPeak < valleyPeakThreshold) {
+                      if (i === 0) {
+                        if (anchor.isStart !== true) continue;
+                      } else {
+                        const prevSample = windowSamples[i - 1];
+                        const prevDistance = Math.abs(prevSample.y - anchor.y);
+                        const prevSpan = anchor.t - prevSample.t;
+                        const prevAllowance = prevSpan <= 16 ? Math.max(4, prevSpan / 2) : 4;
+                        if (prevDistance > (prevSample.y < anchor.y
+                          ? Math.min(prevAllowance, 2) : prevAllowance)) continue;
+                      }
+                    }
                     if (i === 0) {
-                      const anchorIsStart = anchor.x === drag.startX && anchor.y === drag.startY;
+                      // Identitas pointerdown dari penanda sampel,
+                      // bukan kesamaan koordinat: sampel lama yang
+                      // kebetulan kembali persis ke titik sentuh
+                      // sesudah sheet ditarik jauh lalu ditahan bisa
+                      // menjadi anchor tertua (sampel sebelumnya
+                      // kedaluwarsa dari jendela atau terbuang cap)
+                      // dan dulu menyamar sebagai pointerdown,
+                      // melewati korroborasi puncak di bawah —
+                      // lepas yang hanya beberapa px melewati puncak
+                      // terbaca flick sparse >24px dan menutup sheet
+                      // yang sedang ditahan. Sampel move tidak pernah
+                      // membawa penanda ini.
+                      const anchorIsStart = anchor.isStart === true;
                       // Burst 8–15ms dari anchor tertua non-pointerdown
                       // dengan dy >24px dulu ditolak mutlak, padahal
                       // burst yang sama sah bila ada satu sampel lama
@@ -1535,10 +1639,44 @@ export const Navbar: React.FC<NavbarProps> = ({
                       const prevSample = windowSamples[i - 1];
                       const upwardJump = prevSample.y - anchor.y;
                       const upwardSpan = anchor.t - prevSample.t;
+                      // Allowance lompatan naik tidak boleh membesar
+                      // tanpa batas mengikuti umur sampel sebelumnya:
+                      // sheet yang ditahan diam ~100ms (tidak ada
+                      // sampel move, sampel lama masih di jendela)
+                      // lalu satu sampel noise menyimpang naik 20px
+                      // dan lepas kembali hanya 4px melewati puncak
+                      // dalam 10ms dulu lolos karena allowance-nya
+                      // 100/2=50px, terbaca segmen 24px velocity
+                      // 2,4px/ms dan menutup sheet yang sedang
+                      // ditahan — pola yang sama persis dengan noise
+                      // anchor tertua yang ditolak lapis 38/39, hanya
+                      // beda ada satu sampel basi di jendela. Sampel
+                      // sebelumnya yang basi bukan bukti anchor itu
+                      // lembah hasil gerakan naik bertahap: gerakan
+                      // bertahap sungguhan menghasilkan sampel move
+                      // antara, jadi sampel tepat sebelumnya dekat
+                      // waktu dan posisinya. Allowance 0,5px/ms
+                      // (maks 8px) hanya untuk sampel sebelumnya
+                      // yang segar (selang <=16ms): membatasi
+                      // allowance basi di 8px saja masih menyisakan
+                      // noise naik 8px sesudah tahan ~100ms yang
+                      // lepasnya hanya 4px melewati puncak terbaca
+                      // segmen 12px dan menutup, padahal anchor yang
+                      // sama tanpa sampel basi (tertua, lapis 39)
+                      // wajib melewati puncak >=8px. Sampel basi
+                      // hanya memberi lantai 4px; lompatan naik
+                      // lebih besar dari allowance hanya sah bila
+                      // posisi lepas melewati puncak sejauh minimal
+                      // separuh segmen (dan >=8px, >=12px untuk
+                      // segmen >24px), korroborasi yang sama dengan
+                      // burst anchor tertua lapis 38/39 — sebagian
+                      // besar segmen wilayah baru di bawah puncak,
+                      // bukan sekadar kembali ke posisi normal.
                       const corroboratedBurst = segmentSpan >= 8
                         && segmentDy >= (fingerDy > 24 ? 12 : 16)
                         && e.clientY - anchor.peakY >= 4
-                        && upwardJump <= Math.max(4, upwardSpan / 2);
+                        && (upwardJump <= (upwardSpan <= 16 ? Math.max(4, upwardSpan / 2) : 4)
+                          || e.clientY - anchor.peakY >= Math.max(segmentDy > 24 ? 12 : 8, segmentDy / 2));
                       if (!corroboratedBurst) continue;
                     }
                     let segmentMinX = Math.min(anchor.x, e.clientX);

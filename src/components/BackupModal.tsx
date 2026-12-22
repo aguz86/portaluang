@@ -1,4 +1,5 @@
 import { formatDateToDDMMYYYY_HHMM } from '../utils/format';
+import { canonicalEmailKey, getCurrentAuthIdentity } from '../utils/auth';
 import React, { useRef, useState } from 'react';
 import { X, Download, Upload, RotateCcw, ShieldCheck, CheckCircle2, FileSpreadsheet, Printer } from 'lucide-react';
 
@@ -25,7 +26,7 @@ const parseCSV = (text: string): string[][] => {
   return rows.filter((r) => r.some((c) => c.trim() !== ''));
 };
 
-const txKey = (t: any) => [t.date, (t.payee || '').trim().toLowerCase(), (t.category || '').trim().toLowerCase(), t.accountId || '', Number(t.amount), t.type, (t.notes || '').trim().toLowerCase()].join('|');
+const txKey = (t: any) => [t?.date, String(t?.payee || '').trim().toLowerCase(), String(t?.category || '').trim().toLowerCase(), t?.accountId || '', Number(t?.amount), t?.type, String(t?.notes || '').trim().toLowerCase()].join('|');
 
 const parseAmount = (raw: string): number => {
   const cleaned = raw.replace(/rp/gi, '').trim().replace(/\s/g, '');
@@ -36,10 +37,19 @@ const parseAmount = (raw: string): number => {
 
 const parseDate = (raw: string): string | null => {
   const v = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
-  const m = v.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  return null;
+  let y = 0, mo = 0, d = 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    [y, mo, d] = v.split('-').map(Number);
+  } else {
+    const m = v.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (!m) return null;
+    d = Number(m[1]); mo = Number(m[2]); y = Number(m[3]);
+  }
+  // Tanggal mustahil (31/02, 2026-02-31) dulu lolos sebagai transaksi.
+  if (y < 1900 || y > 2200) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 
 interface BackupModalProps {
@@ -64,7 +74,21 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   if (!isOpen) return null;
 
+  // fullData adalah prop akun yang membuka modal; bila identitas sudah
+  // berganti, ekspor/impor data basi akun lama wajib berhenti.
+  const ownerStillCurrent = (): boolean => {
+    const key = getCurrentAuthIdentity().key;
+    return !!key && canonicalEmailKey(fullData?.ownerEmail) === key;
+  };
+  const rejectStaleOwner = (): boolean => {
+    if (ownerStillCurrent()) return false;
+    setSuccessMsg(null);
+    setErrorMsg('Akun berubah, tindakan cadangan dibatalkan. Buka lagi dari akun yang sedang masuk.');
+    return true;
+  };
+
   const handleExportJSON = () => {
+    if (rejectStaleOwner()) return;
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(fullData, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
@@ -78,9 +102,17 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   const handleExportCSV = () => {
+    if (rejectStaleOwner()) return;
     const txs = fullData.transactions || [];
     const headers = ['ID', 'Tanggal', 'Penerima/Keterangan', 'Kategori', 'Subkategori', 'Rekening ID', 'Jumlah (IDR)', 'Jenis', 'Status', 'Catatan'];
-    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    // Anti formula injection spreadsheet: payee/catatan berawalan
+    // =/+/-/@ (dari impor CSV/JSON akun lain) dulu diekspor apa adanya
+    // dan dieksekusi sebagai rumus saat dibuka di Excel/Sheets.
+    const esc = (v: any) => {
+      const raw = String(v ?? '');
+      const safe = /^[\t\r ]*[=+\-@|%]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = txs.map((t: any) =>
       [esc(t.id), t.date, esc(t.payee), esc(t.category), esc(t.subcategory), esc(t.accountId), t.amount, t.type, t.status, esc(t.notes)].join(',')
     );
@@ -98,6 +130,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   const handlePrint = () => {
+    if (rejectStaleOwner()) return;
     import('../utils/pdfGenerator').then(({ generatePDF }) => {
       generatePDF('main-app-container', `Portal Uang_Backup_Report_${formatDateToDDMMYYYY_HHMM()}.pdf`);
     });
@@ -106,16 +139,32 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileReader = new FileReader();
     const input = e.target;
+    if (rejectStaleOwner()) { input.value = ''; return; }
     if (input.files && input.files[0]) {
+      if (input.files[0].size > 25 * 1024 * 1024) {
+        setErrorMsg('File cadangan terlalu besar, impor dibatalkan.');
+        input.value = '';
+        return;
+      }
+      fileReader.onerror = () => {
+        setErrorMsg('Gagal membaca file cadangan. Silakan ulangi.');
+        input.value = '';
+      };
+      fileReader.onabort = () => {
+        setErrorMsg('Pembacaan file cadangan dibatalkan.');
+        input.value = '';
+      };
       fileReader.readAsText(input.files[0], 'UTF-8');
       fileReader.onload = (event) => {
         try {
+          if (rejectStaleOwner()) return;
           const parsed = JSON.parse(event.target?.result as string);
-          if (Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+              Array.isArray(parsed.accounts) && Array.isArray(parsed.transactions)) {
             // Impor bisa ditolak pemilik akun: jangan tampilkan sukses
             // palsu dan jangan tutup modal bila data tidak diterapkan.
             if (onImportData(parsed) === false) {
-              setErrorMsg('Cadangan ini milik akun lain atau akun berubah, tidak dipulihkan ke akun ini.');
+              setErrorMsg('Cadangan ditolak: milik akun lain, akun berubah, atau isi datanya rusak. Tidak ada data yang diganti.');
               return;
             }
             setSuccessMsg('Cadangan berhasil dipulihkan!');
@@ -139,11 +188,22 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (rejectStaleOwner()) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setErrorMsg('File tabel terlalu besar, impor dibatalkan.');
+      return;
+    }
     const reader = new FileReader();
+    reader.onerror = () => setErrorMsg('Gagal membaca file tabel. Silakan ulangi.');
+    reader.onabort = () => setErrorMsg('Pembacaan file tabel dibatalkan.');
     reader.readAsText(file, 'UTF-8');
     reader.onload = (event) => {
       try {
+        if (rejectStaleOwner()) return;
         const rows = parseCSV(String(event.target?.result || ''));
+        // Cap baris: file 25 MB bisa ratusan ribu baris dan membekukan
+        // tab saat dedupe/impor; batas sama daftar impor JSON.
+        if (rows.length > 100001) { setErrorMsg('File tabel terlalu banyak baris, impor dibatalkan.'); return; }
         if (rows.length < 2) { setErrorMsg('File CSV kosong atau hanya berisi header.'); return; }
         const header = rows[0].map((h) => h.trim().toLowerCase());
         const col = (...names: string[]) => header.findIndex((h) => names.includes(h));
@@ -171,22 +231,26 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           const type = ['income', 'pemasukan', 'masuk'].includes(rawType) ? 'income'
             : ['expense', 'pengeluaran', 'keluar'].includes(rawType) ? 'expense'
             : ['transfer', 'sinking_fund'].includes(rawType) ? rawType : null;
-          if (!date || !amount || !Number.isFinite(amount) || !type) { skippedInvalid++; return; }
+          if (!date || !amount || !Number.isFinite(amount) || amount > 1e15 || !type) { skippedInvalid++; return; }
           const rawAccount = idx.accountId >= 0 ? (r[idx.accountId] || '').trim() : '';
           const accountId = accounts.some((a: any) => a.id === rawAccount) ? rawAccount : accounts[0].id;
           const rawStatus = idx.status >= 0 ? (r[idx.status] || '').trim().toLowerCase() : '';
           const tx: any = {
-            id: (idx.id >= 0 && (r[idx.id] || '').trim()) || `tx-csv-${Date.now()}-${i}`,
+            id: (idx.id >= 0 && (r[idx.id] || '').trim().slice(0, 500)) || `tx-csv-${Date.now()}-${i}`,
             date, amount, type, accountId,
-            payee: (idx.payee >= 0 && (r[idx.payee] || '').trim()) || 'Masukkan File CSV',
-            category: (idx.category >= 0 && (r[idx.category] || '').trim()) || 'Lainnya',
-            subcategory: idx.subcategory >= 0 ? (r[idx.subcategory] || '').trim() || undefined : undefined,
+            payee: ((idx.payee >= 0 && (r[idx.payee] || '').trim().slice(0, 500)) || 'Masukkan File CSV'),
+            category: ((idx.category >= 0 && (r[idx.category] || '').trim().slice(0, 500)) || 'Lainnya'),
+            subcategory: idx.subcategory >= 0 ? (r[idx.subcategory] || '').trim().slice(0, 500) || undefined : undefined,
             status: ['cleared', 'pending'].includes(rawStatus) ? rawStatus : 'cleared',
-            notes: idx.notes >= 0 ? (r[idx.notes] || '').trim() || undefined : undefined,
+            notes: idx.notes >= 0 ? (r[idx.notes] || '').trim().slice(0, 10000) || undefined : undefined,
           };
           if (seenIds.has(tx.id) || seenKeys.has(txKey(tx))) { skippedDuplicate++; return; }
           seenIds.add(tx.id); seenKeys.add(txKey(tx)); added.push(tx);
         });
+        if (existing.length + added.length > 100000) {
+          setErrorMsg('Total transaksi melebihi batas impor, file tabel dibatalkan tanpa data berubah.');
+          return;
+        }
         if (added.length && onImportData({ transactions: [...existing, ...added] }) === false) {
           setErrorMsg('Akun berubah, impor file tabel dibatalkan.');
           return;
@@ -285,6 +349,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (rejectStaleOwner()) return;
                 onResetData();
                 onClose();
               }}

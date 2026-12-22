@@ -8,7 +8,8 @@ import type express from 'express';
 // afiliasi, tiket kontak, ulasan, kupon, artikel/FAQ/CMS, banner,
 // pengaturan situs/global, log kompensasi/broadcast/error, whitelist IP.
 // Cakupan backup = semua baris app_state KECUALI yang memuat kredensial:
-// admin_auth_credentials, admin_2fa, otp_*, kunci backup itu sendiri, kunci
+// admin_auth_credentials, admin_2fa, admin_session_secret,
+// admin_session_revocations, otp_*, kunci backup itu sendiri, kunci
 // lease CMS, dan blob gambar CMS (cms_media_blob_*). Blob dikecualikan agar
 // autobackup 30 menit tidak menyalin berkas biner berulang kali sampai kuota
 // Supabase gratis habis; restore bersifat upsert sehingga blob yang masih ada
@@ -44,7 +45,7 @@ const RESTORE_CONFIRM_TEXT = 'PULIHKAN';
 
 // Baris yang tidak pernah masuk backup: kredensial admin, secret 2FA,
 // kode OTP, dan backup itu sendiri.
-const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa', 'admin_session_state', 'login_firewall_state', 'login_firewall_audit']);
+const EXCLUDED_KEYS = new Set(['admin_auth_credentials', 'admin_2fa', 'admin_session_state', 'admin_session_secret', 'admin_session_revocations', 'login_firewall_state', 'login_firewall_audit']);
 const isTotpReplayRow = (id: string) => id.startsWith('admin_totp_replay_');
 const isExcludedRowId = (id: string): boolean =>
   EXCLUDED_KEYS.has(id) || isTotpReplayRow(id) || id.startsWith('otp_') || id.startsWith(PAYLOAD_PREFIX)

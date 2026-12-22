@@ -114,11 +114,99 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   const applyRestoredBudget = (decrypted: any): string => {
     const identity = getCurrentAuthIdentity();
     if (!identity.key) return 'Masuk dulu sebelum memulihkan cadangan.';
-    if (!decrypted || !Array.isArray(decrypted.budgetCategories) || !Array.isArray(decrypted.transactions)) {
+    // Entri null/primitif di dalam daftar dulu lolos cek array lalu
+    // meledak di tengah restore (kategori terganti, transaksi belum).
+    // Seluruh isi wajib objek polos sebelum apa pun diterapkan.
+    const plainList = (value: unknown): boolean =>
+      Array.isArray(value) && value.length <= 100000 &&
+      value.every((x) => !!x && typeof x === 'object' && !Array.isArray(x));
+    // Isi entri ikut divalidasi: kategori/transaksi {} atau amount
+    // Infinity dulu lolos restore, membuat total NaN/Infinity lalu
+    // tersimpan + ter-sync cloud. Owner bersarang akun lain/korup
+    // juga ditolak, bukan hanya owner luar cadangan.
+    const finiteNum = (v: unknown): boolean =>
+      typeof v === 'number' && Number.isFinite(v);
+    // Sama DashboardApp: finite 1e308 menjumlah jadi Infinity dan
+    // nominal negatif membalik arti type/planned.
+    const nonNegMoney = (v: unknown): boolean =>
+      finiteNum(v) && (v as number) >= 0 && (v as number) <= 1e15;
+    const reqStr = (v: unknown): boolean =>
+      typeof v === 'string' && v.length <= 500 && !!v.trim();
+    // Sama DashboardApp v22: alias dinormalkan + container rekursif,
+    // varian owner_email/OwnerEmail/metadata.ownerEmail tidak lolos.
+    const OWNER_ALIAS_KEYS = new Set(['owneremail', 'useremail', 'email', 'owner',
+      'userid', 'accountemail', 'ownerid', 'customeremail', 'profileemail',
+      'createdby', 'createdbyemail', 'accountowner', 'accountowneremail',
+      'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail']);
+    const OWNER_CONTAINER_KEYS = new Set(['metadata', 'profile', 'account',
+      'user', 'ownerinfo', 'ownership', 'createdbyinfo']);
+    const normOwnerKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const nestedOwnerOk = (r: any, depth = 0): boolean => {
+      if (!r || typeof r !== 'object' || Array.isArray(r) || depth > 3) return depth <= 3;
+      for (const k of Object.keys(r)) {
+        if (r[k] === undefined) continue;
+        const nk = normOwnerKey(k);
+        if (OWNER_ALIAS_KEYS.has(nk)) {
+          const v = r[k] && typeof r[k] === 'object' && !Array.isArray(r[k])
+            ? (r[k].email ?? r[k].ownerEmail ?? r[k].userEmail ?? r[k].id) : r[k];
+          if (canonicalEmailKey(v) !== identity.key) return false;
+        } else if (OWNER_CONTAINER_KEYS.has(nk) && r[k] &&
+            typeof r[k] === 'object' && !Array.isArray(r[k]) &&
+            !nestedOwnerOk(r[k], depth + 1)) return false;
+      }
+      return true;
+    };
+    const extraFieldsOk = (r: any, known: string[]): boolean =>
+      Object.keys(r).every((k) => known.includes(k) || r[k] === undefined ||
+        r[k] === null || typeof r[k] === 'boolean' ||
+        (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
+        (typeof r[k] === 'string' && r[k].length <= 500) ||
+        OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+        OWNER_CONTAINER_KEYS.has(normOwnerKey(k)));
+    const validDateStr = (v: unknown): boolean => {
+      if (typeof v !== 'string') return false;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+      if (!m || +m[1] < 1900 || +m[1] > 2200) return false;
+      const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+        d.getUTCDate() === +m[3];
+    };
+    const categoryOk = (r: any): boolean => nestedOwnerOk(r) &&
+      ['Pemasukan', 'Tagihan Tetap', 'Pengeluaran Variabel',
+        'Pos Sinking Fund', 'Pelunasan Utang', 'Tabungan & Investasi'].includes(r.group) &&
+      reqStr(r.name) && nonNegMoney(r.planned) &&
+      (!('actual' in r) || r.actual === undefined || nonNegMoney(r.actual)) &&
+      (!('icon' in r) || r.icon === undefined ||
+        (typeof r.icon === 'string' && r.icon.length <= 100)) &&
+      extraFieldsOk(r, ['id', 'group', 'name', 'planned', 'actual', 'icon']);
+    const transactionOk = (r: any): boolean => nestedOwnerOk(r) &&
+      validDateStr(r.date) && nonNegMoney(r.amount) &&
+      ['expense', 'income', 'transfer', 'sinking_fund'].includes(r.type) &&
+      reqStr(r.category) && reqStr(r.accountId) && reqStr(r.payee) &&
+      (!('status' in r) || r.status === undefined ||
+        ['cleared', 'pending'].includes(r.status)) &&
+      // Paritas DashboardApp: tags/notes/subcategory/sinkingFundId
+      // korup (object/string raksasa) dulu lolos restore anggaran
+      // lalu crash render/ter-sync, padahal impor JSON menolaknya.
+      (!('subcategory' in r) || r.subcategory === undefined ||
+        (typeof r.subcategory === 'string' && r.subcategory.length <= 500)) &&
+      (!('notes' in r) || r.notes === undefined ||
+        (typeof r.notes === 'string' && r.notes.length <= 10000)) &&
+      (!('sinkingFundId' in r) || r.sinkingFundId === undefined ||
+        (typeof r.sinkingFundId === 'string' && r.sinkingFundId.length <= 500)) &&
+      (!('tags' in r) || r.tags === undefined ||
+        (Array.isArray(r.tags) && r.tags.length <= 100 &&
+          r.tags.every((t: unknown) => typeof t === 'string' && t.length <= 100))) &&
+      extraFieldsOk(r, ['id', 'date', 'amount', 'type', 'category', 'subcategory',
+        'accountId', 'payee', 'notes', 'status', 'tags', 'sinkingFundId']);
+    if (!decrypted || typeof decrypted !== 'object' || Array.isArray(decrypted) ||
+        !plainList(decrypted.budgetCategories) || !plainList(decrypted.transactions) ||
+        !decrypted.budgetCategories.every(categoryOk) ||
+        !decrypted.transactions.every(transactionOk)) {
       return 'PIN salah atau format file rusak.';
     }
     // Owner hadir tetapi rusak/kosong bukan cadangan lama tanpa owner.
-    if ('ownerEmail' in decrypted && canonicalEmailKey(decrypted.ownerEmail) !== identity.key) {
+    if (!nestedOwnerOk(decrypted)) {
       return 'Cadangan ini milik akun lain, tidak dipulihkan ke akun ini.';
     }
     try {
@@ -135,14 +223,18 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       try {
         const parsed = JSON.parse(localStorage.getItem(scopedKey) || 'null');
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-            (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identity.key)) existing = parsed;
+            nestedOwnerOk(parsed)) existing = parsed;
       } catch { /* state lama korup: tulis hasil restore saja */ }
-      localStorage.setItem(scopedKey, JSON.stringify({
+      const scopedValue = JSON.stringify({
         ...existing,
         ownerEmail: identity.email,
         budgetCategories: decrypted.budgetCategories,
         transactions: decrypted.transactions,
-      }));
+      });
+      localStorage.setItem(scopedKey, scopedValue);
+      if (localStorage.getItem(scopedKey) !== scopedValue) {
+        return 'Gagal menyimpan hasil pemulihan ke akun ini.';
+      }
     } catch {
       return 'Gagal menyimpan hasil pemulihan ke akun ini.';
     }
@@ -162,6 +254,10 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       setPendingAction(null);
       return;
     }
+    // Tangkap + bersihkan pending sekarang: return awal jalur Drive
+    // dulu meninggalkan pendingAction basi untuk PIN sukses berikutnya.
+    const action = pendingAction;
+    setPendingAction(null);
     const dataToBackup = {
       ownerEmail: getCurrentAuthIdentity().email,
       budgetCategories,
@@ -169,7 +265,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       timestamp: new Date().toISOString(),
     };
 
-    if (pendingAction === 'backup_local') {
+    if (action === 'backup_local') {
       const encrypted = encryptData(dataToBackup, pin);
       const blob = new Blob([encrypted], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -178,18 +274,22 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       a.download = `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-    } else if (pendingAction === 'backup_drive') {
+    } else if (action === 'backup_drive') {
       try {
         const encrypted = encryptData(dataToBackup, pin);
         const token = await getDriveToken();
         if (!identityStillSame()) throw new Error('akun berubah');
         await uploadToDrive(token, encrypted, `PortalUang_Backup_${formatDateToDDMMYYYY_HHMM()}.json`);
+        if (!identityStillSame()) {
+          userToast('Akun berubah selama unggah, periksa cadangan di akun sebelumnya.', 'warning');
+          return;
+        }
         userToast('Cadangan berhasil disimpan ke Google Drive!', 'success');
       } catch (err) {
         console.error(err);
         userToast('Gagal menyimpan cadangan ke Google Drive. Pastikan kamu memberikan izin akses.', 'error');
       }
-    } else if (pendingAction === 'restore_drive') {
+    } else if (action === 'restore_drive') {
       try {
         const token = await getDriveToken();
         const files = await listBackupFiles(token);
@@ -214,6 +314,10 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           userToast('Akun berubah, pemulihan dibatalkan.', 'warning');
           return;
         }
+        if (typeof fileContent !== 'string' || fileContent.length > 25 * 1024 * 1024) {
+          userToast('File cadangan terlalu besar atau rusak, pemulihan dibatalkan.', 'error');
+          return;
+        }
         const decrypted = decryptData(fileContent, pin);
 
         const restoreError = applyRestoredBudget(decrypted);
@@ -223,7 +327,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
         console.error(err);
         userToast('Gagal memulihkan data dari Google Drive.', 'error');
       }
-    } else if (pendingAction === 'import_local') {
+    } else if (action === 'import_local') {
       // PIN sementara terikat akun yang memverifikasi dan kedaluwarsa
       // 2 menit: pemilih file yang dibatalkan tidak meninggalkan PIN
       // hidup di memori untuk dipakai impor berikutnya.
@@ -233,7 +337,6 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       tempPinTimerRef.current = setTimeout(clearTempPin, 2 * 60 * 1000);
       if (fileInputRef.current) fileInputRef.current.click();
     }
-    setPendingAction(null);
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -248,9 +351,15 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
       userToast('Sesi PIN tidak valid, silakan ulangi.', 'error');
       return;
     }
+    if (file.size > 25 * 1024 * 1024) {
+      userToast('File cadangan terlalu besar, impor dibatalkan.', 'error');
+      e.target.value = '';
+      return;
+    }
 
     const reader = new FileReader();
     reader.onerror = () => userToast('Gagal membaca file cadangan. Silakan ulangi.', 'error');
+    reader.onabort = () => userToast('Pembacaan file cadangan dibatalkan.', 'error');
     reader.onload = (event) => {
       try {
         // File dibaca async: akun bisa berganti selama membaca. Cadangan
@@ -260,7 +369,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
           userToast('Akun berubah, impor dibatalkan.', 'error');
           return;
         }
-        const content = event.target?.result as string;
+        const content = event.target?.result;
+        if (typeof content !== 'string') throw new Error('isi file bukan teks');
         const decrypted = decryptData(content, pin);
 
         const restoreError = applyRestoredBudget(decrypted);

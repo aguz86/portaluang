@@ -68,49 +68,64 @@ export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
   const { settings } = useGlobalSettings();
   const [socials, setSocials] = useState<any>({});
-  const token = localStorage.getItem('admin_token');
+  const token = localStorage.getItem('admin_token') || localStorage.getItem('adminToken');
   const [sessionVerified, setSessionVerified] = useState(false);
   const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
+  const [verifyStuck, setVerifyStuck] = useState(false);
+  const [verifyRound, setVerifyRound] = useState(0);
 
   useEffect(() => {
     if (!token) return;
     let active = true;
-    fetch('/api/admin/session-check', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (res) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Restart/deploy sesaat (jaringan putus / 5xx / 503 retryable) BUKAN
+    // sesi berakhir: coba lagi beberapa kali, jangan lempar ke login.
+    // Hanya 401 sesi berakhir yang meng-logout.
+    const check = async (attempt: number) => {
+      try {
+        const res = await fetch('/api/admin/session-check', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         if (!active) return;
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          if (active && typeof data.totpEnabled === 'boolean') setTotpEnabled(data.totpEnabled);
-        }
-        if (!res.ok) {
-          localStorage.removeItem('admin_token');
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
           navigate('/admin/login?expired=1', { replace: true });
           return;
         }
+        if (!res.ok) throw new Error(`session-check ${res.status}`);
+        if (typeof data.totpEnabled === 'boolean') setTotpEnabled(data.totpEnabled);
         const exp = data.expiresAt ? Date.parse(data.expiresAt) : 0;
         if (exp && exp <= Date.now()) {
-          localStorage.removeItem('admin_token');
+          localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
           navigate('/admin/login?expired=1', { replace: true });
           return;
         }
         if (exp) {
-          setTimeout(() => {
-            localStorage.removeItem('admin_token');
+          timer = setTimeout(() => {
+            localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
             navigate('/admin/login?expired=1', { replace: true });
           }, Math.max(1000, exp - Date.now()));
         }
         setSessionVerified(true);
-      })
-      .catch(() => {
-        // Gagal verifikasi = data admin tidak ditampilkan.
-        if (active) navigate('/admin/login?expired=1', { replace: true });
-      });
+      } catch {
+        if (!active) return;
+        if (attempt < 8) {
+          timer = setTimeout(() => check(attempt + 1), Math.min(15000, 1500 * (attempt + 1)));
+        } else {
+          // Sesudah 8x tetap gagal: token TIDAK dihapus dan tidak
+          // dipaksa login ulang, tapi jangan macet spinner selamanya —
+          // tampilkan pesan + tombol coba lagi.
+          setVerifyStuck(true);
+        }
+      }
+    };
+    check(0);
     return () => {
       active = false;
+      if (timer) clearTimeout(timer);
     };
-  }, [token, navigate]);
+  }, [token, navigate, verifyRound]);
 
   useEffect(() => {
     fetch('/api/public-settings')
@@ -132,12 +147,25 @@ export const AdminLayout: React.FC = () => {
       <div className="min-h-screen bg-stone-950 text-stone-300 flex flex-col items-center justify-center gap-3 font-sans">
         <Loader2 className="w-7 h-7 animate-spin text-rose-500" />
         <p className="text-xs font-medium text-stone-400">Memverifikasi sesi admin...</p>
+        {verifyStuck && (
+          <>
+            <p className="text-xs text-amber-300 max-w-sm text-center px-4">Server belum menjawab verifikasi sesi (mungkin sedang restart/deploy). Sesi kamu tidak dihapus — coba lagi, tidak perlu login ulang.</p>
+            <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold">Coba Lagi</button>
+          </>
+        )}
       </div>
     );
   }
 
-  const handleLogout = () => {
-    localStorage.removeItem('admin_token');
+  const handleLogout = async () => {
+    // Cabut token di server (persisten) + hapus cookie, baru bersihkan lokal.
+    try {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}` },
+      });
+    } catch { /* tetap logout lokal */ }
+    localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
     navigate('/admin/login');
   };
 

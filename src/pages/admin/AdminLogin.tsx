@@ -102,10 +102,10 @@ export const AdminLogin: React.FC = () => {
         });
         setEnrollCode('');
       } else if (data.success && data.token) {
-        localStorage.setItem('admin_token', data.token);
+        localStorage.removeItem('adminToken'); localStorage.setItem('admin_token', data.token);
         navigate('/admin/dashboard');
       } else {
-        setError(data.error || 'Invalid credentials or IP not whitelisted.');
+        setError(data.error || 'Email, password, atau kode 2FA tidak cocok. Periksa lagi lalu coba kembali.');
       }
     } catch {
       setError('Koneksi ke server terputus (server mungkin sedang restart). Kode kamu tidak salah — tunggu beberapa detik lalu coba lagi dengan kode terbaru.');
@@ -127,7 +127,7 @@ export const AdminLogin: React.FC = () => {
       });
       if (data.success && data.token) {
         if (!Array.isArray(data.recoveryCodes) || data.recoveryCodes.length === 0) {
-          localStorage.setItem('admin_token', data.token);
+          localStorage.removeItem('adminToken'); localStorage.setItem('admin_token', data.token);
           navigate('/admin/dashboard');
           return;
         }
@@ -146,7 +146,7 @@ export const AdminLogin: React.FC = () => {
 
   const enterDashboard = () => {
     if (!pendingToken) return;
-    localStorage.setItem('admin_token', pendingToken);
+    localStorage.removeItem('adminToken'); localStorage.setItem('admin_token', pendingToken);
     navigate('/admin/dashboard');
   };
 
@@ -182,7 +182,7 @@ export const AdminLogin: React.FC = () => {
             <div className="mb-6 bg-amber-500/10 border border-amber-500/25 rounded-xl p-4 flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <p className="text-xs text-amber-200 leading-relaxed">
-                Sesi admin Anda telah berakhir (atau server baru saja di-restart). Silakan login kembali untuk memuat status integrasi terbaru.
+                Sesi admin benar-benar berakhir (kedaluwarsa atau dicabut saat logout) — restart/deploy server tidak lagi mengakhiri sesi. Login kembali dengan email, password, dan kode Authenticator 6 digit.
               </p>
             </div>
           )}

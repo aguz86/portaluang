@@ -613,8 +613,15 @@ button, input, select, textarea {
    Audit 360px (render nyata): dokumen tidak melebar, tetapi safeguard lama
    kalah dari utility min-h-[36px]/min-h-[28px] sehingga tombol bahasa,
    CTA banner, titik banner, dan chip nominal hanya 28-36px. Selektor
-   [class] menaikkan spesifisitas di atas satu utility tanpa !important. */
-html, body { max-width: 100%; overflow-x: hidden; }
+   [class] menaikkan spesifisitas di atas satu utility tanpa !important.
+   overflow-x: clip (bukan hidden): hidden di html+body membuat body
+   jadi scroll container terpisah dan wheel/touch scroll halaman
+   panjang (registrasi) bisa macet; clip memotong horizontal tanpa
+   membuat scroll container, sticky header tetap jalan. */
+html, body { max-width: 100%; overflow-x: clip; }
+@supports not (overflow: clip) {
+  html, body { overflow-x: hidden; }
+}
 body { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 img, video, canvas, svg { max-width: 100%; }
 img, video { height: auto; }
@@ -656,6 +663,8 @@ div.fixed.inset-0 > div:not(.absolute),
 div.fixed.inset-0 > form {
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
 }
 .sheet-actions {

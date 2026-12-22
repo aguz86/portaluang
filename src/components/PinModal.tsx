@@ -35,28 +35,54 @@ const normalizePinHash = (value: string | null): string => {
   const clean = (value || '').trim().toLowerCase();
   return /^[0-9a-f]{64}$/.test(clean) ? clean : '';
 };
+// Netralkan kunci global legacy dan buktikan hasilnya. removeItem yang
+// melempar/tidak berpengaruh dulu meninggalkan hash global yang bisa
+// diklaim ulang akun berikutnya; tombstone kosong adalah cadangan bila
+// penghapusan gagal tetapi penulisan masih jalan.
+const neutralizeLegacyPin = (): boolean => {
+  try { localStorage.removeItem(LEGACY_PIN_KEY); } catch { /* coba tombstone */ }
+  try {
+    if (!localStorage.getItem(LEGACY_PIN_KEY)) return true;
+  } catch { return false; }
+  try { localStorage.setItem(LEGACY_PIN_KEY, ''); } catch { return false; }
+  try { return !localStorage.getItem(LEGACY_PIN_KEY); }
+  catch { return false; }
+};
 export const getStoredPinHash = (): string => {
   try {
     const { key } = getCurrentAuthIdentity();
     if (!key) return '';
     const scoped = normalizePinHash(localStorage.getItem(pinStorageKey(key)));
-    if (scoped) return scoped;
     const legacyRaw = localStorage.getItem(LEGACY_PIN_KEY);
+    if (scoped) {
+      // PIN scoped sudah ada bukan alasan membiarkan salinan global:
+      // legacy terbukti milik akun ini wajib dinetralkan sekarang,
+      // sebelum profil/subscription berganti dan akun lain mengklaimnya.
+      if (legacyRaw && legacyPinBelongsTo(key)) neutralizeLegacyPin();
+      return scoped;
+    }
     const legacy = normalizePinHash(legacyRaw);
     if (legacyRaw && legacyPinBelongsTo(key)) {
       if (!legacy) {
         // Legacy terbukti milik akun ini tetapi hash-nya korup: bersihkan
         // agar tidak menghalangi setup PIN baru akun ini.
-        try { localStorage.removeItem(LEGACY_PIN_KEY); } catch { /* abaikan */ }
+        neutralizeLegacyPin();
         return '';
       }
       try {
         localStorage.setItem(pinStorageKey(key), legacy);
-        // Kunci global WAJIB dihapus sesudah migrasi terbukti: bukti
+        if (normalizePinHash(localStorage.getItem(pinStorageKey(key))) !== legacy) {
+          throw new Error('migrasi PIN tidak terbaca kembali');
+        }
+        // Kunci global WAJIB dinetralkan sesudah migrasi terbukti: bukti
         // kepemilikan hanya profil/subscription yang sedang tertulis,
         // jadi sesudah akun B masuk (profil/subscription berganti B)
-        // PIN legacy A yang tertinggal akan diklaim ulang oleh B.
-        localStorage.removeItem(LEGACY_PIN_KEY);
+        // PIN legacy A yang tertinggal akan diklaim ulang oleh B. Bila
+        // netralisasi mustahil, jangan tambah salinan scoped kedua;
+        // PIN lama hanya dipakai sesi ini.
+        if (!neutralizeLegacyPin()) {
+          try { localStorage.removeItem(pinStorageKey(key)); } catch { /* abaikan */ }
+        }
       } catch { /* migrasi gagal, PIN lama tetap terbaca sesi ini */ }
       return legacy;
     }
@@ -70,33 +96,52 @@ export const hasStoredPin = (): boolean => !!getStoredPinHash();
 // 60 detik, kunci berikutnya berlipat sampai maks 15 menit; sukses
 // menghapus catatan gagal akun ini saja.
 const pinLockKey = (emailKey: string) => (emailKey ? `portal_uang_pin_lock:${emailKey}` : '');
+// Cadangan memori per akun: penulisan localStorage yang gagal (kuota/
+// private mode) dulu membuat lockout tidak pernah tercatat, PIN bisa
+// ditebak tanpa batas selama tab hidup.
+const pinLockMemory = new Map<string, { fails: number; lockedUntil: number }>();
+const sanitizePinLockField = (value: unknown, max: number): number => {
+  const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.ceil(n))) : 0;
+};
 const readPinLock = (emailKey: string): { fails: number; lockedUntil: number } => {
+  let stored = { fails: 0, lockedUntil: 0 };
   try {
     const parsed = JSON.parse(localStorage.getItem(pinLockKey(emailKey)) || 'null');
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-        Number.isFinite(parsed.fails) && Number.isFinite(parsed.lockedUntil)) {
-      // Sanitasi catatan korup: fails negatif/pecahan memberi jatah tebak
-      // ekstra, lockedUntil tahun jauh mengunci permanen. Batas sah:
-      // fails bilangan bulat 0..1000, kunci maks 15 menit dari sekarang.
-      return {
-        fails: Math.min(1000, Math.max(0, Math.floor(parsed.fails))),
-        lockedUntil: Math.min(Math.max(0, parsed.lockedUntil), Date.now() + 15 * 60 * 1000),
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      // Sanitasi tiap field terpisah: satu field korup (string/pecahan/
+      // negatif) dulu membuang seluruh catatan dan memberi jatah tebak
+      // baru. fails dibulatkan ke atas 0..1000, kunci maks 15 menit.
+      stored = {
+        fails: sanitizePinLockField(parsed.fails, 1000),
+        lockedUntil: sanitizePinLockField(parsed.lockedUntil, Date.now() + 15 * 60 * 1000),
       };
     }
-  } catch { /* catatan kunci korup: mulai dari nol */ }
-  return { fails: 0, lockedUntil: 0 };
+  } catch { /* catatan kunci korup: cadangan memori tetap dipakai */ }
+  const memory = pinLockMemory.get(emailKey) || { fails: 0, lockedUntil: 0 };
+  return {
+    fails: Math.max(stored.fails, memory.fails),
+    lockedUntil: Math.max(stored.lockedUntil, memory.lockedUntil),
+  };
 };
 const recordPinFailure = (emailKey: string): number => {
   const lock = readPinLock(emailKey);
-  const fails = lock.fails + 1;
+  const fails = Math.min(1000, lock.fails + 1);
   const lockedUntil = fails >= 5
     ? Date.now() + Math.min(15 * 60, 60 * 2 ** Math.floor((fails - 5) / 5)) * 1000
     : 0;
-  try { localStorage.setItem(pinLockKey(emailKey), JSON.stringify({ fails, lockedUntil })); } catch { /* abaikan */ }
+  pinLockMemory.set(emailKey, { fails, lockedUntil });
+  try { localStorage.setItem(pinLockKey(emailKey), JSON.stringify({ fails, lockedUntil })); } catch { /* memori tetap mengunci */ }
   return lockedUntil;
 };
 const clearPinFailures = (emailKey: string) => {
-  try { localStorage.removeItem(pinLockKey(emailKey)); } catch { /* abaikan */ }
+  pinLockMemory.delete(emailKey);
+  try { localStorage.removeItem(pinLockKey(emailKey)); } catch { /* coba tombstone */ }
+  try {
+    if (localStorage.getItem(pinLockKey(emailKey))) {
+      localStorage.setItem(pinLockKey(emailKey), JSON.stringify({ fails: 0, lockedUntil: 0 }));
+    }
+  } catch { /* abaikan */ }
 };
 
 interface PinModalProps {

@@ -102,19 +102,270 @@ const legacyStateBelongsTo = (emailKey: string): boolean => {
 };
 
 
+const isPlainRecord = (value: unknown): value is Record<string, any> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+// Netralkan state global legacy + buktikan: removeItem gagal dulu
+// meninggalkan state tanpa owner yang diklaim ulang akun berikutnya.
+const neutralizeLegacyState = (): boolean => {
+  try { localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY); } catch { /* coba tombstone */ }
+  try {
+    const raw = localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    if (!isPlainRecord(parsed) || !Object.keys(parsed).length) return true;
+  } catch { /* korup: coba tombstone di bawah */ }
+  try { localStorage.setItem(LEGACY_LOCAL_STORAGE_KEY, '{}'); } catch { return false; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY) || 'null');
+    return isPlainRecord(parsed) && !Object.keys(parsed).length;
+  } catch { return false; }
+};
 const ensureUniqueIds = <T extends { id: string }>(items: T[] | undefined, prefix: string): T[] => {
   if (!items || !Array.isArray(items)) return [];
   const seen = new Set<string>();
-  return items.map((item, idx) => {
-    if (!item.id || seen.has(item.id)) {
+  const out: T[] = [];
+  items.forEach((item, idx) => {
+    // Entri null/primitif/array dari impor korup dulu membuat
+    // ensureUniqueIds melempar di tengah restore (sebagian state sudah
+    // terganti, sebagian belum). Entri bukan objek dibuang, id bukan
+    // string/angka diganti, id angka dinormalkan string.
+    if (!isPlainRecord(item)) return;
+    const rawId = typeof item.id === 'string' || typeof item.id === 'number'
+      ? String(item.id).trim() : '';
+    if (!rawId || seen.has(rawId)) {
       const uniqueId = `${prefix}-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 7)}`;
       seen.add(uniqueId);
-      return { ...item, id: uniqueId };
+      out.push({ ...item, id: uniqueId } as T);
+      return;
     }
-    seen.add(item.id);
-    return item;
+    seen.add(rawId);
+    out.push(rawId === item.id ? item : { ...item, id: rawId } as T);
   });
+  return out;
 };
+// Bentuk impor wajib utuh sebelum setter mana pun jalan: field hadir
+// tetapi bukan daftar objek (atau paydayConfig bukan objek) dulu
+// mengosongkan sebagian data / mengganti sebagian lalu sukses palsu.
+const MAX_IMPORT_LIST = 100000;
+const plainListValid = (value: unknown): boolean =>
+  Array.isArray(value) && value.length <= MAX_IMPORT_LIST &&
+  value.every((x: unknown) => isPlainRecord(x));
+// Isi entri ikut divalidasi, bukan hanya "objek polos": entri {} atau
+// amount 1e999 (Infinity dari JSON.parse) dulu lolos impor/snapshot,
+// membuat total NaN/Infinity, render meledak, lalu hasil korup itu
+// tersimpan lokal + ter-sync cloud menimpa data sah. Field opsional
+// lama tetap boleh absen; yang hadir wajib tipe/angka masuk akal.
+const finiteNum = (v: unknown): boolean =>
+  typeof v === 'number' && Number.isFinite(v);
+// Finite saja tidak cukup: 1e308 + 1e308 = Infinity di total, dan
+// nominal negatif membalik arti type/planned/target. Batas 1e15 IDR
+// (seribu triliun) jauh di atas keuangan pribadi; jumlah 100 ribu
+// entri maksimum tetap finite.
+const MAX_MONEY = 1e15;
+const money = (v: unknown): boolean => finiteNum(v) && Math.abs(v as number) <= MAX_MONEY;
+const nonNegMoney = (v: unknown): boolean => money(v) && (v as number) >= 0;
+const optMoney = (r: any, k: string, nonNeg = false): boolean =>
+  !(k in r) || r[k] === undefined || (nonNeg ? nonNegMoney(r[k]) : money(r[k]));
+const isStr = (v: unknown, max = 10000): boolean =>
+  typeof v === 'string' && v.length <= max;
+const reqStr = (v: unknown, max = 500): boolean =>
+  isStr(v, max) && !!(v as string).trim();
+const optStr = (r: any, k: string, max = 10000): boolean =>
+  !(k in r) || r[k] === undefined || isStr(r[k], max);
+const optBool = (r: any, k: string): boolean =>
+  !(k in r) || r[k] === undefined || typeof r[k] === 'boolean';
+const validDateStr = (v: unknown): boolean => {
+  if (!isStr(v)) return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v as string);
+  if (!m || +m[1] < 1900 || +m[1] > 2200) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 &&
+    d.getUTCDate() === +m[3];
+};
+const validMonthStr = (v: unknown): boolean =>
+  isStr(v) && /^(19\d\d|20\d\d|21\d\d|2200)-(0[1-9]|1[0-2])$/.test(v as string);
+// Owner bersarang di entri/config: cadangan/snapshot ber-owner luar
+// cocok tetapi entri ber-owner akun lain/korup dulu ikut terimpor dan
+// ter-sync sebagai data akun ini.
+// Ejaan alias owner dinormalkan (owner_email/OwnerEmail/user_id/
+// emailAddress/createdBy/...): daftar persis enam ejaan dulu bisa
+// dilewati varian kapital/underscore, dan owner yang disembunyikan di
+// container metadata/profile/account/user tidak pernah dicek.
+const OWNER_ALIAS_KEYS = new Set(['owneremail', 'useremail', 'email', 'owner',
+  'userid', 'accountemail', 'ownerid', 'customeremail', 'profileemail',
+  'createdby', 'createdbyemail', 'accountowner', 'accountowneremail',
+  'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail']);
+const OWNER_CONTAINER_KEYS = new Set(['metadata', 'profile', 'account',
+  'user', 'ownerinfo', 'ownership', 'createdbyinfo']);
+const normOwnerKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+const hasOwnerAlias = (r: any): boolean => isPlainRecord(r) &&
+  Object.keys(r).some((k) => r[k] !== undefined &&
+    (OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+      (OWNER_CONTAINER_KEYS.has(normOwnerKey(k)) && hasOwnerAlias(r[k]))));
+const nestedOwnerOk = (r: any, emailKey?: string, depth = 0): boolean => {
+  if (!isPlainRecord(r) || depth > 3) return depth <= 3;
+  for (const k of Object.keys(r)) {
+    if (r[k] === undefined) continue;
+    const nk = normOwnerKey(k);
+    if (OWNER_ALIAS_KEYS.has(nk)) {
+      // Nilai owner berupa objek {email:...} diekstrak, bukan dibaca
+      // kanonis '' lalu lolos/ditolak membabi buta.
+      const v = isPlainRecord(r[k])
+        ? (r[k].email ?? r[k].ownerEmail ?? r[k].userEmail ?? r[k].id) : r[k];
+      if (!emailKey || canonicalEmailKey(v) !== emailKey) return false;
+    } else if (OWNER_CONTAINER_KEYS.has(nk) && isPlainRecord(r[k]) &&
+        !nestedOwnerOk(r[k], emailKey, depth + 1)) return false;
+  }
+  return true;
+};
+// Field ekstra di luar tipe aplikasi: string/object raksasa dulu ikut
+// tersimpan lokal + ter-sync cloud (kuota/payload bengkak, render bisa
+// meledak) karena validator hanya memeriksa field yang dikenal.
+// Ekstra primitif kecil (legacy) tetap boleh; ekstra bersarang/raksasa
+// ditolak. Berlaku entri, payday/notif, dan rule.
+const extraFieldsOk = (r: any, known: string[]): boolean =>
+  Object.keys(r).every((k) => known.includes(k) || r[k] === undefined ||
+    r[k] === null || typeof r[k] === 'boolean' ||
+    (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
+    (typeof r[k] === 'string' && r[k].length <= 500));
+const entryValidators: Record<string, (r: any) => boolean> = {
+  accounts: (r) => reqStr(r.name) && ['asset', 'liability'].includes(r.category) &&
+    ['checking', 'savings', 'investment', 'cash', 'credit_card', 'mortgage',
+      'student_loan', 'auto_loan', 'personal_loan'].includes(r.type) &&
+    money(r.balance) &&
+    (!( 'apr' in r) || r.apr === undefined ||
+      (finiteNum(r.apr) && r.apr >= 0 && r.apr <= 1000)) &&
+    optMoney(r, 'minPayment', true) && optMoney(r, 'creditLimit', true) &&
+    optStr(r, 'institution', 500) && optStr(r, 'notes') &&
+    optStr(r, 'updatedAt', 100),
+  budgetCategories: (r) => ['Pemasukan', 'Tagihan Tetap', 'Pengeluaran Variabel',
+      'Pos Sinking Fund', 'Pelunasan Utang', 'Tabungan & Investasi'].includes(r.group) &&
+    reqStr(r.name) && nonNegMoney(r.planned) && optMoney(r, 'actual', true) &&
+    optStr(r, 'icon', 100),
+  bills: (r) => reqStr(r.name) && nonNegMoney(r.amount) &&
+    Number.isInteger(r.dueDate) && r.dueDate >= 1 && r.dueDate <= 31 &&
+    reqStr(r.category) && reqStr(r.accountId) && optBool(r, 'isPaid') &&
+    optBool(r, 'autoPay') &&
+    (!('recurringFrequency' in r) || r.recurringFrequency === undefined ||
+      ['monthly', 'weekly', 'yearly'].includes(r.recurringFrequency)) &&
+    optStr(r, 'notes') && optStr(r, 'paidTransactionId', 500) &&
+    optStr(r, 'paidAt', 100),
+  sinkingFunds: (r) => reqStr(r.name) && nonNegMoney(r.targetAmount) &&
+    nonNegMoney(r.currentAmount) && nonNegMoney(r.monthlyContrib) &&
+    (r.targetDate === '' || validDateStr(r.targetDate)) &&
+    reqStr(r.category) && optStr(r, 'icon', 100) && optStr(r, 'notes'),
+  transactions: (r) => validDateStr(r.date) && nonNegMoney(r.amount) &&
+    ['expense', 'income', 'transfer', 'sinking_fund'].includes(r.type) &&
+    reqStr(r.category) && reqStr(r.accountId) && reqStr(r.payee) &&
+    (!('status' in r) || r.status === undefined ||
+      ['cleared', 'pending'].includes(r.status)) &&
+    optStr(r, 'subcategory', 500) && optStr(r, 'notes') &&
+    optStr(r, 'sinkingFundId', 500) &&
+    (!('tags' in r) || r.tags === undefined ||
+      (Array.isArray(r.tags) && r.tags.length <= 100 &&
+        r.tags.every((t: unknown) => isStr(t, 100)))),
+  netWorthSnapshots: (r) => validMonthStr(r.date) &&
+    nonNegMoney(r.totalAssets) && nonNegMoney(r.totalLiabilities) &&
+    money(r.netWorth) &&
+    Math.abs((r.totalAssets - r.totalLiabilities) - r.netWorth) <= 1 &&
+    optStr(r, 'notes'),
+  investments: (r) => ['logam_mulia', 'saham', 'reksadana', 'obligasi'].includes(r.category) &&
+    reqStr(r.name) &&
+    finiteNum(r.quantity) && r.quantity >= 0 && r.quantity <= 1e12 &&
+    nonNegMoney(r.averageBuyPrice) && optMoney(r, 'currentPrice', true) &&
+    optStr(r, 'ticker', 50) && optStr(r, 'lastUpdated', 100),
+};
+const paydayConfigValid = (cfg: unknown, emailKey?: string): boolean =>
+  isPlainRecord(cfg) && nestedOwnerOk(cfg, emailKey) &&
+  // rules WAJIB daftar: paydayConfig {} dulu lolos lalu rules.forEach
+  // meledak di pembagian gajian/render payday.
+  plainListValid(cfg.rules) &&
+  (cfg.rules as any[]).every((rule) => nestedOwnerOk(rule, emailKey) &&
+    reqStr(rule.categoryId) && reqStr(rule.categoryName) &&
+    ((rule.type === 'percent' && finiteNum(rule.value) &&
+        rule.value >= 0 && rule.value <= 100) ||
+      (rule.type === 'fixed' && nonNegMoney(rule.value)))) &&
+  (!('frequency' in cfg) || cfg.frequency === undefined ||
+    ['weekly', 'biweekly', 'semimonthly', 'monthly'].includes(cfg.frequency)) &&
+  (!('nextDate' in cfg) || cfg.nextDate === undefined || cfg.nextDate === '' ||
+    validDateStr(cfg.nextDate)) &&
+  optMoney(cfg, 'expectedIncome', true) &&
+  extraFieldsOk(cfg, ['frequency', 'nextDate', 'expectedIncome', 'rules',
+    ...Object.keys(cfg).filter((k) => OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+      OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))]) &&
+  (cfg.rules as any[]).every((rule) => extraFieldsOk(rule,
+    ['id', 'categoryId', 'categoryName', 'type', 'value',
+      ...Object.keys(rule).filter((k) => OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+        OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))]));
+const notificationSettingsValid = (cfg: unknown, emailKey?: string): boolean =>
+  isPlainRecord(cfg) && nestedOwnerOk(cfg, emailKey) &&
+  optStr(cfg, 'telegramChatId') && optStr(cfg, 'telegramUsername') &&
+  optStr(cfg, 'telegramFirstName') && optStr(cfg, 'telegramLinkedAt') &&
+  optBool(cfg, 'telegramEnabled') && optBool(cfg, 'pushEnabled') &&
+  optBool(cfg, 'dailyReminderEnabled') && optStr(cfg, 'dailyReminderNote') &&
+  optStr(cfg, 'dailyReminderTime') &&
+  (!('dueReminderDays' in cfg) || cfg.dueReminderDays === undefined ||
+    (Number.isInteger(cfg.dueReminderDays) && cfg.dueReminderDays >= 0 &&
+      cfg.dueReminderDays <= 366)) &&
+  extraFieldsOk(cfg, ['telegramChatId', 'telegramUsername', 'telegramFirstName',
+    'telegramLinkedAt', 'telegramEnabled', 'pushEnabled', 'dueReminderDays',
+    'dailyReminderNote', 'dailyReminderTime', 'dailyReminderEnabled',
+    ...Object.keys(cfg).filter((k) => OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+      OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))]);
+const ENTRY_KNOWN_KEYS: Record<string, string[]> = {
+  accounts: ['id', 'name', 'category', 'type', 'balance', 'institution', 'apr', 'minPayment', 'creditLimit', 'notes', 'updatedAt'],
+  budgetCategories: ['id', 'group', 'name', 'planned', 'actual', 'icon'],
+  bills: ['id', 'name', 'amount', 'dueDate', 'category', 'accountId', 'isPaid', 'autoPay', 'recurringFrequency', 'notes', 'paidTransactionId', 'paidAt'],
+  sinkingFunds: ['id', 'name', 'targetAmount', 'currentAmount', 'targetDate', 'category', 'icon', 'monthlyContrib', 'notes'],
+  transactions: ['id', 'date', 'amount', 'type', 'category', 'subcategory', 'accountId', 'payee', 'notes', 'status', 'tags', 'sinkingFundId'],
+  netWorthSnapshots: ['id', 'date', 'totalAssets', 'totalLiabilities', 'netWorth', 'notes'],
+  investments: ['id', 'category', 'name', 'ticker', 'quantity', 'averageBuyPrice', 'currentPrice', 'lastUpdated'],
+};
+const entryOk = (field: string, r: any, emailKey?: string): boolean =>
+  nestedOwnerOk(r, emailKey) && entryValidators[field](r) &&
+  extraFieldsOk(r, [...ENTRY_KNOWN_KEYS[field],
+    ...Object.keys(r).filter((k) => OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+      OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))]);
+const importShapeValid = (data: unknown, emailKey?: string): boolean => {
+  if (!isPlainRecord(data)) return false;
+  // Owner top-level ejaan lain (userEmail/email/userId/...) berakun
+  // lain dulu lolos karena hanya ownerEmail yang dicek pemanggil.
+  if (!nestedOwnerOk(data, emailKey)) return false;
+  const listFields = Object.keys(entryValidators);
+  for (const field of listFields) {
+    if (field in data && data[field] !== undefined &&
+        (!plainListValid(data[field]) ||
+          !(data[field] as any[]).every((r) => entryOk(field, r, emailKey)))) {
+      return false;
+    }
+  }
+  if ('paydayConfig' in data && data.paydayConfig !== undefined &&
+      !paydayConfigValid(data.paydayConfig, emailKey)) return false;
+  if ('notificationSettings' in data && data.notificationSettings !== undefined &&
+      !notificationSettingsValid(data.notificationSettings, emailKey)) return false;
+  return listFields.some((field) => Array.isArray(data[field])) ||
+    isPlainRecord(data.paydayConfig);
+};
+// State lokal lama yang entri-nya korup ({} / angka Infinity / tanggal
+// mustahil) dibuang per entri saat load, bukan membuat dashboard crash
+// atau total NaN; entri sah lama tetap utuh.
+const validSavedEntries = (field: string, items: unknown, emailKey: string): any[] =>
+  Array.isArray(items)
+    ? items.filter((r) => isPlainRecord(r) && entryOk(field, r, emailKey))
+    : [];
+// Owner HADIR tetapi kosong/rusak bukan "tanpa owner": cek lama
+// (!record.ownerEmail || cocok) membuat state/snapshot ber-owner korup
+// diperlakukan milik siapa pun yang sedang masuk. Hanya owner absen
+// yang boleh jalur lama; owner hadir wajib cocok persis se-inbox.
+const ownerAbsentOrMatches = (record: any, emailKey: string): boolean =>
+  // Identitas kosong tidak boleh "cocok" dengan owner korup (kanonis
+  // keduanya ''): tanpa identitas tidak ada snapshot/state yang sah.
+  !!emailKey && isPlainRecord(record) && nestedOwnerOk(record, emailKey);
+const legacyOwnerProven = (record: any, emailKey: string): boolean =>
+  !!emailKey && isPlainRecord(record) &&
+  (hasOwnerAlias(record)
+    ? nestedOwnerOk(record, emailKey)
+    : legacyStateBelongsTo(emailKey));
 
 
 const BillingView = () => {
@@ -250,7 +501,18 @@ export default function DashboardApp() {
         const parsed = JSON.parse(scoped);
         // State ber-owner akun lain (salinan/korup) tidak ditampilkan.
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-            (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identityKey)) return parsed;
+            ownerAbsentOrMatches(parsed, identityKey)) {
+          // Salinan global legacy terbukti milik akun ini jangan
+          // ditinggalkan untuk diklaim ulang akun berikutnya.
+          try {
+            const legacy = JSON.parse(localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY) || 'null');
+            if (isPlainRecord(legacy) && Object.keys(legacy).length &&
+legacyOwnerProven(legacy, identityKey)) {
+              neutralizeLegacyState();
+            }
+          } catch { /* legacy korup: tidak termigrasi, biarkan */ }
+          return parsed;
+        }
         return null;
       }
       // Migrasi state global lama hanya bila terbukti milik akun ini
@@ -262,14 +524,21 @@ export default function DashboardApp() {
         if (legacy) {
           const parsed = JSON.parse(legacy);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-              (!parsed.ownerEmail || canonicalEmailKey(parsed.ownerEmail) === identityKey)) {
+              ownerAbsentOrMatches(parsed, identityKey)) {
             try {
-              localStorage.setItem(stateStorageKey(identityKey), JSON.stringify({ ...parsed, ownerEmail: getUserId() }));
-              // Kunci global dihapus sesudah migrasi terbukti: bukti
+              const scopedValue = JSON.stringify({ ...parsed, ownerEmail: getUserId() });
+              localStorage.setItem(stateStorageKey(identityKey), scopedValue);
+              if (localStorage.getItem(stateStorageKey(identityKey)) !== scopedValue) {
+                throw new Error('migrasi state tidak terbaca kembali');
+              }
+              // Kunci global dinetralkan sesudah migrasi terbukti: bukti
               // hanya profil/subscription saat ini, jadi state legacy
               // tanpa owner yang tertinggal akan diklaim ulang akun
               // berikutnya sesudah profil/subscription berganti miliknya.
-              localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+              // Netralisasi mustahil = jangan tambah salinan scoped kedua.
+              if (!neutralizeLegacyState()) {
+                try { localStorage.removeItem(stateStorageKey(identityKey)); } catch { /* abaikan */ }
+              }
             } catch { /* migrasi gagal: state lama tetap terbaca sesi ini */ }
             return parsed;
           }
@@ -340,15 +609,17 @@ export default function DashboardApp() {
     };
   }, [activeThemeMeta.id, activeThemeMeta.isDark]);
 
-  const [accounts, setAccounts] = useState<Account[]>(() => ensureUniqueIds(savedState?.accounts || INITIAL_ACCOUNTS, 'acc'));
-  const [budgetCategories, setBudgetCategories] = useState<BudgetCategory[]>(() => ensureUniqueIds(savedState?.budgetCategories || INITIAL_BUDGET_CATEGORIES, 'cat'));
-  const [bills, setBills] = useState<Bill[]>(() => ensureUniqueIds(savedState?.bills || INITIAL_BILLS, 'bill'));
-  const [sinkingFunds, setSinkingFunds] = useState<SinkingFund[]>(() => ensureUniqueIds(savedState?.sinkingFunds || INITIAL_SINKING_FUNDS, 'sf'));
-  const [transactions, setTransactions] = useState<Transaction[]>(() => ensureUniqueIds(savedState?.transactions || INITIAL_TRANSACTIONS, 'tx'));
-  const [paydayConfig, setPaydayConfig] = useState<PaydayConfig>(savedState?.paydayConfig || INITIAL_PAYDAY_CONFIG);
-  const [netWorthSnapshots, setNetWorthSnapshots] = useState<NetWorthSnapshot[]>(() => ensureUniqueIds(savedState?.netWorthSnapshots || INITIAL_NET_WORTH_SNAPSHOTS, 'nw'));
-  const [investments, setInvestments] = useState<Investment[]>(() => ensureUniqueIds(savedState?.investments || INITIAL_INVESTMENTS, 'inv'));
-  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(savedState?.notificationSettings || INITIAL_NOTIFICATION_SETTINGS);
+  const [accounts, setAccounts] = useState<Account[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.accounts) ? validSavedEntries('accounts', savedState.accounts, identityKey) : INITIAL_ACCOUNTS, 'acc'));
+  const [budgetCategories, setBudgetCategories] = useState<BudgetCategory[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.budgetCategories) ? validSavedEntries('budgetCategories', savedState.budgetCategories, identityKey) : INITIAL_BUDGET_CATEGORIES, 'cat'));
+  const [bills, setBills] = useState<Bill[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.bills) ? validSavedEntries('bills', savedState.bills, identityKey) : INITIAL_BILLS, 'bill'));
+  const [sinkingFunds, setSinkingFunds] = useState<SinkingFund[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.sinkingFunds) ? validSavedEntries('sinkingFunds', savedState.sinkingFunds, identityKey) : INITIAL_SINKING_FUNDS, 'sf'));
+  const [transactions, setTransactions] = useState<Transaction[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.transactions) ? validSavedEntries('transactions', savedState.transactions, identityKey) : INITIAL_TRANSACTIONS, 'tx'));
+  const [paydayConfig, setPaydayConfig] = useState<PaydayConfig>(
+    paydayConfigValid(savedState?.paydayConfig, identityKey)
+      ? savedState.paydayConfig : INITIAL_PAYDAY_CONFIG);
+  const [netWorthSnapshots, setNetWorthSnapshots] = useState<NetWorthSnapshot[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.netWorthSnapshots) ? validSavedEntries('netWorthSnapshots', savedState.netWorthSnapshots, identityKey) : INITIAL_NET_WORTH_SNAPSHOTS, 'nw'));
+  const [investments, setInvestments] = useState<Investment[]>(() => ensureUniqueIds(savedState && Array.isArray(savedState.investments) ? validSavedEntries('investments', savedState.investments, identityKey) : INITIAL_INVESTMENTS, 'inv'));
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(notificationSettingsValid(savedState?.notificationSettings, identityKey) ? savedState.notificationSettings : INITIAL_NOTIFICATION_SETTINGS);
   const [marketPrices, setMarketPrices] = useState<Record<string, { price: number, loading: boolean }>>({});
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
@@ -371,25 +642,38 @@ export default function DashboardApp() {
   const applyServerStateSnapshot = React.useCallback((s: any, updatedAt?: string): boolean => {
     // Snapshot cloud ber-owner akun lain (respons tertukar/racun) tidak
     // boleh menimpa state akun yang sedang masuk.
-    if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
-    if (s.ownerEmail && canonicalEmailKey(s.ownerEmail) !== identityKey) return false;
+    if (!isPlainRecord(s)) return false;
+    // Owner hadir korup/kosong dulu lolos (cek hanya bila truthy), dan
+    // snapshot korup/parsial (field bukan daftar, hanya tema) dulu
+    // mengosongkan seluruh keuangan ke INITIAL/[] lalu ter-sync balik.
+    if (!ownerAbsentOrMatches(s, identityKey)) return false;
+    if (!importShapeValid(s, identityKey)) return false;
     skipNextCloudPushRef.current = true;
-    const syncedTheme = normalizeThemeMode(s.themeMode);
-    persistThemeMode(syncedTheme, identityKey);
-    setThemeModeState(syncedTheme);
+    // Snapshot parsial tanpa themeMode dulu mereset tema user ke
+    // default (normalizeThemeMode(undefined)) dan menyimpannya.
+    if (s.themeMode) {
+      const syncedTheme = normalizeThemeMode(s.themeMode);
+      persistThemeMode(syncedTheme, identityKey);
+      setThemeModeState(syncedTheme);
+    }
     if (s.accentColor) setAccentColorState(normalizeAccent(s.accentColor).id);
     if (s.language) setLanguage(normalizeLanguage(s.language));
-    setAccounts(ensureUniqueIds(s.accounts || INITIAL_ACCOUNTS, "acc"));
-    setBudgetCategories(ensureUniqueIds(s.budgetCategories || INITIAL_BUDGET_CATEGORIES, "cat"));
-    setBills(ensureUniqueIds(s.bills || INITIAL_BILLS, "bill"));
-    setSinkingFunds(ensureUniqueIds(s.sinkingFunds || INITIAL_SINKING_FUNDS, "sf"));
-    setTransactions(ensureUniqueIds(s.transactions || INITIAL_TRANSACTIONS, "tx"));
-    setPaydayConfig(s.paydayConfig || INITIAL_PAYDAY_CONFIG);
-    setNetWorthSnapshots(ensureUniqueIds(s.netWorthSnapshots || INITIAL_NET_WORTH_SNAPSHOTS, "nw"));
-    setInvestments(ensureUniqueIds(s.investments || INITIAL_INVESTMENTS, "inv"));
-    setNotificationSettings(s.notificationSettings || INITIAL_NOTIFICATION_SETTINGS);
+    // Snapshot parsial hanya mengganti field yang benar hadir; field
+    // absen mempertahankan data lokal, bukan direset ke INITIAL.
+    if (Array.isArray(s.accounts)) setAccounts(ensureUniqueIds(s.accounts, "acc"));
+    if (Array.isArray(s.budgetCategories)) setBudgetCategories(ensureUniqueIds(s.budgetCategories, "cat"));
+    if (Array.isArray(s.bills)) setBills(ensureUniqueIds(s.bills, "bill"));
+    if (Array.isArray(s.sinkingFunds)) setSinkingFunds(ensureUniqueIds(s.sinkingFunds, "sf"));
+    if (Array.isArray(s.transactions)) setTransactions(ensureUniqueIds(s.transactions, "tx"));
+    if (isPlainRecord(s.paydayConfig)) setPaydayConfig(s.paydayConfig);
+    if (Array.isArray(s.netWorthSnapshots)) setNetWorthSnapshots(ensureUniqueIds(s.netWorthSnapshots, "nw"));
+    if (Array.isArray(s.investments)) setInvestments(ensureUniqueIds(s.investments, "inv"));
+    if (isPlainRecord(s.notificationSettings)) setNotificationSettings(s.notificationSettings);
     if (updatedAt) {
-      lastServerUpdatedAtRef.current = updatedAt;
+      const t = new Date(updatedAt).getTime();
+      if (Number.isFinite(t) && t <= Date.now() + 5 * 60 * 1000) {
+        lastServerUpdatedAtRef.current = new Date(t).toISOString();
+      }
     }
     return true;
   }, [identityKey, setLanguage]);
@@ -1082,7 +1366,11 @@ export default function DashboardApp() {
       showToast('Akun berubah, impor dibatalkan. Ulangi dari akun yang sedang masuk.');
       return false;
     }
-    if (importedData && 'ownerEmail' in importedData &&
+    if (!importShapeValid(importedData, identityKey)) {
+      showToast('Struktur file cadangan rusak, tidak ada data yang diganti.');
+      return false;
+    }
+    if ('ownerEmail' in importedData &&
         canonicalEmailKey(importedData.ownerEmail) !== identityKey) {
       showToast('Cadangan ini milik akun lain, tidak diimpor ke akun ini.');
       return false;
@@ -1111,9 +1399,8 @@ export default function DashboardApp() {
           try {
             const legacy = JSON.parse(localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY) || 'null');
             if (legacy && typeof legacy === 'object' &&
-                ((legacy.ownerEmail && canonicalEmailKey(legacy.ownerEmail) === identityKey) ||
-                 (!legacy.ownerEmail && legacyStateBelongsTo(identityKey)))) {
-              localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+legacyOwnerProven(legacy, identityKey)) {
+              neutralizeLegacyState();
             }
           } catch { /* state lama korup: biarkan, tidak termigrasi */ }
         }

@@ -87,6 +87,7 @@ import { parsePagination, paginate } from './server/pagination';
 import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, otpIdentityEmail, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
+import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, clearAdminSessionCookieHeader, readAdminSessionCookie, effectiveWhitelistRules } from './server/adminSession';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -797,12 +798,17 @@ async function startServer() {
   // - Secret 2FA disimpan terenkripsi di database, tidak pernah ditampilkan
   //   ulang setelah enrollment selesai dan tidak pernah dicatat ke log.
   const fallbackAdminSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_PASSWORD || process.env.DATABASE_URL || '').trim();
-  const ADMIN_AUTH_TOKEN = (process.env.ADMIN_SESSION_SECRET || '').trim()
-    || (fallbackAdminSeed
-      ? crypto.createHmac('sha256', fallbackAdminSeed).update('portal_uang_admin_session_v1').digest('hex')
-      : crypto.randomBytes(32).toString('hex'));
+  // Kunci sesi TIDAK boleh acak per proses: restart/deploy Altare dulu
+  // meng-logout admin tiap kali. Tanpa ADMIN_SESSION_SECRET env, secret
+  // dibuat sekali dan disimpan persisten di Supabase (adminSession.ts).
+  // Token lama yang ditandatangani kunci turunan env tetap diterima
+  // sebagai kunci legacy sampai kedaluwarsa alaminya.
+  const legacyAdminTokenKey = fallbackAdminSeed
+    ? crypto.createHmac('sha256', fallbackAdminSeed).update('portal_uang_admin_session_v1').digest('hex')
+    : '';
+  const getAdminAuthToken = () => resolveAdminSessionSecret(pool);
   const adminSecretSeed = (process.env.ENCRYPTION_KEY || process.env.ADMIN_SESSION_SECRET || fallbackAdminSeed).trim()
-    || ADMIN_AUTH_TOKEN;
+    || legacyAdminTokenKey;
   // Sesi admin bertanda tangan + kedaluwarsa. Durasi dari pengaturan
   // dashboard admin (Supabase), berlaku login berikutnya. Token lama
   // deterministik tanpa kedaluwarsa tidak lagi diterima: admin wajib
@@ -839,23 +845,43 @@ async function startServer() {
   };
   const issueAdminToken = async (email: string) => {
     const cfg = await loadSessionSettings(pool);
-    const exp = Date.now() + cfg.adminMinutes * 60e3;
+    const ttlMs = cfg.adminMinutes * 60e3;
+    const secret = await getAdminAuthToken();
+    const signed = signAdminToken(secret, email, ttlMs);
+    // signAdminToken (adminSession.ts) tidak mendukung klaim tambahan,
+    // jadi tv versi sesi (admin_session_state) disisipkan di sini dengan
+    // format tanda tangan yang sama persis (HMAC 'admin-session:<payload>'
+    // memakai secret persisten yang sama): jti/exp dari signAdminToken
+    // dipertahankan, verifyAdminTokenWithSecret tetap memvalidasi token
+    // ini, dan bump versi (revoke-all/kode pemulihan/logout) tetap
+    // membatalkan token ini seperti sebelumnya.
     const tv = await loadAdminSessionVersion();
-    const payload = Buffer.from(JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true, tv, jti: crypto.randomUUID() })).toString('base64url');
-    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
-    return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), adminMinutes: cfg.adminMinutes };
+    const claims = JSON.parse(Buffer.from(signed.token.split('.')[0], 'base64url').toString('utf8'));
+    const payload = Buffer.from(JSON.stringify({ ...claims, tv })).toString('base64url');
+    const sig = crypto.createHmac('sha256', secret).update(`admin-session:${payload}`).digest('base64url');
+    const token = `${payload}.${sig}`;
+    return { token, expiresAt: signed.expiresAt, adminMinutes: cfg.adminMinutes, cookie: adminSessionCookieHeader(token, ttlMs) };
   };
-  const verifyAdminToken = async (raw: string): Promise<{ email: string; exp: number } | null> => {
-    const [payload, sig] = String(raw || '').split('.');
-    if (!payload || !sig) return null;
-    const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`admin-session:${payload}`).digest('base64url');
-    if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
-    try {
-      const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-      if (d.scope !== 'admin' || d.twoFactor !== true || !d.exp || Date.now() > d.exp) return null;
-      if (Number(d.tv) !== await loadAdminSessionVersion()) return null;
-      return { email: String(d.email || ''), exp: d.exp };
-    } catch { return null; }
+  const verifyAdminToken = async (raw: string): Promise<{ email: string; exp: number; jti: string } | null> => {
+    const secret = await getAdminAuthToken();
+    // verifyAdminTokenWithSecret memeriksa tanda tangan (secret persisten,
+    // atau kunci legacy turunan env untuk token lama), scope, 2FA, dan
+    // kedaluwarsa. Galat DB saat mengambil secret/revocation diteruskan
+    // ke pemanggil (middleware menjawab 503 retryable, bukan logout).
+    const session = verifyAdminTokenWithSecret(secret, raw)
+      || (legacyAdminTokenKey && legacyAdminTokenKey !== secret
+        ? verifyAdminTokenWithSecret(legacyAdminTokenKey, raw)
+        : null);
+    if (!session) return null;
+    // tv wajib cocok dengan versi sesi terkini: token tanpa tv (sebelum
+    // revocation versi) ditolak, dan bump versi membatalkan semua token
+    // lama sekaligus. Payload dibaca hanya setelah tanda tangannya
+    // terverifikasi di atas.
+    let tv: unknown;
+    try { tv = JSON.parse(Buffer.from(String(raw).split('.')[0], 'base64url').toString('utf8'))?.tv; } catch { return null; }
+    if (Number(tv) !== await loadAdminSessionVersion()) return null;
+    if (await isAdminTokenRevoked(pool, session.jti)) return null;
+    return session;
   };
   // Anti-replay TOTP: kode yang sama tidak bisa dipakai dua kali dalam
   // jendela validasinya. Klaim atomik per langkah waktu di Supabase.
@@ -1002,16 +1028,16 @@ async function startServer() {
   // Token enrollment jangka pendek untuk alur bootstrap: membuktikan
   // pemegangnya baru saja membuat kredensial admin pertama / login dengan
   // password yang benar, tanpa memberi token dashboard sebelum 2FA aktif.
-  const makeEnrollmentToken = (email: string): string => {
+  const makeEnrollmentToken = async (email: string): Promise<string> => {
     const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 15 * 60 * 1000 })).toString('base64url');
-    const sig = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
+    const sig = crypto.createHmac('sha256', await getAdminAuthToken()).update(`enroll:${payload}`).digest('base64url');
     return `${payload}.${sig}`;
   };
-  const readEnrollmentToken = (token: string): string | null => {
+  const readEnrollmentToken = async (token: string): Promise<string | null> => {
     try {
       const [payload, sig] = String(token || '').split('.');
       if (!payload || !sig) return null;
-      const expected = crypto.createHmac('sha256', ADMIN_AUTH_TOKEN).update(`enroll:${payload}`).digest('base64url');
+      const expected = crypto.createHmac('sha256', await getAdminAuthToken()).update(`enroll:${payload}`).digest('base64url');
       if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (!data.email || Number(data.exp) < Date.now()) return null;
@@ -1095,7 +1121,10 @@ async function startServer() {
   };
 
   const isClientIpAllowed = (clientIps: string[], state: WhitelistState): boolean => {
-    const rules = getEffectiveWhitelistRules(state);
+    const { rules, ignoredPrivateOnly } = effectiveWhitelistRules(getEffectiveWhitelistRules(state));
+    if (ignoredPrivateOnly) {
+      console.warn('[Admin Whitelist] Aturan whitelist hanya berisi IP privat/loopback (alamat proxy) dan diabaikan agar pemilik tidak terkunci. Perbarui whitelist dengan IP publik di menu Keamanan.');
+    }
     if (rules.length === 0) return true;
     if (clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost')) return true;
     return ipMatchesAnyRule(clientIps, rules);
@@ -1176,7 +1205,7 @@ async function startServer() {
       return res.json({
         success: true,
         needs2faEnrollment: true,
-        enrollmentToken: makeEnrollmentToken(cleanEmail),
+        enrollmentToken: await makeEnrollmentToken(cleanEmail),
         qrCodeUrl,
         manualKey,
       });
@@ -1194,11 +1223,17 @@ async function startServer() {
         if (fw.retryAfterSec) res.setHeader('Retry-After', String(fw.retryAfterSec));
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
       }
+      const clientIps = extractClientIps(req);
       const whitelist = await loadWhitelistState();
-      if (!isClientIpAllowed(extractClientIps(req), whitelist)) {
-        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+      // isClientIpAllowed menerapkan effectiveWhitelistRules (aturan
+      // privat/loopback saja diabaikan agar pemilik tidak terkunci).
+      if (!isClientIpAllowed(clientIps, whitelist)) {
+        console.warn(`[Admin Enrollment Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
+        const f = await recordLoginFailure('admin', req, '', 'ip_not_whitelisted');
+        await firewallSleep(f.delayMs);
+        return res.status(403).json({ success: false, code: 'ip_not_whitelisted', error: `Enrollment 2FA admin diblokir whitelist IP: IP kamu saat ini (${clientIps[0] || 'tidak terdeteksi'}) belum terdaftar. Tambahkan IP ini di menu Keamanan & Whitelist IP dari jaringan yang sudah diizinkan, atau nonaktifkan whitelist. Kode Authenticator kamu belum diperiksa.` });
       }
-      const email = readEnrollmentToken(String(req.body?.enrollmentToken || ''));
+      const email = await readEnrollmentToken(String(req.body?.enrollmentToken || ''));
       if (!email) {
         return res.status(401).json({ success: false, error: 'Sesi enrollment kedaluwarsa. Login kembali untuk melanjutkan enrollment 2FA.' });
       }
@@ -1216,6 +1251,7 @@ async function startServer() {
         }
       } catch { /* enrollment tetap sah */ }
       const issuedBoot = await issueAdminToken(email);
+      res.setHeader('Set-Cookie', issuedBoot.cookie);
       return res.json({ success: true, token: issuedBoot.token, expiresAt: issuedBoot.expiresAt, recoveryCodes: result.recoveryCodes, alreadyEnabled: Boolean(result.alreadyEnabled) });
     } catch (err: any) {
       console.error('[2FA enrollment] gagal:', err?.code || err?.message || 'unknown');
@@ -1237,7 +1273,7 @@ async function startServer() {
         console.warn(`[Admin Login Blocked] Client IP [${clientIps.join(', ')}] not in whitelist`);
         const f = await recordLoginFailure('admin', req, String(req.body?.email || ''), 'ip_not_whitelisted');
         await firewallSleep(f.delayMs);
-        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+        return res.status(403).json({ success: false, code: 'ip_not_whitelisted', error: `Login admin diblokir whitelist IP: IP kamu saat ini (${clientIps[0] || 'tidak terdeteksi'}) belum terdaftar. Tambahkan IP ini di menu Keamanan & Whitelist IP dari jaringan yang sudah diizinkan, atau nonaktifkan whitelist. Email/password/kode 2FA kamu belum diperiksa.` });
       }
 
       const { email, password, twoFactor } = req.body || {};
@@ -1268,7 +1304,7 @@ async function startServer() {
       if (!credentialsValid) {
         const f = await recordLoginFailure('admin', req, cleanEmail, 'bad_credentials');
         await firewallSleep(f.delayMs);
-        return res.status(401).json({ success: false, error: 'Invalid credentials or IP not whitelisted.' });
+        return res.status(401).json({ success: false, code: 'bad_credentials', error: 'Email atau password admin tidak cocok. Periksa lagi lalu coba kembali — whitelist IP kamu sudah lolos, yang belum cocok kredensialnya.' });
       }
 
       const totp = await getEffectiveTotp();
@@ -1280,7 +1316,7 @@ async function startServer() {
         return res.json({
           success: true,
           needs2faEnrollment: true,
-          enrollmentToken: makeEnrollmentToken(cleanEmail),
+          enrollmentToken: await makeEnrollmentToken(cleanEmail),
           qrCodeUrl,
           manualKey,
         });
@@ -1290,6 +1326,7 @@ async function startServer() {
       if (verifyTotpCode(totp.secret, code) && await claimTotpCode(totp.secret, code)) {
         await recordLoginSuccess('admin', req, cleanEmail);
         const issued = await issueAdminToken(cleanEmail);
+        res.setHeader('Set-Cookie', issued.cookie);
         return res.json({ success: true, token: issued.token, expiresAt: issued.expiresAt, totpEnabled: true });
       }
       // Kode pemulihan sekali pakai (hanya untuk secret dari enrollment DB).
@@ -1305,6 +1342,7 @@ async function startServer() {
           await bumpAdminSessionVersion().catch(() => {});
           await recordLoginSuccess('admin', req, cleanEmail);
           const issuedRec = await issueAdminToken(cleanEmail);
+          res.setHeader('Set-Cookie', issuedRec.cookie);
           return res.json({ success: true, token: issuedRec.token, expiresAt: issuedRec.expiresAt, totpEnabled: true, usedRecoveryCode: true });
         }
       }
@@ -1312,21 +1350,40 @@ async function startServer() {
       await firewallSleep(f2.delayMs);
       return res.status(401).json({ success: false, error: 'Kode 2FA tidak valid. Masukkan kode 6 digit dari aplikasi Authenticator atau kode pemulihan.' });
     } catch (err: any) {
-      console.error('Login error:', err);
-      res.status(500).json({ success: false, error: 'Internal server error.' });
+      console.error('[Admin Login] gagal:', err?.code || err?.message || 'unknown');
+      res.status(503).json({ success: false, retryable: true, error: 'Server/database sedang memuat ulang (restart/deploy). Kredensial kamu belum tentu salah — tunggu beberapa detik lalu login lagi dengan kode Authenticator terbaru.' });
     }
   });
 
   const adminAuthMiddleware = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-    const session = await verifyAdminToken(raw);
-    if (session) {
-      (req as any).adminSession = session;
-      next();
-    } else {
-      res.status(401).json({ success: false, error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
+    const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+      || readAdminSessionCookie(req.headers.cookie);
+    try {
+      const session = raw ? await verifyAdminToken(raw) : null;
+      if (session) {
+        (req as any).adminSession = session;
+        (req as any).adminRawToken = raw;
+        return next();
+      }
+    } catch (err: any) {
+      // Supabase sesaat tidak terjangkau bukan berarti sesi berakhir:
+      // jangan paksa logout, minta klien mencoba lagi.
+      console.error('[Admin Session] verifikasi gagal sesaat:', err?.code || err?.message || 'unknown');
+      return res.status(503).json({ success: false, retryable: true, error: 'Server sedang memuat ulang sesi admin. Tunggu beberapa detik lalu coba lagi — kamu tidak perlu login ulang.' });
     }
+    return res.status(401).json({ success: false, code: 'admin_session_expired', error: 'Sesi admin kedaluwarsa atau belum login 2FA. Login kembali dengan kode Authenticator 6 digit.', sessionExpired: true });
   };
+
+  // Logout mencabut token ini secara persisten di Supabase (jti) +
+  // menaikkan versi sesi (semua token admin lama batal, perilaku lama)
+  // + hapus cookie.
+  app.post('/api/admin/logout', adminAuthMiddleware, async (req, res) => {
+    const sess = (req as any).adminSession;
+    try { await revokeAdminToken(pool, String(sess?.jti || ''), Number(sess?.exp || Date.now())); } catch { /* cookie tetap dihapus */ }
+    try { await bumpAdminSessionVersion(); } catch { /* jti di atas tetap tercabut */ }
+    res.setHeader('Set-Cookie', clearAdminSessionCookieHeader());
+    res.json({ success: true, message: 'Sesi admin dicabut. Token lama tidak bisa dipakai lagi.' });
+  });
 
   app.use('/api/admin', (req, res, next) => {
     // User registration/login tracking is called by logged-in users without
@@ -1356,15 +1413,6 @@ async function startServer() {
       res.status(500).json({ success: false, error: 'Gagal mencabut sesi admin.' });
     }
   });
-  app.post('/api/admin/logout', async (_req, res) => {
-    try {
-      await bumpAdminSessionVersion();
-      res.json({ success: true, message: 'Sesi admin dicabut. Login kembali untuk masuk dashboard.' });
-    } catch {
-      res.status(500).json({ success: false, error: 'Gagal mencabut sesi admin.' });
-    }
-  });
-
   app.get('/api/admin/session-check', async (req, res) => {
     try {
       const totp = await getEffectiveTotp();
@@ -1696,7 +1744,9 @@ mapConfusables('©₵Ɔ', 'c');
     if (/https?:|www\.|@|\.(com|net|org|id|io|xyz|top|click)\b/.test(flat)) return true;
     if (flat.replace(/\D/g, '').length >= 9) return true;
     // Badge verifikasi palsu (✅✔🛡) menyamar akun resmi.
-    if (/[\u2705\u2713\u2714\u2611\u269C\u2B50\u{1F451}\u{1F3C5}\u{1F5F8}\u{1F5F9}\u{1F6E1}\u{1F535}\u{1F7E2}\u{1F194}\u{1F197}\u{1F199}\u{1FAAA}\u{1F396}\u{1F7E6}\u{1F537}\u{1F7E6}\u{1F7E9}\u{1F7E8}\u{1F7E7}\u{1F7EA}\u{1F7EB}\u{1F7EC}\u{1F7ED}\u{1F7EE}\u{1F7EF}\u{1F7F0}\u{1F7F1}\u{1F7F2}\u{1F7F3}\u{1F7F4}\u{1F7F5}\u{1F7F6}\u{1F7F7}\u{1F7F8}\u{1F7F9}\u{1F7FA}\u{1F7FB}\u{1F7FC}\u{1F7FD}\u{1F7FE}\u{1F7FF}\u{1F534}\u{1F7E0}\u{1F7E1}\u{1F7E3}\u{1F7E4}\u{1F7E5}\u{1F191}\u{1F192}\u{1F193}\u{1F195}\u{1F196}\u{1F198}\u{1F31F}\u{1F3C6}\u{1F947}\u{1F948}\u{1F949}\u{1F4A0}\u{1F538}\u{1F539}\u{1F530}\u26AA\u26AB\u2B55\u2B1B\u2B1C]/u.test(name)) return true;
+    if (/[\u2705\u2713\u2714\u2611\u269C\u2B50\u{1F451}\u{1F3C5}\u{1F5F8}\u{1F5F9}\u{1F6E1}\u{1F535}\u{1F7E2}\u{1F194}\u{1F197}\u{1F199}\u{1FAAA}\u{1F396}\u{1F7E6}\u{1F537}\u{1F7E6}\u{1F7E9}\u{1F7E8}\u{1F7E7}\u{1F7EA}\u{1F7EB}\u{1F7EC}\u{1F7ED}\u{1F7EE}\u{1F7EF}\u{1F7F0}\u{1F7F1}\u{1F7F2}\u{1F7F3}\u{1F7F4}\u{1F7F5}\u{1F7F6}\u{1F7F7}\u{1F7F8}\u{1F7F9}\u{1F7FA}\u{1F7FB}\u{1F7FC}\u{1F7FD}\u{1F7FE}\u{1F7FF}\u{1F534}\u{1F7E0}\u{1F7E1}\u{1F7E3}\u{1F7E4}\u{1F7E5}\u{1F191}\u{1F192}\u{1F193}\u{1F195}\u{1F196}\u{1F198}\u{1F31F}\u{1F3C6}\u{1F947}\u{1F948}\u{1F949}\u{1F4A0}\u{1F538}\u{1F539}\u{1F530}\u26AA\u26AB\u2B55\u2B1B\u2B1C\u2605\u2606\u2726\u2727\u272A-\u272F\u2730\u{1F48E}\u{1F510}\u{1F512}\u{1F513}\u{1F511}\u{1F5DD}\u{1F3E2}\u{1F3E6}\u{1F3DB}\u2696\u{1F4DC}\u{1F454}\u{1F4BC}\u{1F516}\u{1F4CC}\u{1F6A9}\u{1F4DB}\u{1F3F7}]/u.test(name)) return true;
+    // v26: pekerja kantoran/pejabat (👨‍💼/👩‍💼/🧑‍💼/🕴️) menyamar staf.
+    if (/(?:\u{1F468}|\u{1F469}|\u{1F9D1})\u200D\u{1F4BC}|\u{1F574}/u.test(name)) return true;
     // Nama resmi aksara non-Latin (管理员/客服/官方, 관리자/공식,
     // ادمن/الدعم, אדמין, админ/модератор, แอดมิน, एडमिन) dulu
     // lolos token Latin; cek frasa aslinya.
@@ -1718,14 +1768,22 @@ mapConfusables('©₵Ɔ', 'c');
     const reserved = new Set(reservedWords.map(visual));
     if (tokens.some((t) => [t, t.replace(/\d+$/, ''), t.replace(/s$/, ''), t.replace(/\d+$/, '').replace(/s$/, '')].some((c) => reserved.has(visual(c))))) return true;
     const joined = tokens.map(visual).join(' ');
-    if (/\bportai uang\b|\bcustomer (service|care|support)\b|\bhelp desk\b|\bcs portai\b|\btim (support|portai|bantuan|keamanan|security|biiiing|penagihan|refund|promo|hadiah|manajemen|management)\b|\blayanan (peianggan|bantuan|keamanan|refund|promo)\b|\bpusat (bantuan|iayanan)\b|\b(caii|contact) center\b|\bsupport team\b|\badmin team\b|\bofficiai account\b|\bakun terverifikasi\b|\bjargon payment\b|\b(promo|hadiah|giveaway|refund) (portai|uang|cs|admin|officiai|resmi)\b|\bportai (team|tim|crew|staff|staf|petugas|karyawan|pegawai)\b|\b(team|tim|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit) (portai|uang|jargon|biiiing|penagihan|verifikasi)\b|\bverifikasi (akun|portai|uang)\b|\bakun verifikasi\b|\bbiiiing (team|tim)\b|\b(divisi|bagian) (biiiing|penagihan)\b|\bcentang biru\b|\bblue (check|tick|badge)\b|\btanda verifikasi\b|\b(staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai|crew) [a-z]{3,}\b|\b[a-z]{3,} (staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai)\b|\biayanan (konsumen|nasabah)\b|\bdukungan (peianggan|teknis|konsumen|nasabah)\b|\btim (dukungan|iayanan|operasionai)\b|\bservice ciient\b|\bmusteri hizmetieri\b/.test(joined)) return true;
+
+    // v27: jabatan organ/fungsi + nama (Board Member/Dewan
+    // Penasihat/Company Secretary/General Counsel/Internal
+    // Audit/Komite Audit/People Team/Ombudsman/Tata Kelola/
+    // Unit Head/Team Leader/Tenaga Ahli/Caretaker/Treasury
+    // Budi) dulu lolos. joined = bentuk visual (l->i).
+    if (/\b(board member|dewan penasihat|company secretary|generai counsei|corporate affairs|govemment reiations|intemai audit|audit intemai|komite audit|peopie (team|operations)|ombudsman|tata keioia|govemance|(unit|division|department|section) head|(team|squad|chapter|tribe) iead(er)?|(shift|group|iine) ieader|caii agent|tenaga ahii|caretaker)\b/.test(joined)) return true;
+    if (/\b(treasury|treasurer|controiier|comptroiier|payroii|recruiter) [a-z]{3,}\b|\b[a-z]{3,} (treasury|treasurer|controiier|comptroiier|payroii|recruiter)\b/.test(joined)) return true;
+    if (/\bportai uang\b|\bcustomer (service|care|support)\b|\bhelp desk\b|\bcs portai\b|\btim (support|portai|bantuan|keamanan|security|biiiing|penagihan|refund|promo|hadiah|manajemen|management)\b|\blayanan (peianggan|bantuan|keamanan|refund|promo)\b|\bpusat (bantuan|iayanan)\b|\b(caii|contact) center\b|\bsupport team\b|\badmin team\b|\bofficiai account\b|\bakun terverifikasi\b|\bjargon payment\b|\b(promo|hadiah|giveaway|refund) (portai|uang|cs|admin|officiai|resmi)\b|\bportai (team|tim|crew|staff|staf|petugas|karyawan|pegawai)\b|\b(team|tim|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit) (portai|uang|jargon|biiiing|penagihan|verifikasi)\b|\bverifikasi (akun|portai|uang)\b|\bakun verifikasi\b|\bbiiiing (team|tim)\b|\b(divisi|bagian) (biiiing|penagihan)\b|\bcentang biru\b|\bblue (check|tick|badge)\b|\btanda verifikasi\b|\b(staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai|crew) [a-z]{3,}\b|\b[a-z]{3,} (staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai)\b|\biayanan (konsumen|nasabah)\b|\bdukungan (peianggan|teknis|konsumen|nasabah)\b|\btim (dukungan|iayanan|operasionai)\b|\bservice ciient\b|\bmusteri hizmetieri\b|\b(manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo) [a-z]{3,}\b|\b[a-z]{3,} (manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi) (keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|operasionai|teknis|produk|engineering|deveiopment|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|support|bantuan|iayanan|dukungan)\b|\b(keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|giveaway|safety) (tim|team)\b|\btrust (and )?safety\b|\biayanan pengguna\b|\bdukungan pengguna\b|\bbantuan (peianggan|pengguna|konsumen|nasabah)\b|\bmeja (bantuan|iayanan)\b|\bpusat informasi\b|\b(service desk|contact centre|caii centre|customer success|customer experience|ciient service|cust service|account manager|community manager|reiationship manager|product manager|project manager)\b|\bkundendienst\b|\bservizio ciienti\b|\batencion ai ciiente\b|\bobsiuga kiienta\b|\bservice ciienteie\b|\b(mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|dir|sdm|hrd) [a-z]{3,}\b|\b[a-z]{3,} (mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|sdm|hrd)\b|\bdirector [a-z]{3,}\b|\b[a-z]{3,} director\b|\bchief [a-z]+ officer\b|\bvice president\b|\bpresident director\b|\bhead of [a-z]+\b|\b(sekretariat|biro|direktorat|inspektorat|satuan kerja|unit kerja|tim kerja|keiompok kerja|panitia|head office|back office|front office|human resources|sumber daya manusia)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi|subbagian|subbidang) (umum|personaiia|sdm|hrd|administrasi|perencanaan|pengawasan|pengendaiian|peiayanan)\b|\b(operations|product|engineering|data|growth|it|hr) (tim|team)\b|\bservicio ai ciiente\b|\bservico ao ciiente\b|\bkiantendienst\b|\bservice a ia ciienteie\b|\bzakaznicky servis\b|\bsiuzba zakaznikum\b|\b(komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp) [a-z]{3,}\b|\b[a-z]{3,} (komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp)\b|\b(dewan (komisaris|direksi)|board of (directors|commissioners)|pemegang saham|sharehoiders?|corporate secretary|investor reiations|pubiic reiations|hubungan (masyarakat|investor|peianggan)|heip (center|centre)|service (center|centre)|atendimento ao ciiente|kundensupport|supporto ciienti|centro de iiamadas|centre d appeis)\b|\b(presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco) [a-z]{3,}\b|\b[a-z]{3,} (presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco)\b|\b(president|chief) [a-z]{3,}\b|\b[a-z]{3,} (president|chief)\b|\b(customer|ciient|member|user) (reiations|heip|care)\b/.test(joined)) return true;
     // Huruf dieja terpisah (a d m i n / p.o.r.t.a.l.u.a.n.g) dan
     // gabungan tanpa spasi (adminportal/csportal/portaluangadmin/
     // officialaccount): bentuk rapat kata resmi atau resmi+penanda
     // resmi/brand = resmi. Substring bebas tidak ditolak agar
     // Badminton/Adminah tetap sah.
     const compact = visual(tokens.join('')).replace(/\d+$/, '');
-    if (reserved.has(compact) || compact === 'customerservice' || compact === 'helpdesk') return true;
+    if (reserved.has(compact) || ['customerservice','helpdesk','servicedesk','contactcentre','caiicentre','customersuccess','customerexperience','ciientservice','custservice','accountmanager','communitymanager','trustsafety','trustandsafety','mejabantuan','mejaiayanan','iayananpengguna','dukunganpengguna','bantuanpeianggan','serviziociienti','atencionaiciiente','obsiugakiienta','servicioaiciiente','servicoaociiente','kiantendienst','zakaznickyservis','humanresources','sumberdayamanusia','headoffice','backoffice','frontoffice','satuankerja','unitkerja','timkerja','keiompokkerja','caiicenter','contactcenter','heipcenter','heipcentre','servicecenter','servicecentre','pusatbantuan','dewankomisaris','dewandireksi','pemegangsaham','corporatesecretary','investorreiations','pubiicreiations','hubunganmasyarakat','atendimentoaociiente','supportociienti','customerreiations','ciientreiations','memberreiations','customerheip','membercare','usercare'].includes(compact)) return true;
     if (compact.includes('portaiuang') || compact.includes('jargonpayment') || compact.includes('jargonpay')) return true;
     if (compact.includes('centangbiru') || compact.includes('biuecheck') || compact.includes('biuetick')) return true;
     // Kata resmi/brand ditempel nama tanpa spasi (AdminBudi,
@@ -1733,8 +1791,12 @@ mapConfusables('©₵Ɔ', 'c');
     // compound hanya resmi+penanda resmi. Sisa >=3 huruf di
     // awal/akhir kata kuat = penyamaran; Adminah (sisa 2),
     // Badminton (admin di tengah), Portal/Uang sendiri sah.
-    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient'];
+    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient', 'servicedesk', 'contactcentre', 'caiicentre', 'customersuccess', 'customerexperience', 'ciientservice', 'custservice', 'accountmanager', 'communitymanager', 'trustsafety', 'trustandsafety', 'mejabantuan', 'mejaiayanan', 'iayananpengguna', 'dukunganpengguna', 'bantuanpeianggan', 'serviziociienti', 'atencionaiciiente', 'obsiugakiienta', 'kundendienst', 'manager', 'manajer', 'direktur', 'supervisor', 'koordinator', 'perwakiian', 'representative', 'teknisi', 'deveioper', 'keuangan', 'akuntan', 'humas', 'compiiance', 'fraud', 'moderasi', 'moderation', 'verifikator', 'vaiidator', 'auditor', 'pengawas', 'bendahara', 'sekretaris', 'eksekutif', 'executive', 'pimpinan', 'ketua', 'kepaia', 'konsuitan', 'engineer', 'programmer', 'anaiis', 'finance', 'saies', 'marketing', 'approver', 'penyetuju', 'inspektur', 'peninjau', 'reviewer', 'deputi', 'wakii', 'komisaris', 'direksi', 'pejabat', 'pincab', 'kacab', 'kabid', 'kasie', 'kadep', 'kaunit', 'wadir', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'commissioner', 'chairman', 'chairwoman', 'chairperson', 'presidente', 'diretor', 'direttore', 'directeur', 'vorstand', 'customerreiations', 'ciientreiations', 'membercare', 'customerheip', 'boardmember', 'dewanpenasihat', 'penasihat', 'companysecretary', 'generaicounsei', 'corporateaffairs', 'govemmentreiations', 'intemaiaudit', 'komiteaudit', 'peopieteam', 'ombudsman', 'tatakeioia', 'govemance', 'teamieader', 'teamiead', 'tenagaahii', 'caretaker', 'treasury', 'treasurer', 'controiier'];
     if (strongCompact.some((w) => (compact.startsWith(w) && compact.length - w.length >= 3) || (compact.endsWith(w) && compact.length - w.length >= 3))) return true;
+    // v23: peran resmi ditempel nama camelCase (ManagerBudi/
+    // BudiManager/DirekturBudi/KeuanganBudi) dulu lolos; nama
+    // sah Manageria/Legalina/Direktura tetap lolos.
+    if (/\b(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Staf|Dir|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO)\b/.test(name)) return true;
     // v19: CS kapital ditempel nama (CSBudi/BudiCS) dulu lolos
     // (sisa jujur v18); Csilla title-case tetap sah karena pola
     // menuntut CS kapital persis + nama Kapital/akhiran CS.
@@ -1812,6 +1874,11 @@ mapConfusables('©₵Ɔ', 'c');
       // dulu tampil; tanpa spasi sesudah titik agar kalimat normal
       // "bagus. Technology ..." tidak ikut terbuang.
       .replace(/\b[\w-]+\.(?:technology|solutions|services|systems|global|exchange|financial|billing|checkout|payments|insurance|academy|software|international|photography|graphics|computer|engineering|construction|consulting|partners|holdings|ventures|education|institute|foundation|accountant|mortgage|slots|bingo|lotto|betting|holiday|vacations|cruises|autos|cars|cleaning|repair|builders|contractors|legal|lawyer|attorney|tax|investments)(?![a-z0-9-])(?:\s*\/\s*\S*|[?#]\S*)?/gi, ' ')
+      // v24: nomor campuran digit+kata (0812 tiga empat lima
+      // enam tujuh delapan) dulu tampil; deret token digit/kata
+      // digit dengan total >=9 digit dan campuran keduanya dibuang.
+      .replace(/\b(?:\d+|nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine)(?:[\s-]+(?:\d+|nol|kosong|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|zero|one|two|three|four|five|six|seven|eight|nine))+\b/gi, (m) => { const toks = m.toLowerCase().split(/[\s-]+/); const digits = toks.reduce((a, t) => a + (/^\d+$/.test(t) ? t.length : 1), 0); const mixed = toks.some((t) => /^\d+$/.test(t)) && toks.some((t) => !/^\d+$/.test(t)); return mixed && digits >= 9 ? ' ' : m; })
+      .replace(/\b(?:snap|sc|dc|gh)\s*:\s*@?[\w.]{3,}/gi, ' ')
       // v22: nomor HP dieja kata (nol delapan satu dua ...) dulu
       // tampil utuh; deret >=9 kata digit ID/EN dibuang, deret
       // pendek normal ("satu dua tiga empat lima bintang") utuh.
@@ -1859,10 +1926,40 @@ mapConfusables('©₵Ɔ', 'c');
       // v22: label proxy bertanda hubung/gabungan (image-proxy,
       // proxy-cdn, proxycdn) dulu lolos cek label persis.
       if (host.split('.').some((l) => /(?:^|-)proxy(?:-|$)/.test(l) || /proxy(?:cdn|server|api|image|img|fetch)/.test(l) || l === 'proxies')) return '';
+      // v25: label host generator/screenshot/QR/preview
+      // (screenshot.example.com, qrcode.example.com,
+      // initials.example.com) dulu lolos cek label proxy.
+      if (host.split('.').some((l) => /(?:^|-)(?:screenshot|qrcode|qr-code|og-image|placeholder|linkpreview|urlpreview|initials|monogram|oembed|unfurl|iframely)/.test(l))) return '';
+      // v26: label host resmi (admin/official/support/verified/
+      // helpdesk/resmi/moderator/owner/security/billing/refund/
+      // promo/giveaway/komisaris/direksi/manager/direktur/
+      // portal-uang/customer-service.example.com, termasuk
+      // official-avatar) berkedok avatar resmi dulu lolos.
+      if (host.split('.').some((l) => l.split('-').some((p) => ['admin', 'official', 'support', 'helpdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'billing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur'].includes(p)) || l === 'portal-uang' || l === 'portaluang' || l === 'customer-service' || l === 'customerservice')) return '';
+      // v27: label host resmi varian angka/leet/rapat
+      // (admin1/adm1n/0fficial/supp0rt/ver1fied/cs-team/
+      // supportteam/portalcs/jargonpayment/customersupport/
+      // centangbiru/bluecheck/verifiedaccount/akunresmi/
+      // securityteam.example.com) dulu lolos cek label persis.
+      // supporter/officially/managerial/badminton tetap sah;
+      // cs.example.com polos tetap ambigu (sisa jujur v26).
+      if (host.split('.').some((l) => {
+        const vis = (t: string) => t.replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/8/g, 'b').replace(/l/g, 'i');
+        const parts = l.split('-');
+        if (parts.length > 1 && parts.some((x) => vis(x.replace(/\d+$/, '')) === 'cs')) return true;
+        if (/^cs\d+$/.test(l)) return true;
+        const compactLabel = vis(l.replace(/-/g, '').replace(/\d+$/, ''));
+        if (['admin', 'officiai', 'support', 'heipdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'biiiing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'portaiuang', 'customerservice'].includes(compactLabel)) return true;
+        return /^(admin|officiai|support|heipdesk|verified|resmi|moderator|owner|founder|security|biiiing|refund|promo|giveaway|komisaris|direksi|manager|direktur|cs|portai|jargon|customer|centang|biue|akun)(team|tim|account|akun|portai|cs|payment|support|service|care|biru|check|tick|resmi|officiai|admin|uang)$/.test(compactLabel);
+      })) return '';
+      // v26: preview/oembed proxy sisa (iframely/noembed/embed.rocks)
+      // dan DiceBear gaya initials (teks inisial tampil di gambar).
+      if (/(^|\.)(iframely\.com|noembed\.com|embed\.rocks)$/.test(host)) return '';
+      if ((host === 'dicebear.com' || host.endsWith('.dicebear.com')) && /initials/i.test(u.pathname)) return '';
       // Wildcard-DNS publik yang resolve ke IP tertanam/internal
       // (127.0.0.1.nip.io, lvh.me) dan tunnel ke mesin pribadi
       // melewati cek IP literal v13.
-      if (/(^|\.)(nip\.io|sslip\.io|xip\.io|xip\.name|lvh\.me|localtest\.me|vcap\.me|traefik\.me|local\.gd|fuf\.me|ngrok\.io|ngrok-free\.app|ngrok\.app|ngrok\.dev|zrok\.io|localhost\.run|bore\.pub|pinggy\.io|pinggy\.link|devtunnels\.ms|rbndr\.us|rebind\.network|tunnelmole\.net|localxpose\.io|telebit\.io|packetriot\.net|cfargotunnel\.com|trycloudflare\.com|loca\.lt|localtunnel\.me|serveo\.net|pagekite\.me|ts\.net|github\.dev|gitpod\.io|repl\.co|replit\.dev|replit\.app|stackblitz\.io|csb\.app|glitch\.me|webhook\.site|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|ceye\.io|requestbin\.com|pipedream\.net|hookbin\.com|beeceptor\.com|mockbin\.org|ngrok-free\.dev|serveousercontent\.com|localcan\.dev|expose\.sh|sharedwithexpose\.com|instatunnel\.my|bit\.ly|t\.co|tinyurl\.com|rb\.gy|cutt\.ly|shorturl\.at|is\.gd|v\.gd|ow\.ly|buff\.ly|rebrand\.ly|bl\.ink|s\.id|wa\.me|lnkd\.in|goo\.gl|youtu\.be|fb\.watch|amzn\.to|a\.co|x\.co|trib\.al|dlvr\.it|ift\.tt|snip\.ly|soo\.gd|href\.li|anonym\.to|duckduckgo\.com|l\.instagram\.com|lm\.facebook\.com|l\.facebook\.com|out\.reddit\.com|cc\.bingj\.com|images\.weserv\.nl|wsrv\.nl|r\.jina\.ai|external-content\.duckduckgo\.com|corsproxy\.io|corsproxy\.org|corsproxy\.com|api\.allorigins\.win|allorigins\.win|api\.codetabs\.com|codetabs\.com|thingproxy\.freeboard\.io|whateverorigin\.org|cors-anywhere\.herokuapp\.com|proxy\.cors\.sh|corsproxy\.link|test\.cors\.workers\.dev|jsonp\.afeld\.me|textance\.herokuapp\.com|translate\.google\.com|translate\.goog|webcache\.googleusercontent\.com|cc\.bingj\.com|imageproxy\.ifunny\.co|images1-focus-opensocial\.googleusercontent\.com|thumbor\.[a-z0-9.-]+|imgproxy\.[a-z0-9.-]+|imageproxy\.[a-z0-9.-]+|i[0-2]\.wp\.com|photon\.wp\.com|s\.wordpress\.com|api\.scrapingdog\.com|api\.scraperapi\.com|proxy\.scrapeops\.io|api\.zenrows\.com|api\.scrapingbee\.com|api\.apify\.com|api\.microlink\.io|image\.thum\.io|api\.screenshotmachine\.com|mini\.s-shot\.ru|[a-z0-9-]+\.workers\.dev|[a-z0-9-]+\.deno\.dev|cdn\.statically\.io|raw\.githack\.com|rawcdn\.githack\.com|gitcdn\.xyz|ghproxy\.com|[a-z0-9-]+\.ghproxy\.com|gh-proxy\.com|ghps\.cc|microlink\.io|pro\.microlink\.io|api\.apiflash\.com|apiflash\.com|api\.screenshotone\.com|screenshotone\.com|screenshotapi\.net|shot\.screenshotapi\.net|api\.urlbox\.io|urlbox\.io|api\.qrserver\.com|qrserver\.com|quickchart\.io|image-charts\.com|chart\.googleapis\.com|og-image\.vercel\.app|og\.tailgraph\.com|placehold\.co|placehold\.it|via\.placeholder\.com|dummyimage\.com|fakeimg\.pl|unpkg\.com)$/.test(host)) return '';
+      if (/(^|\.)(nip\.io|sslip\.io|xip\.io|xip\.name|lvh\.me|localtest\.me|vcap\.me|traefik\.me|local\.gd|fuf\.me|ngrok\.io|ngrok-free\.app|ngrok\.app|ngrok\.dev|zrok\.io|localhost\.run|bore\.pub|pinggy\.io|pinggy\.link|devtunnels\.ms|rbndr\.us|rebind\.network|tunnelmole\.net|localxpose\.io|telebit\.io|packetriot\.net|cfargotunnel\.com|trycloudflare\.com|loca\.lt|localtunnel\.me|serveo\.net|pagekite\.me|ts\.net|github\.dev|gitpod\.io|repl\.co|replit\.dev|replit\.app|stackblitz\.io|csb\.app|glitch\.me|webhook\.site|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|ceye\.io|requestbin\.com|pipedream\.net|hookbin\.com|beeceptor\.com|mockbin\.org|ngrok-free\.dev|serveousercontent\.com|localcan\.dev|expose\.sh|sharedwithexpose\.com|instatunnel\.my|bit\.ly|t\.co|tinyurl\.com|rb\.gy|cutt\.ly|shorturl\.at|is\.gd|v\.gd|ow\.ly|buff\.ly|rebrand\.ly|bl\.ink|s\.id|wa\.me|lnkd\.in|goo\.gl|youtu\.be|fb\.watch|amzn\.to|a\.co|x\.co|trib\.al|dlvr\.it|ift\.tt|snip\.ly|soo\.gd|href\.li|anonym\.to|duckduckgo\.com|l\.instagram\.com|lm\.facebook\.com|l\.facebook\.com|out\.reddit\.com|cc\.bingj\.com|images\.weserv\.nl|wsrv\.nl|r\.jina\.ai|external-content\.duckduckgo\.com|corsproxy\.io|corsproxy\.org|corsproxy\.com|api\.allorigins\.win|allorigins\.win|api\.codetabs\.com|codetabs\.com|thingproxy\.freeboard\.io|whateverorigin\.org|cors-anywhere\.herokuapp\.com|proxy\.cors\.sh|corsproxy\.link|test\.cors\.workers\.dev|jsonp\.afeld\.me|textance\.herokuapp\.com|translate\.google\.com|translate\.goog|webcache\.googleusercontent\.com|cc\.bingj\.com|imageproxy\.ifunny\.co|images1-focus-opensocial\.googleusercontent\.com|thumbor\.[a-z0-9.-]+|imgproxy\.[a-z0-9.-]+|imageproxy\.[a-z0-9.-]+|i[0-2]\.wp\.com|photon\.wp\.com|s\.wordpress\.com|api\.scrapingdog\.com|api\.scraperapi\.com|proxy\.scrapeops\.io|api\.zenrows\.com|api\.scrapingbee\.com|api\.apify\.com|api\.microlink\.io|thum\.io|api\.screenshotmachine\.com|mini\.s-shot\.ru|[a-z0-9-]+\.workers\.dev|[a-z0-9-]+\.deno\.dev|cdn\.statically\.io|raw\.githack\.com|rawcdn\.githack\.com|gitcdn\.xyz|ghproxy\.com|[a-z0-9-]+\.ghproxy\.com|gh-proxy\.com|ghps\.cc|microlink\.io|pro\.microlink\.io|api\.apiflash\.com|apiflash\.com|api\.screenshotone\.com|screenshotone\.com|screenshotapi\.net|shot\.screenshotapi\.net|api\.urlbox\.io|urlbox\.io|api\.qrserver\.com|qrserver\.com|quickchart\.io|image-charts\.com|chart\.googleapis\.com|og-image\.vercel\.app|og\.tailgraph\.com|placehold\.co|placehold\.it|via\.placeholder\.com|dummyimage\.com|fakeimg\.pl|ui-avatars\.com|avatar\.vercel\.sh|chart\.apis\.google\.com|browserless\.io|screenshot\.guru|thumbalizr\.com|skypack\.dev|esm\.sh|jspm\.dev|raw\.githubusercontent\.com|media\.githubusercontent\.com|objects\.githubusercontent\.com|external-preview\.redd\.it|images-ext-[0-9]+\.discordapp\.net|unpkg\.com|s[0-9]\.wordpress\.com|api\.qrcode-monkey\.com|qrcode\.tec-it\.com|placehold\.jp|placehold\.pics|memegen\.link|screenshot\.rocks|api\.adorable\.io|adorable\.io|placeholder\.com|api\.qr-code-generator\.com|qr-code-generator\.com|api\.linkpreview\.net|linkpreview\.net|api\.urlmeta\.org|opengraph\.io|jsonlink\.io|api\.peekalink\.io|peekalink\.io)$/.test(host)) return '';
       // v22: jsDelivr path gh/npm memproksi repo/paket arbitrer.
       if (host === 'cdn.jsdelivr.net' && /^\/(?:gh|npm)\//i.test(u.pathname)) return '';
       if (host.split('.').every((l) => /^\d+$/.test(l) || /^0x[0-9a-f]+$/.test(l))) return '';
@@ -1890,9 +1987,36 @@ mapConfusables('©₵Ɔ', 'c');
       // v21: path proxy tanpa query (/proxy/example.com/a.jpg,
       // /fetch/localhost/admin, /proxy;/...) dulu lolos karena
       // cek lama wajib query; resize/image berhost di path sama.
-      if (/(?:^|\/)(?:proxy|proxies|imageproxy|image-proxy|imgproxy|img-proxy|corsproxy|cors-proxy|proxy-image|thumbor|fetch|remote|external|cdn-cgi)(?:[\/;]|$)/i.test(decodedPath)) return '';
-      if (/(?:^|\/)(?:resize|image|images|img|photo|picture|avatar|media|thumbnail|thumb|cache|cached|mirror|origin|static)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:proxy|proxies|imageproxy|image-proxy|imgproxy|img-proxy|corsproxy|cors-proxy|proxy-image|thumbor|fetch|remote|external|cdn-cgi|screenshot|screenshots|qrcode|qr-code|og-image|linkpreview|urlpreview)(?:[\/;]|$)/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:resize|image|images|img|photo|picture|avatar|media|thumbnail|thumb|cache|cached|mirror|origin|static|redirect|redir|goto|out|url|link|go|jump|bounce|forward|exit|click|track|tracking|ref|referral|cdn|assets|files|file|download|view|open|load|source|upstream|backend|screenshot|preview|og|qr|qrcode|barcode|chart|generate|generator|render)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
       if (/(^|\.)google\.[a-z.]+$/.test(host) && /^\/url\b/i.test(decodedPath)) return '';
+      // v23: raw/blob repo dan file bot Telegram (token di path)
+      // dulu lolos; avatar tidak boleh memproksi repo arbitrer
+      // atau membocorkan kredensial bot ke daftar admin.
+      if ((host === 'github.com' && /^\/[^/]+\/[^/]+\/(?:raw|blob)\//i.test(decodedPath)) || (host === 'gitlab.com' && /\/-\/(?:raw|blob)\//i.test(decodedPath)) || (host === 'bitbucket.org' && /^\/[^/]+\/[^/]+\/raw\//i.test(decodedPath))) return '';
+      if (host === 'api.telegram.org' && /^\/file\/bot/i.test(decodedPath)) return '';
+      // v24: generator teks di path (/text/Admin.png,
+      // /initials/CS.png, /overlay/Portal-Uang.png,
+      // /badge/verified.png) dulu lolos; teks resmi di segmen
+      // sesudah penanda teks/overlay ditolak.
+      if (/\/(?:text|txt|initials|initial|letters|letter|overlay|watermark|badge|label|caption|title|avatar|avatars|monogram|name|username|user|profile|account|handle|displayname|fullname)\/(?:[^/]*[-_]|[a-z]{3,})?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|pejabat|gm|vp|mgr|kadiv|dirut|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_ ]?uang|customer[-_ ]?service|centang[-_ ]?biru|blue[-_ ]?(?:check|tick|badge)|board[-_ ]?member|team[-_ ]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_ ]?secretary|general[-_ ]?counsel)(?:[-_.\/?#]|$|[A-Z][a-z]{2,}(?:[-_.\/?#]|$))/i.test(decodedPath)) return '';
+      // v25: nama file resmi polos (/admin.png, /verified.png,
+      // /portal-uang.png, /cs-badge.png) dulu lolos karena cek
+      // teks wajib segmen penanda; badge resmi berkedok avatar.
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|board[-_]?member|team[-_]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_]?secretary|general[-_]?counsel)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      // v26: segmen path resmi di mana pun (/official/budi.png,
+      // /images/admin/budi.png, /support/avatar.png) dulu lolos
+      // karena cek teks wajib segmen penanda/nama file resmi.
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|moderator|owner|founder|security|billing|refund|promo|giveaway|komisaris|direksi|manager|direktur|portal[-_]?uang|customer[-_]?service|board[-_]?member|team[-_]?(?:leader|lead)|treasury|ombudsman|govemance|caretaker|penasihat)(?:\/|$)/i.test(decodedPath)) return '';
+      // v26: nama file resmi rapat/sufiks/prefix-separator
+      // (adminbudi.png, administrator.png, csbudi.png,
+      // budi-admin.png, budimanager.png, budi-portal-uang.png)
+      // dulu lolos; supporter/officially/badminton tetap sah.
+      if (/(?:^|\/)(?:[a-z0-9]+[-_])?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge))\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck)[a-z]{3,}\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)[a-z]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      // v26: segmen berhost oembed/unfurl/embed (/oembed/example.com/).
+      if (/(?:^|\/)(?:oembed|unfurl|iframely|embed)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
       if (/\.(?:svgz?|html?|xhtml|shtml|xml|xsl|xslt|php\d?|asp|aspx|jsp|jspx|cgi|pl|py|rb|js|mjs|swf|hta)(?:$|[./;?#])/i.test(decodedPath)) return '';
       if (/(?:^|[./;])svgz?(?:\+xml)?(?:$|[./;?#])/i.test(decodedPath)) return '';
       let decodedSearch = u.search;
@@ -1909,13 +2033,16 @@ mapConfusables('©₵Ɔ', 'c');
         // (placeholder/og-image berkedok Admin) ikut ditolak.
         const keyNorm = k.replace(/[^a-z0-9]/gi, '').toLowerCase();
         const keyBase = keyNorm.replace(/(?:uri|url|src|href)$/, '');
-        const redirectKeys = new Set('url u uddg redirect next return to target dest destination link href q src img image proxy fetch uri goto redir continue returnurl returnto redirectto nexturl targeturl gotourl forward forwardurl out exit jump bounce endpoint host domain address location site web resource object input dataurl fileurl docurl pageurl openurl viewurl loadurl originurl refurl referrerurl thumbnailurl imagehref imgsrc picturesrc photosrc mediasrc assetsrc remotesrc externalsrc proxysrc fetchsrc callback path file doc page open view load source origin ref referrer ssurl imageurl imgurl avatarurl avatar photo picture thumbnail thumb media asset remote external destinationurl redirecturl callbackurl sourceurl original full large download data text content message qr qrcode website'.split(' ')); for (let i = 0; i < 3; i++) { try { const d = decodeURIComponent(val); if (d === val) break; val = d; } catch { return true; } } return /svg/i.test(k)
+        // v26: presedensi ||/&& lama menolak SEMUA nilai param
+        // text/name/seed/overlay (name=Budi ikut tertolak);
+        // sekarang hanya nilai resmi yang ditolak.
+        const redirectKeys = new Set('url u uddg redirect next return to target dest destination link href q src img image proxy fetch uri goto redir continue returnurl returnto redirectto nexturl targeturl gotourl forward forwardurl out exit jump bounce endpoint host domain address location site web resource object input dataurl fileurl docurl pageurl openurl viewurl loadurl originurl refurl referrerurl thumbnailurl imagehref imgsrc picturesrc photosrc mediasrc assetsrc remotesrc externalsrc proxysrc fetchsrc callback path file doc page open view load source origin ref referrer ssurl imageurl imgurl avatarurl avatar photo picture thumbnail thumb media asset remote external destinationurl redirecturl callbackurl sourceurl original full large download data text content message qr qrcode website quest upstream backend mirror cache cached feed stream server service api route pathname filepath filename objectkey bucket storage cdn static chl returnpath nextpath redirectpath continuepath payload qrdata qrtext barcode barcodedata encoded'.split(' ')); for (let i = 0; i < 3; i++) { try { const d = decodeURIComponent(val); if (d === val) break; val = d; } catch { return true; } } return /svg/i.test(k)
         || /:\/\//.test(val) || /^\s*\/\//.test(val)
         || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val) || /^\[?(?:::1|fe80:|f[cd][0-9a-f]{2}:)/i.test(val.trim())
         || ((redirectKeys.has(keyNorm) || redirectKeys.has(keyBase)) && (/^\s*(?:https?:)?\/\//i.test(val) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(val.trim()) || /^\d+\.\d+\.\d+\.\d+/.test(val.trim()) || /^(?:0x[0-9a-f]{7,8}|\d{7,10})(?:[\/:]|$)/i.test(val.trim()) || /^\[?(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*\]?(?:\/|$)/i.test(val.trim()) || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /\.\.[\\/]/.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val))) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(val)
         || (/^(format|type|ext|extension|fm|output|filetype|mime|contenttype|content-type|convert|render|download|as)$/i.test(k) && /(svg|html|xml|javascript|xhtml)/i.test(val))
         || /^(image\/svg|text\/html|application\/xhtml|text\/javascript|application\/javascript)/i.test(val.trim())
-        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || (/^(?:text|title|label|name|caption|alt|seed)$/.test(keyNorm) && /\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang)\b/i.test(val)); })) return '';
+        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || ((/^(?:text|txt|title|label|labeltext|name|caption|alt|seed|word|words|phrase|initials|initial|letters|letter|username|user|handle|displayname|fullname|firstname|lastname|overlay|watermark|brand|logo|badge|role|subtitle|heading|headline|description|desc|query|keyword|keywords|tag|tags|subject|topic|search|term|monogram|avatarname|displaytext|officialname)$/.test(keyNorm) || /(?:text|title|label|caption|overlay|badge|initials|role|name)$/.test(keyNorm)) && (/\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang|cs|staff|staf|petugas|operator|manager|manajer|direktur|supervisor|koordinator|perwakilan|keuangan|legal|compliance|fraud|moderasi|moderation|verifikator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|founder|owner|pemilik|manajemen|management|keamanan|security|billing|penagihan|refund|promo|hadiah|giveaway|centang\s*biru|blue\s*(?:check|tick|badge)|komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|mgr|spv|kadiv|dirut|hrd|sdm|moderator|board\s*member|team\s*(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company\s*secretary|general\s*counsel)\b/i.test(val) || /^(?:cs|admin|official|support|staff|staf|petugas|verified|resmi|portaluang|customerservice|customersupport|customercare|helpdesk|centangbiru|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel)/i.test(val.replace(/[^a-z0-9]/gi, '')) || /^[a-z0-9]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel)$/i.test(val.replace(/[^a-z0-9]/gi, '')))); })) return '';
       u.hash = '';
       const out = u.toString();
       // Jangan truncasi: URL terpotong bisa menunjuk sumber lain.
@@ -6059,7 +6186,7 @@ mapConfusables('©₵Ɔ', 'c');
     try {
       const { merchantOrderId } = req.params;
       const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
-      const isAdmin = Boolean(await verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')));
+      const isAdmin = Boolean(await verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || readAdminSessionCookie(req.headers.cookie)).catch(() => null));
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);

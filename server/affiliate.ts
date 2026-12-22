@@ -293,22 +293,35 @@ const expandWordTokens = (tokens: string[]): string[] => {
     // pair"/"setengah pair" (= pasang), "satu baker's dozen",
     // "satu great gross", "dua small gross", "setengah great
     // gross". Satuan sendirian tetap NaN di parser.
+    // Lapis 30: rantai satuan Inggris sesudah satuan pertama
+    // yang sudah diterjemahkan ("dua pair score" = 80, "dua
+    // dozen score" = 480) dulu NaN karena token sebelumnya
+    // bukan kata bilangan Indonesia lagi.
     const prevIdWord = i > 0 && (tokens[i - 1] in WORD_ONES
-      || tokens[i - 1] in WORD_FRACTIONS || tokens[i - 1] in WORD_DENOMINATORS);
+      || tokens[i - 1] in WORD_FRACTIONS || tokens[i - 1] in WORD_DENOMINATORS
+      || out[out.length - 1] in WORD_COUNT_UNITS);
+    // Lapis 30: jamak satuan majemuk sesudah kata bilangan
+    // Indonesia ("dua bakers dozens", "dua great grosses",
+    // "setengah small grosses") dulu NaN padahal bentuk
+    // tunggalnya terbaca.
     if (prevIdWord && (w === "baker's" || w === 'bakers' || w === 'baker')
-      && tokens[i + 1] === 'dozen') {
+      && (tokens[i + 1] === 'dozen' || tokens[i + 1] === 'dozens')) {
       out.push('bakersdozen');
       i++;
       continue;
     }
     if (prevIdWord && (w === 'great' || w === 'small')
-      && tokens[i + 1] === 'gross') {
+      && (tokens[i + 1] === 'gross' || tokens[i + 1] === 'grosses')) {
       out.push(w === 'great' ? 'greatgross' : 'smallgross');
       i++;
       continue;
     }
     if (prevIdWord && (w === 'dozen' || w === 'gross' || w === 'score'
-      || w === 'scores' || w === 'pair' || w === 'pairs')) {
+      || w === 'scores' || w === 'pair' || w === 'pairs'
+      // Lapis 31: "dua couple"/"setengah couple"/"satu couple
+      // ribu" (= pasang) dulu NaN semua padahal "dua pair"
+      // terbaca.
+      || w === 'couple' || w === 'couples')) {
       out.push(w === 'dozen' ? 'lusin' : w === 'gross' ? 'gros'
         : w === 'score' || w === 'scores' ? 'kodi' : 'pasang');
       continue;
@@ -328,12 +341,13 @@ const expandWordTokens = (tokens: string[]): string[] => {
     // Lapis 28: ejaan gabung satuan hitung ("dualusin",
     // "satugros", "duakodi", "setengahlusin", "duapasang")
     // dulu NaN padahal bentuk spasinya terbaca.
-    const joinedUnit = w.match(/^(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|setengah|seperdua|sepertiga|seperempat|seperlima|seperenam|sepertujuh|seperdelapan|sepersembilan|sepersepuluh)(lusin|gros|gross|kodi|dozen|pasang|rim|score|scores|pair|pairs)$/);
+    const joinedUnit = w.match(/^(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|setengah|seperdua|sepertiga|seperempat|seperlima|seperenam|sepertujuh|seperdelapan|sepersembilan|sepersepuluh)(lusin|gros|gross|kodi|dozen|pasang|rim|score|scores|pair|pairs|couple|couples)$/);
     if (joinedUnit) {
       out.push(joinedUnit[1],
         joinedUnit[2] === 'dozen' ? 'lusin' : joinedUnit[2] === 'gross' ? 'gros'
         : joinedUnit[2] === 'score' || joinedUnit[2] === 'scores' ? 'kodi'
-        : joinedUnit[2] === 'pair' || joinedUnit[2] === 'pairs' ? 'pasang'
+        : joinedUnit[2] === 'pair' || joinedUnit[2] === 'pairs'
+          || joinedUnit[2] === 'couple' || joinedUnit[2] === 'couples' ? 'pasang'
         : joinedUnit[2]);
       continue;
     }
@@ -464,6 +478,16 @@ const parseWordAmount = (t: string): number => {
         return Number.isFinite(base)
           ? sign * (base + frac * headUnit) * WORD_SCALES[tail[0]] : NaN;
       }
+      // Lapis 29: pecahan satuan lain sesudah kepala satuan
+      // dulu NaN padahal Inggrisnya terbaca: "dua gros
+      // setengah lusin" = 294, "dua lusin setengah gros" = 96,
+      // "selusin setengah gros" = 84. Satuan sama tetap NaN.
+      if (headUnit && tail[0] in WORD_COUNT_UNITS) {
+        if (WORD_COUNT_UNITS[tail[0]] === headUnit) return NaN;
+        const base = parseWordAmount(head.join(' '));
+        return Number.isFinite(base)
+          ? sign * (base + frac * WORD_COUNT_UNITS[tail[0]]) : NaN;
+      }
       const whole = head.length ? parseWordGroup(head) : 0;
       return Number.isFinite(whole) ? sign * (whole + frac) * WORD_SCALES[tail[0]] : NaN;
     }
@@ -512,6 +536,41 @@ const parseWordAmount = (t: string): number => {
           * WORD_SCALES[tail[tail.length - 1]];
       }
     }
+    // Lapis 32: rantai pecahan couple/pasang + satuan dalam
+    // kata Indonesia ("setengah couple dozen" = 12, "satu
+    // setengah couple dozen" = 36, "dua setengah couple dozen"
+    // = 60, "setengah couple dozen lima" = 17, "setengah
+    // couple dozen ribu" = 12.000) dulu NaN padahal bentuk
+    // Inggrisnya ("half a couple dozen") terbaca. Hanya
+    // pasang di depan yang berantai pengali; "setengah lusin
+    // pasang" tetap 8 (tambahan), satuan sama tetap NaN.
+    if (tail.length >= 2 && tail[0] === 'pasang'
+      && tail[1] in WORD_COUNT_UNITS && tail[1] !== 'pasang'
+      && !(head[head.length - 1] in WORD_COUNT_UNITS)
+      && !(head[head.length - 1] in WORD_SE_COUNT_UNITS)) {
+      const whole = head.length ? parseWordGroup(head) : 0;
+      if (!Number.isFinite(whole)) return NaN;
+      const unit = WORD_COUNT_UNITS[tail[1]];
+      const value = (whole + frac) * 2 * unit;
+      const rest = tail.slice(2);
+      if (!rest.length) return sign * value;
+      if (rest[0] in WORD_SCALES && WORD_SCALES[rest[0]] >= 1000) {
+        const scale = WORD_SCALES[rest[0]];
+        const remTokens = rest.slice(1);
+        const remainder = !remTokens.length ? 0 : parseWordAmount(remTokens.join(' '));
+        return Number.isFinite(remainder) && remainder >= 0 && remainder < scale
+          ? sign * (value * scale + remainder) : NaN;
+      }
+      if (rest.length >= 2 && rest[rest.length - 1] in WORD_SCALES
+        && WORD_SCALES[rest[rest.length - 1]] >= 1000) {
+        const remainder = parseWordGroup(rest.slice(0, -1));
+        return Number.isFinite(remainder) && remainder >= 0 && remainder < unit
+          ? sign * (value + remainder) * WORD_SCALES[rest[rest.length - 1]] : NaN;
+      }
+      const remainder = parseWordGroup(rest);
+      return Number.isFinite(remainder) && remainder >= 0 && remainder < unit
+        ? sign * (value + remainder) : NaN;
+    }
     // Lapis 29: pecahan satuan + sisa kata tanpa skala besar
     // dulu NaN semua padahal bentuk digitnya ("1/2 lusin lima"
     // = 11) terbaca: "setengah lusin lima" = 11, "satu setengah
@@ -537,7 +596,11 @@ const parseWordAmount = (t: string): number => {
         if (!Number.isFinite(remainder) || remainder < 0 || remainder >= scale) return NaN;
         return sign * (unitValue * scale + remainder);
       }
-      const remainder = parseWordGroup(tail.slice(1));
+      const restTokens = tail.slice(1);
+      const remainder = restTokens.length === 1
+        && (restTokens[0] in WORD_COUNT_UNITS || restTokens[0] in WORD_SE_COUNT_UNITS)
+        ? (WORD_COUNT_UNITS[restTokens[0]] ?? WORD_SE_COUNT_UNITS[restTokens[0]])
+        : parseWordGroup(restTokens);
       if (!Number.isFinite(remainder) || remainder < 0 || remainder >= unit) return NaN;
       return sign * (unitValue + remainder);
     }
@@ -562,6 +625,12 @@ const parseWordAmount = (t: string): number => {
         if (!Number.isFinite(remainder) || remainder < 0 || remainder >= scale) return NaN;
         return sign * ((base + frac * headUnit) * scale + remainder);
       }
+      // "dua gros setengah selusin" = 294 (pecahan dari
+      // selusin), bukan 372; satuan sama tetap NaN.
+      if (tail.length === 1 && tail[0] in WORD_SE_COUNT_UNITS) {
+        const seUnit = WORD_SE_COUNT_UNITS[tail[0]];
+        return seUnit === headUnit ? NaN : sign * (base + frac * seUnit);
+      }
       const remainder = parseWordGroup(tail);
       if (!Number.isFinite(remainder) || remainder < 0 || remainder >= headUnit) return NaN;
       return sign * (base + frac * headUnit + remainder);
@@ -582,11 +651,16 @@ const parseWordAmount = (t: string): number => {
   let i = 0;
   let seen = false;
   while (i < tokens.length) {
-    if (tokens[i] in WORD_SCALES && WORD_SCALES[tokens[i]] > lastScale
+    if (tokens[i] in WORD_SCALES && WORD_SCALES[tokens[i]] >= 1000
       && Object.values(WORD_COUNT_UNITS).includes(lastScale) && total > 0) {
       // Satuan hitung lalu skala besar adalah pengali utuh:
       // "dua lusin ribu" = 24.000, "selusin ribu" = 12.000,
       // "satu gros ribu" = 144.000 dulu NaN (skala naik).
+      // Lapis 30: great gross (1.728) lebih besar dari ribu,
+      // jadi "dua great gross ribu" = 3.456.000 dulu NaN
+      // padahal Inggrisnya ("two great gross thousand")
+      // terbaca; skala besar sesudah satuan hitung tetap
+      // pengali utuh walau nilainya di bawah satuan.
       total *= WORD_SCALES[tokens[i]];
       lastScale = WORD_SCALES[tokens[i]];
       i++;
@@ -595,9 +669,33 @@ const parseWordAmount = (t: string): number => {
     }
     if (tokens[i] in WORD_SE_SCALES) {
       const scale = WORD_SE_SCALES[tokens[i]];
-      if (scale >= lastScale) return NaN;
+      // Lapis 30: ekor se-satuan adalah tambahan satu satuan
+      // walau lebih besar dari kepala ("dua pasang sekodi" =
+      // 24, "sepasang sekodi lima" = 27, "selusin segros" =
+      // 156) dulu NaN; bentuk sebaliknya sudah terbaca.
+      // Satuan sama tetap NaN fail-closed.
+      const seAddition = total > 0 && tokens[i] in WORD_SE_COUNT_UNITS
+        && Object.values(WORD_COUNT_UNITS).includes(lastScale)
+        && scale !== lastScale;
+      if (scale >= lastScale && !seAddition) return NaN;
       total += scale;
       lastScale = scale;
+      i++;
+      seen = true;
+      continue;
+    }
+    // Lapis 30: rantai satuan hitung langsung adalah pengali
+    // urutan apa pun seperti Inggrisnya ("dua kodi pasang" =
+    // 80, "dua gros lusin" = 3.456, "selusin pasang" = 24,
+    // "dua pair score" = 80) dulu NaN bila satuan kedua lebih
+    // kecil. Satuan sama tetap NaN; tambahan eksplisit
+    // bergrup ("satu gros dua lusin") tidak berubah.
+    if (tokens[i] in WORD_COUNT_UNITS && total > 0
+      && Object.values(WORD_COUNT_UNITS).includes(lastScale)) {
+      const unit = WORD_COUNT_UNITS[tokens[i]];
+      if (unit === lastScale) return NaN;
+      total *= unit;
+      lastScale = unit;
       i++;
       seen = true;
       continue;
@@ -676,6 +774,11 @@ const EN_TENS: Record<string, number> = {
 };
 const EN_SCALES: Record<string, number> = {
   trillion: 1e12, billion: 1e9, million: 1e6, thousand: 1e3,
+  // Lapis 32: skala Indonesia sesudah kepala Inggris/campuran
+  // ("a couple ribu" = 2.000, "a couple juta" = 2jt, "a dozen
+  // ribu" = 12.000, "half a couple ribu" = 1.000) dulu NaN
+  // padahal kepala Indonesianya ("dua couple ribu") terbaca.
+  triliun: 1e12, miliar: 1e9, juta: 1e6, jt: 1e6, ribu: 1e3, rb: 1e3,
 };
 // Satuan hitung Inggris + Indonesia campuran. Pecahan sesudah
 // utuh berakhir satuan adalah pecahan dari satuan itu:
@@ -687,6 +790,16 @@ const EN_COUNT_UNITS: Record<string, number> = {
   // Lapis 29: "a pair"/"two pairs"/"half a pair" (= pasang)
   // dulu NaN semua padahal satuan Indonesianya terbaca.
   pair: 2,
+  // Lapis 31: couple adalah satuan hitung penuh (= pair):
+  // "two couple"/"half a couple"/"1/2 couple dozen" dulu NaN,
+  // dan "a couple and a half" terbaca 2,5 padahal pecahan
+  // sesudah satuan adalah pecahan dari satuan itu (= 3,
+  // sama seperti "a pair and a half").
+  couple: 2,
+  // Lapis 30: se-satuan Indonesia di frasa Inggris/campuran
+  // ("a couple selusin" = 24, "a couple sekodi" = 40,
+  // "half a sepasang" = 1) dulu NaN semua.
+  selusin: 12, segros: 144, sekodi: 20, sepasang: 2, serim: 500,
 };
 const parseEnglishUnder100 = (tokens: string[]): number => {
   const t = tokens.filter((w) => w !== '&');
@@ -734,7 +847,7 @@ const parseEnglishGroup = (tokens: string[]): number => {
       if (w === '&') segments.push([]);
       else segments[segments.length - 1].push(w);
     }
-    const unitWords = ['hundred', 'dozen', 'gross', 'score', 'bakersdozen', 'greatgross', 'smallgross', 'lusin', 'gros', 'kodi', 'pasang', 'rim', 'pair'];
+    const unitWords = ['hundred', 'dozen', 'gross', 'score', 'bakersdozen', 'greatgross', 'smallgross', 'lusin', 'gros', 'kodi', 'pasang', 'rim', 'pair', 'couple', 'selusin', 'segros', 'sekodi', 'sepasang', 'serim'];
     const values = segments.map((seg) => parseEnglishGroup(seg));
     const laterStartsUnit = segments.slice(1).some((seg) =>
       (seg[0] === 'a' || seg[0] === 'an') && unitWords.includes(seg[1] || ''));
@@ -776,8 +889,12 @@ const parseEnglishGroup = (tokens: string[]): number => {
     // ("two lusin" = 24, "half a lusin" = 6, "two gros" =
     // 288, "a kodi" = 20, "two pasang" = 4, "a rim" = 500)
     // dulu NaN semua.
-    lusin: 12, gros: 144, kodi: 20, pasang: 2, rim: 500, pair: 2,
+    lusin: 12, gros: 144, kodi: 20, pasang: 2, rim: 500, pair: 2, couple: 2,
+    selusin: 12, segros: 144, sekodi: 20, sepasang: 2, serim: 500,
   };
+  // Lapis 31: "couple" polos = 2 (satuan lain sendirian tetap
+  // NaN); tanpa ini jalur unit menelan bentuk polosnya.
+  if (tokens.length === 1 && tokens[0] === 'couple') return 2;
   let at = -1;
   for (let i = 0; i < tokens.length; i++) if (tokens[i] in UNITS) at = i;
   if (at >= 0) {
@@ -785,14 +902,35 @@ const parseEnglishGroup = (tokens: string[]): number => {
     const unit = UNITS[unitWord];
     if (tokens.indexOf(unitWord) !== at) return NaN; // unit sama dobel
     const head = tokens.slice(0, at);
-    if (!head.length && unitWord !== 'hundred' && unitWord !== 'bakersdozen') return NaN;
+    // Lapis 32: se-satuan Indonesia berarti satu satuan itu
+    // sendiri, jadi boleh jadi kepala rantai tanpa pengali:
+    // "sepasang couple" = 4, "selusin couple" = 24, "sekodi
+    // couple" = 40, "sepasang dozen" = 24 dulu NaN padahal
+    // bentuk sebaliknya ("a couple sepasang") terbaca.
+    const seUnits = ['selusin', 'segros', 'sekodi', 'sepasang', 'serim'];
+    if (!head.length && unitWord !== 'hundred' && unitWord !== 'bakersdozen'
+      && !seUnits.includes(unitWord)) return NaN;
     const mult = !head.length ? 1 : groupMult(head);
     if (!Number.isFinite(mult) || mult <= 0) return NaN;
     if (unitWord === 'hundred' && mult >= 100) return NaN;
     const rest = tokens.slice(at + 1);
     if (!rest.length) return mult * unit;
-    const tail = parseEnglishGroup(rest);
-    return Number.isFinite(tail) && tail < unit ? mult * unit + tail : NaN;
+    let tail = parseEnglishGroup(rest);
+    // Lapis 32: sisa kata bilangan Indonesia sesudah satuan
+    // campuran ("a couple lusin lima" = 29, "a couple selusin
+    // lima" = 29, "a couple pasang satu" = 5, "selusin couple
+    // lima" = 29) dulu NaN padahal sisa Inggrisnya terbaca.
+    // Sisa tetap wajib di bawah satuan.
+    if (!Number.isFinite(tail)) tail = parseWordAmount(rest.join(' '));
+    // Lapis 32: rantai satuan besar lalu couple/pair + sisa
+    // ("selusin couple lima" = 29, "a dozen couple five" = 29,
+    // "sekodi couple lima" = 45) dulu NaN karena sisa dinilai
+    // terhadap satuan terakhir (2). Sisa wajib di bawah satuan
+    // hitung terbesar di rantai (hundred bukan satuan hitung
+    // di sini: "a hundred dozen fifty" tetap NaN).
+    const bound = Math.max(unit,
+      ...head.filter((w) => w !== 'hundred' && w in UNITS).map((w) => UNITS[w]));
+    return Number.isFinite(tail) && tail >= 0 && tail < bound ? mult * unit + tail : NaN;
   }
   return parseEnglishUnder100(tokens);
 };
@@ -824,15 +962,45 @@ const parseEnglishWordAmount = (t: string): number => {
   for (let i = 0; i < rawTokens.length; i++) {
     const w = rawTokens[i];
     const next = rawTokens[i + 1];
-    if ((w === "baker's" || w === 'bakers' || w === 'baker') && next === 'dozen') {
+    // Lapis 30: jamak satuan majemuk ("two bakers dozens",
+    // "two great grosses", "2 small grosses") dulu NaN.
+    if ((w === "baker's" || w === 'bakers' || w === 'baker')
+      && (next === 'dozen' || next === 'dozens')) {
       tokens.push('bakersdozen'); i++; continue;
     }
-    if (w === 'great' && next === 'gross') { tokens.push('greatgross'); i++; continue; }
-    if (w === 'small' && next === 'gross') { tokens.push('smallgross'); i++; continue; }
+    if (w === 'great' && (next === 'gross' || next === 'grosses')) { tokens.push('greatgross'); i++; continue; }
+    if (w === 'small' && (next === 'gross' || next === 'grosses')) { tokens.push('smallgross'); i++; continue; }
     if (w === 'dozens') { tokens.push('dozen'); continue; }
     if (w === 'grosses') { tokens.push('gross'); continue; }
     if (w === 'scores') { tokens.push('score'); continue; }
     if (w === 'pairs') { tokens.push('pair'); continue; }
+    if (w === 'couples') { tokens.push('couple'); continue; }
+    // Lapis 31: "of" sesudah satuan hitung dulu NaN semua
+    // ("a pair of dozen", "a score of dozen", "a couple of
+    // a dozen", "two couple of dozen") padahal tanpa "of"
+    // terbaca; "a pair of five" tetap NaN (sisa >= satuan).
+    // Lapis 32: "of" sebelum satuan majemuk ("a couple of
+    // bakers dozen" = 26, "a couple of great gross" = 3.456,
+    // "a pair of small gross" = 240, "a couple of a bakers
+    // dozen" = 26) dulu NaN karena token majemuknya belum
+    // digabung saat "of" dinilai; tanpa "of" terbaca.
+    const compoundAt = (k: number) =>
+      ((rawTokens[k] === "baker's" || rawTokens[k] === 'bakers' || rawTokens[k] === 'baker')
+        && (rawTokens[k + 1] === 'dozen' || rawTokens[k + 1] === 'dozens'))
+      || ((rawTokens[k] === 'great' || rawTokens[k] === 'small')
+        && (rawTokens[k + 1] === 'gross' || rawTokens[k + 1] === 'grosses'));
+    if (w === 'of' && tokens.length
+      && (tokens[tokens.length - 1] in EN_COUNT_UNITS)
+      && next && (next in EN_COUNT_UNITS || next in EN_SCALES
+        || ['pairs', 'scores', 'dozens', 'grosses', 'couples'].includes(next)
+        || compoundAt(i + 1)
+        || ((next === 'a' || next === 'an')
+          && (rawTokens[i + 2] in EN_COUNT_UNITS || rawTokens[i + 2] in EN_SCALES
+            || compoundAt(i + 2))))) {
+      if (next === 'a' || next === 'an') i++;
+      continue;
+    }
+    if (w === 'of' && tokens[tokens.length - 1] === 'couple' && !next) continue;
     if (w in EN_TENS && next && next in EN_ORDINAL_UNITS) {
       tokens.push(`denom:${EN_TENS[w] + EN_ORDINAL_UNITS[next]}${next.endsWith('s') ? 's' : ''}`);
       i++;
@@ -851,7 +1019,13 @@ const parseEnglishWordAmount = (t: string): number => {
     // Lapis 26: ekor dozen/gross sesudah desimal kata ("one point
     // five dozen" = 18, "point five dozen" = 6, "two point five
     // dozen thousand" = 30.000) dulu NaN.
-    if (right.length >= 2 && right[right.length - 2] in EN_COUNT_UNITS
+    // Lapis 31: rantai couple+satuan sesudah desimal kata
+    // ("one point five couple dozen" = 36) dulu NaN.
+    if (right.length >= 2 && right[right.length - 2] === 'couple'
+      && right[right.length - 1] in EN_COUNT_UNITS) {
+      scale = 2 * EN_COUNT_UNITS[right[right.length - 1]];
+      right = right.slice(0, -2);
+    } else if (right.length >= 2 && right[right.length - 2] in EN_COUNT_UNITS
       && right[right.length - 1] in EN_SCALES) {
       scale = EN_COUNT_UNITS[right[right.length - 2]]
         * EN_SCALES[right[right.length - 1]];
@@ -868,6 +1042,79 @@ const parseEnglishWordAmount = (t: string): number => {
     const digits = right.map((w) => (w in EN_ONES ? EN_ONES[w] : w)).join('');
     return sign * (left + Number(digits) / 10 ** digits.length) * scale;
   }
+  // Lapis 29: pecahan satuan + sisa kata dulu NaN semua padahal
+  // bentuk digitnya ("1/2 dozen five" = 11) terbaca: "half a
+  // dozen five" = 11, "one and a half dozen five" = 23, "a
+  // dozen and a half five" = 23, "a score and a half five" =
+  // 35, "half a dozen five thousand" = 11.000, "half a dozen
+  // thousand five" = 6.005, "a gross and a half dozen five" =
+  // 155. Sisa wajib di bawah satuan ("half a dozen fifteen"
+  // tetap NaN), satuan ekor sama dengan satuan kepala tetap
+  // NaN. base = utuh (pengali bila bound 0, nilai satuan/skala
+  // bila bound > 0), tail sudah dibersihkan of/a/an/&.
+  const finishFracTail = (base: number, frac: number, bound: number, tailIn: string[]): number => {
+    if (!Number.isFinite(base)) return NaN;
+    let tail = tailIn;
+    if (tail.length >= 2 && tail[0] === 'one'
+      && (tail[1] in EN_COUNT_UNITS || tail[1] in EN_SCALES)) tail = tail.slice(1);
+    // Lapis 30: pecahan dari couple ("half a couple dozen
+    // five" = 17, "half a couple thousand five" = 1.005)
+    // dulu NaN padahal "a couple dozen five" terbaca.
+    if (!bound && tail.length >= 2 && tail[0] === 'couple'
+      && (tail[1] in EN_COUNT_UNITS || tail[1] in EN_SCALES)) {
+      const unit = EN_COUNT_UNITS[tail[1]] ?? EN_SCALES[tail[1]];
+      const value = (base + frac) * 2 * unit;
+      const rest = tail.slice(2);
+      if (!rest.length) return value;
+      // Lapis 31: "half a couple dozen thousand" = 12.000
+      // dulu NaN (ekor skala sesudah satuan couple).
+      if (rest[0] in EN_SCALES) {
+        const scale = EN_SCALES[rest[0]];
+        const remTokens = rest.slice(1);
+        if (!remTokens.length) return value * scale;
+        let remainder = parseEnglishGroup(remTokens);
+        if (!Number.isFinite(remainder)) remainder = parseEnglishWordAmount(remTokens.join(' '));
+        return Number.isFinite(remainder) && remainder >= 0 && remainder < scale
+          ? value * scale + remainder : NaN;
+      }
+      const remainder = parseEnglishGroup(rest);
+      return Number.isFinite(remainder) && remainder >= 0 && remainder < unit
+        ? value + remainder : NaN;
+    }
+    let value: number;
+    let remBound: number;
+    let rest: string[];
+    if (tail.length && tail[0] in EN_COUNT_UNITS) {
+      const unit = EN_COUNT_UNITS[tail[0]];
+      if (bound && unit === bound) return NaN;
+      value = bound ? base + frac * unit : (base + frac) * unit;
+      remBound = unit;
+      rest = tail.slice(1);
+    } else if (bound) {
+      value = base + frac * bound;
+      remBound = bound;
+      rest = tail;
+    } else return NaN;
+    if (!rest.length) return value;
+    if (rest[0] in EN_SCALES) {
+      const scale = EN_SCALES[rest[0]];
+      const remTokens = rest.slice(1);
+      if (!remTokens.length) return value * scale;
+      let remainder = parseEnglishGroup(remTokens);
+      if (!Number.isFinite(remainder)) remainder = parseEnglishWordAmount(remTokens.join(' '));
+      return Number.isFinite(remainder) && remainder >= 0 && remainder < scale
+        ? value * scale + remainder : NaN;
+    }
+    if (rest.length >= 2 && rest[rest.length - 1] in EN_SCALES) {
+      const remainder = parseEnglishGroup(rest.slice(0, -1));
+      return Number.isFinite(remainder) && remainder >= 0 && remainder < remBound
+        ? (value + remainder) * EN_SCALES[rest[rest.length - 1]] : NaN;
+    }
+    const remainder = rest.length === 1 && rest[0] in EN_COUNT_UNITS
+      ? EN_COUNT_UNITS[rest[0]] : parseEnglishGroup(rest);
+    return Number.isFinite(remainder) && remainder >= 0 && remainder < remBound
+      ? value + remainder : NaN;
+  };
   // Lapis 25: campuran digit + pecahan angka sesudah and/&:
   // "1 & 1/2 million", "one & 1/2 million", rate "30 & 1/2
   // percent" dulu NaN (hanya kata penyebut yang dikenal).
@@ -887,7 +1134,15 @@ const parseEnglishWordAmount = (t: string): number => {
       : tail.length === 2 && tail[0] in EN_COUNT_UNITS && tail[1] in EN_SCALES
         ? EN_COUNT_UNITS[tail[0]] * EN_SCALES[tail[1]]
       : NaN;
-    if (!Number.isFinite(mult)) return NaN;
+    if (!Number.isFinite(mult)) {
+      // Lapis 29: "a dozen & 1/2 five" = 23, "a dozen & 1/2
+      // five thousand" = 23.000, "a dozen & 1/2 thousand
+      // five" = 18.005 dulu NaN.
+      const wholeUnitEarly = EN_COUNT_UNITS[wholeTokens[wholeTokens.length - 1]]
+        || EN_SCALES[wholeTokens[wholeTokens.length - 1]] || 0;
+      const finished = finishFracTail(whole, num / den, wholeUnitEarly, tail);
+      return Number.isFinite(finished) ? sign * finished : NaN;
+    }
     // Lapis 26 kritis: bentuk angka wajib sama dengan bentuk
     // kata. "a dozen & 1/2" dulu 12,5 (kata: 18), "two dozen &
     // 1/2 thousand" 24.500 (kata: 30.000), "one million & 1/2"
@@ -1011,6 +1266,12 @@ const parseEnglishWordAmount = (t: string): number => {
       }
     }
     const mult = !tail.length ? 1
+      // Lapis 30: "half a couple dozen" = 12, "half a couple
+      // score" = 20, "half a couple thousand" = 1.000,
+      // "two and a half couple dozen" = 60 dulu NaN.
+      : tail.length === 2 && tail[0] === 'couple'
+        && (tail[1] in UNIT_TAIL || tail[1] in EN_SCALES)
+        ? 2 * (UNIT_TAIL[tail[1]] ?? EN_SCALES[tail[1]])
       : tail.length === 1 && tail[0] in UNIT_TAIL ? UNIT_TAIL[tail[0]]
       : tail.length === 2 && tail[0] in UNIT_TAIL && tail[1] in EN_SCALES
         ? UNIT_TAIL[tail[0]] * EN_SCALES[tail[1]]
@@ -1019,7 +1280,17 @@ const parseEnglishWordAmount = (t: string): number => {
       : tail.length === 2 && tail[0] === 'one' && tail[1] in EN_SCALES ? EN_SCALES[tail[1]]
       : tail.length === 2 && tail[0] === 'one' && tail[1] in UNIT_TAIL ? UNIT_TAIL[tail[1]]
       : NaN;
-    if (!Number.isFinite(mult)) return NaN;
+    if (!Number.isFinite(mult)) {
+      // Lapis 29: sisa sesudah pecahan satuan (lihat
+      // finishFracTail). Utuh berskala ("one million and a
+      // half five" = 1.500.005) basisnya nilai skala utuh.
+      const headScaleEarly = EN_SCALES[wholeTokens[wholeTokens.length - 1]] || 0;
+      let base = parseWhole();
+      if (!Number.isFinite(base) && headScaleEarly)
+        base = parseEnglishWordAmount(wholeTokens.join(' '));
+      const finished = finishFracTail(base, frac, wholeUnit || headScaleEarly, tail);
+      return Number.isFinite(finished) ? sign * finished : NaN;
+    }
     if (tail.length || wholeUnit) {
       // Ekor skala besar sah ("a score and a half thousand" =
       // 30.000, "a hundred and a half thousand" = 150.000);
@@ -1047,9 +1318,22 @@ const parseEnglishWordAmount = (t: string): number => {
   let i = 0;
   let seen = false;
   while (i < tokens.length) {
+    // Lapis 32 kritis nilai salah: couple/bakersdozen polos
+    // sesudah skala besar bukan sisa tambahan. "a thousand
+    // couple" dulu 1.002, "a million couple" 1.000.002, "a
+    // thousand couple dozen" 1.024, "a thousand bakers dozen"
+    // 1.013, padahal "a thousand pair/dozen" NaN fail-closed
+    // dan rantai pengalinya "a hundred couple" = 200. Bentuk
+    // tambah eksplisit "a thousand and a couple" tetap 1.002.
+    if (seen && (tokens[i] === 'couple' || tokens[i] === 'bakersdozen')) return NaN;
     let j = i;
     while (j < tokens.length && !(tokens[j] in EN_SCALES)) j++;
-    const group = parseEnglishGroup(tokens.slice(i, j));
+    let group = parseEnglishGroup(tokens.slice(i, j));
+    // Lapis 32: grup kata Indonesia di frasa campuran berskala
+    // ("a couple ribu lima" = 2.005, "a couple juta lima ratus
+    // ribu" = 2.500.000) dulu NaN karena sisa/grup sesudah
+    // skala hanya dibaca Inggris.
+    if (!Number.isFinite(group)) group = parseWordAmount(tokens.slice(i, j).join(' '));
     if (!Number.isFinite(group)) return NaN;
     if (j < tokens.length) {
       const scale = EN_SCALES[tokens[j]];
@@ -1093,6 +1377,8 @@ const SHORTHAND_UNITS: Record<string, number> = {
   // Lapis 27: "2 lusin"/"1/2 gros"/"2 kodi"/"2 score" angka.
   // Lapis 28: "2 pasang"/"2 rim" angka.
   gros: 144, kodi: 20, lusin: 12, score: 20, rim: 500, pasang: 2,
+  // Lapis 29: "2 pair"/"1/2 pair" angka dulu NaN.
+  pair: 2, pairs: 2, couple: 2, couples: 2,
 };
 const parseShorthandNumber = (s: string): number => {
   const mixed = s.match(/^(\d+)\s*\(\s*(\d+)\/(\d+)\)$/)
@@ -1117,7 +1403,7 @@ const parseShorthandAmount = (t: string): number => {
   let total = 0;
   let lastUnit = Infinity;
   let groups = 0;
-  const groupRe = /^(\d+\s*\(\d+\/\d+\)|\(\d+\/\d+\)|\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?|[.,]\d+)\s*(triliun|trilyun|trillion|miliar|milyar|billion|jt|juta|million|rb|ribu|thousand|gross|dozen|gros|kodi|lusin|score|pasang|rim|k)(?![a-z])/i;
+  const groupRe = /^(\d+\s*\(\d+\/\d+\)|\(\d+\/\d+\)|\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?|[.,]\d+)\s*(triliun|trilyun|trillion|miliar|milyar|billion|jt|juta|million|rb|ribu|thousand|gross|dozen|gros|kodi|lusin|score|pairs|pair|couples|couple|pasang|rim|k)(?![a-z])/i;
   while (rest) {
     // Singkatan kapital Inggris "1.5M"/"2B"/"5T"/"49K" dulu NaN
     // (hanya k kecil yang dikenal). Huruf kecil m/b/t tetap NaN
