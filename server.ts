@@ -40,7 +40,7 @@ import {
   getDuitkuJakartaDatetime,
   DUITKU_CHANNELS,
   resolveDuitkuChannel,
-  normalizeIndonesianPhone,
+  validateIndonesianMobilePhone,
   fetchLiveActiveDuitkuMethods,
   resolveTransactionExpiryISO,
   isTransactionExpired,
@@ -4838,6 +4838,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Parameter pembayaran tidak lengkap.' });
       }
 
+      const isOvoPayment = ['OV', 'OL'].includes(String(paymentMethod).trim().toUpperCase())
+        || /\bOVO\b/i.test(String(paymentMethodName || ''));
+      const validatedPhone = validateIndonesianMobilePhone(phoneNumber);
+      if ((isOvoPayment && !validatedPhone) || (String(phoneNumber || '').trim() && !validatedPhone)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_PHONE_NUMBER',
+          error: isOvoPayment
+            ? 'Masukkan nomor ponsel Indonesia yang terdaftar di akun OVO milikmu. Nomor contoh atau dummy tidak dapat digunakan.'
+            : 'Nomor ponsel harus berupa nomor ponsel Indonesia yang valid. Nomor contoh atau dummy tidak dapat digunakan.',
+        });
+      }
+      const safePhone = validatedPhone || '';
+
       const config = await getDuitkuConfig(pool);
       if (!config.merchantCode || !config.apiKey) {
         return res.status(503).json({
@@ -4940,7 +4954,6 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       const firstName = (nameParts[0] || 'Portal').slice(0, 50);
       const lastName = (nameParts.slice(1).join(' ') || 'Member').slice(0, 50);
       const safeVaName = cleanFullName.slice(0, 20) || 'Portal Uang Member';
-      const safePhone = normalizeIndonesianPhone(phoneNumber, '08123456789');
       const safeProductDetails = `Langganan Portal Uang - ${String(planName || planId)}`.replace(/[^\x20-\x7E]/g, '').slice(0, 100);
 
       // IMPORTANT: Never pass the customer's email to Duitku v2/inquiry so Duitku NEVER sends checkout/invoice/status emails directly to the customer.
@@ -4952,7 +4965,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         merchantOrderId: merchantOrderId,
         productDetails: safeProductDetails,
         email: merchantBillingEmail,
-        phoneNumber: safePhone,
+        ...(safePhone ? { phoneNumber: safePhone } : {}),
         additionalParam: JSON.stringify({ planId, userId: userId || '', planName }).slice(0, 255),
         merchantUserInfo: merchantBillingEmail,
         customerVaName: safeVaName,
@@ -4967,7 +4980,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           firstName,
           lastName,
           email: merchantBillingEmail,
-          phoneNumber: safePhone,
+          ...(safePhone ? { phoneNumber: safePhone } : {}),
         },
         callbackUrl: callbackUrl,
         returnUrl: returnUrl,
@@ -5120,7 +5133,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         email,
         userId: userId || email,
         customerName: cleanFullName,
-        phoneNumber: safePhone,
+        phoneNumber: safePhone || undefined,
         status: 'PENDING',
         vaNumber,
         paymentCode,
