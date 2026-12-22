@@ -30,10 +30,10 @@ export const RunningText: React.FC = () => {
   const items = lang === 'en' ? ITEMS_EN : ITEMS_ID;
 
   const highlight = (item: string) => {
-    const parts = item.split(/(spreadsheet rumit|aplikasi berat|Portal Uang|complicated spreadsheets|heavy, ad-filled apps)/gi);
+    const parts = item.split(/(spreadsheet yang rumit|spreadsheet rumit|aplikasi berat|Portal Uang|complicated spreadsheets|heavy, ad-filled apps)/gi);
     return parts.map((part, i) => {
       const lower = part.toLowerCase();
-      if (lower === 'spreadsheet rumit' || lower === 'complicated spreadsheets') {
+      if (lower === 'spreadsheet yang rumit' || lower === 'spreadsheet rumit' || lower === 'complicated spreadsheets') {
         return (
           <mark
             key={i}
