@@ -37,6 +37,7 @@ import {
   Palette,
   LayoutGrid,
   Check,
+  Home,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -707,6 +708,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* Utility Actions Row */}
             <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+              <Link
+                to="/"
+                onClick={() => setIsMobileSheetOpen(false)}
+                className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2"
+                aria-label={t('menu.landing')}
+              >
+                <Home className="w-4 h-4 text-[#2563EB]" />
+                <span>{t('menu.landing')}</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => {
@@ -725,7 +735,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     setIsMobileSheetOpen(false);
                     onOpenInstallModal();
                   }}
-                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
+                  className="col-span-2 min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Zap className="w-4 h-4" />
                   <span>Pasang App (PWA)</span>
@@ -737,7 +747,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     setIsMobileSheetOpen(false);
                     onOpenAiAdvisor();
                   }}
-                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
+                  className="col-span-2 min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>Tanya Penasihat AI</span>
