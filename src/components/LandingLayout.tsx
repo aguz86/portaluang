@@ -9,6 +9,7 @@ import { getUserProfile } from '../utils/subscription';
 import { safeParseJson } from '../utils/safeFetch';
 import { CURATED_THEMES, useUserTheme } from '../utils/theme';
 import { LanguageToggle, useLanguage } from '../i18n';
+import { BrandLogo } from './BrandLogo';
 
 export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
@@ -78,16 +79,9 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       {/* Unified Top Navigation (Strict 3 Zones) */}
       <nav className="border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16 items-center gap-4">
-            {/* Brand Zone (Clean single wordmark lockup) */}
-            <Link to="/" className="flex items-center gap-2.5 group shrink-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white flex items-center justify-center font-extrabold text-sm shadow-sm shadow-blue-600/20 group-hover:scale-105 transition-transform">
-                PU
-              </div>
-              <span className="font-display font-extrabold text-lg tracking-tight text-slate-900 whitespace-nowrap">
-                {settings.appName}
-              </span>
-            </Link>
+          <div className="flex justify-between h-16 items-center gap-2 sm:gap-4">
+            {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
+            <BrandLogo to="/" appName={settings.appName} />
 
             {/* Center Navigation Links (5 links) */}
             <div className="hidden md:flex items-center gap-7">
@@ -118,7 +112,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                     className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors min-h-[40px]"
                   >
                     <div className="flex flex-col items-end text-right">
-                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[110px] sm:max-w-[170px]">
+                      <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[76px] sm:max-w-[170px]">
                         {userProfile?.email || t('nav.user')}
                       </span>
                       {userProfile?.subscription &&
@@ -188,7 +182,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   </Link>
                   <Link
                     to="/register"
-                    className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
+                    className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3 sm:px-4 py-2.5 rounded-xl font-semibold text-[11px] sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
                   >
                     {t('nav.trial')}
                   </Link>
@@ -294,11 +288,8 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       <footer className="border-t border-slate-200/80 bg-white py-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8">
           <div>
-            <div className="flex items-center gap-2.5 mb-3">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white flex items-center justify-center font-bold text-xs">
-                PU
-              </div>
-              <span className="font-display font-extrabold text-base text-slate-900">{settings.appName}</span>
+            <div className="mb-3">
+              <BrandLogo to="/" appName={settings.appName} />
             </div>
             <p className="text-slate-500 text-sm leading-relaxed">
               Personal Finance OS yang membantu Anda mengelola anggaran, tagihan, investasi, dan kekayaan bersih dengan rapi.

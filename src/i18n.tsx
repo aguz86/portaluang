@@ -41,6 +41,7 @@ export function persistLanguage(lang: Language, scope: string) {
 }
 
 const id = {
+  'brand.tagline': 'Uang tenang, keputusan jelas',
   'nav.features': 'Fitur', 'nav.pricing': 'Harga', 'nav.blog': 'Blog', 'nav.about': 'Tentang Kami',
   'nav.vision': 'Visi Misi', 'nav.faq': 'Tanya Jawab', 'nav.login': 'Masuk', 'nav.trial': 'Coba 24 Jam',
   'nav.startTrial': 'Mulai Uji Coba', 'nav.logout': 'Keluar', 'nav.accountSettings': 'Pengaturan Akun',
@@ -93,6 +94,7 @@ const id = {
 export type TranslationKey = keyof typeof id;
 
 const en: Record<TranslationKey, string> = {
+  'brand.tagline': 'Calm money, clear decisions',
   'nav.features': 'Features', 'nav.pricing': 'Pricing', 'nav.blog': 'Blog', 'nav.about': 'About Us',
   'nav.vision': 'Vision & Mission', 'nav.faq': 'FAQ', 'nav.login': 'Log In', 'nav.trial': 'Try 24 Hours',
   'nav.startTrial': 'Start Free Trial', 'nav.logout': 'Log Out', 'nav.accountSettings': 'Account Settings',

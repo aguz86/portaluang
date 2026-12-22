@@ -5,6 +5,7 @@ import { ActiveTab, ThemeMode, formatRupiah, Bill, Transaction, BudgetCategory, 
 import { getUserProfile, getUserSubscription, getRemainingTimeDisplay } from '../utils/subscription';
 import { CURATED_THEMES, normalizeThemeMode } from '../utils/theme';
 import { LanguageToggle, useLanguage } from '../i18n';
+import { BrandLogo } from './BrandLogo';
 import {
   LayoutDashboard,
   Calculator,
@@ -265,17 +266,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200/80 z-30 no-print">
         {/* Brand Header */}
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100 shrink-0">
-          <Link to="/app/dashboard" className="flex items-center gap-3 group">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] flex items-center justify-center text-white font-display font-extrabold text-sm shadow-md shadow-blue-600/20 group-hover:scale-105 transition-transform">
-              PU
-            </div>
-            <div>
-              <div className="font-display font-extrabold text-[15px] text-slate-900 leading-tight">
-                {settings.appName || 'Portal Uang'}
-              </div>
-              <div className="text-[11px] font-medium text-slate-400">Personal Finance</div>
-            </div>
-          </Link>
+          <BrandLogo to="/app/dashboard" appName={settings.appName} />
         </div>
 
         {/* Navigation Links */}
@@ -380,17 +371,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* STICKY TOP BAR (Mobile + Desktop) */}
       <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 lg:pl-64 no-print">
         <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2.5">
-          {/* Left: Page Greeting / Context */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <Link
-              to="/app/profile"
-              className="lg:hidden w-9 h-9 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white font-display font-bold text-xs flex items-center justify-center shrink-0 shadow-sm"
-              aria-label="Profil"
-            >
-              {initials}
-            </Link>
-            <div className="min-w-0">
-              <h1 className="font-display font-bold text-sm sm:text-lg text-slate-900 truncate leading-tight">
+          {/* Left: logo + nama + jargon (mobile/tablet), judul halaman di layar lebih lebar */}
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo to="/app/dashboard" appName={settings.appName} className="lg:hidden" />
+            <div className="min-w-0 hidden sm:block">
+              <h1 className="font-display font-bold text-base sm:text-lg text-slate-900 truncate leading-tight">
                 {activePageMeta.title}
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
@@ -401,7 +386,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <LanguageToggle />
+            {/* Bahasa dan tema ada di Pengaturan pada mobile agar header tidak ramai */}
+            <div className="hidden sm:block">
+              <LanguageToggle />
+            </div>
             {/* Zero-Based Pool Status */}
             <button
               onClick={() => navigate('/app/budget')}
@@ -433,7 +421,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             {/* Theme Color Mode Switcher Dropdown */}
-            <div className="relative" ref={themeMenuRef}>
+            <div className="relative hidden sm:block" ref={themeMenuRef}>
               <button
                 type="button"
                 onClick={() => setIsThemeMenuOpen((prev) => !prev)}
