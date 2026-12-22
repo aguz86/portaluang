@@ -285,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                   <div
-                    className="min-w-0 flex-1 basis-44"
+                    className="ml-auto min-w-0 w-fit max-w-full sm:max-w-64 rounded-2xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-right shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-sm"
                     title={`${displayName} · ${userProfile.email}`}
                   >
                     <p className="truncate text-base font-semibold leading-tight text-white">
