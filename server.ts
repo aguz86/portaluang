@@ -332,6 +332,8 @@ async function startServer() {
       persistent: DB_CONFIGURED,
       autoBackupMinutes: 30,
       uptimeSeconds: Math.round(process.uptime()),
+      cacheVersion: 'portaluang-pwa-v6',
+      startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
     });
   });
 
@@ -1569,7 +1571,7 @@ async function startServer() {
         heroSubtitle:
           d.heroSubtitle ||
           'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
-        heroFont: d.heroFont || 'Plus Jakarta Sans, sans-serif',
+        heroFont: /Plus Jakarta|Outfit|Inter/.test(d.heroFont || '') || !d.heroFont ? '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, sans-serif' : d.heroFont,
         emailConfigured,
         emailOtpEnabled: emailCfg.emailOtpEnabled,
         maintenance: Boolean(d.maintenance),
@@ -6392,10 +6394,12 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       dotfiles: 'deny',
       fallthrough: true,
       setHeaders: (res, filePath) => {
-        if (/\/assets\//.test(filePath)) {
+        // Immutable HANYA file ber-hash Vite. Logo/favicon/brand tanpa hash
+        // wajib revalidasi agar perubahan langsung terlihat user.
+        if (/\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?)$/.test(filePath)) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        } else if (/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(filePath)) {
-          res.setHeader('Cache-Control', 'public, max-age=604800');
+        } else if (/\.(png|jpg|jpeg|webp|svg|ico|json|js)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
         } else {
           res.setHeader('Cache-Control', 'no-cache');
         }
@@ -6404,7 +6408,8 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     app.get('*', (req, res) => {
       // SPA fallback hanya untuk navigasi halaman, bukan file/aset:
       // permintaan file yang tidak ada = 404, bukan daftar/download aset.
-      const wantsHtml = String(req.headers.accept || '').includes('text/html');
+      const accept = String(req.headers.accept || '');
+      const wantsHtml = accept.includes('text/html') || accept.includes('*/*') || accept === '';
       const looksLikeFile = /\.[a-z0-9]{2,8}$/i.test(req.path);
       if (!wantsHtml || looksLikeFile) {
         return res.status(404).json({ success: false, error: 'Tidak ditemukan.' });

@@ -34,9 +34,17 @@
         window.__deferredInstallPrompt = e;
       });
       if ('serviceWorker' in navigator) {
+        let swReloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (swReloaded || sessionStorage.getItem('pu-sw-reloaded')) return;
+          swReloaded = true;
+          sessionStorage.setItem('pu-sw-reloaded', '1');
+          window.location.reload();
+        });
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js')
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
             .then((reg) => {
+              reg.update().catch(() => {});
               console.log('ServiceWorker registered with scope:', reg.scope);
             })
             .catch((err) => {

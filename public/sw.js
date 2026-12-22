@@ -1,5 +1,5 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v5';
+const CACHE_NAME = 'portaluang-pwa-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -65,7 +65,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets
+  // Aset tanpa hash (logo, favicon, manifest, brand) wajib network-first:
+  // perubahan logo/favicon harus langsung terlihat, bukan cache lama.
+  const hashedAsset = /^\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?)$/.test(url.pathname);
+  if (!hashedAsset) {
+    event.respondWith(
+      fetch(event.request).then((networkResponse) => {
+        const ct = networkResponse?.headers?.get('content-type') || '';
+        if (networkResponse && networkResponse.status === 200 && !ct.includes('text/html')) {
+          const copy = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return networkResponse;
+      }).catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate hanya aset ber-hash (immutable aman)
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
