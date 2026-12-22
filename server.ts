@@ -1991,6 +1991,149 @@ async function startServer() {
   // CRUD for FAQs
   
   
+
+  // ===== Checkout quote otoritatif (Supabase) =====
+  // Kupon TIDAK hardcoded: hanya kupon yang dibuat admin di Supabase
+  // (app_state 'coupons') yang berlaku. Harga paket dibaca dari
+  // app_state 'subscriptions' (fallback harga kanonis bila baris belum
+  // ada). Prorata perpanjangan dihitung server dari langganan
+  // otoritatif, bukan dari nominal/diskon kiriman klien.
+  const CANONICAL_PLAN_PRICES: Record<string, number> = { monthly: 49000, semi_annual: 199000, annual: 349000 };
+  const CANONICAL_PLAN_DAYS: Record<string, number> = { monthly: 30, semi_annual: 180, annual: 365 };
+  const parseAppStateData = (raw: any) => {
+    if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return null; } }
+    return raw;
+  };
+  async function loadPricingRows() {
+    const r = await pool.query("SELECT id, data FROM app_state WHERE id IN ('subscriptions','coupons')");
+    const byId: Record<string, any> = {};
+    for (const row of r.rows || []) byId[row.id] = parseAppStateData(row.data);
+    return {
+      plans: Array.isArray(byId.subscriptions) ? byId.subscriptions : [],
+      coupons: Array.isArray(byId.coupons) ? byId.coupons : [],
+    };
+  }
+  function planPriceFromRows(plans: any[], planId: string): number {
+    const found = plans.find((p: any) => String(p?.id) === planId);
+    const dbPrice = Math.round(Number(found?.price));
+    if (found && found.isActive !== false && Number.isFinite(dbPrice) && dbPrice > 0) return dbPrice;
+    return CANONICAL_PLAN_PRICES[planId] || 0;
+  }
+  function planDaysFromRows(plans: any[], planId: string): number {
+    const found = plans.find((p: any) => String(p?.id) === planId);
+    const days = Math.round(Number(found?.durationDays));
+    return Number.isFinite(days) && days > 0 ? days : (CANONICAL_PLAN_DAYS[planId] || 30);
+  }
+  function validateDbCoupon(coupons: any[], code: string, planId: string, planPrice: number) {
+    const coupon = coupons.find((c: any) => String(c?.code || '').trim().toUpperCase() === code);
+    if (!coupon) return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
+    if (coupon.isActive === false) return { ok: false, status: 409, code: 'coupon_inactive', error: 'Kupon ini sedang tidak aktif.' };
+    const now = Date.now();
+    if (coupon.validFrom && new Date(coupon.validFrom).getTime() > now)
+      return { ok: false, status: 409, code: 'coupon_not_started', error: 'Kupon ini belum mulai berlaku.' };
+    if (coupon.validUntil) {
+      const untilRaw = String(coupon.validUntil);
+      const until = new Date(untilRaw.length <= 10 ? `${untilRaw}T23:59:59.999+07:00` : untilRaw).getTime();
+      if (!Number.isFinite(until) || until < now)
+        return { ok: false, status: 409, code: 'coupon_expired', error: 'Kupon ini sudah kedaluwarsa.' };
+    }
+    const maxUses = Math.floor(Number(coupon.maxUses || 0));
+    const usedCount = Math.floor(Number(coupon.usedCount || 0));
+    if (maxUses > 0 && usedCount >= maxUses)
+      return { ok: false, status: 409, code: 'coupon_exhausted', error: 'Kuota kupon ini sudah habis.' };
+    const planIds = Array.isArray(coupon.planIds) ? coupon.planIds.map(String) : [];
+    if (planIds.length && !planIds.includes(planId))
+      return { ok: false, status: 400, code: 'coupon_plan_mismatch', error: 'Kupon ini tidak berlaku untuk paket yang dipilih.' };
+    const value = Math.max(0, Math.floor(Number(coupon.discountValue || 0)));
+    let discount = 0, bonusDays = 0;
+    if (coupon.discountType === 'percentage') discount = Math.round(planPrice * Math.min(100, value) / 100);
+    else if (coupon.discountType === 'fixed') discount = Math.min(value, planPrice);
+    else if (coupon.discountType === 'duration') bonusDays = value;
+    else return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
+    return { ok: true, coupon, discount, bonusDays,
+      remaining: maxUses > 0 ? Math.max(0, maxUses - usedCount) : null };
+  }
+  async function computeCheckoutQuote(input: { planId: string; couponCode?: string; email?: string; renew?: boolean }) {
+    const planId = String(input.planId || '');
+    if (!CANONICAL_PLAN_PRICES[planId])
+      return { ok: false, status: 400, error: 'Paket tidak valid untuk pembayaran berbayar.' };
+    const { plans, coupons } = await loadPricingRows();
+    const price = planPriceFromRows(plans, planId);
+    const code = String(input.couponCode || '').trim().toUpperCase();
+    let discount = 0, bonusDays = 0, couponInfo: any = null;
+    if (code) {
+      const v: any = validateDbCoupon(coupons, code, planId, price);
+      if (!v.ok) return v;
+      discount = v.discount; bonusDays = v.bonusDays;
+      couponInfo = { code, discountType: v.coupon.discountType, discountValue: v.coupon.discountValue, remaining: v.remaining };
+    }
+    // Prorata server: hanya perpanjangan langganan berbayar aktif milik
+    // email ini menurut catatan server; maks 80% dari sisa tagihan.
+    let prorateDiscount = 0;
+    const email = normalizeEmail(input.email || '');
+    if (input.renew && email && isValidEmail(email)) {
+      const authoritative = await getAuthoritativeSubscription(pool, email);
+      const sub: any = authoritative.subscription;
+      if (sub && sub.status === 'active' && sub.planId !== 'free_trial' && CANONICAL_PLAN_PRICES[sub.planId]) {
+        const remainingMs = new Date(sub.expiresAt).getTime() - Date.now();
+        if (remainingMs > 0) {
+          const remainingDays = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
+          const dailyRate = planPriceFromRows(plans, sub.planId) / planDaysFromRows(plans, sub.planId);
+          const cap = Math.floor(Math.max(0, price - discount) * 0.8);
+          prorateDiscount = Math.min(Math.floor(dailyRate * remainingDays), cap);
+        }
+      }
+    }
+    const total = Math.max(0, price - discount - prorateDiscount);
+    return { ok: true, planId, price, discount, bonusDays, prorateDiscount, total, coupon: couponInfo };
+  }
+  // Konsumsi stok kupon + klaim sekali-per-email dalam satu transaksi,
+  // khusus aktivasi Rp0. Gagal = tidak ada yang terbakar.
+  async function consumeFreeCouponAtomically(email: string, code: string, planId: string) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const r = await client.query("SELECT data FROM app_state WHERE id = 'coupons' FOR UPDATE");
+      const coupons = Array.isArray(parseAppStateData(r.rows?.[0]?.data)) ? parseAppStateData(r.rows[0].data) : [];
+      const price = planPriceFromRows((await loadPricingRows()).plans, planId);
+      const v: any = validateDbCoupon(coupons, code, planId, price);
+      if (!v.ok || v.discount < price) { await client.query('ROLLBACK'); return { ok: false, status: v.status || 400, code: v.code, error: v.error || 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' }; }
+      const claim = await client.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [`coupon_claim_${email}_${code}`, JSON.stringify({ email, code, claimedAt: new Date().toISOString() })]);
+      if (!claim.rows?.length) { await client.query('ROLLBACK'); return { ok: false, status: 409, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' }; }
+      const idx = coupons.findIndex((c: any) => String(c?.code || '').trim().toUpperCase() === code);
+      coupons[idx] = { ...coupons[idx], usedCount: Math.floor(Number(coupons[idx].usedCount || 0)) + 1 };
+      await client.query(
+        "INSERT INTO app_state (id, data, updated_at) VALUES ('coupons', $1, NOW()) ON CONFLICT (id) DO UPDATE SET data = $1, updated_at = NOW()",
+        [JSON.stringify(coupons)]);
+      await client.query('COMMIT');
+      return { ok: true };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally { client.release(); }
+  }
+
+  // Quote checkout: harga, kupon, prorata dari server/Supabase.
+  app.post('/api/pricing/quote', async (req, res) => {
+    try {
+      const email = normalizeEmail(req.body?.email || '');
+      if (!email || !isValidEmail(email))
+        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
+      const access = await checkUserAccess(pool, req, email);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      const quote: any = await computeCheckoutQuote({
+        planId: req.body?.planId, couponCode: req.body?.couponCode, email, renew: Boolean(req.body?.renew),
+      });
+      if (!quote.ok) return res.status(quote.status || 400).json({ success: false, code: quote.code, error: quote.error });
+      res.json({ success: true, ...quote });
+    } catch (err) {
+      console.error('Quote error:', err);
+      res.status(500).json({ success: false, error: 'Gagal memeriksa harga dan kupon.' });
+    }
+  });
+
   app.get('/api/admin/coupons', async (req, res) => {
     try {
       const result = await pool.query("SELECT data FROM app_state WHERE id = 'coupons'");
@@ -5006,29 +5149,31 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         }
       }
 
-      // Server-authoritative plan pricing: never trust the client amount alone.
-      const PLAN_PRICES: Record<string, number> = { monthly: 49000, semi_annual: 199000, annual: 349000 };
-      const planPrice = PLAN_PRICES[String(planId)];
-      if (!planPrice) {
-        return res.status(400).json({ success: false, error: 'Paket tidak valid untuk pembayaran berbayar.' });
+      // Harga, kupon, dan prorata otoritatif dari server/Supabase.
+      // Kupon hardcoded tidak ada; kupon tidak valid ditolak, bukan
+      // diabaikan. Nominal klien wajib sama persis dengan quote server
+      // (prorata dihitung server dari langganan aktif, bukan rentang
+      // nominal yang boleh dipilih klien).
+      const cleanEmail = normalizeEmail(email);
+      if (!isValidEmail(cleanEmail)) {
+        return res.status(400).json({ success: false, error: 'Email yang valid wajib diisi.' });
       }
-      const voucher = String((req.body as any)?.voucherCode || '').trim().toUpperCase();
-      const VOUCHERS: Record<string, { type: 'percent' | 'fixed'; discount: number }> = {
-        HEMAT20: { type: 'percent', discount: 20 },
-        DISKON20: { type: 'percent', discount: 20 },
-        PORTAL10: { type: 'percent', discount: 10 },
-        LAUNCH50: { type: 'fixed', discount: 50000 },
-        MERDEKA: { type: 'percent', discount: 15 },
-      };
-      const v = VOUCHERS[voucher];
-      const voucherDiscount = v ? (v.type === 'percent' ? Math.round((planPrice * v.discount) / 100) : Math.min(v.discount, planPrice)) : 0;
-      const expectedAmount = Math.max(0, planPrice - voucherDiscount);
+      const access = await checkUserAccess(pool, req, cleanEmail);
+      if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+      const quote: any = await computeCheckoutQuote({
+        planId: String(planId),
+        couponCode: (req.body as any)?.voucherCode,
+        email: cleanEmail,
+        renew: Boolean((req.body as any)?.renew),
+      });
+      if (!quote.ok) return res.status(quote.status || 400).json({ success: false, code: quote.code, error: quote.error });
+      const expectedAmount = quote.total;
       const paymentAmount = Math.round(Number(amount));
-      // Allow renewal prorate discount (capped 80% in client) but never above
-      // the server price and never below 20% of it; exact match otherwise
-      // is enforced by the range + callback amount verification.
-      if (!Number.isFinite(paymentAmount) || paymentAmount < 1000 || paymentAmount > expectedAmount || paymentAmount < Math.floor(expectedAmount * 0.2)) {
-        return res.status(400).json({ success: false, error: 'Nominal pembayaran tidak sesuai harga paket di server.' });
+      if (!Number.isFinite(paymentAmount) || expectedAmount <= 0 || paymentAmount !== expectedAmount) {
+        return res.status(400).json({
+          success: false, code: 'amount_mismatch', expectedAmount,
+          error: 'Nominal pembayaran tidak sesuai harga paket di server. Muat ulang halaman pembayaran.',
+        });
       }
 
       // Enforce single active pending invoice per user: user cannot create a new order until previous pending order is paid or expired
@@ -5449,7 +5594,7 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
     }
   });
 
-  // 5. Activate Rp 0 Paid Plan via 100%-covering Promo Coupon (e.g., LAUNCH50 on Monthly Plan)
+  // 5. Activate Rp 0 Paid Plan via 100%-covering admin coupon from Supabase
   app.post('/api/payment/duitku/activate-free-coupon', async (req, res) => {
     try {
       const { planId, planName, voucherCode, email, customerName, userId } = req.body || {};
@@ -5458,11 +5603,11 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         return res.status(400).json({ success: false, error: 'Parameter aktivasi kupon tidak lengkap.' });
       }
 
-      // Server-side validation that the coupon covers 100% of this plan
-      const validZeroCoupons: Record<string, string[]> = {
-        LAUNCH50: ['monthly'],
-      };
-      if (!validZeroCoupons[cleanVoucher]?.includes(String(planId))) {
+      // Hanya kupon admin di Supabase yang menutup 100% harga paket
+      // server yang boleh aktivasi Rp0. Tidak ada kupon hardcoded.
+      const freeQuote: any = await computeCheckoutQuote({ planId: String(planId), couponCode: cleanVoucher, email });
+      if (!freeQuote.ok) return res.status(freeQuote.status || 400).json({ success: false, code: freeQuote.code, error: freeQuote.error });
+      if (freeQuote.discount < freeQuote.price || freeQuote.total !== 0) {
         return res.status(400).json({ success: false, error: 'Kupon ini tidak menghasilkan tagihan Rp 0 untuk paket yang dipilih.' });
       }
 
@@ -5492,8 +5637,9 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
           error: `Kamu masih memiliki tagihan aktif yang belum dibayar (${existingPending.merchantOrderId}). Selesaikan pembayaran atau tunggu hingga tagihan kedaluwarsa sebelum membuat tagihan baru.`,
         });
       }
-      if (!(await claimCouponOnce(pool, cleanEmail, cleanVoucher))) {
-        return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });
+      const consumed: any = await consumeFreeCouponAtomically(cleanEmail, cleanVoucher, String(planId));
+      if (!consumed.ok) {
+        return res.status(consumed.status || 409).json({ success: false, code: consumed.code, error: consumed.error });
       }
 
       const now = new Date();

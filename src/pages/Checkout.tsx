@@ -262,6 +262,7 @@ export default function Checkout() {
   }, [navigate]);
 
   useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
+
   const [paymentMethod, setPaymentMethod] = useState<string>("");
   const [ewalletPhone, setEwalletPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
@@ -271,9 +272,11 @@ export default function Checkout() {
   const [voucherCode, setVoucherCode] = useState("");
   const [appliedVoucher, setAppliedVoucher] = useState<{
     code: string;
-    discount: number;
-    type: "percent" | "fixed";
+    // Nominal potongan dari quote server, bukan hitungan klien.
+    discountAmount: number;
   } | null>(null);
+  // Prorata dari quote server (langganan otoritatif), bukan klien.
+  const [serverProrateDiscount, setServerProrateDiscount] = useState(0);
   const [voucherError, setVoucherError] = useState("");
   const [voucherSuccess, setVoucherSuccess] = useState("");
 
@@ -295,42 +298,39 @@ export default function Checkout() {
   const originalPrice = selectedPlan.originalPrice || selectedPlan.price;
   const baseDiscount = selectedPlan.originalPrice ? selectedPlan.originalPrice - selectedPlan.price : 0;
 
-  let extraVoucherDiscount = 0;
-  if (appliedVoucher && selectedPlan.price > 0) {
-    if (appliedVoucher.type === "percent") {
-      extraVoucherDiscount = Math.round((selectedPlan.price * appliedVoucher.discount) / 100);
-    } else {
-      extraVoucherDiscount = Math.min(appliedVoucher.discount, selectedPlan.price);
-    }
-  }
-
-  let proratedDiscount = 0;
-  if (
-    isRenewMode &&
-    userProfile.subscription &&
-    userProfile.subscription.status === "active" &&
-    userProfile.subscription.planId !== "free_trial" &&
-    selectedPlan.price > 0
-  ) {
-    const expiresAt = new Date(userProfile.subscription.expiresAt).getTime();
-    const now = Date.now();
-    const remainingMs = expiresAt - now;
-
-    if (remainingMs > 0) {
-      const remainingDays = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
-      const oldPlan = SUBSCRIPTION_PLANS.find((p) => p.id === userProfile.subscription.planId);
-      if (oldPlan && oldPlan.durationDays) {
-        const dailyRate = oldPlan.price / oldPlan.durationDays;
-        proratedDiscount = Math.floor(dailyRate * remainingDays);
-        if (proratedDiscount > selectedPlan.price * 0.8) {
-          proratedDiscount = Math.floor(selectedPlan.price * 0.8);
-        }
-      }
-    }
-  }
+  const extraVoucherDiscount = appliedVoucher?.discountAmount || 0;
+  const proratedDiscount = serverProrateDiscount;
 
   const finalTotal = Math.max(0, selectedPlan.price - extraVoucherDiscount - proratedDiscount);
   const invoicePayableTotal = duitkuInvoice?.amount ?? finalTotal;
+  // Minta quote server saat paket/mode berubah: prorata perpanjangan
+  // ditentukan server dari langganan aktif, klien hanya menampilkan.
+  useEffect(() => {
+    if (isTrial || !userProfile.email) { setServerProrateDiscount(0); return; }
+    let cancelled = false;
+    fetch("/api/pricing/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...userAuthHeaders() },
+      body: JSON.stringify({
+        planId: selectedPlanId,
+        couponCode: appliedVoucher?.code || "",
+        email: userProfile.email,
+        renew: isRenewMode,
+      }),
+    })
+      .then((res) => safeParseJson(res))
+      .then((data) => {
+        if (cancelled || !data?.success) return;
+        setServerProrateDiscount(Math.max(0, Number(data.prorateDiscount || 0)));
+        if (appliedVoucher && Number(data.discount || 0) !== appliedVoucher.discountAmount) {
+          setAppliedVoucher({ code: appliedVoucher.code, discountAmount: Math.max(0, Number(data.discount || 0)) });
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlanId, isRenewMode, isTrial, userProfile.email]);
+
 
   const [duitkuMethods, setDuitkuMethods] = useState<any[]>([]);
   const [methodsLoading, setMethodsLoading] = useState(true);
@@ -560,9 +560,10 @@ export default function Checkout() {
       const selectedMethodObj = duitkuMethods.find((m: any) => m.paymentMethod === methodCode);
       const res = await fetch("/api/payment/duitku/create-invoice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...userAuthHeaders() },
         body: JSON.stringify({
           planId: selectedPlan.id,
+          renew: isRenewMode,
           planName: selectedPlan.name,
           amount: finalTotal,
           voucherCode: appliedVoucher?.code || '',
@@ -717,7 +718,7 @@ export default function Checkout() {
     return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   };
 
-  const handleApplyVoucher = (e: React.FormEvent) => {
+  const handleApplyVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
     setVoucherError("");
     setVoucherSuccess("");
@@ -726,22 +727,40 @@ export default function Checkout() {
       setVoucherError("Kupon tidak diperlukan untuk paket Uji Coba Gratis (Rp 0).");
       return;
     }
-
     const cleanCode = voucherCode.trim().toUpperCase();
-    if (cleanCode === "HEMAT20" || cleanCode === "DISKON20") {
-      setAppliedVoucher({ code: cleanCode, discount: 20, type: "percent" });
-      setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 20% diterapkan.");
-    } else if (cleanCode === "PORTAL10") {
-      setAppliedVoucher({ code: cleanCode, discount: 10, type: "percent" });
-      setVoucherSuccess("Kupon berhasil digunakan! Diskon tambahan 10% diterapkan.");
-    } else if (cleanCode === "LAUNCH50") {
-      setAppliedVoucher({ code: cleanCode, discount: 50000, type: "fixed" });
-      setVoucherSuccess("Kupon berhasil digunakan! Potongan Rp 50.000 diterapkan.");
-    } else if (cleanCode === "MERDEKA") {
-      setAppliedVoucher({ code: cleanCode, discount: 15, type: "percent" });
-      setVoucherSuccess("Kupon promo berhasil digunakan! Diskon 15% diterapkan.");
-    } else {
-      setVoucherError("Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.");
+    if (!cleanCode) {
+      setVoucherError("Masukkan kode kupon dulu.");
+      return;
+    }
+    // Validasi kupon hanya di server (kupon admin di Supabase).
+    // Tidak ada daftar kupon di klien.
+    try {
+      const res = await fetch("/api/pricing/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...userAuthHeaders() },
+        body: JSON.stringify({
+          planId: selectedPlan.id,
+          couponCode: cleanCode,
+          email: userProfile.email,
+          renew: isRenewMode,
+        }),
+      });
+      const data = await safeParseJson(res);
+      if (!data?.success) {
+        setAppliedVoucher(null);
+        setVoucherError(data?.error || "Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.");
+        return;
+      }
+      const discountAmount = Math.max(0, Number(data.discount || 0));
+      setAppliedVoucher({ code: cleanCode, discountAmount });
+      setServerProrateDiscount(Math.max(0, Number(data.prorateDiscount || 0)));
+      setVoucherSuccess(
+        discountAmount > 0
+          ? `Kupon berhasil digunakan! Potongan Rp ${discountAmount.toLocaleString("id-ID")} diterapkan.`
+          : "Kupon berhasil digunakan!"
+      );
+    } catch {
+      setVoucherError("Terjadi kesalahan jaringan saat memeriksa kupon.");
     }
   };
 
@@ -1213,7 +1232,7 @@ export default function Checkout() {
                     type="text"
                     value={voucherCode}
                     onChange={(e) => setVoucherCode(e.target.value)}
-                    placeholder="Contoh: HEMAT20, LAUNCH50"
+                    placeholder="Masukkan kode kupon"
                     className="flex-1 min-h-[42px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] rounded-xl px-3.5 py-2 text-xs text-slate-900 uppercase tracking-wider outline-none"
                   />
                   <button
