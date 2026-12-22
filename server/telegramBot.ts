@@ -16,7 +16,12 @@ export interface TelegramBotDependencies {
 // Track chats currently awaiting an AI advisor question (expires after 5 minutes)
 const awaitingAiQuestionMap = new Map<string, number>();
 // Receipt drafts awaiting user confirmation (chatId -> draft, 10 min expiry)
-const pendingReceiptDrafts = new Map<string, { userId: string; tx: any; notes: string; expiresAt: number }>();
+type ReceiptDraft = {
+  userId: string; tx: any; notes: string; expiresAt: number;
+  accountName: string; categoryAgreed: boolean;
+  categories: { name: string; group: string }[]; subOptions: string[];
+};
+const pendingReceiptDrafts = new Map<string, ReceiptDraft>();
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
@@ -215,6 +220,46 @@ const MAIN_MENU_KEYBOARD = {
 };
 
 const BACK_TO_MENU_ROW = [{ text: '⬅️ Menu Utama', callback_data: 'menu:home' }];
+
+// Receipt category confirmation screens (photo receipt only, manual confirm)
+const receiptDraftText = (draft: ReceiptDraft, question: string) => {
+  const tx = draft.tx;
+  return (
+    `🧾 <b>DRAFT TRANSAKSI DARI STRUK</b>\n` +
+    `Periksa dulu, belum tersimpan:\n\n` +
+    `✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n` +
+    `✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
+    `✅ Tanggal: <b>${escapeHtml(tx.date)}</b>\n` +
+    `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
+    `✅ Subkategori: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
+    `✅ Rekening: <b>${escapeHtml(draft.accountName)}</b>\n` +
+    `✅ Catatan: <i>${escapeHtml(draft.notes || '-')}</i>\n\n` +
+    question
+  );
+};
+const receiptCategoryKeyboard = {
+  inline_keyboard: [
+    [{ text: '✅ Setuju kategori ini', callback_data: 'receipt:agree' }],
+    [
+      { text: '🔄 Ganti kategori', callback_data: 'receipt:change' },
+      { text: '❌ Batal', callback_data: 'receipt:cancel' },
+    ],
+  ],
+};
+const receiptSaveKeyboard = {
+  inline_keyboard: [
+    [{ text: '💾 Simpan Transaksi', callback_data: 'receipt:confirm' }],
+    [
+      { text: '🔄 Ganti kategori', callback_data: 'receipt:change' },
+      { text: '❌ Batal', callback_data: 'receipt:cancel' },
+    ],
+  ],
+};
+const chunkButtons = (buttons: any[], perRow = 2) => {
+  const rows: any[][] = [];
+  for (let i = 0; i < buttons.length; i += perRow) rows.push(buttons.slice(i, i + perRow));
+  return rows;
+};
 
 export function createTelegramWebhookHandler(deps: TelegramBotDependencies) {
   const {
@@ -869,6 +914,7 @@ Tugas Anda:
    - Pilih "suggestedCategory" yang paling tepat dari daftar berikut:
      Kategori Pengeluaran: ${JSON.stringify(availableCategories.length > 0 ? availableCategories : ['Lainnya'])}
      Kategori Pemasukan: ${JSON.stringify(incomeCategories.length > 0 ? incomeCategories : ['Pemasukan Lainnya'])}
+   - Usulkan "suggestedSubcategory": subkategori singkat 1-3 kata yang lebih spesifik dari kategori (contoh: "Minimarket", "Kopi", "Bensin", "Listrik"), atau string kosong bila tidak jelas.
    - Buat ringkasan singkat barang/item yang dibeli ke "notes".
 ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
@@ -896,9 +942,10 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               date: { type: Type.STRING },
               type: { type: Type.STRING },
               suggestedCategory: { type: Type.STRING },
+              suggestedSubcategory: { type: Type.STRING },
               notes: { type: Type.STRING },
             },
-            required: ['isReceipt', 'rejectReason', 'payee', 'amount', 'date', 'type', 'suggestedCategory', 'notes'],
+            required: ['isReceipt', 'rejectReason', 'payee', 'amount', 'date', 'type', 'suggestedCategory', 'suggestedSubcategory', 'notes'],
           },
         },
       });
@@ -930,40 +977,38 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
 
       const targetAccount = pickPrimaryAssetAccount(u.accounts);
       const txId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+      const subcategory = String(parsed.suggestedSubcategory || '').trim().slice(0, 40);
       const newTx = {
         id: txId,
         date: validDate,
         amount,
         type: txType,
         category: finalCategory,
+        subcategory: subcategory || undefined,
         accountId: targetAccount?.id || 'acc-1',
         payee,
         notes: `[Struk Bot] ${String(parsed.notes || 'Dicatat dari foto struk').trim()}`.slice(0, 200),
         status: 'cleared',
       };
-      // Draft first: nothing is saved until the user confirms.
-      pendingReceiptDrafts.set(chatId, { userId, tx: newTx, notes: String(parsed.notes || '-'), expiresAt: Date.now() + 10 * 60 * 1000 });
+      const categories = u.budgetCategories
+        .filter((c: any) => (txType === 'income' ? c.group === 'Pemasukan' : c.group !== 'Pemasukan'))
+        .map((c: any) => ({ name: String(c.name), group: String(c.group || '') }));
+      if (!categories.some((c: any) => c.name === finalCategory)) {
+        categories.unshift({ name: finalCategory, group: matchedCatObj?.group || '' });
+      }
+      // Draft first: nothing is saved until category agreed + manual save confirm.
+      const draft: ReceiptDraft = {
+        userId, tx: newTx, notes: String(parsed.notes || '-'),
+        expiresAt: Date.now() + 10 * 60 * 1000,
+        accountName: targetAccount?.name || 'Rekening Utama',
+        categoryAgreed: false, categories, subOptions: [],
+      };
+      pendingReceiptDrafts.set(chatId, draft);
       await sendReply(
         token,
         chatId,
-        `🧾 <b>DRAFT TRANSAKSI DARI STRUK</b>\n` +
-          `Periksa dulu, belum tersimpan:\n\n` +
-          `✅ Merchant: <b>${escapeHtml(payee)}</b>\n` +
-          `✅ Nominal: <b>${txType === 'income' ? '+' : '-'}${formatRp(amount)}</b>\n` +
-          `✅ Tanggal: <b>${escapeHtml(validDate)}</b>\n` +
-          `✅ Kategori: <b>${escapeHtml(finalCategory)}</b>\n` +
-          `✅ Rekening: <b>${escapeHtml(targetAccount?.name || 'Rekening Utama')}</b>\n` +
-          `✅ Catatan: <i>${escapeHtml(parsed.notes || '-')}</i>\n\n` +
-          `Tap <b>Simpan</b> bila benar, atau <b>Batal</b> bila salah baca.`,
-        {
-          inline_keyboard: [
-            [
-              { text: '✅ Simpan Transaksi', callback_data: 'receipt:confirm' },
-              { text: '❌ Batal', callback_data: 'receipt:cancel' },
-            ],
-            BACK_TO_MENU_ROW,
-          ],
-        }
+        receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(finalCategory)}</b>${subcategory ? ` / subkategori <b>${escapeHtml(subcategory)}</b>` : ''}?</b>`),
+        receiptCategoryKeyboard
       );
     } catch (err: any) {
       console.error('[Telegram Receipt OCR Error]:', err);
@@ -1025,13 +1070,84 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
             await editOrSendReply(botInfo.token, chatId, messageId, `⌛ Draft struk sudah kedaluwarsa. Kirim ulang foto struknya ya.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
             return res.status(200).json({ ok: true });
           }
-          pendingReceiptDrafts.delete(chatId);
+          draft.expiresAt = Date.now() + 10 * 60 * 1000;
+          const tx = draft.tx;
+
           if (arg1 === 'cancel') {
+            pendingReceiptDrafts.delete(chatId);
             await editOrSendReply(botInfo.token, chatId, messageId, `❌ <b>Draft dibatalkan.</b>\nTidak ada transaksi yang disimpan.`, { inline_keyboard: [BACK_TO_MENU_ROW] });
             return res.status(200).json({ ok: true });
           }
+
+          if (arg1 === 'change') {
+            draft.categoryAgreed = false;
+            const buttons = draft.categories.slice(0, 24).map((c, i) => ({
+              text: c.name.slice(0, 32), callback_data: `receipt:cat:${i}`,
+            }));
+            await editOrSendReply(
+              botInfo.token, chatId, messageId,
+              `🔄 <b>PILIH KATEGORI</b>\n\n✅ Merchant: <b>${escapeHtml(tx.payee)}</b>\n✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n✅ Kategori sekarang: <b>${escapeHtml(tx.category)}</b>\n\nTap kategori yang benar:`,
+              { inline_keyboard: [...chunkButtons(buttons), [{ text: '❌ Batal', callback_data: 'receipt:cancel' }]] }
+            );
+            return res.status(200).json({ ok: true });
+          }
+
+          if (arg1 === 'cat') {
+            const chosen = draft.categories[Number(arg2)];
+            if (!chosen) return res.status(200).json({ ok: true });
+            tx.category = chosen.name;
+            const u0 = ensureUserDataShape(linked.userData);
+            const used = Array.from(new Set(
+              (u0.transactions || [])
+                .filter((t: any) => t.category === chosen.name && t.subcategory)
+                .map((t: any) => String(t.subcategory))
+            )).slice(0, 8);
+            draft.subOptions = Array.from(new Set([...used, ...(chosen.group ? [chosen.group] : [])]));
+            const buttons = draft.subOptions.map((name, i) => ({
+              text: name.slice(0, 32), callback_data: `receipt:sub:${i}`,
+            }));
+            buttons.push({ text: '— Tanpa subkategori', callback_data: 'receipt:sub:none' });
+            await editOrSendReply(
+              botInfo.token, chatId, messageId,
+              `🔄 <b>PILIH SUBKATEGORI</b>\n\n✅ Kategori: <b>${escapeHtml(chosen.name)}</b>\n\nTap subkategori yang benar:`,
+              { inline_keyboard: [...chunkButtons(buttons), [{ text: '⬅️ Ganti kategori', callback_data: 'receipt:change' }, { text: '❌ Batal', callback_data: 'receipt:cancel' }]] }
+            );
+            return res.status(200).json({ ok: true });
+          }
+
+          if (arg1 === 'sub') {
+            tx.subcategory = arg2 === 'none' ? undefined : draft.subOptions[Number(arg2)] || undefined;
+            draft.categoryAgreed = false;
+            await editOrSendReply(
+              botInfo.token, chatId, messageId,
+              receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(tx.category)}</b>${tx.subcategory ? ` / subkategori <b>${escapeHtml(tx.subcategory)}</b>` : ''}?</b>`),
+              receiptCategoryKeyboard
+            );
+            return res.status(200).json({ ok: true });
+          }
+
+          if (arg1 === 'agree') {
+            draft.categoryAgreed = true;
+            await editOrSendReply(
+              botInfo.token, chatId, messageId,
+              receiptDraftText(draft, `👍 Kategori disetujui. Tap <b>Simpan Transaksi</b> untuk konfirmasi manual, atau <b>Batal</b>.`),
+              receiptSaveKeyboard
+            );
+            return res.status(200).json({ ok: true });
+          }
+
+          if (arg1 !== 'confirm' || !draft.categoryAgreed) {
+            // Manual save only after category agreement; never auto-save.
+            await editOrSendReply(
+              botInfo.token, chatId, messageId,
+              receiptDraftText(draft, `❓ <b>Setuju transaksi ini dimasukkan ke kategori <b>${escapeHtml(tx.category)}</b>${tx.subcategory ? ` / subkategori <b>${escapeHtml(tx.subcategory)}</b>` : ''}?</b>`),
+              receiptCategoryKeyboard
+            );
+            return res.status(200).json({ ok: true });
+          }
+
+          pendingReceiptDrafts.delete(chatId);
           const u = ensureUserDataShape(linked.userData);
-          const tx = draft.tx;
           u.transactions = [tx, ...u.transactions];
           u.accounts = u.accounts.map((acc: any) => {
             if (acc.id !== tx.accountId) return acc;
@@ -1048,6 +1164,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               `✅ Nominal: <b>${tx.type === 'income' ? '+' : '-'}${formatRp(tx.amount)}</b>\n` +
               `✅ Tanggal: <b>${escapeHtml(tx.date)}</b>\n` +
               `✅ Kategori: <b>${escapeHtml(tx.category)}</b>\n` +
+              `✅ Subkategori: <b>${escapeHtml(tx.subcategory || '-')}</b>\n` +
               `✅ Rekening: <b>${escapeHtml(acc?.name || 'Rekening Utama')}</b>` + (acc ? ` (Sisa: ${formatRp(acc.balance)})` : '') +
               `\n\n🔄 <i>Sudah tersinkron ke dashboard web Portal Uang.</i>`,
             { inline_keyboard: [[{ text: '🧾 Lihat Transaksi', callback_data: 'menu:transaksi' }], BACK_TO_MENU_ROW] }
