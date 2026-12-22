@@ -627,9 +627,9 @@ pre { max-width: 100%; overflow-x: auto; }
   input, select, textarea { font-size: 16px; max-width: 100%; min-height: 48px; }
   input[type="checkbox"], input[type="radio"],
   input[type="range"], input[type="color"], input[type="file"] { min-height: 0; }
-  h1, h2, h3 { overflow-wrap: anywhere; }
+  h1, h2, h3 { overflow-wrap: break-word; }
   /* Email/URL panjang tidak mendorong layout keluar 360px */
-  p, li, td, th { overflow-wrap: anywhere; }
+  p, li, td, th { overflow-wrap: break-word; }
   /* Link teks inline (footer, daftar/masuk): area sentuh membesar lewat
      padding vertikal tanpa membuat footer memanjang secara visual */
   footer li a, p a, li a,
@@ -1169,4 +1169,27 @@ html { scroll-padding-top: 5rem; }
   :where(.member-portal-shell, .admin-shell) :where(.grid > *, .flex > *) {
     min-width: 0;
   }
+}
+
+/* cardfix refill: kartu fitur landing tidak boleh terpotong.
+   Tidak ada line-clamp/height tetap/overflow hidden pada kartu
+   kapabilitas & trust; teks membungkus per kata utuh dan kartu
+   tumbuh mengikuti isi. Footer deskripsi tampil penuh. */
+.landing-shell #features a,
+.landing-shell #features p,
+.landing-shell #features h3 {
+  max-height: none;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+.landing-shell #features > div > div { align-items: stretch; }
+.landing-shell footer p {
+  max-height: none; overflow: visible;
+  -webkit-line-clamp: unset; line-clamp: unset;
+  overflow-wrap: break-word; word-break: normal;
 }

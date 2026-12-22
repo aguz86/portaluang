@@ -98,8 +98,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
                 className="relative rounded-[0.18em] px-[0.14em] -mx-[0.04em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
                 style={{
                   ...highlight,
-                  visibility: visible ? "visible" : "hidden",
-                  opacity: visible ? 1 : 0,
+                  opacity: visible ? 1 : 0.16,
                 }}
               >
                 {word.text}
