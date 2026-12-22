@@ -194,29 +194,90 @@ const validMonthStr = (v: unknown): boolean =>
 const OWNER_ALIAS_KEYS = new Set(['owneremail', 'useremail', 'email', 'owner',
   'userid', 'accountemail', 'ownerid', 'customeremail', 'profileemail',
   'createdby', 'createdbyemail', 'accountowner', 'accountowneremail',
-  'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail']);
-const OWNER_CONTAINER_KEYS = new Set(['metadata', 'profile', 'account',
-  'user', 'ownerinfo', 'ownership', 'createdbyinfo']);
-const normOwnerKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '');
-const hasOwnerAlias = (r: any): boolean => isPlainRecord(r) &&
-  Object.keys(r).some((k) => r[k] !== undefined &&
-    (OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
-      (OWNER_CONTAINER_KEYS.has(normOwnerKey(k)) && hasOwnerAlias(r[k]))));
+  'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail',
+  'exportedby', 'exportedbyemail', 'authoremail', 'importedby',
+  'uploadedby', 'creatoremail', 'loginemail', 'mail', 'ownedby',
+  'belongsto', 'managedby', 'primaryemail']);
+const OWNER_CONTAINER_KEYS = new Set(['metadata', 'meta', 'info', 'data',
+  'state', 'backup', 'export', 'source', 'author', 'member', 'customer',
+  'holder', 'identity', 'session', 'auth', 'creator', 'uploader',
+  'accountinfo', 'userinfo', 'profileinfo', 'ownerprofile', 'userdata',
+  'accountdata', 'snapshot', 'payload', 'record', 'document', 'doc',
+  'profile', 'account', 'user', 'ownerinfo', 'ownership', 'createdbyinfo',
+  'context', 'principal', 'tenant', 'workspace', 'organization', 'org',
+  'household', 'headers', 'claims', 'permissions', 'access', 'acl',
+  'members', 'collaborators', 'editors', 'viewers', 'roles']);
+const normOwnerKey = (k: string): string => k.normalize('NFKC')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]/g, '');
+const hasOwnerAlias = (r: any, depth = 0): boolean => {
+  // Kedalaman dibatasi: container bersarang ribuan tingkat dari file
+  // racun dulu membuat rekursi stack overflow saat impor.
+  if (depth > 10) return true;
+  if (Array.isArray(r)) return r.some((x) => hasOwnerAlias(x, depth + 1));
+  return isPlainRecord(r) &&
+    Object.keys(r).some((k) => r[k] !== undefined &&
+      (OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+        (OWNER_CONTAINER_KEYS.has(normOwnerKey(k)) &&
+          hasOwnerAlias(r[k], depth + 1))));
+};
 const nestedOwnerOk = (r: any, emailKey?: string, depth = 0): boolean => {
   if (!isPlainRecord(r) || depth > 3) return depth <= 3;
+  // Container rekursif: daftar di dalam daftar (metadata:[[{...}]])
+  // dan container string email (author:"akun@lain") dulu lolos karena
+  // hanya objek polos / daftar objek yang diperiksa.
+  const containerOk = (v: any, d: number): boolean => {
+    if (d > 3) return false;
+    if (Array.isArray(v)) return v.every((x) => containerOk(x, d + 1));
+    if (isPlainRecord(v)) return nestedOwnerOk(v, emailKey, d);
+    if (typeof v === 'string') {
+      const ck = canonicalEmailKey(v);
+      return !ck || ck === emailKey;
+    }
+    return v === null || v === undefined ||
+      typeof v === 'number' || typeof v === 'boolean';
+  };
   for (const k of Object.keys(r)) {
     if (r[k] === undefined) continue;
     const nk = normOwnerKey(k);
     if (OWNER_ALIAS_KEYS.has(nk)) {
-      // Nilai owner berupa objek {email:...} diekstrak, bukan dibaca
-      // kanonis '' lalu lolos/ditolak membabi buta.
-      const v = isPlainRecord(r[k])
-        ? (r[k].email ?? r[k].ownerEmail ?? r[k].userEmail ?? r[k].id) : r[k];
-      if (!emailKey || canonicalEmailKey(v) !== emailKey) return false;
-    } else if (OWNER_CONTAINER_KEYS.has(nk) && isPlainRecord(r[k]) &&
-        !nestedOwnerOk(r[k], emailKey, depth + 1)) return false;
+      if (isPlainRecord(r[k])) {
+        // Objek owner {email:sendiri, ownerEmail:lain} dulu hanya
+        // alias pertama yang dicek (find): semua alias/id di dalam
+        // wajib se-inbox, dan container di dalamnya ikut dipindai.
+        const vals = Object.entries(r[k])
+          .filter(([ik]) => OWNER_ALIAS_KEYS.has(normOwnerKey(ik)) ||
+            normOwnerKey(ik) === 'id')
+          .map(([, iv]) => iv);
+        if (!vals.length || !emailKey ||
+            vals.some((v) => canonicalEmailKey(v) !== emailKey) ||
+            !nestedOwnerOk(r[k], emailKey, depth + 1)) return false;
+      } else if (!emailKey || canonicalEmailKey(r[k]) !== emailKey) {
+        return false;
+      }
+    } else if (OWNER_CONTAINER_KEYS.has(nk) &&
+        !containerOk(r[k], depth + 1)) {
+      return false;
+    }
   }
   return true;
+};
+// Nilai field owner/container wajib kecil terbatas: menamai field
+// ekstra "metadata" dulu membebaskannya dari cap ekstra, jadi string/
+// object raksasa ikut tersimpan lokal + ter-sync cloud.
+const ownerFieldBounded = (v: any, depth = 0): boolean => {
+  if (depth > 3) return false;
+  if (v === null || v === undefined || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (typeof v === 'string') return v.length <= 500;
+  if (Array.isArray(v)) return v.length <= 20 &&
+    v.every((x) => ownerFieldBounded(x, depth + 1));
+  if (isPlainRecord(v)) {
+    const keys = Object.keys(v);
+    return keys.length <= 20 &&
+      keys.every((k) => ownerFieldBounded(v[k], depth + 1));
+  }
+  return false;
 };
 // Field ekstra di luar tipe aplikasi: string/object raksasa dulu ikut
 // tersimpan lokal + ter-sync cloud (kuota/payload bengkak, render bisa
@@ -224,10 +285,14 @@ const nestedOwnerOk = (r: any, emailKey?: string, depth = 0): boolean => {
 // Ekstra primitif kecil (legacy) tetap boleh; ekstra bersarang/raksasa
 // ditolak. Berlaku entri, payday/notif, dan rule.
 const extraFieldsOk = (r: any, known: string[]): boolean =>
-  Object.keys(r).every((k) => known.includes(k) || r[k] === undefined ||
-    r[k] === null || typeof r[k] === 'boolean' ||
-    (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
-    (typeof r[k] === 'string' && r[k].length <= 500));
+  Object.keys(r).every((k) =>
+    (OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+      OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))
+      ? ownerFieldBounded(r[k])
+      : known.includes(k) || r[k] === undefined ||
+        r[k] === null || typeof r[k] === 'boolean' ||
+        (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
+        (typeof r[k] === 'string' && r[k].length <= 500));
 const entryValidators: Record<string, (r: any) => boolean> = {
   accounts: (r) => reqStr(r.name) && ['asset', 'liability'].includes(r.category) &&
     ['checking', 'savings', 'investment', 'cash', 'credit_card', 'mortgage',

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useLocation, Outlet, useNavigate, Navigate } from 'react-router-dom';
+import { Link, useLocation, Outlet, useNavigate } from 'react-router-dom';
 import { FaWhatsapp, FaTiktok, FaThreads, FaInstagram, FaYoutube, FaFacebook } from 'react-icons/fa6';
 import { useGlobalSettings } from '../../hooks/useGlobalSettings';
 import { AdminFeedbackHost } from '../../components/admin/AdminFeedback';
@@ -74,8 +74,11 @@ export const AdminLayout: React.FC = () => {
   const [verifyStuck, setVerifyStuck] = useState(false);
   const [verifyRound, setVerifyRound] = useState(0);
 
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
   useEffect(() => {
-    if (!token) return;
+    // Tanpa token localStorage pun coba session-check: cookie httpOnly
+    // mungkin masih sah (localStorage terhapus != sesi berakhir).
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Restart/deploy sesaat (jaringan putus / 5xx / 503 retryable) BUKAN
@@ -84,29 +87,29 @@ export const AdminLayout: React.FC = () => {
     const check = async (attempt: number) => {
       try {
         const res = await fetch('/api/admin/session-check', {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          // Server restart bisa menggantung koneksi: tanpa timeout
+          // spinner macet selamanya dan retry tidak pernah jalan.
+          signal: AbortSignal.timeout(10_000),
         });
         if (!active) return;
         const data = await res.json().catch(() => ({}));
         if (res.status === 401) {
           localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
-          navigate('/admin/login?expired=1', { replace: true });
+          navigate(token ? '/admin/login?expired=1' : '/admin/login', { replace: true });
           return;
         }
         if (!res.ok) throw new Error(`session-check ${res.status}`);
         if (typeof data.totpEnabled === 'boolean') setTotpEnabled(data.totpEnabled);
         const exp = data.expiresAt ? Date.parse(data.expiresAt) : 0;
-        if (exp && exp <= Date.now()) {
-          localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
-          navigate('/admin/login?expired=1', { replace: true });
-          return;
-        }
+        // Server yang memutuskan kedaluwarsa, bukan jam klien (jam HP
+        // bisa maju): sesudah exp lewat +30 detik, verifikasi ulang ke
+        // server; hanya 401 dari server yang meng-logout.
         if (exp) {
-          timer = setTimeout(() => {
-            localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
-            navigate('/admin/login?expired=1', { replace: true });
-          }, Math.max(1000, exp - Date.now()));
+          timer = setTimeout(() => setVerifyRound((r) => r + 1),
+            Math.min(2_147_000_000, Math.max(1000, exp - Date.now() + 30_000)));
         }
+        setVerifyStuck(false);
         setSessionVerified(true);
       } catch {
         if (!active) return;
@@ -116,6 +119,7 @@ export const AdminLayout: React.FC = () => {
           // Sesudah 8x tetap gagal: token TIDAK dihapus dan tidak
           // dipaksa login ulang, tapi jangan macet spinner selamanya —
           // tampilkan pesan + tombol coba lagi.
+          if (!token) { navigate('/admin/login', { replace: true }); return; }
           setVerifyStuck(true);
         }
       }
@@ -127,6 +131,25 @@ export const AdminLayout: React.FC = () => {
     };
   }, [token, navigate, verifyRound]);
 
+  // Logout di tab lain (localStorage dibersihkan) ikut mengeluarkan
+  // tab ini; jeda + cek kedua kunci agar race login tab lain
+  // (hapus adminToken lama lalu simpan admin_token baru) tidak
+  // ikut mengeluarkan dashboard yang sedang dipakai.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'admin_token' && e.key !== 'adminToken') return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!localStorage.getItem('admin_token') && !localStorage.getItem('adminToken')) {
+          navigate('/admin/login', { replace: true });
+        }
+      }, 600);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => { window.removeEventListener('storage', onStorage); if (timer) clearTimeout(timer); };
+  }, [navigate]);
+
   useEffect(() => {
     fetch('/api/public-settings')
       .then((res) => res.json())
@@ -137,10 +160,6 @@ export const AdminLayout: React.FC = () => {
       })
       .catch(console.error);
   }, []);
-
-  if (!token) {
-    return <Navigate to="/admin/login" replace />;
-  }
 
   if (!sessionVerified) {
     return (
@@ -157,14 +176,32 @@ export const AdminLayout: React.FC = () => {
     );
   }
 
-  const handleLogout = async () => {
+  const handleLogout = async (force = false) => {
+    if (loggingOut) return;
+    setLoggingOut(true);
     // Cabut token di server (persisten) + hapus cookie, baru bersihkan lokal.
     try {
-      await fetch('/api/admin/logout', {
+      const res = await fetch('/api/admin/logout', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}` },
+        headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || ''}` },
+        signal: AbortSignal.timeout(10_000),
       });
-    } catch { /* tetap logout lokal */ }
+      if (res.status === 401) {
+        // Sesi memang sudah berakhir/dicabut di server: bersihkan
+        // lokal dan keluar, jangan macet banner Coba Logout Lagi.
+        localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
+        navigate('/admin/login');
+        return;
+      }
+      if (!res.ok && !force) {
+        const data = await res.json().catch(() => ({}));
+        setLogoutError(data.error || 'Pencabutan token di server gagal. Token lama mungkin masih sah sampai kedaluwarsa.');
+        setLoggingOut(false);
+        return;
+      }
+    } catch {
+      if (!force) { setLogoutError('Server tidak menjawab saat logout. Token lama mungkin masih sah sampai kedaluwarsa — coba lagi atau tetap keluar.'); setLoggingOut(false); return; }
+    }
     localStorage.removeItem('admin_token'); localStorage.removeItem('adminToken');
     navigate('/admin/login');
   };
@@ -172,6 +209,23 @@ export const AdminLayout: React.FC = () => {
   return (
     <>
     <AdminFeedbackHost />
+    {verifyStuck && sessionVerified && (
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 max-w-md rounded-xl border border-amber-500/40 bg-stone-900 p-4 text-xs text-amber-200 shadow-2xl">
+        <p>Verifikasi ulang sesi belum dijawab server (mungkin restart/deploy). Kamu tidak dikeluarkan — coba lagi beberapa detik lagi.</p>
+        <div className="mt-3">
+          <button onClick={() => { setVerifyStuck(false); setVerifyRound((r) => r + 1); }} className="px-3 py-2 rounded-lg bg-rose-600 text-white font-bold">Coba Lagi</button>
+        </div>
+      </div>
+    )}
+    {logoutError && (
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 max-w-md rounded-xl border border-amber-500/40 bg-stone-900 p-4 text-xs text-amber-200 shadow-2xl">
+        <p>{logoutError}</p>
+        <div className="mt-3 flex gap-2">
+          <button onClick={() => { setLogoutError(''); handleLogout(); }} className="px-3 py-2 rounded-lg bg-rose-600 text-white font-bold">Coba Logout Lagi</button>
+          <button onClick={() => handleLogout(true)} className="px-3 py-2 rounded-lg bg-stone-800 text-stone-200 font-bold">Tetap Keluar</button>
+        </div>
+      </div>
+    )}
     <div className="admin-shell min-h-screen bg-stone-950 text-stone-200 flex font-sans selection:bg-rose-500 selection:text-stone-950">
       {/* Sidebar */}
       <div className="w-64 bg-stone-900 border-r border-stone-800 flex flex-col shrink-0 hidden md:flex">
@@ -203,7 +257,7 @@ export const AdminLayout: React.FC = () => {
 
         <div className="p-4 border-t border-stone-800">
           <button
-            onClick={handleLogout}
+            onClick={() => handleLogout()}
             className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-stone-400 hover:bg-rose-500/10 hover:text-rose-400 transition-colors font-medium text-sm"
           >
             <LogOut className="w-5 h-5" />
@@ -223,7 +277,7 @@ export const AdminLayout: React.FC = () => {
                 Admin<span className="text-rose-500">Panel</span>
               </span>
             </span>
-            <button onClick={handleLogout} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
+            <button onClick={() => handleLogout()} className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-300 hover:bg-rose-500/10 hover:text-rose-300">
               <LogOut className="w-4 h-4" /> Keluar
             </button>
           </div>

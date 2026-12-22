@@ -24,7 +24,7 @@ export const AdminLogin: React.FC = () => {
   useEffect(() => {
     const checkBootstrap = async () => {
       try {
-        const res = await fetch('/api/admin/bootstrap-status');
+        const res = await fetch('/api/admin/bootstrap-status', { signal: AbortSignal.timeout(10_000) });
         const data = await res.json();
         if (data.success) {
           setNeedsBootstrap(Boolean(data.needsBootstrap));

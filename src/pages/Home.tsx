@@ -94,11 +94,43 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
   }, [title1, title2Prefix, appName, speed]);
 
   const fullText = `${title1} ${title2Prefix}${appName.trim() || "Portal Uang"}.`;
+  // Unit render: kata polos sebelum kotak biru ("dengan") + kotak biru
+  // satu unit nowrap. nbsp saja tidak cukup: bukti v6 320px "dengan"
+  // menutup baris dan "Portal Uang." yatim sebaris sendiri karena
+  // break tetap bisa terjadi sebelum inline-block biru.
+  const units: number[][] = [];
+  words.forEach((word, index) => {
+    const prev = units[units.length - 1];
+    if (
+      word.tone === "blue" &&
+      prev &&
+      prev.length === 1 &&
+      words[prev[0]].tone === "plain" &&
+      words[prev[0]].line === word.line
+    ) {
+      prev.push(index);
+    } else {
+      units.push([index]);
+    }
+  });
   return (
     <span aria-label={fullText}>
       <span aria-hidden="true">
         {visibleCount === 0 && <span className="hero-type-cursor" aria-hidden="true" />}
-        {words.map((word, index) => {
+        {units.map((unit) => {
+          const firstIndex = unit[0];
+          const firstWord = words[firstIndex];
+          const grouped = unit.length > 1;
+          return (
+            <React.Fragment key={`unit-${firstIndex}`}>
+              {firstIndex > 0 && firstWord.line !== words[firstIndex - 1].line ? (
+                <br />
+              ) : firstIndex > 0 ? (
+                firstWord.tone === "red" ? "\u00A0" : " "
+              ) : null}
+              <span className={grouped ? "inline-block max-w-full whitespace-nowrap align-baseline" : undefined}>
+        {unit.map((index) => {
+          const word = words[index];
           const visible = index < visibleCount;
           // Kursor hanya sesudah kata pertama terketik; saat reset
           // (visibleCount 0) kursor tidak menempel di kata ghost.
@@ -123,15 +155,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
           const isHighlight = word.tone !== "plain";
           return (
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
-              {index > 0 && word.line !== words[index - 1].line ? (
-                <br />
-              ) : index > 0 ? (
-                // nbsp sebelum frasa merah/biru: "dan aplikasi…" dan
-                // "dengan Portal Uang." tidak terpisah baris (bukti
-                // lapis 3: "dan" yatim di 320px; lapis 4 awal:
-                // "Portal Uang." yatim di 360px).
-                word.tone === "red" || word.tone === "blue" ? "\u00A0" : " "
-              ) : null}
+              {index !== firstIndex ? "\u00A0" : null}
               <span
                 className={
                   isHighlight
@@ -182,6 +206,10 @@ function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: st
                   }}
                 />
               )}
+            </React.Fragment>
+          );
+        })}
+              </span>
             </React.Fragment>
           );
         })}
@@ -240,8 +268,53 @@ export default function Home() {
     setInputIncomeText(amount.toLocaleString("id-ID"));
   };
 
+  // Lapis 10: penggeser skala logaritmik. Skala linear lama
+  // (1-100 Jt) menjejalkan gaji umum 3-10 Jt ke ±9% ujung kiri
+  // track (±21px di 360px) sehingga sulit digeser jari. Posisi
+  // 0-1000 dipetakan log ke Rp 1 Jt - Rp 100 Jt: 5 Jt di 35%
+  // track, 10 Jt tepat tengah. Pembulatan adaptif agar tombol
+  // panah keyboard tetap mengubah nilai di ujung bawah.
+  const SIM_SLIDER_MIN = 1000000;
+  const SIM_SLIDER_MAX = 100000000;
+  const sliderPos =
+    monthlyIncome <= SIM_SLIDER_MIN
+      ? 0
+      : monthlyIncome >= SIM_SLIDER_MAX
+        ? 1000
+        : Math.round(
+            (1000 * Math.log(monthlyIncome / SIM_SLIDER_MIN)) /
+              Math.log(SIM_SLIDER_MAX / SIM_SLIDER_MIN),
+          );
+  const simClampedIncome = Math.min(
+    SIM_SLIDER_MAX,
+    Math.max(SIM_SLIDER_MIN, monthlyIncome),
+  );
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = Number(e.target.value);
+    const pos = Math.min(1000, Math.max(0, Number(e.target.value) || 0));
+    const raw =
+      SIM_SLIDER_MIN *
+      Math.exp((pos / 1000) * Math.log(SIM_SLIDER_MAX / SIM_SLIDER_MIN));
+    const roundTo = raw < 10000000 ? 10000 : raw < 50000000 ? 50000 : 100000;
+    let val = Math.min(
+      SIM_SLIDER_MAX,
+      Math.max(SIM_SLIDER_MIN, Math.round(raw / roundTo) * roundTo),
+    );
+    // Lapis 12: satu langkah posisi di ujung bawah hanya menggeser
+    // nilai mentah ±Rp 4,6rb (< pembulatan 10rb), jadi nilai hasil
+    // sama dengan sebelumnya dan thumb terkendali memantul balik —
+    // panah keyboard macet selamanya di 23 nilai (kanan) / 29 nilai
+    // (kiri) kisaran 1-2,2 Jt. Bila langkah tidak mengubah nilai,
+    // dorong satu satuan pembulatan searah gerakan agar tiap
+    // ketukan panah selalu terasa.
+    if (val === monthlyIncome && pos !== sliderPos) {
+      val = Math.min(
+        SIM_SLIDER_MAX,
+        Math.max(
+          SIM_SLIDER_MIN,
+          val + Math.sign(pos - sliderPos) * roundTo,
+        ),
+      );
+    }
     setMonthlyIncome(val);
     setInputIncomeText(val.toLocaleString("id-ID"));
   };
@@ -341,24 +414,30 @@ export default function Home() {
       <RunningText />
 
       {/* 1. HERO SECTION */}
-      <section className="pt-7 pb-9 md:pt-10 md:pb-12 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
+      <section className="pt-8 pb-12 md:pt-16 md:pb-20 border-b border-slate-200/80 bg-gradient-to-b from-white to-[#F4F7FC]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           {/* Plain inline trust strip (no floating pill badge) */}
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-600 mb-5">
-            {reviewCount > 0 ? (<>
-              <div className="flex items-center gap-0.5 text-amber-500">
-                {[...Array(5)].map((_, i) => (
-                  <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewAverage) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
-                ))}
-              </div>
-              <span className="font-bold text-slate-900">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} ulasan pengguna</span>
-              <span className="text-slate-300">&bull;</span>
-            </> ) : null}
-            <span>{userCount === null ? "…" : userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
+          {/* Lapis 9: di layar sempit strip kepercayaan bertumpuk
+              rapi (bintang+rating satu grup, jumlah pengguna baris
+              sendiri) — bullet tidak lagi yatim di ujung baris dan
+              teks tidak pecah di tengah frasa. */}
+          <div className="flex flex-col min-[420px]:flex-row flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:text-sm font-medium text-slate-600 mb-4 sm:mb-5 px-1">
+            {reviewCount > 0 ? (
+              <span className="inline-flex items-center justify-center gap-1.5 max-w-full">
+                <span className="flex items-center gap-0.5 text-amber-500 shrink-0" aria-hidden="true">
+                  {[...Array(5)].map((_, i) => (
+                    <Star key={i} className={`w-3.5 h-3.5 ${i < Math.round(reviewAverage) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
+                  ))}
+                </span>
+                <span className="font-bold text-slate-900 leading-snug [text-wrap:balance]">{reviewAverage.toLocaleString("id-ID")}/5 dari {reviewCount} ulasan pengguna</span>
+              </span>
+            ) : null}
+            {reviewCount > 0 && <span className="hidden min-[420px]:inline text-slate-300" aria-hidden="true">&bull;</span>}
+            <span className="whitespace-nowrap">{userCount === null ? "…" : userCount.toLocaleString("id-ID")} pengguna terdaftar</span>
           </div>
 
           <h1
-            className="font-display font-extrabold text-slate-900 tracking-[-0.01em] leading-[1.5] [text-wrap:pretty] [overflow-wrap:break-word] px-[0.2em] max-w-4xl mx-auto mb-5"
+            className="font-display font-extrabold text-slate-900 tracking-[-0.01em] leading-[1.5] [text-wrap:pretty] [overflow-wrap:break-word] px-[0.2em] max-w-4xl mx-auto mb-4 sm:mb-5"
             style={{
               // Sam 13:49 WIB: "kok makin gede & berantakan, tau line
               // spacing ga sih"; 13:56 WIB: "font ini kecilin dikit
@@ -383,14 +462,14 @@ export default function Home() {
 
           {/* Subtitle tetap di bawah ukuran headline di semua lebar
               sesudah h1 lapis 6 turun (15px mobile). */}
-          <p className="text-[13px] sm:text-[15px] text-slate-600 max-w-2xl mx-auto leading-relaxed mb-7 sm:mb-8 px-1 sm:px-0">
+          <p className="text-[13px] sm:text-[15px] text-slate-600 max-w-2xl mx-auto leading-relaxed mb-6 sm:mb-8 px-1 sm:px-0">
             Cegah anggaran bocor dengan <strong className="text-slate-900 font-semibold">Anggaran Semua Uang Ada Tugasnya</strong>, catat transaksi lewat <strong className="text-slate-900 font-semibold">Foto Struk Telegram</strong>, lalu pantau kekayaan bersihmu dari satu halaman yang ringan.
           </p>
 
           <div className="flex flex-col sm:flex-row items-stretch justify-center gap-3 sm:gap-3.5 w-full max-w-md sm:max-w-xl mx-auto mb-5">
             <Link
               to="/register"
-              className="w-full sm:flex-1 min-h-[52px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-2 transition-colors shadow-md shadow-blue-600/20"
+              className="w-full sm:flex-1 min-h-[52px] px-4 sm:px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm min-[360px]:text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-1.5 sm:gap-2 transition-colors shadow-md shadow-blue-600/20 touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
             >
               <Zap className="w-4 h-4 shrink-0" />
               <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Uji Coba 24 Jam</span>
@@ -398,19 +477,38 @@ export default function Home() {
             </Link>
             <a
               href="#calculator"
-              className="w-full sm:flex-1 min-h-[52px] px-5 py-3 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 text-slate-800 font-semibold rounded-xl text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-2 transition-colors"
+              className="w-full sm:flex-1 min-h-[52px] px-4 sm:px-5 py-3 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 text-slate-800 font-semibold rounded-xl text-sm min-[360px]:text-[15px] sm:text-base leading-snug text-center flex items-center justify-center gap-1.5 sm:gap-2 transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
             >
               <Calculator className="w-4 h-4 shrink-0 text-[#2563EB]" />
               <span className="min-w-0 [overflow-wrap:anywhere]">Simulasi Penghematan</span>
             </a>
           </div>
 
-          <p className="text-xs text-slate-600 font-medium mb-6">
-            Siap dalam 60 detik &bull; Uji coba gratis 24 jam &bull; Tanpa kartu kredit
+          <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs leading-snug text-slate-600 font-medium mb-7 sm:mb-10 px-1">
+            <span className="whitespace-nowrap">Siap dalam 60 detik</span>
+            <span className="hidden min-[420px]:inline" aria-hidden="true">&bull;</span>
+            <span className="whitespace-nowrap">Uji coba gratis 24 jam</span>
+            <span className="hidden min-[420px]:inline" aria-hidden="true">&bull;</span>
+            <span className="whitespace-nowrap">Tanpa kartu kredit</span>
           </p>
 
-          {/* 4-Card Trust Bar */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-left max-w-5xl mx-auto">
+          {/* 4-Card Trust Bar — lapis 13: auto-rows-fr menyamakan
+              tinggi kedua baris dan justify-center memusatkan isi
+              vertikal di mobile (lapis 11 isi nempel atas, ruang
+              kosong bawah timpang antar kartu sebaris); teks w-full
+              agar balance benar rata tengah; judul 12,5px di bawah
+              360px. Lapis 11: di bawah 480px isi kartu
+              rata tengah ala e-wallet (ikon di tengah, judul/sub
+              text-wrap balance) — lapis 9 ikon+teks mepet kiri
+              menyisakan ruang kosong kanan dan wrap judul ragged
+              ("Penasihat Keuangan / AI" yatim). 480px+ tetap ikon
+              kiri teks kiri. Lapis 9: grid 2 kolom ala e-wallet
+              sejak layar terkecil (1 kolom v7/v8 membuat hero
+              mobile sangat panjang, 4 kartu bertumpuk); di bawah
+              480px ikon di atas teks agar lebar teks penuh kartu,
+              bukan sisa ±82px di samping ikon. 480px+ kembali
+              ikon di kiri. Tinggi baris sama (grid stretch). */}
+          <ul className="grid grid-cols-2 lg:grid-cols-4 auto-rows-fr gap-2 min-[360px]:gap-2.5 sm:gap-3 text-center min-[480px]:text-left max-w-5xl mx-auto list-none p-0 m-0">
             {[
               { icon: ShieldCheck, color: "bg-emerald-50 text-emerald-600", title: "100% bebas iklan", sub: "Privasi terenkripsi", to: "/features" },
               { icon: Smartphone, color: "bg-blue-50 text-[#2563EB]", title: "Bot Telegram dan struk", sub: "Foto struk tercatat otomatis", to: "/features" },
@@ -419,23 +517,24 @@ export default function Home() {
             ].map((item, idx) => {
               const IconComp = item.icon;
               return (
+                <li key={idx} className="h-full min-w-0">
                 <Link
-                  key={idx}
                   to={item.to}
                   aria-label={`${item.title}: lihat fitur`}
-                  className="min-w-0 h-full p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-start sm:items-center gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  className="h-full px-2.5 py-3 min-[360px]:p-3 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-col items-center justify-center gap-1.5 min-[480px]:flex-row min-[480px]:items-center min-[480px]:justify-start min-[480px]:gap-2.5 sm:gap-3 transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
-                  <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center shrink-0`}>
+                  <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] min-[480px]:rounded-xl ${item.color} flex items-center justify-center shrink-0`} aria-hidden="true">
                     <IconComp className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="landing-card-text text-[13px] sm:text-sm font-bold text-slate-900 leading-snug break-words [text-wrap:pretty]">{item.title}</div>
-                    <div className="landing-card-text text-[13px] text-slate-600 leading-snug break-words [text-wrap:pretty]">{item.sub}</div>
+                  <div className="min-w-0 w-full min-[480px]:w-auto">
+                    <div className="landing-card-text text-[12.5px] min-[360px]:text-[13px] sm:text-sm font-bold text-slate-900 leading-snug [overflow-wrap:break-word] [text-wrap:balance]">{item.title}</div>
+                    <div className="landing-card-text text-[11.5px] min-[360px]:text-xs text-slate-600 leading-snug [overflow-wrap:break-word] [text-wrap:balance] mt-0.5">{item.sub}</div>
                   </div>
                 </Link>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       </section>
 
@@ -454,13 +553,13 @@ export default function Home() {
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] flex items-center gap-1.5 mb-1">
                   <Calculator className="w-3.5 h-3.5" /> Simulasi Keuangan
                 </div>
-                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                <h2 className="text-lg leading-snug sm:text-2xl font-extrabold text-slate-900 tracking-tight">
                   Hitung potensi hemat dan pembagian gajimu
                 </h2>
               </div>
               <Link
                 to="/register"
-                className="inline-flex w-full md:w-auto min-h-[48px] items-center justify-center gap-2 px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-sm leading-snug text-center self-stretch md:self-center shrink-0 transition-colors"
+                className="inline-flex w-full md:w-auto min-h-[52px] items-center justify-center gap-2 px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] leading-snug text-center self-stretch md:self-center shrink-0 transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
               >
                 <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Atur Sekarang</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
@@ -482,17 +581,21 @@ export default function Home() {
                       id="simulator-income"
                       type="text"
                       inputMode="numeric"
+                      onFocus={(e) => e.target.select()}
+                      enterKeyHint="done"
+                      autoComplete="off"
+                      aria-label="Pemasukan bulanan dalam rupiah"
                       value={inputIncomeText}
                       onChange={handleCustomIncomeChange}
                       placeholder="Contoh: 10.000.000"
-                      className="w-full pl-11 pr-3 py-2.5 bg-white border border-slate-200 focus:border-[#2563EB] rounded-xl text-base sm:text-lg font-extrabold text-slate-900 tabular-nums focus:outline-none transition-colors"
+                      className="w-full min-h-[52px] pl-11 pr-3 py-3 bg-white border border-slate-200 focus:border-[#2563EB] rounded-xl text-base sm:text-lg font-extrabold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 transition-colors"
                     />
                   </div>
                 </div>
 
                 <div>
                   <span className="text-[11px] text-slate-500 font-semibold block mb-1.5">Pilihan Cepat:</span>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-2">
                     {[
                       { label: "5 Jt", val: 5000000 },
                       { label: "10 Jt", val: 10000000 },
@@ -504,11 +607,13 @@ export default function Home() {
                       <button
                         key={preset.val}
                         type="button"
+                        aria-pressed={monthlyIncome === preset.val}
+                        aria-label={`Pemasukan Rp ${preset.val.toLocaleString("id-ID")} per bulan`}
                         onClick={() => handlePresetIncome(preset.val)}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-bold text-center leading-snug transition-colors min-h-[44px] ${
+                        className={`py-2.5 px-1 rounded-xl text-[13px] font-bold text-center leading-snug whitespace-nowrap transition-colors min-h-[48px] touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                           monthlyIncome === preset.val
-                            ? "bg-[#2563EB] text-white shadow-sm"
-                            : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
+                            ? "bg-[#2563EB] active:bg-[#1E40AF] text-white shadow-sm"
+                            : "bg-white hover:bg-slate-100 active:bg-slate-200 text-slate-700 border border-slate-200"
                         }`}
                       >
                         Rp {preset.label}
@@ -518,19 +623,42 @@ export default function Home() {
                 </div>
 
                 <div>
-                  <div className="flex justify-between items-center text-xs text-slate-600 mb-1.5">
-                    <span>Penggeser cepat</span>
-                    <span className="text-[#2563EB] font-semibold">Maks Rp 100 Jt</span>
+                  <div className="flex justify-between items-baseline gap-2 text-[11px] text-slate-500 mb-0.5">
+                    <span className="shrink-0">Penggeser cepat</span>
+                    <span className="text-[#2563EB] font-bold tabular-nums text-right">
+                      Rp {(monthlyIncome === 0 ? 0 : simClampedIncome).toLocaleString("id-ID")}
+                    </span>
                   </div>
                   <input
                     type="range"
                     min={0}
-                    max={100000000}
-                    step={500000}
-                    value={Math.min(monthlyIncome, 100000000)}
+                    max={1000}
+                    step={1}
+                    value={sliderPos}
                     onChange={handleSliderChange}
-                    className="portal-range w-full cursor-pointer" aria-label="Penggeser pemasukan bulanan"
+                    aria-label="Penggeser pemasukan bulanan"
+                    aria-valuemin={SIM_SLIDER_MIN}
+                    aria-valuemax={SIM_SLIDER_MAX}
+                    aria-valuenow={simClampedIncome}
+                    aria-valuetext={
+                      monthlyIncome === 0
+                        ? "Rp 0 per bulan"
+                        : monthlyIncome !== simClampedIncome
+                          ? `Rp ${simClampedIncome.toLocaleString("id-ID")} per bulan, di luar jangkauan penggeser, hasil dihitung dari Rp ${monthlyIncome.toLocaleString("id-ID")}`
+                          : `Rp ${monthlyIncome.toLocaleString("id-ID")} per bulan`
+                    }
+                    style={{ "--sim-fill": `calc(14px + (100% - 28px) * ${sliderPos / 1000})` } as React.CSSProperties}
+                    className="w-full h-11 bg-transparent appearance-none cursor-pointer touch-pan-y focus-visible:outline-none [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:[background:linear-gradient(to_right,#2563EB_var(--sim-fill),#E2E8F0_var(--sim-fill))] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-7 [&::-webkit-slider-thumb]:w-7 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#2563EB] [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:-mt-2.5 [&::-webkit-slider-thumb]:active:scale-110 [&::-moz-range-track]:h-2 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-slate-200 [&::-moz-range-progress]:h-2 [&::-moz-range-progress]:rounded-full [&::-moz-range-progress]:bg-[#2563EB] [&::-moz-range-thumb]:h-7 [&::-moz-range-thumb]:w-7 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#2563EB] [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:active:scale-110"
                   />
+                  <div className="flex justify-between text-[11px] text-slate-400 tabular-nums -mt-0.5">
+                    <span>Rp 1 Jt</span>
+                    <span>Maks Rp 100 Jt</span>
+                  </div>
+                  {(monthlyIncome > SIM_SLIDER_MAX || (monthlyIncome > 0 && monthlyIncome < SIM_SLIDER_MIN)) && (
+                    <p className="text-[11px] leading-snug text-slate-500 mt-1.5">
+                      Angka ketikanmu di luar jangkauan penggeser — hasil tetap dihitung dari angka itu, penggeser berhenti di ujungnya.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -539,14 +667,14 @@ export default function Home() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
                     <div className="text-xs text-emerald-700 font-semibold">Potensi hemat per bulan (sekitar 18%)</div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
+                    <div className="text-[17px] leading-tight sm:text-2xl font-extrabold text-emerald-600 tabular-nums mt-1 [overflow-wrap:anywhere]">
                       + Rp {estimatedSavingsMonth.toLocaleString("id-ID")}
                     </div>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200">
                     <div className="text-xs text-[#1D4ED8] font-semibold">Tabungan tambahan per tahun</div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-[#2563EB] tabular-nums mt-1">
+                    <div className="text-[17px] leading-tight sm:text-2xl font-extrabold text-[#2563EB] tabular-nums mt-1 [overflow-wrap:anywhere]">
                       + Rp {estimatedSavingsYear.toLocaleString("id-ID")}
                     </div>
                   </div>
@@ -604,7 +732,7 @@ export default function Home() {
             </div>
             <Link
               to="/features"
-              className="inline-flex min-h-[44px] items-center gap-1 -ml-2 px-2 text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] self-start sm:self-auto"
+              className="inline-flex min-h-[48px] items-center gap-1 -ml-2 px-3 text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] active:text-[#1E40AF] self-start sm:self-auto touch-manipulation select-none rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
               <span>Lihat semua fitur</span>
               <ChevronRight className="w-4 h-4 shrink-0" />
@@ -650,7 +778,8 @@ export default function Home() {
             </h2>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-5">
+          <p className="sm:hidden text-xs font-medium text-slate-500 mb-2">Geser tabel ke samping untuk melihat perbandingan lengkap</p>
+          <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] mb-8">
             <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
                 <tr className="text-[13px] sm:text-sm">
@@ -683,7 +812,7 @@ export default function Home() {
           <div className="text-center">
             <Link
               to="/register"
-              className="inline-flex w-full sm:w-auto max-w-md min-h-[52px] items-center justify-center gap-2 px-5 sm:px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] leading-snug text-center transition-colors shadow-sm shadow-blue-600/20"
+              className="inline-flex w-full sm:w-auto max-w-md min-h-[52px] items-center justify-center gap-2 px-5 sm:px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white font-semibold rounded-xl text-[15px] leading-snug text-center transition-colors shadow-sm shadow-blue-600/20 touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
             >
               <span className="min-w-0 [overflow-wrap:anywhere]">Coba gratis sekarang selama 24 jam</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
@@ -736,7 +865,7 @@ export default function Home() {
             <div className="flex justify-center mb-6">
               <Link
                 to="/register"
-                className="w-full sm:w-auto max-w-md min-h-[52px] px-5 sm:px-8 py-3 bg-white hover:bg-blue-50 active:bg-blue-100 text-[#1E3A8A] font-bold rounded-xl text-[15px] sm:text-base leading-snug text-center inline-flex items-center justify-center gap-2 transition-colors shadow-lg"
+                className="w-full sm:w-auto max-w-md min-h-[52px] px-5 sm:px-8 py-3 bg-white hover:bg-blue-50 active:bg-blue-100 text-[#1E3A8A] font-bold rounded-xl text-[15px] sm:text-base leading-snug text-center inline-flex items-center justify-center gap-2 transition-colors shadow-lg touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#1D4ED8]"
               >
                 <Zap className="w-4 h-4 shrink-0 text-[#2563EB]" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">Mulai Uji Coba 24 Jam</span>
@@ -744,7 +873,7 @@ export default function Home() {
               </Link>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-medium text-white">
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-xs font-medium text-white">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" /> Uji Coba Gratis 24 Jam
               </span>

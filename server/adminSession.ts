@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import net from 'net';
 
 // Sesi admin persisten lintas restart/deploy Altare.
 //
@@ -25,6 +26,8 @@ const REVOCATIONS_KEY = 'admin_session_revocations';
 type Pool = { query: (sql: string, params?: any[]) => Promise<any> };
 
 let cachedSecret = '';
+let cachedSecretAt = 0;
+const SECRET_CACHE_TTL_MS = 5 * 60_000;
 let secretPromise: Promise<string> | null = null;
 
 const readState = async (pool: Pool, id: string): Promise<any> => {
@@ -38,14 +41,25 @@ export const resolveAdminSessionSecret = async (
   pool: Pool,
   envSecret = (process.env.ADMIN_SESSION_SECRET || '').trim(),
 ): Promise<string> => {
-  if (envSecret) return envSecret;
-  if (cachedSecret) return cachedSecret;
+  if (envSecret) {
+    // Env pendek (<32) jangan dipakai mentah sebagai kunci HMAC lemah:
+    // turunkan deterministik jadi 64 hex. Env >=32 dipakai apa adanya
+    // (token lama tetap sah). Mengganti env tetap mengganti kunci.
+    return envSecret.length >= 32
+      ? envSecret
+      : crypto.createHash('sha256').update(`admin-session-env:${envSecret}`).digest('hex');
+  }
+  // Cache 5 menit: rotasi secret di DB terasa di semua instance tanpa
+  // query tiap request; refresh gagal (DB hiccup) tetap pakai cache
+  // lama agar sesi sah tidak 503.
+  if (cachedSecret && Date.now() - cachedSecretAt < SECRET_CACHE_TTL_MS) return cachedSecret;
   if (!secretPromise) {
     secretPromise = (async () => {
       const existing = await readState(pool, SECRET_KEY);
-      const stored = String(existing?.secret || '').trim();
+      const stored = typeof existing?.secret === 'string' ? existing.secret.trim() : '';
       if (stored.length >= 32) {
         cachedSecret = stored;
+        cachedSecretAt = Date.now();
         return stored;
       }
       const fresh = crypto.randomBytes(32).toString('hex');
@@ -56,24 +70,29 @@ export const resolveAdminSessionSecret = async (
       await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
          ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
-         WHERE length(coalesce(app_state.data->>'secret', '')) < 32`,
+         WHERE length(trim(coalesce(app_state.data->>'secret', ''))) < 32`,
         [SECRET_KEY, JSON.stringify({ secret: fresh, createdAt: new Date().toISOString() })],
       );
       const after = await readState(pool, SECRET_KEY);
-      const winner = String(after?.secret || '').trim();
+      const winner = typeof after?.secret === 'string' ? after.secret.trim() : '';
       if (winner.length < 32) {
         // Jangan cache kunci yang tidak terbukti tersimpan: sesi yang
         // diterbitkan dengannya pasti mati saat restart berikutnya.
         throw new Error('admin_session_secret tidak tersimpan persisten');
       }
       cachedSecret = winner;
+      cachedSecretAt = Date.now();
       return cachedSecret;
     })().catch((err) => {
-      // DB sesaat tidak terjangkau: jangan kunci secret acak ke cache,
-      // percobaan berikutnya wajib membaca Supabase lagi.
       secretPromise = null;
+      if (cachedSecret) {
+        // Refresh gagal: pakai cache lama, tapi jangan query DB lagi
+        // di SETIAP request selama DB down — coba refresh lagi 30 dtk.
+        cachedSecretAt = Date.now() - SECRET_CACHE_TTL_MS + 30_000;
+        return cachedSecret;
+      }
       throw err;
-    });
+    }).finally(() => { secretPromise = null; });
   }
   return secretPromise;
 };
@@ -81,8 +100,11 @@ export const resolveAdminSessionSecret = async (
 // Hanya untuk uji unit: lupakan cache proses (simulasi restart).
 export const __resetAdminSessionCacheForTest = () => {
   cachedSecret = '';
+  cachedSecretAt = 0;
   secretPromise = null;
   revocationCache = null;
+  revocationGeneration = 0;
+  recentRevocations = [];
 };
 
 export interface AdminSessionPayload {
@@ -91,29 +113,44 @@ export interface AdminSessionPayload {
   jti: string;
 }
 
+// TTL selalu waras: NaN/negatif dari pengaturan korup tidak boleh
+// menerbitkan token yang langsung mati / cookie Max-Age=NaN.
+export const clampAdminTtlMs = (ttlMs: number): number =>
+  Number.isFinite(ttlMs) ? Math.min(24 * 60 * 60_000, Math.max(60_000, Math.floor(ttlMs))) : 60 * 60_000;
+
 export const signAdminToken = (secret: string, email: string, ttlMs: number): { token: string; expiresAt: string; jti: string } => {
-  const exp = Date.now() + ttlMs;
+  const exp = Date.now() + clampAdminTtlMs(ttlMs);
   const jti = crypto.randomBytes(16).toString('hex');
   const payload = Buffer.from(
-    JSON.stringify({ scope: 'admin', email, iat: Date.now(), exp, twoFactor: true, jti }),
+    JSON.stringify({ scope: 'admin', email: String(email || '').trim(), iat: Date.now(), exp, twoFactor: true, jti }),
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(`admin-session:${payload}`).digest('base64url');
   return { token: `${payload}.${sig}`, expiresAt: new Date(exp).toISOString(), jti };
 };
 
 export const verifyAdminTokenWithSecret = (secret: string, raw: string): AdminSessionPayload | null => {
-  const [payload, sig] = String(raw || '').split('.');
-  if (!payload || !sig || !secret) return null;
+  const token = String(raw || '').trim();
+  if (!token || token.length > 4096) return null; // token sah < 1KB
+  const parts = token.split('.');
+  if (parts.length !== 2 || !secret) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
   const expected = crypto.createHmac('sha256', secret).update(`admin-session:${payload}`).digest('base64url');
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   try {
     const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (d.scope !== 'admin' || d.twoFactor !== true || !Number.isFinite(d.exp) || Date.now() > d.exp) return null;
-    if (!String(d.email || '').trim()) return null;
-    if (Number.isFinite(d.iat) && d.iat > Date.now() + 5 * 60_000) return null;
+    const email = String(d.email || '').trim();
+    if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(email)) return null;
+    // iat wajib dan umur token dibatasi 25 jam (pengaturan sesi maks
+    // 24 jam): token bertanda tangan sah tapi berumur absurd (mis.
+    // diterbitkan konfigurasi lama yang salah) tidak hidup selamanya.
+    if (!Number.isFinite(d.iat) || d.iat > Date.now() + 5 * 60_000) return null;
+    if (d.exp <= d.iat || d.exp - d.iat > 25 * 60 * 60_000) return null;
+    if (d.jti !== undefined && !/^[0-9a-f]{16,64}$/i.test(String(d.jti))) return null;
     // Token lama tanpa jti (sebelum patch ini) tetap diterima sampai
     // kedaluwarsa alaminya; token baru selalu ber-jti dan bisa dicabut.
-    return { email: String(d.email || ''), exp: d.exp, jti: String(d.jti || '') };
+    return { email, exp: d.exp, jti: String(d.jti || '').toLowerCase() };
   } catch {
     return null;
   }
@@ -121,11 +158,14 @@ export const verifyAdminTokenWithSecret = (secret: string, raw: string): AdminSe
 
 interface Revocation { jti: string; exp: number }
 let revocationCache: { at: number; items: Revocation[] } | null = null;
+let revocationGeneration = 0; // naik tiap revoke: load lama tak menimpa cache baru
+let recentRevocations: Revocation[] = []; // revoke proses ini, digabung ke hasil load basi
 
 const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]> => {
   if (!force && revocationCache && Date.now() - revocationCache.at < 15_000) {
     return revocationCache.items;
   }
+  const generationAtStart = revocationGeneration;
   let data: any;
   try {
     data = await readState(pool, REVOCATIONS_KEY);
@@ -133,51 +173,135 @@ const loadRevocations = async (pool: Pool, force = false): Promise<Revocation[]>
     // DB hiccup sesaat: pakai cache revocation terakhir yang diketahui
     // daripada 503 untuk semua sesi sah; tanpa cache sama sekali,
     // lempar agar middleware membalas 503 retryable (fail-closed).
-    if (revocationCache) return revocationCache.items;
+    // Throttle: jangan query DB di setiap request selama DB down.
+    if (revocationCache) {
+      revocationCache = { at: Date.now() - 10_000, items: revocationCache.items };
+      return revocationCache.items;
+    }
     throw err;
   }
   const now = Date.now();
+  const seen = new Set<string>();
   const items: Revocation[] = (Array.isArray(data?.items) ? data.items : [])
-    .filter((i: any) => i?.jti && Number(i.exp) > now)
-    .map((i: any) => ({ jti: String(i.jti), exp: Number(i.exp) }));
-  revocationCache = { at: now, items };
-  return items;
+    .filter((i: any) => typeof i?.jti === 'string' && i.jti && Number.isFinite(Number(i.exp)) && Number(i.exp) > now)
+    .map((i: any) => ({ jti: String(i.jti).trim().toLowerCase(), exp: Number(i.exp) }))
+    .sort((x: Revocation, y: Revocation) => y.exp - x.exp)
+    .filter((i: Revocation) => (seen.has(i.jti) ? false : (seen.add(i.jti), true)))
+    .slice(0, 5000);
+  // Load yang mulai sebelum revoke tidak boleh menghilangkan
+  // pencabutan itu (token tercabut hidup lagi 15 dtk): gabung revoke
+  // proses ini yang belum tentu ada di snapshot DB yang dibaca.
+  recentRevocations = recentRevocations.filter((i) => i.exp > now);
+  const merged = [...items];
+  for (const r of recentRevocations) {
+    if (!merged.some((i) => i.jti === r.jti)) merged.push(r);
+  }
+  if (generationAtStart === revocationGeneration || !revocationCache) {
+    revocationCache = { at: now, items: merged };
+    return merged;
+  }
+  return revocationCache.items;
 };
 
-export const isAdminTokenRevoked = async (pool: Pool, jti: string): Promise<boolean> => {
-  if (!jti) return false;
+// Token lama tanpa jti tetap bisa dicabut saat logout: identitas
+// pencabutannya hash token itu sendiri (token mentah tidak disimpan).
+export const adminTokenRevocationId = (jti: string, rawToken = ''): string =>
+  String(jti || '').trim().toLowerCase() || (rawToken ? `tok:${crypto.createHash('sha256').update(rawToken).digest('hex')}` : '');
+
+export const isAdminTokenRevoked = async (pool: Pool, jti: string, rawToken = ''): Promise<boolean> => {
+  const id = adminTokenRevocationId(jti, rawToken);
+  if (!id) return false;
   const items = await loadRevocations(pool);
-  return items.some((i) => i.jti === jti);
+  return items.some((i) => i.jti === id);
 };
 
-export const revokeAdminToken = async (pool: Pool, jti: string, exp: number): Promise<void> => {
-  if (!jti) return;
-  const items = await loadRevocations(pool, true);
-  const next = [...items.filter((i) => i.jti !== jti), { jti, exp }]
-    .sort((x, y) => y.exp - x.exp).slice(0, 5000);
+export const revokeAdminToken = async (pool: Pool, jti: string, exp: number, rawToken = ''): Promise<void> => {
+  const id = adminTokenRevocationId(jti, rawToken);
+  if (!id) return;
+  const safeExp = Number.isFinite(exp) && exp > Date.now() ? Math.floor(exp) : Date.now() + 25 * 60 * 60_000;
+  // Append atomik di SQL (bukan read-modify-write): dua logout/dua
+  // instance bersamaan tidak saling menimpa pencabutan. Sekalian buang
+  // yang kedaluwarsa dan cap 5000 exp terbaru.
   await pool.query(
-    `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
-     ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
-    [REVOCATIONS_KEY, JSON.stringify({ items: next })],
+    `INSERT INTO app_state (id, data, updated_at)
+     VALUES ($1, jsonb_build_object('items', jsonb_build_array(jsonb_build_object('jti', $2::text, 'exp', $3::bigint))), NOW())
+     ON CONFLICT (id) DO UPDATE SET data = jsonb_build_object('items', (
+       SELECT coalesce(jsonb_agg(elem ORDER BY (elem->>'exp')::numeric DESC), '[]'::jsonb)
+       FROM (
+         SELECT elem FROM (
+           SELECT elem FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(app_state.data->'items') = 'array'
+                  THEN app_state.data->'items' ELSE '[]'::jsonb END) AS elem
+           WHERE jsonb_typeof(elem) = 'object'
+             AND coalesce(elem->>'jti', '') <> '' AND elem->>'jti' <> $2
+             AND coalesce(elem->>'exp', '') ~ '^[0-9]+(\.[0-9]+)?$'
+             AND (elem->>'exp')::numeric > $4
+           UNION ALL
+           SELECT jsonb_build_object('jti', $2::text, 'exp', $3::bigint)
+         ) merged
+         ORDER BY (elem->>'exp')::numeric DESC
+         LIMIT 5000
+       ) capped
+     )), updated_at = NOW()`,
+    [REVOCATIONS_KEY, id, safeExp, Date.now()],
   );
-  revocationCache = { at: Date.now(), items: next };
+  revocationGeneration += 1;
+  recentRevocations = [...recentRevocations.filter((i) => i.jti !== id && i.exp > Date.now()), { jti: id, exp: safeExp }]
+    .sort((x, y) => y.exp - x.exp).slice(0, 5000);
+  if (revocationCache) {
+    const now = Date.now();
+    revocationCache = {
+      at: now,
+      items: [...revocationCache.items.filter((i) => i.jti !== id && i.exp > now), { jti: id, exp: safeExp }]
+        .sort((x, y) => y.exp - x.exp).slice(0, 5000),
+    };
+  }
 };
 
 export const adminSessionCookieHeader = (token: string, ttlMs: number): string =>
-  `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.max(60, Math.floor(ttlMs / 1000))}`;
+  `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.floor(clampAdminTtlMs(ttlMs) / 1000)}`;
 
 export const clearAdminSessionCookieHeader = (): string =>
   `${ADMIN_SESSION_COOKIE}=; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
 
-export const readAdminSessionCookie = (cookieHeader: string | undefined): string => {
+// Cookie duplikat bisa tertinggal di Path=/ (versi lama): hapus dua-duanya.
+export const clearAdminSessionCookieHeaders = (): string[] => [
+  clearAdminSessionCookieHeader(),
+  `${ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`,
+];
+
+// Hanya skema Bearer yang jadi kandidat token; header Authorization
+// skema lain / spasi berlebih tidak boleh menutupi cookie segar.
+export const parseAdminBearerToken = (authorization: string | undefined): string => {
+  const m = String(authorization || '').trim().match(/^Bearer\s+(\S+)$/i);
+  return m ? m[1] : '';
+};
+
+export const adminTokenCandidates = (
+  authorization: string | undefined,
+  cookieHeader: string | undefined,
+): string[] => Array.from(new Set([
+  parseAdminBearerToken(authorization),
+  ...readAdminSessionCookies(cookieHeader),
+].filter((t) => t && t.length <= 4096))).slice(0, 8); // cap: header cookie raksasa/duplikat massal tidak memaksa verifikasi tanpa batas
+
+// Semua nilai cookie sesi (nama sama bisa duplikat dari Path lama /
+// versi lama): yang basi tidak boleh menutupi yang segar — pemanggil
+// mencoba semuanya, yang sah yang menang.
+export const readAdminSessionCookies = (cookieHeader: string | undefined): string[] => {
+  const out: string[] = [];
   for (const part of String(cookieHeader || '').split(';')) {
     const [name, ...rest] = part.trim().split('=');
-    if (name === ADMIN_SESSION_COOKIE) {
-      try { return decodeURIComponent(rest.join('=')); } catch { return rest.join('='); }
+    if (name.trim() === ADMIN_SESSION_COOKIE && rest.length > 0) {
+      const raw = rest.join('=').trim().replace(/^"(.*)"$/, '$1');
+      try { out.push(decodeURIComponent(raw)); } catch { out.push(raw); }
     }
   }
-  return '';
+  return Array.from(new Set(out.filter(Boolean)));
 };
+
+export const readAdminSessionCookie = (cookieHeader: string | undefined): string =>
+  readAdminSessionCookies(cookieHeader)[0] || '';
 
 // Whitelist yang isinya hanya IP privat/loopback (alamat proxy ingress
 // yang pernah tercatat) tidak akan pernah cocok dengan IP publik Sam
@@ -196,8 +320,33 @@ export const isPrivateOrLoopbackRule = (rule: string): boolean => {
   return false;
 };
 
+const isValidWhitelistRule = (rule: string): boolean => {
+  const [addrRaw, prefixRaw, ...rest] = rule.split('/');
+  if (rest.length > 0) return false;
+  const addr = addrRaw.split('%')[0]; // zone id IPv6 (fe80::1%eth0)
+  const version = net.isIP(addr);
+  if (version !== 4 && version !== 6) return false;
+  if (prefixRaw === undefined) return true;
+  if (!/^\d+$/.test(prefixRaw)) return false;
+  const prefix = Number(prefixRaw);
+  // /0 = semua IP (allow-all tersamar, mis. 203.0.113.5/0): buang agar
+  // tidak meloloskan semua orang di samping aturan spesifik lain.
+  return prefix > 0 && prefix <= (version === 4 ? 32 : 128);
+};
+
 export const effectiveWhitelistRules = (rules: string[]): { rules: string[]; ignoredPrivateOnly: boolean } => {
-  const clean = rules.filter(Boolean);
+  // Aturan kosong/spasi/'*' bukan aturan pembatas: jangan sampai
+  // aturan spasi saja mengunci pemilik (tidak akan pernah cocok IP).
+  // Aturan invalid (hostname, prefix rusak, /0 allow-all tersamar)
+  // juga dibuang: yang invalid tidak akan pernah cocok dan hanya
+  // mengunci pemilik, yang /0 meloloskan semua IP.
+  const raw = Array.from(new Set(
+    (Array.isArray(rules) ? rules : []).map((r) => String(r || '').trim().toLowerCase()).filter((r) => r && r !== '*'),
+  ));
+  const clean = raw.filter(isValidWhitelistRule);
+  if (raw.length > 0 && clean.length === 0) {
+    return { rules: [], ignoredPrivateOnly: true };
+  }
   if (clean.length > 0 && clean.every(isPrivateOrLoopbackRule)) {
     return { rules: [], ignoredPrivateOnly: true };
   }

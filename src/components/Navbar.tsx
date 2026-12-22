@@ -532,14 +532,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     document.addEventListener('compositionend', onCompositionEnd);
     mq.addEventListener('change', onMq);
     return () => {
-      // Hanya pulihkan bila kunci ini masih yang berlaku; jangan
-      // menimpa kunci scroll yang lebih baru dari overlay lain.
-      if (document.body.style.overflow === 'hidden') {
-        document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
-      }
-      if (document.documentElement.style.overflow === 'hidden') {
-        document.documentElement.style.overflow = prevHtmlOverflow === 'hidden' ? '' : prevHtmlOverflow;
-      }
+      document.body.style.overflow = prevOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('compositionend', onCompositionEnd);
       mq.removeEventListener('change', onMq);
@@ -1534,6 +1528,32 @@ export const Navbar: React.FC<NavbarProps> = ({
                     // umum yang sama. Posisi kembali yang ditahan
                     // tetap sah lewat sampel berikutnya yang
                     // posisinya sama dengan anchor itu.
+                    //
+                    // Allowance umum itu sendiri tidak boleh punya
+                    // lantai 4px untuk sampel yang sangat segar:
+                    // allowance adalah cap kecepatan masuk lembah
+                    // 0,5px/ms, tetapi lantai 4px memberi jarak
+                    // teleport yang sama untuk selang 0–2ms.
+                    // Sheet ditahan di puncak, dua sampel
+                    // menyimpang bertangga naik 16px lalu 4px lagi
+                    // dalam 1ms, lalu lepas hanya 4px melewati
+                    // puncak 16ms sesudah anchor terbaca segmen
+                    // 24px velocity 1,5px/ms dan menutup sheet
+                    // yang ditahan — sampel menyimpang pertama
+                    // mengkorroborasi sampel menyimpang kedua
+                    // hanya karena lantai allowance, padahal
+                    // langkah 4px/1ms bukan lembah yang dicapai
+                    // bertahap. Bentuk burst-nya sama lolosnya
+                    // lewat lantai allowance lompatan naik di
+                    // jalur burst di bawah, dan arah kembali
+                    // 2px dalam 0ms ikut lolos lewat cap 2px.
+                    // Sekarang allowance segar murni 0,5px/ms
+                    // dengan lantai jitter 1px: selang 16ms
+                    // tetap 8px dan selang 8ms tetap 4px
+                    // (60/120Hz tidak berubah), hanya langkah
+                    // sub-8ms yang diketatkan. Sampel basi
+                    // >16ms tetap lantai 4px sebagai penyesuaian
+                    // posisi yang benar-benar ditahan.
                     const valleyDepth = anchor.peakY - anchor.y;
                     const releasePastPeak = e.clientY - anchor.peakY;
                     const valleyPeakThreshold = segmentSpan >= 16
@@ -1546,9 +1566,161 @@ export const Navbar: React.FC<NavbarProps> = ({
                         const prevSample = windowSamples[i - 1];
                         const prevDistance = Math.abs(prevSample.y - anchor.y);
                         const prevSpan = anchor.t - prevSample.t;
-                        const prevAllowance = prevSpan <= 16 ? Math.max(4, prevSpan / 2) : 4;
+                        const prevAllowance = prevSpan <= 16 ? Math.max(1, prevSpan / 2) : 4;
                         if (prevDistance > (prevSample.y < anchor.y
                           ? Math.min(prevAllowance, 2) : prevAllowance)) continue;
+                        // Sampel tepat sebelumnya yang dekat belum
+                        // cukup bila sampel itu sendiri terbentuk
+                        // dari lompatan noise: sheet ditahan di
+                        // puncak, satu sampel menyimpang naik 16px,
+                        // sampel berikutnya naik 1px lagi dalam
+                        // 1ms, lalu lepas hanya 4px melewati puncak
+                        // terbaca segmen 21px dan menutup sheet yang
+                        // ditahan — tangga cepat 1px lolos lantai
+                        // jitter 1px lapis 45, dan bentuk kembalinya
+                        // sama (lembah noise 20px, kembali 1px,
+                        // anchor di 19px bawah puncak). Korroborasi
+                        // wajib berantai: mundur lewat langkah yang
+                        // masing-masing di dalam allowance sadar
+                        // arah yang sama sampai sampel dekat puncak
+                        // (lembah dicapai bertahap dari sisi puncak),
+                        // atau rantai sampel lembah itu sendiri
+                        // membentang >=32ms (posisi lembah benar-
+                        // benar ditahan, bukan tangga sesaat).
+                        // Rantai yang putus di sampel lembah dalam
+                        // berumur <32ms adalah lembah yang terbentuk
+                        // dari lompatan tak terkorroborasi, seberapa
+                        // kecil langkah terakhirnya.
+                        // Lantai jitter 1px per langkah juga tidak
+                        // boleh dijumlahkan jadi tangga cepat:
+                        // sampel coalesced frekuensi tinggi yang
+                        // naik 1px tiap 1ms (atau 0ms, dipertahankan
+                        // thinning sebagai ekstrem x) masing-masing
+                        // lolos allowance langkah, dan rantainya
+                        // mencapai puncak dalam 20ms untuk lembah
+                        // 20px — kecepatan masuk lembah kumulatif
+                        // 1px/ms, dua kali cap 0,5px/ms yang jadi
+                        // dasar allowance, lalu lepas hanya 4px
+                        // melewati puncak menutup sheet yang
+                        // ditahan. Bentuk >=32ms-nya sama: tangga
+                        // 1px/ms selama 32ms memenuhi syarat umur
+                        // rantai lapis 46 padahal lembahnya tidak
+                        // pernah ditahan, hanya terus naik cepat.
+                        // Perjalanan naik kumulatif rantai wajib
+                        // di dalam cap yang sama (0,5px/ms plus
+                        // satu lantai jitter 1px untuk seluruh
+                        // rantai, bukan per langkah). Lembah
+                        // bertahap 60/120Hz dan lembah yang ditahan
+                        // sesudah terbentuk (waktu tahan ikut
+                        // dihitung) tidak berubah.
+                        // Lantai jitter 1px arah kembali per
+                        // langkah juga tidak boleh dijumlahkan
+                        // jadi tangga kembali cepat: sheet
+                        // ditahan di puncak, satu sampel noise
+                        // menyimpang naik 48px, lalu sampel
+                        // kembali bertangga turun 1px tiap 1ms
+                        // (atau 0ms plus satu sampel tahan)
+                        // ke anchor 16px di bawah puncak dalam
+                        // 32ms — tiap langkah 1px lolos lantai
+                        // jitter, umur rantai memenuhi syarat
+                        // >=32ms, dan perjalanan naik
+                        // kumulatifnya nol karena rantainya hanya
+                        // berisi arah kembali, padahal kecepatan
+                        // kembali kumulatifnya 1px/ms, dua kali
+                        // cap 0,5px/ms, dan posisi anchor tidak
+                        // pernah ditahan.
+                        // Lepas hanya 4px melewati puncak lalu
+                        // terbaca segmen 20px dan menutup sheet
+                        // yang ditahan, bypass persis tangga naik
+                        // lapis 47 hanya dibalik arahnya.
+                        // Perjalanan kembali kumulatif rantai
+                        // wajib di dalam cap yang sama, dihitung
+                        // terpisah dari perjalanan naik agar
+                        // wobble bertahap tidak dihukum dua kali:
+                        // kembali bertahap 0,5px/ms, kembali lalu
+                        // ditahan (waktu tahan ikut dihitung),
+                        // dan jitter posisi tahan tidak berubah.
+                        // Jeda basi panjang di awal rantai tidak
+                        // boleh mensubsidi tangga cepat sesudahnya:
+                        // sampel lembah noise 46px di bawah puncak,
+                        // jeda 59ms tanpa sampel, langkah kembali
+                        // 2px (allowance basi), lalu tangga kembali
+                        // 1px/1ms sebanyak 28 langkah ke anchor
+                        // 16px di bawah puncak — umur rantai dan
+                        // cap perjalanan kumulatif lapis 47–48
+                        // dihitung dari seluruh rentang termasuk
+                        // jeda diamnya, jadi kecepatan kembali
+                        // aktif 1px/ms lolos cap 0,5px/ms dan
+                        // syarat umur >=32ms, padahal posisi
+                        // anchor tidak pernah ditahan. Bentuk
+                        // tangga naiknya sama. Cap perjalanan kini
+                        // memakai rentang efektif: tiap langkah
+                        // menyumbang maksimal 16ms (satu frame
+                        // lambat), sehingga waktu diam sebelum
+                        // tangga mulai tidak menjadi jatah gerak
+                        // cepat. Umur rantai untuk syarat ditahan
+                        // >=32ms tetap memakai waktu nyata, jadi
+                        // lembah yang benar-benar ditahan diam
+                        // tetap terkorroborasi, dan tangga
+                        // bertahap 0,5px/ms dengan jeda tahan di
+                        // tengah tidak berubah.
+                        // Cap 16ms per langkah basi itu sendiri
+                        // masih mensubsidi tangga yang lebih
+                        // pendek: lembah noise 28px di bawah
+                        // puncak, jeda 59ms, langkah kembali 2px,
+                        // lalu tangga kembali 1px/1ms sebanyak
+                        // 10 langkah ke anchor 16px di bawah
+                        // puncak — perjalanan kembali 12px di
+                        // dalam cap seluruh rantai (rentang
+                        // efektif 26ms), padahal 10px terakhirnya
+                        // bergerak 1px/ms dan posisi anchor tidak
+                        // pernah ditahan. Jeda basi di tengah
+                        // rantai memberi subsidi yang sama ke
+                        // tangga sesudahnya, termasuk bentuk
+                        // naiknya (turun bertahap ke lembah,
+                        // jeda basi, lalu tangga naik 1px/1ms).
+                        // Cap kumulatif
+                        // kini wajib lolos untuk setiap suffix
+                        // rantai yang berakhir di anchor, bukan
+                        // hanya seluruh rantai: akumulasi mundur
+                        // dari anchor memeriksa cap pada tiap
+                        // langkah, jadi waktu diam sebelum tangga
+                        // mulai tidak masuk hitungan suffix
+                        // tangga itu sendiri. Waktu tahan sesudah
+                        // tangga (di dekat anchor) tetap ikut
+                        // suffix dan tetap mengkorroborasi, sama
+                        // seperti lembah/kembali bertahap dan
+                        // jeda tahan di tengah gerakan bertahap.
+                        let chainStart = i;
+                        let chainReachesPeak = false;
+                        let chainUpwardTravel = 0;
+                        let chainReturnTravel = 0;
+                        let chainEffectiveSpan = 0;
+                        let chainSuffixTooFast = false;
+                        for (let j = i - 1; j >= 0; j--) {
+                          const earlier = windowSamples[j];
+                          const later = windowSamples[j + 1];
+                          const stepSpan = later.t - earlier.t;
+                          const stepAllowance = stepSpan <= 16 ? Math.max(1, stepSpan / 2) : 4;
+                          if (Math.abs(earlier.y - later.y) > (earlier.y < later.y
+                            ? Math.min(stepAllowance, 2) : stepAllowance)) break;
+                          chainStart = j;
+                          chainEffectiveSpan += Math.min(stepSpan, 16);
+                          chainUpwardTravel += Math.max(0, earlier.y - later.y);
+                          chainReturnTravel += Math.max(0, later.y - earlier.y);
+                          if (chainUpwardTravel > 1 + chainEffectiveSpan / 2
+                            || chainReturnTravel > 1 + chainEffectiveSpan / 2) {
+                            chainSuffixTooFast = true;
+                            break;
+                          }
+                          if (anchor.peakY - earlier.y <= 4) {
+                            chainReachesPeak = true;
+                            break;
+                          }
+                        }
+                        if (chainSuffixTooFast) continue;
+                        if (!chainReachesPeak
+                          && anchor.t - windowSamples[chainStart].t < 32) continue;
                       }
                     }
                     if (i === 0) {
@@ -1632,8 +1804,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                       // naik jauh dalam satu langkah lalu kembali ke
                       // posisi normal tetap ditolak: lompatan naiknya
                       // melebihi gerak naik wajar selama selang
-                      // sampel sebelumnya (lantai 4px, lalu
-                      // 0,5px/ms). Anchor lembah hasil gerakan naik
+                      // sampel sebelumnya (0,5px/ms, lantai jitter
+                      // 1px; sampel basi tetap 4px). Anchor lembah
+                      // hasil gerakan naik
                       // bertahap tetap sah karena sampel tepat
                       // sebelumnya sudah dekat dengan anchor.
                       const prevSample = windowSamples[i - 1];
@@ -1675,7 +1848,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       const corroboratedBurst = segmentSpan >= 8
                         && segmentDy >= (fingerDy > 24 ? 12 : 16)
                         && e.clientY - anchor.peakY >= 4
-                        && (upwardJump <= (upwardSpan <= 16 ? Math.max(4, upwardSpan / 2) : 4)
+                        && (upwardJump <= (upwardSpan <= 16 ? Math.max(1, upwardSpan / 2) : 4)
                           || e.clientY - anchor.peakY >= Math.max(segmentDy > 24 ? 12 : 8, segmentDy / 2));
                       if (!corroboratedBurst) continue;
                     }

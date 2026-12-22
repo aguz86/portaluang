@@ -87,7 +87,7 @@ import { parsePagination, paginate } from './server/pagination';
 import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, otpIdentityEmail, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
-import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, clearAdminSessionCookieHeader, readAdminSessionCookie, effectiveWhitelistRules } from './server/adminSession';
+import { resolveAdminSessionSecret, signAdminToken, verifyAdminTokenWithSecret, isAdminTokenRevoked, revokeAdminToken, adminSessionCookieHeader, adminTokenCandidates, clearAdminSessionCookieHeaders, effectiveWhitelistRules } from './server/adminSession';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
 import {
   getEmailConfig,
@@ -880,7 +880,14 @@ async function startServer() {
     let tv: unknown;
     try { tv = JSON.parse(Buffer.from(String(raw).split('.')[0], 'base64url').toString('utf8'))?.tv; } catch { return null; }
     if (Number(tv) !== await loadAdminSessionVersion()) return null;
-    if (await isAdminTokenRevoked(pool, session.jti)) return null;
+    // Bila ADMIN_EMAIL env diisi eksplisit, token admin lama (email
+    // sebelum rotasi) tidak lagi sah. Tanpa env, identitas DB bootstrap
+    // yang berlaku dan tidak dicek di sini agar pemilik tidak terkunci.
+    const envAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (envAdminEmail && session.email.trim().toLowerCase() !== envAdminEmail) return null;
+    // raw diteruskan agar token lama tanpa jti tetap bisa dicabut
+    // (identitas pencabutan = hash token, lihat adminSession.ts).
+    if (await isAdminTokenRevoked(pool, session.jti, raw)) return null;
     return session;
   };
   // Anti-replay TOTP: kode yang sama tidak bisa dipakai dua kali dalam
@@ -1056,7 +1063,7 @@ async function startServer() {
     // Hanya req.ip (hasil trust proxy=1). IP socket adalah proxy lokal di
     // belakang ingress, memasukkannya membuat whitelist selalu lolos.
     const primary = req.ip || req.socket?.remoteAddress || '';
-    return primary ? [normalizeIp(primary)] : [];
+    return primary ? [normalizeIp(String(primary).split('%')[0])] : []; // zone id IPv6 dibuang agar matcher CIDR cocok
   };
 
   const getPrimaryClientIp = (req: express.Request): string => {
@@ -1123,7 +1130,7 @@ async function startServer() {
   const isClientIpAllowed = (clientIps: string[], state: WhitelistState): boolean => {
     const { rules, ignoredPrivateOnly } = effectiveWhitelistRules(getEffectiveWhitelistRules(state));
     if (ignoredPrivateOnly) {
-      console.warn('[Admin Whitelist] Aturan whitelist hanya berisi IP privat/loopback (alamat proxy) dan diabaikan agar pemilik tidak terkunci. Perbarui whitelist dengan IP publik di menu Keamanan.');
+      console.warn('[Admin Whitelist] Aturan whitelist hanya berisi IP privat/loopback/invalid/allow-all dan diabaikan agar pemilik tidak terkunci atau semua IP lolos tersamar. Perbarui whitelist dengan IP publik di menu Keamanan.');
     }
     if (rules.length === 0) return true;
     if (clientIps.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip === 'localhost')) return true;
@@ -1356,16 +1363,23 @@ async function startServer() {
   });
 
   const adminAuthMiddleware = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const raw = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
-      || readAdminSessionCookie(req.headers.cookie);
-    try {
-      const session = raw ? await verifyAdminToken(raw) : null;
-      if (session) {
-        (req as any).adminSession = session;
-        (req as any).adminRawToken = raw;
-        return next();
-      }
-    } catch (err: any) {
+    // Bearer basi di localStorage tidak boleh menutupi cookie segar
+    // (dan sebaliknya): coba keduanya, yang sah yang menang.
+    const candidates = adminTokenCandidates(req.headers.authorization, req.headers.cookie);
+    (req as any).adminTokenCandidates = candidates;
+    let lastErr: any = null;
+    for (const raw of candidates) {
+      try {
+        const session = await verifyAdminToken(raw);
+        if (session) {
+          (req as any).adminSession = session;
+          (req as any).adminRawToken = raw;
+          return next();
+        }
+      } catch (err: any) { lastErr = err; }
+    }
+    if (lastErr) {
+      const err = lastErr;
       // Supabase sesaat tidak terjangkau bukan berarti sesi berakhir:
       // jangan paksa logout, minta klien mencoba lagi.
       console.error('[Admin Session] verifikasi gagal sesaat:', err?.code || err?.message || 'unknown');
@@ -1379,9 +1393,37 @@ async function startServer() {
   // + hapus cookie.
   app.post('/api/admin/logout', adminAuthMiddleware, async (req, res) => {
     const sess = (req as any).adminSession;
-    try { await revokeAdminToken(pool, String(sess?.jti || ''), Number(sess?.exp || Date.now())); } catch { /* cookie tetap dihapus */ }
-    try { await bumpAdminSessionVersion(); } catch { /* jti di atas tetap tercabut */ }
-    res.setHeader('Set-Cookie', clearAdminSessionCookieHeader());
+    try {
+      // Cabut SEMUA kandidat yang sah (Bearer dan cookie bisa token
+      // berbeda yang sama-sama sah): logout tidak boleh menyisakan
+      // token lain yang masih hidup.
+      const raws: string[] = Array.from(new Set([
+        String((req as any).adminRawToken || ''),
+        ...(((req as any).adminTokenCandidates as string[]) || []),
+      ].filter(Boolean)));
+      for (const raw of raws) {
+        // Error verifikasi (DB hiccup) TIDAK ditelan: kandidat yang
+        // belum terbukti tidak sah bisa masih hidup; logout harus 503
+        // jujur agar bisa dicoba lagi, bukan klaim semua tercabut.
+        const s = raw === (req as any).adminRawToken ? sess : await verifyAdminToken(raw);
+        if (s) await revokeAdminToken(pool, String(s.jti || ''), Number(s.exp || Date.now()), raw);
+      }
+      // Lalu naikkan versi sesi (tv): semua token admin lain yang
+      // tidak ikut terkirim di request ini ikut batal sekaligus.
+      // Urutan penting: bump SESUDAH verifikasi kandidat di atas,
+      // karena verifyAdminToken menolak tv lama — bump lebih dulu
+      // membuat kandidat lain gagal verifikasi dan tidak tercabut
+      // per-jti (raw untuk token tanpa jti).
+      await bumpAdminSessionVersion();
+    } catch (err: any) {
+      // Jangan klaim tercabut bila pencabutan/bump gagal disimpan:
+      // sesi lain mungkin masih sah sampai kedaluwarsa. Cookie tetap
+      // dihapus, klien diberi tahu jujur + retryable.
+      console.error('[Admin Logout] pencabutan gagal:', err?.code || err?.message || 'unknown');
+      res.setHeader('Set-Cookie', clearAdminSessionCookieHeaders());
+      return res.status(503).json({ success: false, retryable: true, error: 'Logout lokal selesai, tapi pencabutan token/versi sesi di server gagal disimpan (database sesaat tidak terjangkau). Sesi admin lain mungkin masih sah sampai kedaluwarsa alaminya — coba logout lagi beberapa detik lagi.' });
+    }
+    res.setHeader('Set-Cookie', clearAdminSessionCookieHeaders());
     res.json({ success: true, message: 'Sesi admin dicabut. Token lama tidak bisa dipakai lagi.' });
   });
 
@@ -1419,7 +1461,10 @@ async function startServer() {
       const sess = (req as any).adminSession;
       res.json({ success: true, authenticated: true, totpEnabled: totp.enabled, totpSource: totp.source, envTotpInvalid: totp.envInvalid, expiresAt: sess ? new Date(sess.exp).toISOString() : null });
     } catch {
-      res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid });
+      // Middleware sudah mengautentikasi; expiresAt tetap dikirim agar
+      // klien tetap menjadwalkan verifikasi ulang sesudah kedaluwarsa.
+      const sess = (req as any).adminSession;
+      res.json({ success: true, authenticated: true, totpEnabled: envTotpSecretValid, expiresAt: sess ? new Date(sess.exp).toISOString() : null });
     }
   });
 
@@ -1776,6 +1821,115 @@ mapConfusables('©₵Ɔ', 'c');
     // Budi) dulu lolos. joined = bentuk visual (l->i).
     if (/\b(board member|dewan penasihat|company secretary|generai counsei|corporate affairs|govemment reiations|intemai audit|audit intemai|komite audit|peopie (team|operations)|ombudsman|tata keioia|govemance|(unit|division|department|section) head|(team|squad|chapter|tribe) iead(er)?|(shift|group|iine) ieader|caii agent|tenaga ahii|caretaker)\b/.test(joined)) return true;
     if (/\b(treasury|treasurer|controiier|comptroiier|payroii|recruiter) [a-z]{3,}\b|\b[a-z]{3,} (treasury|treasurer|controiier|comptroiier|payroii|recruiter)\b/.test(joined)) return true;
+    // v28: jabatan pelaksana/fungsi + nama (Plt/Plh/Pjs/Waka/
+    // Kasubag/Kasubsi/Kanit Budi, Pelaksana Tugas, Penanggung
+    // Jawab, Board Secretary, Kantor Pusat, Pengaduan Pelanggan,
+    // Layanan Digital, Human Capital, Business Development,
+    // Scrum Master, Tech Lead, Quality Assurance, Account
+    // Officer, Digital Banking, Tim Audit, Divisi Kredit,
+    // Head/Officer/Analyst Budi) dulu lolos. joined = visual
+    // (l->i, rn->m); AML/KYC dicek token asli agar nama Ami sah.
+    if (/\b(pit|pih|pjs|waka|kasubag|kasubsi|kanit) [a-z]{3,}\b|\b[a-z]{3,} (pit|pih|pjs|waka|kasubag|kasubsi|kanit)\b/.test(joined)) return true;
+    if (/\b(aml|kyc) [a-z]{3,}\b/.test(tokens.join(' '))) return true;
+    if (/\b(peiaksana (tugas|harian)|penjabat sementara|penanggung jawab|board secretary|executive office|president office|kantor (pusat|cabang)|cabang utama|pengaduan (peianggan|nasabah|pengguna)|keiuhan (peianggan|nasabah|pengguna)|customer (compiaint|engagement)|compiaint handiing|service (quaiity|exceiience)|interaction (center|centre)|iayanan (digitai|prioritas|prima|ungguian|terpadu|satu pintu)|human capitai|taient acquisition|peopie partner|corporate (communication|communications|pianning)|strategic pianning|business deveiopment|scrum master|tech iead|data (anaiyst|scientist)|quaiity (assurance|controi)|intemai controi|account officer|reiationship officer|credit anaiyst|merchant acquisition|digitai banking|mobiie banking|intemet banking|perbankan digitai)\b/.test(joined)) return true;
+    if (/\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi) (audit|investigasi|pemasaran|penjuaian|rekrutmen|peiatihan|pengembangan|kredit|pembiayaan|digitai|teknoiogi|informasi|data|anaiitik|pengaduan|keiuhan)\b|\b(audit|investigasi|pemasaran|penjuaian|rekrutmen|pengembangan|pengaduan) (tim|team)\b/.test(joined)) return true;
+    if (/\b(head|iead|officer|anaiyst|speciaiist|superintendent|mandor|principai) [a-z]{3,}\b|\b[a-z]{3,} (officer|anaiyst|speciaiist|superintendent|mandor)\b/.test(joined)) return true;
+    // v29: jabatan pelaksana lanjutan + nama (Deputy/Assistant/
+    // Asisten/Sekjen/Stafsus/Jubir/Juru Bicara/Spokesperson/
+    // Pelaksana/Tenaga Pendukung/Penyelenggara/Webmaster/DevOps/
+    // Onboarding/Verification/Live Chat/Chat Agent Budi,
+    // Customer Onboarding, Implementation Team, Payment/
+    // Merchant/Business/Revenue Operations, Identity/Account
+    // Verification) dulu lolos. QA/QC/SRE/Ops dicek token asli
+    // kapital agar nama Qa sah. joined = visual (l->i).
+    if (/\b(deputy|assistant|asisten|sekjen|stafsus|jubir|spokesperson|peiaksana|penyeienggara|webmaster|devops|onboarding|verification) [a-z]{3,}\b|\b[a-z]{3,} (deputy|assistant|asisten|sekjen|stafsus|jubir|spokesperson|peiaksana|webmaster|devops)\b/.test(joined)) return true;
+    if (/\b(juru bicara|tenaga pendukung|customer onboarding|impiementation (team|tim)|(payment|merchant|business|revenue|marketing) operations|(identity|account|customer) verification|verification (team|tim)|iive chat|(chat|service|customer) agent|peiaksana (iapangan|teknis|operasionai)|qa (team|tim))\b/.test(joined)) return true;
+    if (/\b(?:QA|QC|SRE|Ops)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:QA|QC|SRE)\b/.test(name)) return true;
+    // v30: singkatan jabatan pelaksana/organ + nama (Dirjen/
+    // Irjen/Sesjen/Sesmen/Sesditjen/Wamen/Kapus/Asdir/Asmen/
+    // Satpam Budi dua arah, Karo Budi awal saja agar marga
+    // Karo di akhir tetap sah), frasa Tenaga Kontrak/Alih Daya
+    // dan Kuasa Pengguna Anggaran dulu lolos. KPA/PPK/NOC/SOC
+    // dicek token asli kapital agar nama Noc/Soc sah.
+    if (/\b(dirjen|irjen|sesjen|sesmen|sesditjen|wamen|kapus|asdir|asmen|satpam) [a-z]{3,}\b|\b[a-z]{3,} (dirjen|irjen|sesjen|sesmen|sesditjen|wamen|kapus|asdir|asmen|satpam)\b|\bkaro [a-z]{3,}\b|\b(tenaga (kontrak|aiih daya)|kuasa pengguna anggaran)\b/.test(joined)) return true;
+    if (/\b(?:KPA|PPK|NOC|SOC)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:KPA|PPK|NOC|SOC)\b/.test(name)) return true;
+    // v31: singkatan jabatan sisa + nama (Sekda/Sekwan/Kabiro/
+    // Kadis/Kasat/Katim/Korlap/Kepsek/Wakasek/Wakomut/Dirtek
+    // Budi dua arah) dulu lolos. PIC/PJ dicek token asli kapital
+    // agar pic/pj polos ambigu tetap sah. Singkatan dieja huruf
+    // atau bertitik (M G R Budi, M.G.R. Budi, K A D I V Budi,
+    // Budi C E O) dulu lolos karena token satu huruf.
+    if (/\b(sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek) [a-z]{3,}\b|\b[a-z]{3,} (sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek)\b/.test(joined)) return true;
+    if (/\b(?:PIC|PJ)\s+[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}\s+(?:PIC|PJ)\b/.test(name)) return true;
+    const spelledAbbr = new Set(['mgr','spv','koord','kadiv','kabag','kasi','dirut','presdir','komut','sekda','sekwan','sesjen','dirjen','irjen','kabiro','korlap','kepsek','ceo','cfo','cto','coo','cmo','cio','chro','cro','cpo','cdo','cao','clo','cso','cco','ciso','dpo','sdm','hrd','svp','evp','avp','plt','plh','pjs','sekjen','jubir','kanit','kpa','ppk','noc','soc','pic']);
+    for (let k = 2; k <= 7 && k < tokens.length; k++) {
+      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 3) return true;
+      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 3) return true;
+    }
+    // v32: singkatan dieja fonetik nama huruf ID/EN (Em Ge Er
+    // Budi=MGR, Ce Es Budi=CS, Ce E O Budi=CEO, Ka A De I Ve
+    // Budi=KADIV, Es Pe Ve=SPV, A De Em I En Budi=ADMIN),
+    // dieja sebagian/suku kata (MG R Budi, Ka Div Budi, Sek Da
+    // Budi, Dir Jen Budi, Kor Lap Budi), dan singkatan di luar
+    // set v31 dieja huruf (G M/V P/Q A/A M L/K Y C Budi,
+    // S T A F/L E G A L Budi) dulu lolos. Inisial biasa
+    // A B Budi dan nama Ami/Kanita tetap sah.
+    const spelledAbbr32 = new Set([...spelledAbbr, 'cs', 'gm', 'vp', 'pj', 'qa', 'qc', 'aml', 'kyc', 'waka', 'kasubag', 'kasubsi', 'kadis', 'kasat', 'katim', 'wakasek', 'wakomut', 'dirtek', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'asmen', 'satpam', 'staf', 'legal', 'admin', 'support', 'resmi', 'official']);
+    for (let k = 2; k <= 8 && k < tokens.length; k++) {
+      if (tokens.slice(0, k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(0, k).join('')) && tokens.slice(k).join('').length >= 3) return true;
+      if (tokens.slice(-k).every((t) => t.length === 1) && spelledAbbr32.has(tokens.slice(-k).join('')) && tokens.slice(0, -k).join('').length >= 3) return true;
+    }
+    const letterName: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y' };
+    const phonetic = (fr: string[]): string | null => fr.every((t) => letterName[t] || t.length === 1) ? fr.map((t) => letterName[t] || t).join('') : null;
+    // v34: NATO/fonetik mengeja kata jabatan PANJANG di tengah/
+    // awal/akhir (Budi Mike Alfa November Alfa Golf Echo Romeo
+    // Santoso=MANAGER, Kilo Oscar Mike India Sierra Alfa Romeo
+    // India Sierra=KOMISARIS) dan campuran fragmen+NATO (Budi MG
+    // Romeo Santoso, Budi Em GR Santoso) dulu lolos: set v33
+    // hanya singkatan pendek dan decoder menolak token fragmen.
+    const spelledAbbr34 = new Set([...spelledAbbr32, 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
+    // v35: fragmen 4-6 huruf + >=2 token NATO (Budi Mana Golf
+    // Echo Romeo Santoso=MANAGER, Budi Super Victor India
+    // Sierra Oscar Romeo Santoso) dulu lolos decoder <=3.
+    const phoneticMixed = (fr: string[]): string | null => {
+      let out = ''; let phoneticCount = 0; let longFrag = false;
+      for (const t of fr) {
+        if (letterName[t]) { out += letterName[t]; phoneticCount++; }
+        else if (t.length === 1) { out += t; phoneticCount++; }
+        else if (t.length <= 6 && /^[a-z]+$/.test(t)) { out += t; if (t.length > 3) longFrag = true; }
+        else return null;
+      }
+      return phoneticCount > 0 && (!longFrag || phoneticCount >= 2) ? out : null;
+    };
+    for (let k = 2; k <= 20 && k < tokens.length; k++) {
+      const pre = phoneticMixed(tokens.slice(0, k));
+      if (pre && spelledAbbr34.has(pre) && tokens.slice(k).join('').length >= 3) return true;
+      const suf = phoneticMixed(tokens.slice(-k));
+      if (suf && spelledAbbr34.has(suf) && tokens.slice(0, -k).join('').length >= 3) return true;
+    }
+    for (let k = 2; k <= 4 && k < tokens.length; k++) {
+      const fragOk = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
+      if (fragOk(tokens.slice(0, k)) && tokens.slice(k).join('').length >= 3) return true;
+      if (fragOk(tokens.slice(-k)) && tokens.slice(0, -k).join('').length >= 3) return true;
+    }
+    // v33: dieja fonetik/NATO di TENGAH nama (Budi Em Ge Er
+    // Santoso, Budi Charlie Sierra Santoso, Budi Ka Div
+    // Santoso, Budi M G R Santoso) dan alfabet NATO di
+    // awal/akhir (Mike Golf Romeo Budi=MGR, Charlie Sierra
+    // Budi=CS, Sierra Tango Alfa Foxtrot Budi=STAF) dulu
+    // lolos karena v32 hanya memindai awal/akhir nama huruf
+    // ID/EN. Nama sah Mike/Charlie/Sierra/Delta tunggal,
+    // Oscar Papa Budi, A B Budi tetap lolos (urutan NATO
+    // hanya ditolak bila mengeja singkatan jabatan/resmi).
+    const fragOkMid = (fr: string[]): boolean => { const j = fr.join(''); return (spelledAbbr32.has(j) && fr.every((t) => t.length <= 4) && (j.length >= 5 || fr.some((t) => t.length === 1))) || (spelledAbbr34.has(j) && j.length >= 7 && fr.every((t) => t.length <= 6)); };
+    for (let i = 1; i < tokens.length; i++) {
+      for (let k = 2; k <= 20 && i + k < tokens.length; k++) {
+        if (tokens.slice(0, i).join('').length < 3 || tokens.slice(i + k).join('').length < 3) continue;
+        const mid = phoneticMixed(tokens.slice(i, i + k));
+        if (mid && spelledAbbr34.has(mid)) return true;
+        if (k <= 4 && fragOkMid(tokens.slice(i, i + k))) return true;
+      }
+    }
     if (/\bportai uang\b|\bcustomer (service|care|support)\b|\bhelp desk\b|\bcs portai\b|\btim (support|portai|bantuan|keamanan|security|biiiing|penagihan|refund|promo|hadiah|manajemen|management)\b|\blayanan (peianggan|bantuan|keamanan|refund|promo)\b|\bpusat (bantuan|iayanan)\b|\b(caii|contact) center\b|\bsupport team\b|\badmin team\b|\bofficiai account\b|\bakun terverifikasi\b|\bjargon payment\b|\b(promo|hadiah|giveaway|refund) (portai|uang|cs|admin|officiai|resmi)\b|\bportai (team|tim|crew|staff|staf|petugas|karyawan|pegawai)\b|\b(team|tim|crew|staff|staf|petugas|karyawan|pegawai|divisi|bagian|departemen|unit) (portai|uang|jargon|biiiing|penagihan|verifikasi)\b|\bverifikasi (akun|portai|uang)\b|\bakun verifikasi\b|\bbiiiing (team|tim)\b|\b(divisi|bagian) (biiiing|penagihan)\b|\bcentang biru\b|\bblue (check|tick|badge)\b|\btanda verifikasi\b|\b(staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai|crew) [a-z]{3,}\b|\b[a-z]{3,} (staff|staf|petugas|operator|pengeioia|pengurus|karyawan|pegawai)\b|\biayanan (konsumen|nasabah)\b|\bdukungan (peianggan|teknis|konsumen|nasabah)\b|\btim (dukungan|iayanan|operasionai)\b|\bservice ciient\b|\bmusteri hizmetieri\b|\b(manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo) [a-z]{3,}\b|\b[a-z]{3,} (manager|manajer|direktur|supervisor|koordinator|perwakiian|representative|teknisi|deveioper|keuangan|akuntan|humas|iegai|compiiance|fraud|moderasi|moderation|verifikator|vaiidator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|pimpinan|ketua|kepaia|konsuitan|engineer|programmer|anaiis|finance|saies|marketing|risk|approver|penyetuju|inspektur|peninjau|reviewer|deputi|wakii|ceo|cfo|cto|coo|cmo|ciso|dpo)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi) (keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|operasionai|teknis|produk|engineering|deveiopment|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|support|bantuan|iayanan|dukungan)\b|\b(keuangan|iegai|compiiance|fraud|risk|finance|marketing|saies|humas|moderasi|verifikasi|keamanan|security|biiiing|penagihan|refund|promo|hadiah|giveaway|safety) (tim|team)\b|\btrust (and )?safety\b|\biayanan pengguna\b|\bdukungan pengguna\b|\bbantuan (peianggan|pengguna|konsumen|nasabah)\b|\bmeja (bantuan|iayanan)\b|\bpusat informasi\b|\b(service desk|contact centre|caii centre|customer success|customer experience|ciient service|cust service|account manager|community manager|reiationship manager|product manager|project manager)\b|\bkundendienst\b|\bservizio ciienti\b|\batencion ai ciiente\b|\bobsiuga kiienta\b|\bservice ciienteie\b|\b(mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|dir|sdm|hrd) [a-z]{3,}\b|\b[a-z]{3,} (mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|dirut|sdm|hrd)\b|\bdirector [a-z]{3,}\b|\b[a-z]{3,} director\b|\bchief [a-z]+ officer\b|\bvice president\b|\bpresident director\b|\bhead of [a-z]+\b|\b(sekretariat|biro|direktorat|inspektorat|satuan kerja|unit kerja|tim kerja|keiompok kerja|panitia|head office|back office|front office|human resources|sumber daya manusia)\b|\b(tim|team|divisi|bagian|departemen|unit|bidang|seksi|subbagian|subbidang) (umum|personaiia|sdm|hrd|administrasi|perencanaan|pengawasan|pengendaiian|peiayanan)\b|\b(operations|product|engineering|data|growth|it|hr) (tim|team)\b|\bservicio ai ciiente\b|\bservico ao ciiente\b|\bkiantendienst\b|\bservice a ia ciienteie\b|\bzakaznicky servis\b|\bsiuzba zakaznikum\b|\b(komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp) [a-z]{3,}\b|\b[a-z]{3,} (komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|svp|evp|avp)\b|\b(dewan (komisaris|direksi)|board of (directors|commissioners)|pemegang saham|sharehoiders?|corporate secretary|investor reiations|pubiic reiations|hubungan (masyarakat|investor|peianggan)|heip (center|centre)|service (center|centre)|atendimento ao ciiente|kundensupport|supporto ciienti|centro de iiamadas|centre d appeis)\b|\b(presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco) [a-z]{3,}\b|\b[a-z]{3,} (presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|wakasi|kakanwii|kakancab|kanwii|kancab|commissioner|chairman|chairwoman|chairperson|presidente|diretor|direttore|directeur|geschaftsfuhrer|vorstand|aufsichtsrat|cio|chro|cro|cpo|cdo|cao|clo|cso|cco)\b|\b(president|chief) [a-z]{3,}\b|\b[a-z]{3,} (president|chief)\b|\b(customer|ciient|member|user) (reiations|heip|care)\b/.test(joined)) return true;
     // Huruf dieja terpisah (a d m i n / p.o.r.t.a.l.u.a.n.g) dan
     // gabungan tanpa spasi (adminportal/csportal/portaluangadmin/
@@ -1791,12 +1945,12 @@ mapConfusables('©₵Ɔ', 'c');
     // compound hanya resmi+penanda resmi. Sisa >=3 huruf di
     // awal/akhir kata kuat = penyamaran; Adminah (sisa 2),
     // Badminton (admin di tengah), Portal/Uang sendiri sah.
-    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient', 'servicedesk', 'contactcentre', 'caiicentre', 'customersuccess', 'customerexperience', 'ciientservice', 'custservice', 'accountmanager', 'communitymanager', 'trustsafety', 'trustandsafety', 'mejabantuan', 'mejaiayanan', 'iayananpengguna', 'dukunganpengguna', 'bantuanpeianggan', 'serviziociienti', 'atencionaiciiente', 'obsiugakiienta', 'kundendienst', 'manager', 'manajer', 'direktur', 'supervisor', 'koordinator', 'perwakiian', 'representative', 'teknisi', 'deveioper', 'keuangan', 'akuntan', 'humas', 'compiiance', 'fraud', 'moderasi', 'moderation', 'verifikator', 'vaiidator', 'auditor', 'pengawas', 'bendahara', 'sekretaris', 'eksekutif', 'executive', 'pimpinan', 'ketua', 'kepaia', 'konsuitan', 'engineer', 'programmer', 'anaiis', 'finance', 'saies', 'marketing', 'approver', 'penyetuju', 'inspektur', 'peninjau', 'reviewer', 'deputi', 'wakii', 'komisaris', 'direksi', 'pejabat', 'pincab', 'kacab', 'kabid', 'kasie', 'kadep', 'kaunit', 'wadir', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'commissioner', 'chairman', 'chairwoman', 'chairperson', 'presidente', 'diretor', 'direttore', 'directeur', 'vorstand', 'customerreiations', 'ciientreiations', 'membercare', 'customerheip', 'boardmember', 'dewanpenasihat', 'penasihat', 'companysecretary', 'generaicounsei', 'corporateaffairs', 'govemmentreiations', 'intemaiaudit', 'komiteaudit', 'peopieteam', 'ombudsman', 'tatakeioia', 'govemance', 'teamieader', 'teamiead', 'tenagaahii', 'caretaker', 'treasury', 'treasurer', 'controiier'];
+    const strongCompact = ['admin', 'administrator', 'administrador', 'support', 'soporte', 'suporte', 'heipdesk', 'moderator', 'moderador', 'officiai', 'oficiai', 'resmi', 'system', 'sistem', 'verified', 'terverifikasi', 'owner', 'pemiiik', 'founder', 'manajemen', 'management', 'keamanan', 'security', 'atendimento', 'administrateur', 'amministratore', 'pentadbir', 'sokongan', 'officiei', 'ufficiaie', 'beheerder', 'verifikasi', 'portai', 'jargon', 'customerservice', 'customercare', 'customersupport', 'iayananpeianggan', 'pusatbantuan', 'caiicenter', 'contactcenter', 'staff', 'petugas', 'operator', 'pengeioia', 'pengurus', 'karyawan', 'pegawai', 'iayanankonsumen', 'iayanannasabah', 'dukunganpeianggan', 'timdukungan', 'timiayanan', 'timoperasionai', 'kundenservice', 'klantenservice', 'kundeservice', 'asiakaspalvelu', 'ugyfelszolgalat', 'assistenza', 'verwaiter', 'serviceciient', 'servicedesk', 'contactcentre', 'caiicentre', 'customersuccess', 'customerexperience', 'ciientservice', 'custservice', 'accountmanager', 'communitymanager', 'trustsafety', 'trustandsafety', 'mejabantuan', 'mejaiayanan', 'iayananpengguna', 'dukunganpengguna', 'bantuanpeianggan', 'serviziociienti', 'atencionaiciiente', 'obsiugakiienta', 'kundendienst', 'manager', 'manajer', 'direktur', 'supervisor', 'koordinator', 'perwakiian', 'representative', 'teknisi', 'deveioper', 'keuangan', 'akuntan', 'humas', 'compiiance', 'fraud', 'moderasi', 'moderation', 'verifikator', 'vaiidator', 'auditor', 'pengawas', 'bendahara', 'sekretaris', 'eksekutif', 'executive', 'pimpinan', 'ketua', 'kepaia', 'konsuitan', 'engineer', 'programmer', 'anaiis', 'finance', 'saies', 'marketing', 'approver', 'penyetuju', 'inspektur', 'peninjau', 'reviewer', 'deputi', 'wakii', 'komisaris', 'direksi', 'pejabat', 'pincab', 'kacab', 'kabid', 'kasie', 'kadep', 'kaunit', 'wadir', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'commissioner', 'chairman', 'chairwoman', 'chairperson', 'presidente', 'diretor', 'direttore', 'directeur', 'vorstand', 'customerreiations', 'ciientreiations', 'membercare', 'customerheip', 'boardmember', 'dewanpenasihat', 'penasihat', 'companysecretary', 'generaicounsei', 'corporateaffairs', 'govemmentreiations', 'intemaiaudit', 'komiteaudit', 'peopieteam', 'ombudsman', 'tatakeioia', 'govemance', 'teamieader', 'teamiead', 'tenagaahii', 'caretaker', 'treasury', 'treasurer', 'controiier', 'pengaduan', 'keiuhan', 'boardsecretary', 'kantorpusat', 'kantorcabang', 'humancapitai', 'taientacquisition', 'corporatecommunication', 'businessdeveiopment', 'scrummaster', 'techiead', 'quaiityassurance', 'quaiitycontroi', 'accountofficer', 'reiationshipofficer', 'digitaibanking', 'mobiiebanking', 'intemetbanking', 'perbankandigitai', 'peiaksanatugas', 'peiaksanaharian', 'penanggungjawab', 'customercompiaint', 'customerengagement', 'servicequaiity', 'interactioncenter', 'iayanandigitai', 'pit', 'pih', 'pjs', 'kasubag', 'kasubsi', 'deputy', 'assistant', 'asisten', 'sekjen', 'stafsus', 'jubir', 'spokesperson', 'peiaksana', 'penyeienggara', 'webmaster', 'devops', 'onboarding', 'verification', 'jurubicara', 'iivechat', 'paymentoperations', 'tenagapendukung', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'satpam', 'stafahii', 'stafkhusus', 'tenagakontrak', 'kuasapenggunaanggaran', 'sekda', 'sekwan', 'kabiro', 'koriap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'];
     if (strongCompact.some((w) => (compact.startsWith(w) && compact.length - w.length >= 3) || (compact.endsWith(w) && compact.length - w.length >= 3))) return true;
     // v23: peran resmi ditempel nama camelCase (ManagerBudi/
     // BudiManager/DirekturBudi/KeuanganBudi) dulu lolos; nama
     // sah Manageria/Legalina/Direktura tetap lolos.
-    if (/\b(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Staf|Dir|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO)\b/.test(name)) return true;
+    if (/\b(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Staf|Dir|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO|Plt|Plh|Pjs|Waka|Kasubag|Kasubsi|Kanit|BoardSecretary|KantorPusat|Pengaduan|Keluhan|HumanCapital|ScrumMaster|TechLead|QualityAssurance|AccountOfficer|DigitalBanking|PenanggungJawab|PelaksanaTugas|Deputy|Assistant|Asisten|Sekjen|Stafsus|Jubir|Spokesperson|Pelaksana|Penyelenggara|Webmaster|DevOps|Onboarding|Verification|JuruBicara|LiveChat|Dirjen|Irjen|Sesjen|Sesmen|Sesditjen|Wamen|Karo|Kapus|Asdir|Asmen|Satpam|StafAhli|StafKhusus|Sekda|Sekwan|Kabiro|Kadis|Kasat|Katim|Korlap|Kepsek|Wakasek|Wakomut|Dirtek|CEO|CFO|CTO|COO|CMO|CISO|DPO|PIC)[A-Z][a-z]{2,}\b|\b[A-Z][a-z]{2,}(?:Manager|Manajer|Direktur|Supervisor|Koordinator|Perwakilan|Representative|Teknisi|Developer|Keuangan|Akuntan|Humas|Legal|Compliance|Fraud|Moderasi|Moderation|Verifikator|Validator|Auditor|Pengawas|Bendahara|Sekretaris|Eksekutif|Executive|Pimpinan|Ketua|Kepala|Konsultan|Engineer|Programmer|Analis|Finance|Sales|Marketing|Approver|Penyetuju|Inspektur|Peninjau|Reviewer|Deputi|Wakil|Kundendienst|Komisaris|Direksi|Pejabat|Pincab|Kacab|Kabid|Kasie|Kadep|Kaunit|Wadir|Mgr|Spv|Koord|Kadiv|Kabag|Kasi|Kasubbag|Kasubdit|Kasubbid|Dirut|SDM|HRD|GM|VP|SVP|EVP|AVP|Presdir|Wadirut|Dirkeu|Dirops|Dirkom|Komut|Wakadiv|Wakabag|Kakanwil|Kakancab|Commissioner|Chairman|Chairwoman|Chairperson|Presidente|Diretor|Direttore|Directeur|Vorstand|CIO|CHRO|CRO|CPO|CDO|CAO|CLO|CSO|CCO|Plt|Plh|Pjs|Waka|Kasubag|Kasubsi|Kanit|BoardSecretary|KantorPusat|Pengaduan|Keluhan|HumanCapital|ScrumMaster|TechLead|QualityAssurance|AccountOfficer|DigitalBanking|PenanggungJawab|PelaksanaTugas|Deputy|Assistant|Asisten|Sekjen|Stafsus|Jubir|Spokesperson|Pelaksana|Penyelenggara|Webmaster|DevOps|Onboarding|Verification|JuruBicara|LiveChat|Dirjen|Irjen|Sesjen|Sesmen|Sesditjen|Wamen|Kapus|Asdir|Asmen|Satpam|StafAhli|StafKhusus|Sekda|Sekwan|Kabiro|Kadis|Kasat|Katim|Korlap|Kepsek|Wakasek|Wakomut|Dirtek|CEO|CFO|CTO|COO|CMO|CISO|DPO|PIC)\b/.test(name)) return true;
     // v19: CS kapital ditempel nama (CSBudi/BudiCS) dulu lolos
     // (sisa jujur v18); Csilla title-case tetap sah karena pola
     // menuntut CS kapital persis + nama Kapital/akhiran CS.
@@ -1935,7 +2089,7 @@ mapConfusables('©₵Ɔ', 'c');
       // promo/giveaway/komisaris/direksi/manager/direktur/
       // portal-uang/customer-service.example.com, termasuk
       // official-avatar) berkedok avatar resmi dulu lolos.
-      if (host.split('.').some((l) => l.split('-').some((p) => ['admin', 'official', 'support', 'helpdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'billing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur'].includes(p)) || l === 'portal-uang' || l === 'portaluang' || l === 'customer-service' || l === 'customerservice')) return '';
+      if (host.split('.').some((l) => l.split('-').some((p) => ['admin', 'official', 'support', 'helpdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'billing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'pengaduan', 'keluhan', 'layanan', 'pelaksana', 'plt', 'sekjen', 'stafsus', 'jubir', 'deputy', 'sysadmin', 'webmaster', 'devops', 'onboarding', 'verification', 'livechat', 'paymentops', 'jurubicara', 'spokesperson', 'assistant', 'asisten', 'penyelenggara', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'wamen', 'karo', 'kapus', 'asdir', 'asmen', 'satpam', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwil', 'kakancab', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'ciso', 'dpo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'sekda', 'sekwan', 'kabiro', 'kadis', 'kasat', 'katim', 'korlap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'].includes(p)) || l === 'portal-uang' || l === 'portaluang' || l === 'customer-service' || l === 'customerservice')) return '';
       // v27: label host resmi varian angka/leet/rapat
       // (admin1/adm1n/0fficial/supp0rt/ver1fied/cs-team/
       // supportteam/portalcs/jargonpayment/customersupport/
@@ -1949,8 +2103,8 @@ mapConfusables('©₵Ɔ', 'c');
         if (parts.length > 1 && parts.some((x) => vis(x.replace(/\d+$/, '')) === 'cs')) return true;
         if (/^cs\d+$/.test(l)) return true;
         const compactLabel = vis(l.replace(/-/g, '').replace(/\d+$/, ''));
-        if (['admin', 'officiai', 'support', 'heipdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'biiiing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'portaiuang', 'customerservice'].includes(compactLabel)) return true;
-        return /^(admin|officiai|support|heipdesk|verified|resmi|moderator|owner|founder|security|biiiing|refund|promo|giveaway|komisaris|direksi|manager|direktur|cs|portai|jargon|customer|centang|biue|akun)(team|tim|account|akun|portai|cs|payment|support|service|care|biru|check|tick|resmi|officiai|admin|uang)$/.test(compactLabel);
+        if (['admin', 'officiai', 'support', 'heipdesk', 'verified', 'resmi', 'moderator', 'owner', 'founder', 'security', 'biiiing', 'refund', 'promo', 'giveaway', 'komisaris', 'direksi', 'manager', 'direktur', 'portaiuang', 'customerservice', 'pengaduan', 'keiuhan', 'kantorpusat', 'kantorcabang', 'chiefofstaff', 'boardsecretary', 'humancapitai', 'digitaibanking', 'mobiiebanking', 'customercompiaint', 'customerengagement', 'servicequaiity', 'iayanandigitai', 'taientacquisition', 'businessdeveiopment', 'scrummaster', 'techiead', 'quaiityassurance', 'accountofficer', 'penanggungjawab', 'peiaksanatugas', 'peiaksana', 'pit', 'sekjen', 'stafsus', 'jubir', 'deputy', 'sysadmin', 'webmaster', 'devops', 'onboarding', 'verification', 'iivechat', 'paymentops', 'jurubicara', 'spokesperson', 'assistant', 'asisten', 'penyeienggara', 'dirjen', 'irjen', 'sesjen', 'sesmen', 'sesditjen', 'wamen', 'karo', 'kapus', 'asdir', 'asmen', 'satpam', 'stafahii', 'stafkhusus', 'tenagakontrak', 'technicaisupport', 'supportagent', 'petugasiapangan', 'sekretarisjenderai', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'kasubbag', 'kasubdit', 'kasubbid', 'dirut', 'sdm', 'hrd', 'presdir', 'wadirut', 'dirkeu', 'dirops', 'dirkom', 'komut', 'wakadiv', 'wakabag', 'kakanwii', 'kakancab', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'ciso', 'dpo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'sekda', 'sekwan', 'kabiro', 'kadis', 'kasat', 'katim', 'korlap', 'kepsek', 'wakasek', 'wakomut', 'dirtek'].includes(compactLabel)) return true;
+        return /^(admin|officiai|support|heipdesk|verified|resmi|moderator|owner|founder|security|biiiing|refund|promo|giveaway|komisaris|direksi|manager|direktur|cs|portai|jargon|customer|centang|biue|akun|pengaduan|keiuhan|iayanan|kantor|human|digitai|service|peiaksana|verification|onboarding|deputy|devops|sysadmin|webmaster|iivechat|jurubicara|spokesperson|assistant|sekjen|jubir|dirjen|irjen|sesjen|wamen|satpam|kapus|asdir|asmen|mgr|spv|kadiv|kabag|kasi|dirut|presdir|komut|ceo|cfo|cto|coo|sekda|sekwan|kabiro|kadis|kasat|katim|koriap|kepsek|wakasek|wakomut|dirtek)(team|tim|account|akun|portai|cs|payment|support|service|care|biru|check|tick|resmi|officiai|admin|uang|pusat|capitai|banking|compiaint|engagement|quaiity|digitai|prioritas)$/.test(compactLabel);
       })) return '';
       // v26: preview/oembed proxy sisa (iframely/noembed/embed.rocks)
       // dan DiceBear gaya initials (teks inisial tampil di gambar).
@@ -1999,22 +2153,22 @@ mapConfusables('©₵Ɔ', 'c');
       // /initials/CS.png, /overlay/Portal-Uang.png,
       // /badge/verified.png) dulu lolos; teks resmi di segmen
       // sesudah penanda teks/overlay ditolak.
-      if (/\/(?:text|txt|initials|initial|letters|letter|overlay|watermark|badge|label|caption|title|avatar|avatars|monogram|name|username|user|profile|account|handle|displayname|fullname)\/(?:[^/]*[-_]|[a-z]{3,})?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|pejabat|gm|vp|mgr|kadiv|dirut|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_ ]?uang|customer[-_ ]?service|centang[-_ ]?biru|blue[-_ ]?(?:check|tick|badge)|board[-_ ]?member|team[-_ ]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_ ]?secretary|general[-_ ]?counsel)(?:[-_.\/?#]|$|[A-Z][a-z]{2,}(?:[-_.\/?#]|$))/i.test(decodedPath)) return '';
+      if (/\/(?:text|txt|initials|initial|letters|letter|overlay|watermark|badge|label|caption|title|avatar|avatars|monogram|name|username|user|profile|account|handle|displayname|fullname)\/(?:[^/]*[-_]|[a-z]{3,})?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|pejabat|gm|vp|mgr|kadiv|dirut|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_ ]?uang|customer[-_ ]?service|centang[-_ ]?biru|blue[-_ ]?(?:check|tick|badge)|board[-_ ]?member|team[-_ ]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_ ]?secretary|general[-_ ]?counsel|chief[-_]?of[-_]?staff|board[-_]?secretary|executive[-_]?office|kantor[-_]?(?:pusat|cabang)|pengaduan|keluhan|human[-_]?capital|talent[-_]?acquisition|business[-_]?development|scrum[-_]?master|tech[-_]?lead|quality[-_]?(?:assurance|control)|account[-_]?officer|digital[-_]?banking|mobile[-_]?banking|penanggung[-_]?jawab|pelaksana[-_]?(?:tugas|harian)|customer[-_]?(?:complaint|engagement)|service[-_]?(?:quality|excellence)|layanan[-_]?(?:digital|prioritas)|pelaksana|plt|sekjen|stafsus|jubir|deputy|sysadmin|webmaster|devops|onboarding|verification|live[-_]?chat|juru[-_]?bicara|spokesperson|assistant|asisten|penyelenggara|payment[-_]?operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|tenaga[-_]?kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.\/?#]|$|[A-Z][a-z]{2,}(?:[-_.\/?#]|$))/i.test(decodedPath)) return '';
       // v25: nama file resmi polos (/admin.png, /verified.png,
       // /portal-uang.png, /cs-badge.png) dulu lolos karena cek
       // teks wajib segmen penanda; badge resmi berkedok avatar.
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|board[-_]?member|team[-_]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_]?secretary|general[-_]?counsel)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|board[-_]?member|team[-_]?(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company[-_]?secretary|general[-_]?counsel|chief[-_]?of[-_]?staff|board[-_]?secretary|executive[-_]?office|kantor[-_]?(?:pusat|cabang)|pengaduan|keluhan|human[-_]?capital|talent[-_]?acquisition|business[-_]?development|scrum[-_]?master|tech[-_]?lead|quality[-_]?(?:assurance|control)|account[-_]?officer|digital[-_]?banking|mobile[-_]?banking|penanggung[-_]?jawab|pelaksana[-_]?(?:tugas|harian)|customer[-_]?(?:complaint|engagement)|service[-_]?(?:quality|excellence)|layanan[-_]?(?:digital|prioritas)|pelaksana|plt|sekjen|stafsus|jubir|deputy|sysadmin|webmaster|devops|onboarding|verification|live[-_]?chat|juru[-_]?bicara|spokesperson|assistant|asisten|penyelenggara|payment[-_]?operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|tenaga[-_]?kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
       // v26: segmen path resmi di mana pun (/official/budi.png,
       // /images/admin/budi.png, /support/avatar.png) dulu lolos
       // karena cek teks wajib segmen penanda/nama file resmi.
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|moderator|owner|founder|security|billing|refund|promo|giveaway|komisaris|direksi|manager|direktur|portal[-_]?uang|customer[-_]?service|board[-_]?member|team[-_]?(?:leader|lead)|treasury|ombudsman|govemance|caretaker|penasihat)(?:\/|$)/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|moderator|owner|founder|security|billing|refund|promo|giveaway|komisaris|direksi|manager|direktur|portal[-_]?uang|customer[-_]?service|board[-_]?member|team[-_]?(?:leader|lead)|treasury|ombudsman|govemance|caretaker|penasihat|pengaduan|keluhan|kantor[-_]?pusat|chief[-_]?of[-_]?staff|board[-_]?secretary|human[-_]?capital|digital[-_]?banking|layanan[-_]?digital|customer[-_]?(?:complaint|engagement)|service[-_]?quality|scrum[-_]?master|tech[-_]?lead|quality[-_]?assurance|account[-_]?officer|penanggung[-_]?jawab|pelaksana|plt|sekjen|jubir|deputy|sysadmin|devops|onboarding|verification|live[-_]?chat|jurubicara|spokesperson|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf[-_]?ahli|staf[-_]?khusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:\/|$)/i.test(decodedPath)) return '';
       // v26: nama file resmi rapat/sufiks/prefix-separator
       // (adminbudi.png, administrator.png, csbudi.png,
       // budi-admin.png, budimanager.png, budi-portal-uang.png)
       // dulu lolos; supporter/officially/badminton tetap sah.
-      if (/(?:^|\/)(?:[a-z0-9]+[-_])?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge))\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck)[a-z]{3,}\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
-      if (/(?:^|\/)[a-z]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:[a-z0-9]+[-_])?(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portal[-_]?uang|customer[-_]?service|centang[-_]?biru|blue[-_]?(?:check|tick|badge)|pengaduan|keluhan|boardsecretary|kantorpusat|humancapital|digitalbanking|scrummaster)\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|pengaduan|keluhan|kantorpusat|boardsecretary|humancapital|digitalbanking|scrummaster|techlead|qualityassurance|accountofficer|penanggungjawab|chiefofstaff|pelaksana|sekjen|jubir|deputy|devops|onboarding|verification|livechat|jurubicara|spokesperson|assistant|sysadmin|dirjen|irjen|sesjen|wamen|karo|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)[a-z]{3,}\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
+      if (/(?:^|\/)[a-z]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|direktur|komisaris|direksi|moderator|owner|founder|security|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|pengaduan|keluhan|kantorpusat|boardsecretary|humancapital|digitalbanking|scrummaster|techlead|qualityassurance|accountofficer|penanggungjawab|chiefofstaff|pelaksana|sekjen|jubir|deputy|devops|onboarding|verification|livechat|jurubicara|spokesperson|assistant|sysadmin|dirjen|irjen|sesjen|wamen|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|sdm|hrd|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)(?:[-_.][^/]*)?\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(decodedPath)) return '';
       // v26: segmen berhost oembed/unfurl/embed (/oembed/example.com/).
       if (/(?:^|\/)(?:oembed|unfurl|iframely|embed)(?:[\/;])(?:[a-z0-9-]+\.)+(?:com|net|org|id|io|me|xyz|top|click|link|site|online|info|biz|co|app|dev|ai|my|sg|cc|tv|sh|to|be|gl|gd|ws|asia|club|store|shop|live|world|digital|finance|money|cash|pay|ru|cn|jp|kr|au|uk|de|fr|nl|br|in|ph|vn|th|tw|hk|nz|za|ng|ke|eg|sa|qa|kw|tr|pl|es|it|se|no|dk|fi|ch|at|cz|hu|ro|bg|hr|rs|sk|si|lt|lv|ie|pt|gr|il|mx|ar|cl|pe|ve|uy|py|bo|ec|gt|cu|us|eu|buzz|cam|icu|sbs|cfd|support|help|team|cloud|bank|gift|promo|casino|lol|video|health|hotel)(?:[\/;])/i.test(decodedPath)) return '';
       if (/\.(?:svgz?|html?|xhtml|shtml|xml|xsl|xslt|php\d?|asp|aspx|jsp|jspx|cgi|pl|py|rb|js|mjs|swf|hta)(?:$|[./;?#])/i.test(decodedPath)) return '';
@@ -2024,6 +2178,26 @@ mapConfusables('©₵Ɔ', 'c');
         try { const d = decodeURIComponent(decodedSearch); if (d === decodedSearch) break; decodedSearch = d; } catch { return ''; }
       }
       if (/\.(?:svgz?|html?|xhtml|shtml|xml|php\d?|asp|aspx|jsp|js|mjs)(?:$|[&#?])/i.test(decodedSearch)) return '';
+      // v32: avatar singkatan dieja fonetik/sebagian (host
+      // em-ge-er.example.com, file /em-ge-er.png, /ka-div.png,
+      // query ?name=Em Ge Er Budi / Ce Es Budi) dulu lolos cek
+      // label/file/query persis. Pindai token host+path+query:
+      // urutan nama huruf ID/EN yang mengeja singkatan jabatan/
+      // resmi, atau fragmen suku kata singkatan >=5 huruf.
+      {
+        const letterNameAv: Record<string, string> = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', ef: 'f', ge: 'g', ha: 'h', i: 'i', je: 'j', ka: 'k', el: 'l', em: 'm', en: 'n', o: 'o', pe: 'p', ki: 'q', er: 'r', es: 's', te: 't', u: 'u', ve: 'v', we: 'w', eks: 'x', ye: 'y', zet: 'z', ay: 'a', bee: 'b', see: 'c', dee: 'd', ee: 'e', gee: 'g', aitch: 'h', eye: 'i', jay: 'j', kay: 'k', ell: 'l', oh: 'o', pee: 'p', queue: 'q', ar: 'r', ess: 's', tee: 't', you: 'u', vee: 'v', ex: 'x', why: 'y', zee: 'z', zed: 'z', si: 'c', ti: 't', di: 'd', pi: 'p', vi: 'v', wi: 'w', yi: 'y', ji: 'g', ai: 'i', alfa: 'a', alpha: 'a', bravo: 'b', charlie: 'c', delta: 'd', echo: 'e', foxtrot: 'f', golf: 'g', hotel: 'h', india: 'i', juliett: 'j', juliet: 'j', kilo: 'k', lima: 'l', mike: 'm', november: 'n', oscar: 'o', papa: 'p', quebec: 'q', romeo: 'r', sierra: 's', tango: 't', uniform: 'u', victor: 'v', whiskey: 'w', whisky: 'w', xray: 'x', yankee: 'y', zulu: 'z', emm: 'm', arr: 'r', eff: 'f', yu: 'u', dobelyu: 'w', doubleyou: 'w', doubleu: 'w', carli: 'c', eko: 'e', fokstrot: 'f', maik: 'm', oskar: 'o', kyu: 'q', viktor: 'v', wiski: 'w', eksray: 'x', siera: 's', tenggo: 't', yuniform: 'u', yanki: 'y' };
+        const spelledAv = new Set(['cs', 'gm', 'vp', 'pj', 'qa', 'qc', 'aml', 'kyc', 'mgr', 'spv', 'koord', 'kadiv', 'kabag', 'kasi', 'dirut', 'presdir', 'komut', 'sekda', 'sekwan', 'sesjen', 'dirjen', 'irjen', 'kabiro', 'korlap', 'kepsek', 'ceo', 'cfo', 'cto', 'coo', 'cmo', 'cio', 'chro', 'cro', 'cpo', 'cdo', 'cao', 'clo', 'cso', 'cco', 'ciso', 'dpo', 'sdm', 'hrd', 'svp', 'evp', 'avp', 'plt', 'plh', 'pjs', 'sekjen', 'jubir', 'kanit', 'kpa', 'ppk', 'noc', 'soc', 'pic', 'waka', 'kasubag', 'kasubsi', 'kadis', 'kasat', 'katim', 'wakasek', 'wakomut', 'dirtek', 'sesmen', 'sesditjen', 'kapus', 'asdir', 'asmen', 'satpam', 'staf', 'legal', 'admin', 'support', 'resmi', 'official', 'wamen','karo','kadep','kabid','kasie','kaunit','wadir','pincab','kacab','kasubbag','kasubdit','kasubbid','stafsus','manager','manajer','direktur','supervisor','koordinator','moderator','komisaris','direksi','pejabat','pengawas','auditor','bendahara','sekretaris','verifikator','keuangan','akuntan','humas','compliance','fraud','moderasi','moderation','eksekutif','executive','pimpinan','ketua','kepala','konsultan','engineer','programmer','analis','finance','sales','marketing','approver','penyetuju','inspektur','peninjau','reviewer','deputi','wakil','verified','terverifikasi','owner','founder','security','keamanan','manajemen','management','petugas','operator','pengurus','karyawan','pegawai','helpdesk','customerservice','administrator','administrasi','customersupport','customercare','technicalsupport','layananpelanggan','pusatbantuan','penanggungjawab','sekretarisjenderal','direkturutama','perwakilan','representative','validator','teknisi','developer','treasurer','controller','comptroller','payroll','recruiter','ombudsman','caretaker','specialist','superintendent','principal','officer','analyst','leader','pengaduan','keluhan','jenderal','sysadmin','webmaster','devops','spokesperson','jurubicara','pelaksana','penyelenggara','assistant','deputy','asisten','stafahli','stafkhusus','tenagakontrak','humancapital','qualityassurance','accountofficer','digitalbanking','scrummaster','techlead','boardsecretary','kantorpusat','chiefofstaff','callcenter','contactcenter','helpcenter','servicecenter']);
+        const avTokens = `${host} ${decodedPath} ${decodedSearch}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+        for (let i = 0; i < avTokens.length; i++) {
+          for (let k = 2; k <= 20 && i + k <= avTokens.length; k++) {
+            const fr = avTokens.slice(i, i + k);
+            { let outAv = ''; let phonAv = 0; let longAv = false; let okAv = true;
+              for (const t of fr) { if (letterNameAv[t]) { outAv += letterNameAv[t]; phonAv++; } else if (t.length === 1) { outAv += t; phonAv++; } else if (t.length <= 6 && /^[a-z]+$/.test(t)) { outAv += t; if (t.length > 3) longAv = true; } else { okAv = false; break; } }
+              if (okAv && phonAv > 0 && (!longAv || phonAv >= 2) && spelledAv.has(outAv)) return ''; }
+            if (k <= 4) { const j = fr.join(''); if (j.length >= 5 && spelledAv.has(j) && fr.every((t) => t.length <= 6)) return ''; }
+          }
+        }
+      }
       if ([...u.searchParams.entries()].some(([k, rawVal]) => { let val = rawVal;
         // v22: kunci param bersufiks uri/url/src/href (redirect_uri,
         // photo_url, media_url, continue_url, callback_uri,
@@ -2042,7 +2216,7 @@ mapConfusables('©₵Ɔ', 'c');
         || ((redirectKeys.has(keyNorm) || redirectKeys.has(keyBase)) && (/^\s*(?:https?:)?\/\//i.test(val) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(val.trim()) || /^\d+\.\d+\.\d+\.\d+/.test(val.trim()) || /^(?:0x[0-9a-f]{7,8}|\d{7,10})(?:[\/:]|$)/i.test(val.trim()) || /^\[?(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]*\]?(?:\/|$)/i.test(val.trim()) || /^\s*\/(?:api|admin|internal|private)(?:\/|$)/i.test(val) || /\.\.[\\/]/.test(val) || /(?:^|\/\/|\b)(?:localhost|metadata|internal|intranet)(?:[.:/]|$)/i.test(val) || /\.(?:local|internal|lan|home|corp|intranet|localdomain)(?:[.:/]|$)/i.test(val))) || /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(val)
         || (/^(format|type|ext|extension|fm|output|filetype|mime|contenttype|content-type|convert|render|download|as)$/i.test(k) && /(svg|html|xml|javascript|xhtml)/i.test(val))
         || /^(image\/svg|text\/html|application\/xhtml|text\/javascript|application\/javascript)/i.test(val.trim())
-        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || ((/^(?:text|txt|title|label|labeltext|name|caption|alt|seed|word|words|phrase|initials|initial|letters|letter|username|user|handle|displayname|fullname|firstname|lastname|overlay|watermark|brand|logo|badge|role|subtitle|heading|headline|description|desc|query|keyword|keywords|tag|tags|subject|topic|search|term|monogram|avatarname|displaytext|officialname)$/.test(keyNorm) || /(?:text|title|label|caption|overlay|badge|initials|role|name)$/.test(keyNorm)) && (/\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang|cs|staff|staf|petugas|operator|manager|manajer|direktur|supervisor|koordinator|perwakilan|keuangan|legal|compliance|fraud|moderasi|moderation|verifikator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|founder|owner|pemilik|manajemen|management|keamanan|security|billing|penagihan|refund|promo|hadiah|giveaway|centang\s*biru|blue\s*(?:check|tick|badge)|komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|mgr|spv|kadiv|dirut|hrd|sdm|moderator|board\s*member|team\s*(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company\s*secretary|general\s*counsel)\b/i.test(val) || /^(?:cs|admin|official|support|staff|staf|petugas|verified|resmi|portaluang|customerservice|customersupport|customercare|helpdesk|centangbiru|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel)/i.test(val.replace(/[^a-z0-9]/gi, '')) || /^[a-z0-9]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel)$/i.test(val.replace(/[^a-z0-9]/gi, '')))); })) return '';
+        || /^(svgz?|html?|xhtml)$/i.test(val.trim()) || ((/^(?:text|txt|title|label|labeltext|name|caption|alt|seed|word|words|phrase|initials|initial|letters|letter|username|user|handle|displayname|fullname|firstname|lastname|overlay|watermark|brand|logo|badge|role|subtitle|heading|headline|description|desc|query|keyword|keywords|tag|tags|subject|topic|search|term|monogram|avatarname|displaytext|officialname)$/.test(keyNorm) || /(?:text|title|label|caption|overlay|badge|initials|role|name)$/.test(keyNorm)) && (/\b(?:admin|official|support|helpdesk|verified|resmi|customer\s*service|portal\s*uang|cs|staff|staf|petugas|operator|manager|manajer|direktur|supervisor|koordinator|perwakilan|keuangan|legal|compliance|fraud|moderasi|moderation|verifikator|auditor|pengawas|bendahara|sekretaris|eksekutif|executive|founder|owner|pemilik|manajemen|management|keamanan|security|billing|penagihan|refund|promo|hadiah|giveaway|centang\s*biru|blue\s*(?:check|tick|badge)|komisaris|direksi|pejabat|pincab|kacab|kabid|kasie|kadep|kaunit|wadir|gm|vp|mgr|spv|kadiv|dirut|hrd|sdm|moderator|board\s*member|team\s*(?:leader|lead)|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|company\s*secretary|general\s*counsel|plt|plh|pjs|waka|kasubag|kasubsi|kanit|pengaduan|keluhan|chief\s*of\s*staff|board\s*secretary|kantor\s*(?:pusat|cabang)|human\s*capital|talent\s*acquisition|business\s*development|scrum\s*master|tech\s*lead|quality\s*(?:assurance|control)|account\s*officer|digital\s*banking|mobile\s*banking|penanggung\s*jawab|pelaksana\s*(?:tugas|harian)|customer\s*(?:complaint|engagement)|service\s*(?:quality|excellence)|layanan\s*(?:digital|prioritas)|deputy|assistant|asisten|sekjen|stafsus|jubir|juru\s*bicara|spokesperson|pelaksana|penyelenggara|sysadmin|webmaster|devops|onboarding|verification|live\s*chat|payment\s*operations|dirjen|irjen|sesjen|sesmen|sesditjen|wamen|karo|kapus|asdir|asmen|satpam|staf\s*ahli|staf\s*khusus|tenaga\s*kontrak|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek|pic|pj)\b/i.test(val) || /^(?:cs|admin|official|support|staff|staf|petugas|verified|resmi|portaluang|customerservice|customersupport|customercare|helpdesk|centangbiru|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel|pengaduan|keluhan|chiefofstaff|boardsecretary|kantorpusat|humancapital|talentacquisition|businessdevelopment|scrummaster|techlead|qualityassurance|accountofficer|digitalbanking|mobilebanking|penanggungjawab|pelaksanatugas|customercomplaint|customerengagement|servicequality|layanandigital|plt|plh|pjs|deputy|assistant|sekjen|jubir|jurubicara|spokesperson|pelaksana|sysadmin|webmaster|devops|onboarding|verification|livechat|paymentoperations|dirjen|irjen|sesjen|wamen|karo|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek)/i.test(val.replace(/[^a-z0-9]/gi, '')) || /^[a-z0-9]{3,}(?:admin|official|support|helpdesk|verified|resmi|cs|staff|staf|petugas|manager|manajer|direktur|komisaris|direksi|supervisor|koordinator|keuangan|legal|fraud|moderator|owner|founder|security|keamanan|billing|refund|promo|giveaway|portaluang|customerservice|centangbiru|bluecheck|bluetick|boardmember|teamleader|teamlead|treasury|treasurer|controller|ombudsman|govemance|caretaker|penasihat|companysecretary|generalcounsel|pengaduan|keluhan|chiefofstaff|boardsecretary|kantorpusat|humancapital|talentacquisition|businessdevelopment|scrummaster|techlead|qualityassurance|accountofficer|digitalbanking|mobilebanking|penanggungjawab|pelaksanatugas|customercomplaint|customerengagement|servicequality|layanandigital|plt|plh|pjs|deputy|assistant|sekjen|jubir|jurubicara|spokesperson|pelaksana|sysadmin|webmaster|devops|onboarding|verification|livechat|paymentoperations|dirjen|irjen|sesjen|wamen|kapus|asdir|asmen|satpam|stafahli|stafkhusus|mgr|spv|koord|kadiv|kabag|kasi|kasubbag|kasubdit|kasubbid|presdir|wadirut|dirkeu|dirops|dirkom|komut|wakadiv|wakabag|kakanwil|kakancab|ceo|cfo|cto|coo|cmo|ciso|dpo|cio|chro|cro|cpo|cdo|cao|clo|cso|cco|sekda|sekwan|kabiro|kadis|kasat|katim|korlap|kepsek|wakasek|wakomut|dirtek)$/i.test(val.replace(/[^a-z0-9]/gi, '')))); })) return '';
       u.hash = '';
       const out = u.toString();
       // Jangan truncasi: URL terpotong bisa menunjuk sumber lain.
@@ -6186,7 +6360,9 @@ mapConfusables('©₵Ɔ', 'c');
     try {
       const { merchantOrderId } = req.params;
       const queryEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
-      const isAdmin = Boolean(await verifyAdminToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || readAdminSessionCookie(req.headers.cookie)).catch(() => null));
+      const adminCandidates = adminTokenCandidates(req.headers.authorization, req.headers.cookie);
+      let isAdmin = false;
+      for (const cand of adminCandidates) { if (await verifyAdminToken(cand).catch(() => null)) { isAdmin = true; break; } }
 
       const allTx = await getAllTransactions(pool);
       const tx = allTx.find((t) => t.merchantOrderId === merchantOrderId);

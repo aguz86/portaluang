@@ -137,32 +137,82 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
     const OWNER_ALIAS_KEYS = new Set(['owneremail', 'useremail', 'email', 'owner',
       'userid', 'accountemail', 'ownerid', 'customeremail', 'profileemail',
       'createdby', 'createdbyemail', 'accountowner', 'accountowneremail',
-      'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail']);
-    const OWNER_CONTAINER_KEYS = new Set(['metadata', 'profile', 'account',
-      'user', 'ownerinfo', 'ownership', 'createdbyinfo']);
-    const normOwnerKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      'emailaddress', 'uid', 'authuid', 'memberemail', 'holderemail',
+      'exportedby', 'exportedbyemail', 'authoremail', 'importedby',
+      'uploadedby', 'creatoremail', 'loginemail', 'mail', 'ownedby',
+      'belongsto', 'managedby', 'primaryemail']);
+    const OWNER_CONTAINER_KEYS = new Set(['metadata', 'meta', 'info', 'data',
+      'state', 'backup', 'export', 'source', 'author', 'member', 'customer',
+      'holder', 'identity', 'session', 'auth', 'creator', 'uploader',
+      'accountinfo', 'userinfo', 'profileinfo', 'ownerprofile', 'userdata',
+      'accountdata', 'snapshot', 'payload', 'record', 'document', 'doc',
+      'profile', 'account', 'user', 'ownerinfo', 'ownership', 'createdbyinfo',
+      'context', 'principal', 'tenant', 'workspace', 'organization', 'org',
+      'household', 'headers', 'claims', 'permissions', 'access', 'acl',
+      'members', 'collaborators', 'editors', 'viewers', 'roles']);
+    const normOwnerKey = (k: string): string => k.normalize('NFKC')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
     const nestedOwnerOk = (r: any, depth = 0): boolean => {
       if (!r || typeof r !== 'object' || Array.isArray(r) || depth > 3) return depth <= 3;
+      // Paritas DashboardApp v24: container daftar-di-dalam-daftar dan
+      // container string email dulu lolos restore anggaran.
+      const containerOk = (v: any, d: number): boolean => {
+        if (d > 3) return false;
+        if (Array.isArray(v)) return v.every((x) => containerOk(x, d + 1));
+        if (v && typeof v === 'object') return nestedOwnerOk(v, d);
+        if (typeof v === 'string') {
+          const ck = canonicalEmailKey(v);
+          return !ck || ck === identity.key;
+        }
+        return v === null || v === undefined ||
+          typeof v === 'number' || typeof v === 'boolean';
+      };
       for (const k of Object.keys(r)) {
         if (r[k] === undefined) continue;
         const nk = normOwnerKey(k);
         if (OWNER_ALIAS_KEYS.has(nk)) {
-          const v = r[k] && typeof r[k] === 'object' && !Array.isArray(r[k])
-            ? (r[k].email ?? r[k].ownerEmail ?? r[k].userEmail ?? r[k].id) : r[k];
-          if (canonicalEmailKey(v) !== identity.key) return false;
-        } else if (OWNER_CONTAINER_KEYS.has(nk) && r[k] &&
-            typeof r[k] === 'object' && !Array.isArray(r[k]) &&
-            !nestedOwnerOk(r[k], depth + 1)) return false;
+          if (r[k] && typeof r[k] === 'object' && !Array.isArray(r[k])) {
+            // Semua alias/id di objek owner wajib se-inbox, bukan
+            // hanya yang pertama ditemukan.
+            const vals = Object.entries(r[k])
+              .filter(([ik]) => OWNER_ALIAS_KEYS.has(normOwnerKey(ik)) ||
+                normOwnerKey(ik) === 'id')
+              .map(([, iv]) => iv);
+            if (!vals.length ||
+                vals.some((v) => canonicalEmailKey(v) !== identity.key) ||
+                !nestedOwnerOk(r[k], depth + 1)) return false;
+          } else if (canonicalEmailKey(r[k]) !== identity.key) return false;
+        } else if (OWNER_CONTAINER_KEYS.has(nk) &&
+            !containerOk(r[k], depth + 1)) return false;
       }
       return true;
     };
+    // Field owner/container wajib kecil terbatas: nama "metadata"
+    // dulu membebaskan string/object raksasa dari cap ekstra.
+    const ownerFieldBounded = (v: any, depth = 0): boolean => {
+      if (depth > 3) return false;
+      if (v === null || v === undefined || typeof v === 'boolean') return true;
+      if (typeof v === 'number') return Number.isFinite(v);
+      if (typeof v === 'string') return v.length <= 500;
+      if (Array.isArray(v)) return v.length <= 20 &&
+        v.every((x) => ownerFieldBounded(x, depth + 1));
+      if (v && typeof v === 'object') {
+        const keys = Object.keys(v);
+        return keys.length <= 20 &&
+          keys.every((k) => ownerFieldBounded(v[k], depth + 1));
+      }
+      return false;
+    };
     const extraFieldsOk = (r: any, known: string[]): boolean =>
-      Object.keys(r).every((k) => known.includes(k) || r[k] === undefined ||
-        r[k] === null || typeof r[k] === 'boolean' ||
-        (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
-        (typeof r[k] === 'string' && r[k].length <= 500) ||
-        OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
-        OWNER_CONTAINER_KEYS.has(normOwnerKey(k)));
+      Object.keys(r).every((k) =>
+        (OWNER_ALIAS_KEYS.has(normOwnerKey(k)) ||
+          OWNER_CONTAINER_KEYS.has(normOwnerKey(k)))
+          ? ownerFieldBounded(r[k])
+          : known.includes(k) || r[k] === undefined ||
+            r[k] === null || typeof r[k] === 'boolean' ||
+            (typeof r[k] === 'number' && Number.isFinite(r[k])) ||
+            (typeof r[k] === 'string' && r[k].length <= 500));
     const validDateStr = (v: unknown): boolean => {
       if (typeof v !== 'string') return false;
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -403,21 +453,63 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
   };
 
   const exportGoogleSheetsInternal = () => {
-    const headers = ['Kelompok Kategori', 'Nama Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Sisa Anggaran (IDR)'];
+    // Ekspor anggaran dulu tanpa metadata pemilik dan tanpa cek
+    // identitas: file akun A tidak bisa dibedakan dari akun B, dan
+    // kategori ber-metadata owner asing dicuci jadi milik akun ini.
+    const identity = getCurrentAuthIdentity();
+    if (!identity.key || !identity.email) {
+      userToast('Masuk dulu sebelum mengunduh file tabel anggaran.', 'warning');
+      return;
+    }
+    const ownerAlias = new Set(['owneremail', 'useremail', 'email',
+      'owner', 'userid', 'accountemail', 'ownerid', 'customeremail',
+      'profileemail', 'createdby', 'exportedby', 'authoremail',
+      'ownedby', 'belongsto', 'managedby', 'primaryemail', 'username',
+      'namapemilik', 'pemilik', 'pengguna']);
+    const normKey = (k: string) => k.normalize('NFKC').normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const foreignOwner = (v: any, depth = 0): boolean => {
+      if (!v || typeof v !== 'object') return false;
+      if (depth > 6) return true;
+      if (Array.isArray(v)) return v.some((x) => foreignOwner(x, depth + 1));
+      return Object.entries(v).some(([k, value]) => {
+        if (value === undefined) return false;
+        if (ownerAlias.has(normKey(k))) {
+          if (value && typeof value === 'object') return foreignOwner(value, depth + 1);
+          return canonicalEmailKey(String(value ?? '')) !== identity.key;
+        }
+        return !!value && typeof value === 'object' &&
+          foreignOwner(value, depth + 1);
+      });
+    };
+    if (budgetCategories.some((c) => foreignOwner(c)) ||
+        budgetCategories.some((c) => !Number.isFinite(Number(c.planned)))) {
+      userToast('Ada kategori ber-metadata pemilik akun lain atau nominal rusak, unduhan dibatalkan.', 'warning');
+      return;
+    }
+    const headers = ['Kelompok Kategori', 'Nama Anggaran', 'Rencana (IDR)', 'Sudah Terpakai (IDR)', 'Sisa Anggaran (IDR)', 'Owner Email'];
     const rows = budgetCategories.map((c) => {
       const actual = getActualForCategory(c.name);
       const remaining = c.planned - actual;
-      return [`"${c.group}"`, `"${c.name}"`, c.planned, actual, remaining].join(',');
+      const esc = (v: any) => {
+        const text = String(v ?? '');
+        const safe = /^[\t\r ]*[=+\-@|%]/.test(text) ? `'${text}` : text;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
+      return [esc(c.group), esc(c.name), Number(c.planned), actual, remaining, esc(identity.email)].join(',');
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    // Blob, bukan data URI encodeURI: nama kategori ber-# dulu
+    // memotong isi file di tengah baris.
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Portal Uang_AnggaranBerbasisNol_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`);
+    link.href = URL.createObjectURL(blob);
+    link.download = `Portal Uang_AnggaranBerbasisNol_GoogleSheets_${formatDateToDDMMYYYY_HHMM()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
   };
 
   const GROUPS: BudgetGroup[] = [

@@ -39,6 +39,7 @@ export default function Register() {
   const formSectionRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const otpInputRef = useRef<HTMLInputElement>(null);
+  const otpOverlayRef = useRef<HTMLDivElement>(null);
 
   const initialPlanParam = searchParams.get("plan") as SubscriptionPlanId;
   const validPlanIds: SubscriptionPlanId[] = ["free_trial", "monthly", "semi_annual", "annual"];
@@ -74,32 +75,82 @@ export default function Register() {
 
   useEffect(() => { saveSelectedPlan(selectedPlanId); }, [selectedPlanId]);
 
+  // Scroll-lock bocor dari sheet/modal halaman sebelumnya (body inline
+  // overflow:hidden tertinggal) membuat halaman registrasi tidak bisa
+  // di-scroll mouse/touch. Bersihkan saat masuk, kecuali memang ada
+  // overlay yang sedang terbuka.
+  useEffect(() => {
+    if (!document.querySelector('div.fixed.inset-0')) {
+      document.body.style.overflow = '';
+      document.documentElement.style.overflow = '';
+    }
+  }, []);
+
+  // Modal OTP: kunci scroll halaman belakang selama terbuka (wheel/
+  // touch/keyboard tidak menggeser form di belakang), pulihkan persis
+  // nilai sebelumnya saat tutup/unmount agar tidak bocor mengunci
+  // halaman berikutnya. Escape menutup, fokus OTP tanpa lompat scroll.
+  // v4: fokus terperangkap di dalam modal (Tab tidak lari ke form
+  // belakang) dan dikembalikan ke elemen pemicu saat tutup; overlay
+  // mengikuti visualViewport agar di iOS (100dvh tidak menyusut saat
+  // keyboard terbuka) sheet + tombol sticky tidak tertutup keyboard.
+  useEffect(() => {
+    if (!otpModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const prevFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement : null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOtpModalOpen(false); return; }
+      if (e.key !== 'Tab' || !otpOverlayRef.current) return;
+      const focusables = Array.from(otpOverlayRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+      )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      const overlay = otpOverlayRef.current;
+      if (!overlay || !vv) return;
+      overlay.style.height = `${vv.height}px`;
+      overlay.style.top = `${vv.offsetTop}px`;
+      overlay.style.bottom = 'auto';
+    };
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    const focusTimer = setTimeout(() => {
+      otpInputRef.current?.focus({ preventScroll: true });
+    }, 60);
+    return () => {
+      clearTimeout(focusTimer);
+      document.removeEventListener('keydown', onKey);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      // Hanya pulihkan bila kunci kita masih berlaku; jangan menimpa
+      // kunci overlay lain yang terbuka sesudahnya.
+      if (document.body.style.overflow === 'hidden') {
+        document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
+      }
+      if (prevFocus && document.contains(prevFocus)) {
+        prevFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [otpModalOpen]);
+
   useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
     return () => clearTimeout(timer);
   }, [resendCooldown]);
-
-  // Halaman registrasi harus selalu bisa di-scroll mouse/touch. Kunci
-  // scroll latar dari sheet/modal halaman sebelumnya (body overflow
-  // hidden yang tertinggal sesudah pindah route) dibersihkan saat masuk;
-  // modal OTP di bawah memasang kuncinya sendiri dan memulihkannya.
-  useEffect(() => {
-    document.body.style.overflow = "";
-    document.documentElement.style.overflow = "";
-  }, []);
-
-  // Modal OTP: latar terkunci, modalnya sendiri yang scroll (wheel di
-  // backdrop maupun di kartu), fokus tanpa melompatkan halaman belakang.
-  useEffect(() => {
-    if (!otpModalOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    otpInputRef.current?.focus({ preventScroll: true });
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [otpModalOpen]);
 
   const isTrialUsedForEmail = email.trim().length > 5 && hasUserUsedTrial(email);
 
@@ -108,7 +159,7 @@ export default function Register() {
       formSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
       setTimeout(() => {
         if (nameInputRef.current) {
-          nameInputRef.current.focus({ preventScroll: true });
+          nameInputRef.current.focus();
         }
       }, 400);
     }
@@ -161,6 +212,7 @@ export default function Register() {
   const completeRegistration = async (claimToken?: string) => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    let serverSubscription: any = null;
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
@@ -350,7 +402,7 @@ export default function Register() {
 
   return (
     <LandingLayout>
-      <div className="flex-1 py-10 sm:py-14 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
+      <div className="flex-1 pt-10 pb-24 sm:pt-14 sm:pb-24 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full touch-pan-y">
         <div className="text-center mb-10">
           <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
             Pendaftaran Akun {settings.appName}
@@ -525,7 +577,7 @@ export default function Register() {
           <div
             ref={formSectionRef}
             id="account-info-section"
-            className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 scroll-mt-24"
+            className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 scroll-mt-36 sm:scroll-mt-24"
           >
             <div className="lg:col-span-2 bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-8 shadow-[0_2px_12px_rgba(15,23,42,0.04)] space-y-5">
               <div className="border-b border-slate-100 pb-4 flex items-center justify-between">
@@ -782,90 +834,116 @@ export default function Register() {
       {/* Email OTP Verification Modal */}
       {otpModalOpen && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="register-otp-title"
-          className="fixed inset-0 z-50 flex overflow-y-auto overscroll-contain touch-pan-y p-4 bg-slate-900/50 backdrop-blur-sm"
+          ref={otpOverlayRef}
+          onMouseDown={(e) => {
+            // Tap backdrop menutup sheet (pola bottom-sheet mobile),
+            // kecuali saat verifikasi/kirim ulang sedang berjalan.
+            if (e.target === e.currentTarget && !otpLoading) setOtpModalOpen(false);
+          }}
           onKeyDown={(e) => { if (e.key === "Escape") setOtpModalOpen(false); }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto overscroll-contain touch-pan-y bg-slate-900/50 backdrop-blur-sm"
         >
-          <div className="mx-auto mt-auto sm:m-auto bg-white border border-slate-200 rounded-3xl w-full max-w-md [max-height:none!important] touch-pan-y p-6 sm:p-8 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="register-otp-title"
+            className="otp-sheet bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[calc(100dvh-0.75rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain touch-pan-y sm:my-auto p-6 sm:p-8 shadow-2xl"
+          >
+            <div className="sticky -top-4 sm:-top-6 z-10 -mx-6 sm:-mx-8 -mt-6 sm:-mt-8 px-6 sm:px-8 pt-4 sm:pt-6 pb-2.5 mb-3 bg-white border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
-                  <KeyRound className="w-5 h-5" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#2563EB]">
+                  <KeyRound className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </div>
                 <div>
-                  <h3 id="register-otp-title" className="text-lg font-extrabold text-slate-900">Verifikasi Email OTP</h3>
-                  <p className="text-xs text-slate-500">Keamanan pendaftaran akun</p>
+                  <h3 id="register-otp-title" className="text-base sm:text-lg leading-tight font-extrabold text-slate-900">Verifikasi Email OTP</h3>
+                  <p className="text-[11px] sm:text-xs leading-tight mt-0.5 text-slate-500">Keamanan pendaftaran akun</p>
                 </div>
               </div>
               <button
                 type="button"
                 data-modal-close
-                aria-label="Tutup verifikasi OTP"
                 onClick={() => setOtpModalOpen(false)}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                aria-label="Tutup verifikasi OTP"
+                className="min-w-[44px] min-h-[44px] -mr-2 shrink-0 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 touch-manipulation"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {otpInfo && (
-              <div role="status" className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-start gap-2">
+              <div id="otp-info" role="status" className="mb-3 p-2.5 sm:p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] sm:text-xs leading-relaxed flex items-start gap-2">
                 <Mail className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-                <span>{otpInfo}</span>
+                <span className="min-w-0 break-words">{otpInfo}</span>
               </div>
             )}
 
             {otpError && (
-              <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+              <div id="otp-error" role="alert" className="mb-3 p-2.5 sm:p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] sm:text-xs leading-relaxed flex items-start gap-2">
                 <X className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                <span>{otpError}</span>
+                <span className="min-w-0 break-words">{otpError}</span>
               </div>
             )}
 
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <form onSubmit={handleVerifyOtp} className="space-y-3">
               <div>
-                <label htmlFor="register-otp" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                <label htmlFor="register-otp" className="block text-[11px] sm:text-xs font-bold uppercase tracking-wide text-slate-600 mb-1.5">
                   Masukkan 6 Digit Kode verifikasi (OTP)
                 </label>
                 <input
                   ref={otpInputRef}
                   id="register-otp"
                   name="otp"
-                  autoComplete="one-time-code"
                   pattern="[0-9]{6}"
+                  aria-invalid={otpError ? true : undefined}
+                  aria-describedby={[otpInfo && "otp-info", otpError && "otp-error"].filter(Boolean).join(" ") || undefined}
+                  onFocus={() => {
+                    // Keyboard mobile membuka sesudah fokus: geser input
+                    // ke tengah area terlihat sheet agar tidak tertutup
+                    // header/aksi sticky (scroll-mb saja tidak cukup di
+                    // iOS karena preventScroll + dvh tidak menyusut).
+                    setTimeout(() => {
+                      otpInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+                    }, 320);
+                  }}
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
                   placeholder="••••••"
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3.5 text-slate-900 font-mono text-2xl text-center tracking-[0.45em] outline-none tabular-nums"
+                  className="w-full min-h-[52px] scroll-mb-28 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-3 py-2.5 text-slate-900 font-mono text-lg sm:text-2xl text-center tracking-[0.3em] [text-indent:0.3em] outline-none tabular-nums"
                 />
               </div>
 
-              <button
-                type="submit"
-                disabled={otpLoading || otpCode.length !== 6}
-                className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 transition-colors"
-              >
-                {otpLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                <span>Verifikasi &amp; Lanjutkan</span>
-              </button>
+              <div className="flex items-center justify-between gap-x-2 text-[11px] sm:text-xs text-slate-500">
+                  <span className="min-w-0 py-1">Tidak menerima email? Cek folder Spam.</span>
+                  <button
+                    type="button"
+                    disabled={resendCooldown > 0 || otpLoading}
+                    onClick={requestRegisterOtp}
+                    className="min-h-[44px] px-3 -mr-3 shrink-0 inline-flex items-center whitespace-nowrap text-[13px] text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400 touch-manipulation"
+                  >
+                    {resendCooldown > 0 ? `Kirim Ulang (${resendCooldown}s)` : "Kirim Ulang OTP"}
+                </button>
+              </div>
+              {/* Aksi sticky: tombol verifikasi selalu terlihat di
+                  layar pendek/keyboard terbuka tanpa menutupi input.
+                  Kirim ulang di atasnya agar tidak tertutup aksi sticky
+                  saat sheet di-scroll. Sheet .otp-sheet padding-bottom 0
+                  (lihat index.css) agar tidak ada celah dobel di bawah
+                  aksi; offset -bottom-* lama mati kalah .sheet-actions. */}
+              <div className="sheet-actions -mx-6 sm:-mx-8 px-6 sm:px-8">
+                <button
+                  type="submit"
+                  disabled={otpLoading || otpCode.length !== 6}
+                  className="w-full min-h-[48px] py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] disabled:opacity-50 text-white font-bold rounded-2xl text-[13px] sm:text-sm flex items-center justify-center gap-2 transition-colors touch-manipulation"
+                >
+                  {otpLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>Verifikasi &amp; Lanjutkan</span>
+                </button>
+              </div>
             </form>
-
-            <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
-              <span>Tidak menerima email? Cek folder Spam.</span>
-              <button
-                type="button"
-                disabled={resendCooldown > 0 || otpLoading}
-                onClick={requestRegisterOtp}
-                className="min-h-[44px] px-2 text-[#2563EB] hover:text-[#1D4ED8] font-bold disabled:text-slate-400"
-              >
-                {resendCooldown > 0 ? `Kirim Ulang (${resendCooldown}s)` : "Kirim Ulang OTP"}
-              </button>
-            </div>
           </div>
         </div>
       )}
