@@ -178,7 +178,7 @@ export default function Register() {
       if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem("pu_device_id", deviceId); }
       fetch("/api/affiliate/attribute", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(localStorage.getItem("auraledger_auth_token") ? { Authorization: `Bearer ${localStorage.getItem("auraledger_auth_token")}` } : {}) },
         body: JSON.stringify({ code: cleanRef, email: cleanEmail, deviceId }),
       }).catch(() => {});
     }

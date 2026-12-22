@@ -4,6 +4,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { countRegisteredUsers } from './userCount';
 import { loadSessionSettings } from './sessionSettings';
 import { checkLoginAttempt, recordLoginFailure, recordLoginSuccess, sleep as firewallSleep } from './loginFirewall';
+import { checkUserAccess } from './userAuth';
 
 // Program afiliasi Portal Uang.
 // Komisi 30% RECURRING, HANYA LEVEL 1 (langsung): berlaku di pembayaran pertama
@@ -26,13 +27,14 @@ type Store = {
   affiliates: Record<string, any>; // email -> affiliate
   attributions: Record<string, any>; // buyerEmail -> attribution (first-touch, immutable)
   commissions: any[];
+  commissionOutbox?: any[]; // antrean komisi callback yang belum berhasil diproses (retry)
   payouts: any[];
   audit: any[];
   version?: number; // naik tiap mutasi tersimpan, untuk polling realtime klien
   updatedAt?: string;
 };
 
-const emptyStore = (): Store => ({ affiliates: {}, attributions: {}, commissions: [], payouts: [], audit: [], version: 0 });
+const emptyStore = (): Store => ({ affiliates: {}, attributions: {}, commissions: [], commissionOutbox: [], payouts: [], audit: [], version: 0 });
 
 function parseStore(data: any): Store {
   let d = data;
@@ -179,7 +181,9 @@ export function affiliateBalances(store: Store, email: string) {
     if (p.status === 'approved' && payoutTransferStatus(p) === 'transferred') paid += p.amount;
     if (p.status === 'approved' && payoutTransferStatus(p) !== 'transferred') awaitingTransfer += p.amount;
   }
-  return { pending, available: Math.max(0, available), paid, awaitingTransfer };
+  // Defisit = komisi dibatalkan (refund) setelah dipakai pencairan: tercatat
+  // sebagai utang saldo, pencairan baru ditahan sampai tertutup komisi baru.
+  return { pending, available: Math.max(0, available), deficit: Math.max(0, -available), paid, awaitingTransfer };
 }
 
 // Simulasi AMAN afiliasi level 1 + pencairan ID terkunci.
@@ -224,55 +228,95 @@ export function simulateAffiliateLevel1(input: {
   };
 }
 
-// Dipanggil HANYA dari callback Duitku sukses terverifikasi.
-// Atomik (CAS): callback dobel/bersamaan tidak bisa membuat komisi dobel,
-// dan atribusi first-touch dibaca dari data terbaru saat menulis.
+// Dipanggil HANYA dari callback pembayaran sukses terverifikasi.
+// Outbox: transaksi masuk antrean commissionOutbox dulu (idempoten per
+// merchantOrderId), lalu diproses atomik (CAS). Bila pemrosesan gagal,
+// antrean tetap tersimpan dan dicoba lagi berkala oleh
+// processAffiliateCommissionOutbox, jadi komisi tidak hilang diam-diam
+// hanya karena error sesaat. Komisi dobel tetap mustahil: cek
+// merchantOrderId di dalam mutasi yang sama dengan pembuatan komisi.
+async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
+  const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
+  await mutateStore(pool, (store) => {
+    store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => o.merchantOrderId !== tx.merchantOrderId);
+    if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId))
+      return { save: true, value: null }; // idempotent, antrean dibersihkan
+    const attr = store.attributions[buyer];
+    const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
+    const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code);
+    if (!affiliate || affiliate.status !== 'active') return { save: true, value: null };
+    if (affiliate.email === buyer) {
+      audit(store, 'commission_rejected_self', buyer, tx.merchantOrderId);
+      return { save: true, value: null };
+    }
+    const flagged = Boolean(
+      (attr?.ipHash && affiliate.ipHash && attr.ipHash === affiliate.ipHash) ||
+      (attr?.deviceHash && affiliate.deviceHash && attr.deviceHash === affiliate.deviceHash),
+    );
+    const now = new Date();
+    const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
+    // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli.
+    store.commissions.push({
+      level: 1,
+      recurringCount: priorCount + 1,
+      isRenewal: priorCount > 0,
+      id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+      merchantOrderId: tx.merchantOrderId,
+      affiliateEmail: affiliate.email,
+      buyerEmail: buyer,
+      planId: tx.planId,
+      amount: Math.round(Number(tx.amount)),
+      rate: AFFILIATE_COMMISSION_RATE,
+      commission: Math.floor(Number(tx.amount) * AFFILIATE_COMMISSION_RATE),
+      status: flagged ? 'flagged' : 'pending',
+      createdAt: now.toISOString(),
+      availableAt: new Date(now.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
+    });
+    audit(store, flagged ? 'commission_flagged' : 'commission_pending', affiliate.email, `${tx.merchantOrderId}:recurring-${priorCount + 1}`);
+    return { save: true, value: null };
+  });
+  return true;
+}
+
+export async function processAffiliateCommissionOutbox(pool: any): Promise<number> {
+  let done = 0;
+  try {
+    const store = await loadStore(pool);
+    for (const entry of (store.commissionOutbox || []).slice(0, 50)) {
+      try { await processCommissionTx(pool, entry.tx); done++; }
+      catch (e) {
+        console.error('[affiliate] outbox retry failed', entry.merchantOrderId, e);
+        await mutateStore(pool, (st) => {
+          const o = (st.commissionOutbox || []).find((x: any) => x.merchantOrderId === entry.merchantOrderId);
+          if (o) { o.attempts = (Number(o.attempts) || 0) + 1; o.lastErrorAt = new Date().toISOString(); }
+          return { save: Boolean(o), value: null };
+        }).catch(() => {});
+      }
+    }
+  } catch (e) { console.error('[affiliate] outbox scan failed', e); }
+  return done;
+}
+
 export async function recordAffiliateCommission(pool: any, tx: any) {
   try {
     if (!tx || tx.env === 'compensation' || tx.isCompensation) return;
     if (!PAID_PLANS.has(String(tx.planId)) || !(Number(tx.amount) > 0)) return;
     const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
-    if (!buyer) return;
+    if (!buyer || !tx.merchantOrderId) return;
+    // 1) Masuk outbox dulu (idempoten): jejak persisten sebelum diproses.
     await mutateStore(pool, (store) => {
-      if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId))
-        return { save: false, value: null }; // idempotent
-      const attr = store.attributions[buyer];
-      const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
-      const affiliate: any = Object.values(store.affiliates).find((a: any) => a.code === code);
-      if (!affiliate || affiliate.status !== 'active') return { save: false, value: null };
-      if (affiliate.email === buyer) {
-        audit(store, 'commission_rejected_self', buyer, tx.merchantOrderId);
-        return { save: true, value: null };
-      }
-      // Anti-fraud sinyal sama: IP/device pembeli sama dengan afiliator -> tahan untuk review admin.
-      const flagged = Boolean(
-        (attr?.ipHash && affiliate.ipHash && attr.ipHash === affiliate.ipHash) ||
-        (attr?.deviceHash && affiliate.deviceHash && attr.deviceHash === affiliate.deviceHash),
-      );
-      const now = new Date();
-      const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
-      // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli
-      // (atribusi first-touch pembeli). Rantai ke atas (upline) tidak pernah ditelusuri.
-      store.commissions.push({
-        level: 1,
-        recurringCount: priorCount + 1,
-        isRenewal: priorCount > 0,
-        id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
-        merchantOrderId: tx.merchantOrderId,
-        affiliateEmail: affiliate.email,
-        buyerEmail: buyer,
-        planId: tx.planId,
-        amount: Math.round(Number(tx.amount)),
-        rate: AFFILIATE_COMMISSION_RATE,
-        commission: Math.floor(Number(tx.amount) * AFFILIATE_COMMISSION_RATE),
-        status: flagged ? 'flagged' : 'pending',
-        createdAt: now.toISOString(),
-        availableAt: new Date(now.getTime() + AFFILIATE_HOLD_DAYS * 86400000).toISOString(),
-      });
-      audit(store, flagged ? 'commission_flagged' : 'commission_pending', affiliate.email, `${tx.merchantOrderId}:recurring-${priorCount + 1}`);
+      store.commissionOutbox = store.commissionOutbox || [];
+      if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
+      if (store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId)) return { save: false, value: null };
+      store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: {
+        merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId,
+        amount: Math.round(Number(tx.amount)), affiliateCode: tx.affiliateCode || undefined,
+      }, attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
     });
-  } catch (e) { console.error('[affiliate] record commission failed', e); }
+    // 2) Proses sekarang; gagal = tetap di outbox untuk retry berkala.
+    await processCommissionTx(pool, tx);
+  } catch (e) { console.error('[affiliate] record commission failed, stays in outbox', e); }
 }
 
 // Refund/chargeback/gagal setelah sukses: komisi belum cair dibatalkan.
@@ -293,6 +337,11 @@ export async function cancelAffiliateCommission(pool: any, merchantOrderId: stri
 }
 
 export function registerAffiliateRoutes(app: express.Express, pool: any) {
+  // Retry outbox komisi berkala (60 detik): komisi callback yang gagal
+  // diproses tidak hilang, dicoba lagi sampai berhasil.
+  const outboxTimer = setInterval(() => { processAffiliateCommissionOutbox(pool).catch(() => {}); }, 60000);
+  if (typeof (outboxTimer as any).unref === 'function') (outboxTimer as any).unref();
+  setTimeout(() => { processAffiliateCommissionOutbox(pool).catch(() => {}); }, 15000).unref?.();
   const strict = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
     keyGenerator: (req: any) => ipKeyGenerator(req.ip || ''), message: { success: false, error: 'Terlalu banyak percobaan. Coba lagi nanti.' } });
   const payoutLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
@@ -334,6 +383,13 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       const buyer = String(req.body?.email || '').toLowerCase().trim();
       if (!code || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyer))
         return res.status(400).json({ success: false, error: 'Kode referral atau email tidak valid.' });
+      // Atribusi first-touch tidak bisa diracuni orang lain: hanya pembeli
+      // sendiri (token member sah untuk email itu) yang boleh mengunci
+      // atribusi emailnya. Tahu email orang saja tidak cukup.
+      const buyerAccess = await checkUserAccess(pool, req, buyer);
+      if (!buyerAccess.ok)
+        return res.status(buyerAccess.status).json({ success: false, code: buyerAccess.code,
+          error: 'Atribusi referral hanya bisa dicatat setelah kamu login sebagai member Portal Uang dengan email yang sama.' });
       const result = await mutateStore(pool, (store) => {
         if (store.attributions[buyer])
           return { save: false, value: { alreadyAttributed: true, code: store.attributions[buyer].code } };
@@ -397,6 +453,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         return res.status(401).json({ success: false, error: 'PIN afiliator salah.' });
       };
       const existing = (await loadStore(pool)).affiliates[email];
+      // Klaim PIN pertama & pengikatan kode lama wajib token member sah:
+      // orang lain yang hanya tahu email member tidak bisa membuat PIN
+      // afiliator dan mengunci nomor JargonPayment atas nama member itu.
+      // Login afiliator yang sudah terkunci tetap email + PIN seperti biasa.
+      const needsMemberClaim = !existing || !(existing.codeLocked && isValidJargonPaymentId(existing.code));
+      if (needsMemberClaim) {
+        const memberAccess = await checkUserAccess(pool, req, email);
+        if (!memberAccess.ok)
+          return res.status(memberAccess.status).json({ success: false, code: memberAccess.code, needMemberLogin: true,
+            error: 'Untuk gabung afiliasi pertama kali, login dulu sebagai member Portal Uang di browser ini dengan email yang sama, lalu buat PIN afiliator. Ini mencegah orang lain mengklaim akun afiliasimu.' });
+      }
       let affiliate: any;
       if (!existing) {
         if (!isValidJargonPaymentId(jargonPaymentId))
@@ -613,7 +680,9 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
             error: `ID pencairan terkunci sama dengan kode referral/user ID JargonPayment ${payoutId} dan tidak bisa diganti.` });
         if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
           throw httpError(400, { success: false, error: `Minimal pencairan Rp${AFFILIATE_MIN_PAYOUT.toLocaleString('id-ID')}.` });
-        const { available } = affiliateBalances(store, req.affiliateEmail);
+        const { available, deficit } = affiliateBalances(store, req.affiliateEmail);
+        if (deficit > 0)
+          throw httpError(400, { success: false, error: 'Ada komisi yang dibatalkan setelah pencairan sebelumnya. Pencairan baru ditahan sampai saldo komisi baru menutup selisihnya.' });
         if (amount > available)
           throw httpError(400, { success: false, error: 'Saldo komisi tersedia tidak cukup (komisi masa tahan belum bisa dicairkan).' });
         const created = { id: 'PAY-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
@@ -654,6 +723,7 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         pendingPayoutAmount: store.payouts.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount, 0),
         awaitingTransferPayouts: awaiting.length,
         awaitingTransferAmount: awaiting.reduce((s, p) => s + p.amount, 0),
+        commissionOutboxPending: (store.commissionOutbox || []).length,
       },
       affiliates,
       commissions: store.commissions.map((c) => ({ ...c, affiliateEmail: maskEmail(c.affiliateEmail), buyerEmail: maskEmail(c.buyerEmail), status: commissionState(c) })).reverse(),
@@ -698,6 +768,9 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
     const decision = String(req.body?.decision || '');
     if (!['transferred', 'transfer_failed'].includes(decision))
       return res.status(400).json({ success: false, error: 'Status transfer tidak valid.' });
+    const transferReference = String(req.body?.reference || req.body?.note || '').trim().slice(0, 200);
+    if (decision === 'transferred' && transferReference.length < 3)
+      return res.status(400).json({ success: false, error: 'Isi referensi/bukti transfer saldo JargonPayment dulu sebelum menandai sudah ditransfer.' });
     try {
       const payout = await mutateStore(pool, (store) => {
         const p = store.payouts.find((x) => x.id === req.params.id);
@@ -708,7 +781,8 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
         p.transferStatus = decision;
         p.transferUpdatedAt = new Date().toISOString();
         if (decision === 'transferred') p.transferredAt = p.transferUpdatedAt;
-        p.transferNote = String(req.body?.note || '').slice(0, 200);
+        p.transferNote = transferReference;
+        if (decision === 'transferred') p.transferReference = transferReference;
         audit(store, 'payout_' + decision, 'admin', `${p.payoutId}:${p.amount}`);
         return { save: true, value: { ...p, affiliateEmail: maskEmail(p.affiliateEmail) } };
       });

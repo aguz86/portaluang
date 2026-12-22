@@ -37,7 +37,7 @@ export const AdminAffiliate: React.FC = () => {
       <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[['Total user', s.totalUsers], ['Total afiliator', s.totalAffiliates], ['Total referral', s.totalReferrals],
           ['Total komisi', rp(s.totalCommission)], ['Pencairan pending', s.pendingPayouts], ['Nominal pending', rp(s.pendingPayoutAmount)],
-          ['Menunggu transfer', s.awaitingTransferPayouts ?? 0], ['Nominal menunggu transfer', rp(s.awaitingTransferAmount ?? 0)]]
+          ['Menunggu transfer', s.awaitingTransferPayouts ?? 0], ['Nominal menunggu transfer', rp(s.awaitingTransferAmount ?? 0)], ['Komisi antre retry', s.commissionOutboxPending ?? 0]]
           .map(([label, v]: any) => (
             <div key={label} className="bg-stone-900 border border-stone-800 rounded-2xl p-4">
               <div className="text-xs text-stone-400">{label}</div><div className="font-bold tabular-nums">{v}</div>
@@ -55,7 +55,7 @@ export const AdminAffiliate: React.FC = () => {
                 <button className="px-3 py-2 rounded-lg bg-red-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'rejected' })}>Tolak</button>
               </span>}
               {p.status === 'approved' && p.transferStatus !== 'transferred' && <span className="flex gap-2">
-                <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transferred' })}>Tandai Sudah Ditransfer</button>
+                <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => { const reference = window.prompt('Referensi/bukti transfer saldo JargonPayment:'); if (reference && reference.trim().length >= 3) act(`/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transferred', reference: reference.trim() }); else if (reference !== null) setMsg('Referensi transfer wajib diisi.'); }}>Tandai Sudah Ditransfer</button>
                 <button className="px-3 py-2 rounded-lg bg-amber-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/transfer`, { decision: 'transfer_failed' })}>Transfer Gagal</button>
               </span>}
             </div>))}

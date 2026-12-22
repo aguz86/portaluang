@@ -96,7 +96,8 @@ export default function Affiliate() {
     if (jargonPaymentId && !/^J\d{5}$/.test(jargonPaymentId)) { setMsg('Nomor akun JargonPayment harus format J diikuti 5 digit, contoh J00002.'); return; }
     setBusy('login'); setMsg('');
     try {
-      const d = await apiJson('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const memberToken = localStorage.getItem('auraledger_auth_token') || '';
+      const d = await apiJson('/api/affiliate/session', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(memberToken ? { Authorization: `Bearer ${memberToken}` } : {}) },
         body: JSON.stringify({ email: email.trim(), pin, jargonPaymentId, deviceId: deviceId(), website: honeypot }) });
       if (!d.success) { setMsg(d.error || 'Gagal masuk.'); return; }
       sessionStorage.setItem('affiliate_token', d.token); setToken(d.token); await load(d.token);

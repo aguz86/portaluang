@@ -112,7 +112,9 @@ function AppRoutes() {
         sessionStorage.setItem('pu_affiliate_attributed', '1');
         let deviceId = localStorage.getItem('pu_device_id');
         if (!deviceId) { deviceId = Math.random().toString(36).slice(2); localStorage.setItem('pu_device_id', deviceId); }
-        fetch('/api/affiliate/attribute', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const memberToken = localStorage.getItem('auraledger_auth_token') || '';
+        if (!memberToken) { sessionStorage.removeItem('pu_affiliate_attributed'); }
+        else fetch('/api/affiliate/attribute', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
           body: JSON.stringify({ code: storedRef, email: profile.email, deviceId }) }).catch(() => {});
       }
     } catch {}
