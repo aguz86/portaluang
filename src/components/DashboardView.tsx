@@ -258,7 +258,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Top Hero Row: Cobalt Balance Card + Quick Services Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Royal Cobalt Hero Balance Card */}
-        <div className="lg:col-span-7 relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(37,99,235,0.22)]">
+        <div className="lg:col-span-7 relative overflow-hidden rounded-[1.75rem] bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E3A8A] p-4 min-[400px]:p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(37,99,235,0.22)]">
           {/* Subtle Ambient Highlights */}
           <div className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
           <div className="pointer-events-none absolute -bottom-24 -left-12 w-56 h-56 rounded-full bg-sky-400/15 blur-2xl" />
@@ -267,13 +267,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Top Bar */}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-100/90 text-xs font-medium">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-100/90 text-sm font-medium">
                   <span>Kekayaan Bersih kamu</span>
                   <span className="opacity-50">·</span>
                   <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <h2 className="min-w-0 text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-all">
+                <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 sm:flex sm:flex-wrap">
+                  <h2 className="min-w-0 text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-words">
                     {maskVal(netWorth)}
                   </h2>
                   <button
@@ -285,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                   <div
-                    className="ml-auto min-w-0 w-fit max-w-full sm:max-w-64 rounded-2xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-right shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-sm"
+                    className="col-span-2 justify-self-end min-w-0 w-fit max-w-full sm:col-span-auto sm:ml-auto sm:max-w-64 rounded-2xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-right shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-sm"
                     title={`${displayName} · ${userProfile.email}`}
                   >
                     <p className="truncate text-base font-semibold leading-tight text-white">
@@ -301,7 +301,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleTabNavigate('zero_based', '/app/budget')}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[11px] font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <Calculator className="w-3.5 h-3.5" />
                 <span>
@@ -315,26 +315,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {/* Assets & Monthly Cashflow Summary */}
-            <div className="grid grid-cols-3 gap-2 sm:gap-3 py-3 px-3 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
-              <div className="min-w-0">
-                <p className="text-[11px] text-blue-100/80 font-medium">{t('dash.totalAssets')}</p>
-                <p className="text-sm sm:text-base font-bold text-white tabular-nums truncate mt-0.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2.5 sm:gap-3 py-3 px-3.5 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <p className="text-xs text-blue-100/85 font-medium">{t('dash.totalAssets')}</p>
+                <p className="text-base font-bold text-white tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(totalAssets)}
                 </p>
               </div>
-              <div className="min-w-0 border-l border-white/15 pl-3">
-                <p className="text-[11px] text-blue-100/80 font-medium">{t('common.income')}</p>
-                <p className="text-sm sm:text-base font-bold text-emerald-200 tabular-nums truncate mt-0.5">
+              <div className="min-w-0 border-t border-white/15 pt-2.5 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-3">
+                <p className="text-xs text-blue-100/85 font-medium">{t('common.income')}</p>
+                <p className="text-base font-bold text-emerald-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyIncome, '+')}
                 </p>
               </div>
-              <div className="min-w-0 border-l border-white/15 pl-3">
-                <p className="text-[11px] text-blue-100/80 font-medium">{t('common.expense')}</p>
-                <p className="text-sm sm:text-base font-bold text-rose-200 tabular-nums truncate mt-0.5">
+              <div className="min-w-0 border-t border-l border-white/15 pt-2.5 pl-3 sm:border-t-0 sm:pt-0">
+                <p className="text-xs text-blue-100/85 font-medium">{t('common.expense')}</p>
+                <p className="text-base font-bold text-rose-200 tabular-nums break-words leading-tight mt-0.5">
                   {maskVal(monthlyExpenses, '-')}
                 </p>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => handleTabNavigate('zero_based', '/app/budget')}
+              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-sm font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/25 sm:hidden"
+            >
+              <Calculator className="w-4 h-4 shrink-0" />
+              <span className="min-w-0 break-words text-center">
+                {Math.abs(unassignedCash) < 1
+                  ? 'Semua Dana Terbagi'
+                  : unassignedCash > 0
+                  ? `Belum Dialokasi: ${hideBalances ? '•••' : formatRupiah(unassignedCash)}`
+                  : 'Overbudget'}
+              </span>
+            </button>
 
             {/* 4 Circular Quick Actions (Matches Reference Hero Card) */}
             <div className="grid grid-cols-4 gap-2 sm:gap-4 pt-1">
@@ -421,7 +436,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     >
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-[11px] leading-tight font-semibold text-slate-700 text-center break-words max-w-full">
+                    <span className="text-xs leading-tight font-semibold text-slate-700 text-center break-words max-w-full">
                       {mod.label}
                     </span>
                   </button>
@@ -436,7 +451,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="rounded-2xl bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] p-4 text-white flex items-center justify-between gap-3 cursor-pointer hover:opacity-95 transition-opacity"
           >
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-blue-200 uppercase tracking-wider">
+              <p className="text-xs font-semibold text-blue-200 uppercase tracking-wider">
                 Anggaran Semua Uang Ada Tugasnya
               </p>
               <p className="text-sm font-bold truncate mt-0.5">
@@ -469,15 +484,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Arus Kas Bln Ini</span>
+            <span className="text-xs font-semibold text-slate-500 truncate">Arus Kas Bln Ini</span>
             <div className={`p-1.5 sm:p-2 rounded-xl shrink-0 ${netCashFlow >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
               <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className={`text-base sm:text-xl font-extrabold tabular-nums truncate ${netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+          <div className={`text-base sm:text-xl font-extrabold tabular-nums break-words leading-tight ${netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
             {maskVal(netCashFlow, netCashFlow >= 0 ? '+' : '')}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+          <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">
             Selisih masuk &amp; keluar bulan ini
           </p>
         </div>
@@ -488,13 +503,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Belum Dialokasi</span>
+            <span className="text-xs font-semibold text-slate-500 truncate">Belum Dialokasi</span>
             <div className="p-1.5 sm:p-2 rounded-xl bg-blue-50 text-[#2563EB] shrink-0">
               <Calculator className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
           <div
-            className={`text-base sm:text-xl font-extrabold tabular-nums truncate ${
+            className={`text-base sm:text-xl font-extrabold tabular-nums break-words leading-tight ${
               Math.abs(unassignedCash) < 1
                 ? 'text-emerald-600'
                 : unassignedCash > 0
@@ -504,7 +519,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             {maskVal(unassignedCash)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+          <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">
             {Math.abs(unassignedCash) < 1
               ? 'Semua dana terbagi rapi!'
               : unassignedCash > 0
@@ -519,17 +534,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+            <span className="text-xs font-semibold text-slate-500 truncate">
               Tagihan ({unpaidBills.length})
             </span>
             <div className="p-1.5 sm:p-2 rounded-xl bg-rose-50 text-rose-600 shrink-0">
               <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums truncate">
+          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums break-words leading-tight">
             {maskVal(totalUnpaidBills)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
+          <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">
             {unpaidBills.length > 0 ? 'Jatuh tempo perlu dibayar' : 'Semua tagihan lunas'}
           </p>
         </div>
@@ -540,17 +555,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="bg-white border border-slate-200/80 p-3.5 sm:p-5 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-blue-300 cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+            <span className="text-xs font-semibold text-slate-500 truncate">
               Tabungan ({sinkingFunds.length})
             </span>
             <div className="p-1.5 sm:p-2 rounded-xl bg-emerald-50 text-emerald-600 shrink-0">
               <PiggyBank className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
-          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums truncate">
+          <div className="text-base sm:text-xl font-extrabold text-slate-900 tabular-nums break-words leading-tight">
             {maskVal(totalSinkingSaved)}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5 truncate">
+          <p className="text-xs text-slate-500 mt-1.5 truncate">
             Target {hideBalances ? '••••' : formatRupiah(totalSinkingTarget)}
           </p>
         </div>
@@ -644,7 +659,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }}
                         />
                         <span className="truncate font-medium">{item.name}</span>
-                        <span className="text-[11px] text-slate-400 tabular-nums shrink-0">({pct}%)</span>
+                        <span className="text-xs text-slate-400 tabular-nums shrink-0">({pct}%)</span>
                       </div>
                       <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0 ml-2">
                         {hideBalances ? '••••' : formatRupiah(item.value)}
@@ -770,7 +785,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
-                      <p className="text-[11px] text-slate-500">Jatuh tempo tanggal {b.dueDate}</p>
+                      <p className="text-xs text-slate-500">Jatuh tempo tanggal {b.dueDate}</p>
                     </div>
                     <span className="text-xs font-bold font-mono text-rose-600 tabular-nums shrink-0">
                       {hideBalances ? '••••' : formatRupiah(b.amount)}
