@@ -5,6 +5,7 @@ import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, Ac
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { BudgetGuard } from './BudgetGuard';
 import { BannerSlider } from './BannerSlider';
+import { getUserProfile } from '../utils/subscription';
 import { useLanguage } from '../i18n';
 import {
   TrendingUp,
@@ -78,6 +79,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const { t } = useLanguage();
   const { settings } = useGlobalSettings();
   const aiName = settings.aiName || 'Portal Uang Advisor';
+  const userProfile = getUserProfile();
+  const displayName = userProfile.name?.trim() || userProfile.email;
 
   const [hideBalances, setHideBalances] = useState(false);
   const [chartStyle, setChartStyle] = useState<'area' | 'bar'>('bar');
@@ -269,14 +272,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="relative z-10 flex flex-col justify-between h-full space-y-5 sm:space-y-6">
             {/* Top Bar */}
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-blue-100/90 text-xs font-medium">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-blue-100/90 text-xs font-medium">
                   <span>Kekayaan Bersih Kamu</span>
                   <span className="opacity-50">·</span>
                   <span>{new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</span>
                 </div>
-                <div className="mt-2 flex items-center gap-3">
-                  <h2 className="text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-all">
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h2 className="min-w-0 text-[1.65rem] leading-tight min-[400px]:text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums text-white font-display break-all">
                     {maskVal(netWorth)}
                   </h2>
                   <button
@@ -287,6 +290,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
+                  <div
+                    className="min-w-0 flex-1 basis-44"
+                    title={`${displayName} · ${userProfile.email}`}
+                  >
+                    <p className="truncate text-base font-semibold leading-tight text-white">
+                      {displayName}
+                    </p>
+                    <p className="truncate text-sm leading-tight text-blue-100/90">
+                      {userProfile.email}
+                    </p>
+                  </div>
                 </div>
               </div>
 
