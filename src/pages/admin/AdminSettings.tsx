@@ -96,7 +96,7 @@ export const AdminSettings: React.FC = () => {
     settings.heroSubtitle ||
       'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
   );
-  const [heroFont, setHeroFont] = useState(settings.heroFont || 'Plus Jakarta Sans, sans-serif');
+  const [heroFont, setHeroFont] = useState(settings.heroFont || 'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
 
   const [messages, setMessages] = useState<{ [key: string]: { type: 'success' | 'error'; text: string } }>({});
 
@@ -714,11 +714,10 @@ export const AdminSettings: React.FC = () => {
                 onChange={(e) => setHeroFont(e.target.value)}
                 className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 font-mono text-sm focus:border-indigo-500/50"
               >
-                <option value="'Plus Jakarta Sans', sans-serif">Plus Jakarta Sans (Modern Clean)</option>
-                <option value="'Outfit', sans-serif">Outfit (Tech / Start-up)</option>
+                <option value="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">Inter / System (Notion Clean, Rekomendasi)</option>
+                <option value="ui-serif, 'Iowan Old Style', Palatino, Georgia, serif">Serif Elegan (WordPress Editorial)</option>
                 <option value="ui-sans-serif, system-ui, -apple-system, sans-serif">System Default</option>
-                <option value="'Georgia', serif">Georgia (Serif Klasik)</option>
-                <option value="ui-monospace, monospace">Monospace (Terminal)</option>
+                <option value="ui-monospace, SFMono-Regular, Menlo, monospace">Monospace (Terminal)</option>
               </select>
             </div>
 

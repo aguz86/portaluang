@@ -3,9 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Notion/WordPress-style system typography: no external font download,
+     native rendering on every device, clean and readable at 360px. */
+  --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: "Inter Display", Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, Cambria, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
 /* Custom Scrollbar */
@@ -38,15 +41,47 @@
 
 body {
   font-family: var(--font-sans);
+  line-height: 1.55;
+  letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
 }
 
 h1, h2, h3, h4, h5, h6, .font-display {
   font-family: var(--font-display);
+  letter-spacing: -0.022em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+/* Elegant serif accent (WordPress editorial style) for hero/quote text */
+.font-serif-elegant {
+  font-family: var(--font-serif);
+  letter-spacing: -0.01em;
+}
+
+p, li {
+  text-wrap: pretty;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 /* Tabular figures helper for crisp financial numbers */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+.tabular-nums, table td, input[type="number"] {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+/* Neobrutalism keeps the same readable type, just bolder headings */
+.user-theme-scope[data-user-theme="neobrutalism"] h1,
+.user-theme-scope[data-user-theme="neobrutalism"] h2,
+.user-theme-scope[data-user-theme="neobrutalism"] h3 {
+  letter-spacing: -0.015em;
+  font-weight: 800;
 }
 
 @keyframes fadeIn {

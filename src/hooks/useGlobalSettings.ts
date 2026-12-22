@@ -28,7 +28,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   heroTitle1: 'Tinggalkan Spreadsheet Rumit.',
   heroTitle2Prefix: 'Kuasai Uang Anda dengan ',
   heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Zero-Based Budgeting</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
-  heroFont: 'Plus Jakarta Sans, sans-serif'
+  heroFont: 'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
 };
 
 export const useGlobalSettings = () => {
@@ -60,7 +60,7 @@ export const useGlobalSettings = () => {
           heroTitle1: data.heroTitle1 || DEFAULT_SETTINGS.heroTitle1,
           heroTitle2Prefix: data.heroTitle2Prefix || DEFAULT_SETTINGS.heroTitle2Prefix,
           heroSubtitle: data.heroSubtitle || DEFAULT_SETTINGS.heroSubtitle,
-          heroFont: data.heroFont || DEFAULT_SETTINGS.heroFont,
+          heroFont: /Plus Jakarta|Outfit/.test(data.heroFont || '') ? DEFAULT_SETTINGS.heroFont : (data.heroFont || DEFAULT_SETTINGS.heroFont),
           emailConfigured: Boolean(data.emailConfigured),
           emailOtpEnabled: data.emailOtpEnabled !== false
         };
