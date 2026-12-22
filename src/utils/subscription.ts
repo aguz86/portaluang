@@ -465,9 +465,9 @@ export const getUserProfile = (): UserProfile => {
   }
 
   const sub = getUserSubscription();
-  const email = localStorage.getItem('auraledger_user_id') || 'caksuga86@gmail.com';
+  const email = localStorage.getItem('auraledger_user_id') || '';
   return {
-    name: email.split('@')[0] || 'Caksuga',
+    name: email.split('@')[0] || 'Pengguna',
     email,
     job: 'Pengguna Portal Uang',
     subscription: sub,

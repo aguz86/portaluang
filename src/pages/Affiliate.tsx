@@ -228,7 +228,7 @@ export default function Affiliate() {
               {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi akan muncul setelah pengguna yang kamu ajak membayar langganan dan pembayarannya terverifikasi.</p> :
                 data.commissions.map((c: any) => (
                   <div key={c.id} className="flex justify-between border-b py-2 text-sm">
-                    <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {c.planId} <PaymentStatusBadge status={c.status} label={c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined} />{c.isRenewal ? ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (recurring)` : ' · pembayaran pertama'}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
+                    <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {c.planId} <PaymentStatusBadge status={c.status} label={c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined} />{c.isRenewal ? ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (berulang)` : ' · pembayaran pertama'}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
                   </div>))}
               {data.payouts.map((p: any) => (
                 <div key={p.id} className="flex justify-between border-b py-2 text-sm">
