@@ -1373,7 +1373,7 @@ legacyOwnerProven(legacy, identityKey)) {
       ...snapshot,
       id: generateId('nw'),
     };
-    setNetWorthSnapshots((prev) => [...prev, newSnapshot]);
+    setNetWorthSnapshots((prev) => [...prev.filter((s) => s.date !== newSnapshot.date), newSnapshot]);
   };
 
   const handleDeleteSnapshot = (id: string) => {

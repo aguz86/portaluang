@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { jakartaMonthStr } from '../utils/format';
+import { computeNetWorth } from '../utils/netWorth';
 import { Link, useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
@@ -80,24 +81,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [chartStyle, setChartStyle] = useState<'area' | 'bar'>('bar');
 
   // Core Calculations
-  const investmentValue = useMemo(
-    () => (investments || []).reduce((sum, inv) => {
-      const price = inv.ticker && marketPrices?.[inv.ticker]?.price ? marketPrices[inv.ticker].price : inv.averageBuyPrice;
-      return sum + inv.quantity * price * (inv.category === 'saham' ? 100 : 1);
-    }, 0),
-    [investments, marketPrices]
-  );
-  const totalAssets = useMemo(
-    () => accounts.filter((a) => a.category === 'asset').reduce((sum, a) => sum + a.balance, 0) + investmentValue,
-    [accounts, investmentValue]
-  );
-
-  const totalLiabilities = useMemo(
-    () => accounts.filter((a) => a.category === 'liability').reduce((sum, a) => sum + a.balance, 0),
-    [accounts]
-  );
-
-  const netWorth = totalAssets - totalLiabilities;
+  const { totalAssets, totalLiabilities, netWorth } = useMemo(() => computeNetWorth(accounts, investments || [], marketPrices || {}), [accounts, investments, marketPrices]);
 
   const currentMonth = jakartaMonthStr();
   const monthTransactions = useMemo(

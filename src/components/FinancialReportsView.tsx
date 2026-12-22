@@ -13,7 +13,7 @@ interface FinancialReportsViewProps {
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-const COLORS = ['#2563EB', '#10B981', '#F59E0B', '#6366F1', '#EC4899', '#F43F5E', '#64748B'];
+const COLORS = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B', '#14B8A6'];
 
 export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
   budgetCategories,
@@ -274,6 +274,9 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                         outerRadius={78}
                         paddingAngle={4}
                         dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="46%"
                         stroke="none"
                       >
                         {currentInvestmentValues.map((_, index) => (
@@ -281,10 +284,10 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
                         ))}
                       </Pie>
                       <Tooltip formatter={(val: number) => formatRupiah(val)} contentStyle={tooltipStyle} />
-                      <Legend wrapperStyle={{ fontSize: '12px' }} />
+                      <Legend wrapperStyle={{ fontSize: '12px' }} formatter={(value: string) => { const item = currentInvestmentValues.find((i) => i.name === value); const pct = item && totalCurrentMarketValue > 0 ? Math.round((item.value / totalCurrentMarketValue) * 100) : 0; return `${value} · ${pct}%`; }} />
                     </PieChart>
                   </ResponsiveContainer>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none pb-6">
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none pb-10">
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Total</span>
                     <span className="text-xs font-extrabold text-slate-900 tabular-nums">
                       {formatRupiah(totalCurrentMarketValue)}

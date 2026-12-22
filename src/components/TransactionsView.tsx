@@ -110,7 +110,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     const rows = filteredTransactions
       .filter((t) => t.date >= startDate && t.date <= endDate)
       .map((t) => {
-        const acc = accounts.find((a) => a.id === t.accountId)?.name || t.accountId;
+        const acc = accounts.find((a) => a.id === t.accountId)?.name || 'Dompet';
         return [
           t.date,
           `"${t.payee.replace(/"/g, '""')}"`,
@@ -297,7 +297,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredTransactions.map((tx) => {
-                  const accName = accounts.find((a) => a.id === tx.accountId)?.name || tx.accountId;
+                  const accName = accounts.find((a) => a.id === tx.accountId)?.name || 'Dompet';
                   const isIncome = tx.type === 'income';
                   const isTransfer = tx.type === 'transfer';
 
