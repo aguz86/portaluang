@@ -28,24 +28,16 @@ const botMessageLog = new Map<string, { id: number; at: number }[]>();
 const scheduledDeletions: { chatId: string; messageId: number; dueAt: number }[] = [];
 const autoCleanChats = new Map<string, boolean>();
 
+// Displayed bot commands: user essentials only. Admin work stays in the web
+// admin dashboard; no admin feature is exposed to regular Telegram users.
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Mulai bot & hubungkan akun Portal Uang' },
-  { command: 'menu', description: 'Buka menu lengkap semua fitur akun' },
-  { command: 'ringkasan', description: 'Ringkasan saldo, aset, & arus kas' },
-  { command: 'transaksi', description: 'Riwayat transaksi & info upload struk' },
-  { command: 'akun', description: 'Daftar dompet, rekening, & hutang' },
-  { command: 'anggaran', description: 'Zero-Based Budgeting bulan ini' },
-  { command: 'tagihan', description: 'Daftar & bayar tagihan rutin' },
-  { command: 'tabungan', description: 'Progres & top-up Pos Tabungan' },
-  { command: 'investasi', description: 'Portofolio investasi Anda' },
-  { command: 'gajian', description: 'Aturan & eksekusi alokasi gajian' },
-  { command: 'kekayaan', description: 'Pelacak & snapshot kekayaan bersih' },
-  { command: 'laporan', description: 'Laporan arus kas & pengeluaran' },
-  { command: 'ai', description: 'Konsultasi AI Financial Advisor' },
-  { command: 'pengingat', description: 'Kelola pengingat harian Telegram' },
-  { command: 'profil', description: 'Info akun & status langganan' },
+  { command: 'menu', description: 'Menu utama bot' },
+  { command: 'ringkasan', description: 'Ringkasan saldo & arus kas' },
+  { command: 'transaksi', description: 'Riwayat transaksi & cara kirim foto struk' },
+  { command: 'pengingat', description: 'Pengingat & auto bersihkan chat 30 menit' },
   { command: 'status', description: 'Cek status keterhubungan Telegram' },
-  { command: 'bantuan', description: 'Panduan lengkap perintah bot' },
+  { command: 'bantuan', description: 'Panduan bot' },
 ];
 
 const escapeHtml = (value: any): string =>
@@ -193,34 +185,16 @@ const isManualTextTransactionAttempt = (rawText: string, command: string): boole
 
 const MAIN_MENU_KEYBOARD = {
   inline_keyboard: [
+    [{ text: '🧾 Kirim Foto Struk', callback_data: 'menu:transaksi' }],
     [
       { text: '📊 Ringkasan', callback_data: 'menu:ringkasan' },
-      { text: '💳 Rekening & Hutang', callback_data: 'menu:akun' },
+      { text: '🧾 Transaksi', callback_data: 'menu:transaksi' },
     ],
     [
-      { text: '🎯 Zero-Based Budget', callback_data: 'menu:anggaran' },
-      { text: '🧾 Transaksi & Struk', callback_data: 'menu:transaksi' },
+      { text: '🧹 Pengaturan Chat', callback_data: 'menu:pengingat' },
+      { text: '👤 Profil & Paket', callback_data: 'menu:profil' },
     ],
-    [
-      { text: '📅 Tagihan Rutin', callback_data: 'menu:tagihan' },
-      { text: '🐷 Pos Tabungan', callback_data: 'menu:tabungan' },
-    ],
-    [
-      { text: '📈 Investasi', callback_data: 'menu:investasi' },
-      { text: '💰 Alokasi Gajian', callback_data: 'menu:gajian' },
-    ],
-    [
-      { text: '💎 Kekayaan Bersih', callback_data: 'menu:kekayaan' },
-      { text: '📑 Laporan Bulanan', callback_data: 'menu:laporan' },
-    ],
-    [
-      { text: '🤖 Tanya AI Advisor', callback_data: 'menu:ai' },
-      { text: '🔔 Pengingat Harian', callback_data: 'menu:pengingat' },
-    ],
-    [
-      { text: '👤 Info Profil & Paket', callback_data: 'menu:profil' },
-      { text: '📖 Panduan Bot', callback_data: 'menu:bantuan' },
-    ],
+    [{ text: '📖 Panduan', callback_data: 'menu:bantuan' }],
   ],
 };
 
@@ -1231,7 +1205,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               botInfo.token,
               chatId,
               messageId,
-              `📱 <b>MENU LENGKAP PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b> (<code>${escapeHtml(linked.userId)}</code>)\n\nPilih fitur di bawah ini atau kirim <b>FOTO STRUK</b> langsung untuk mencatat transaksi:`,
+              `💚 <b>PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b>\n\n✅ Kirim <b>foto struk</b> untuk catat transaksi\n✅ Konfirmasi kategori sebelum tersimpan\n✅ Cek ringkasan &amp; atur auto-bersih chat`,
               MAIN_MENU_KEYBOARD
             );
             return res.status(200).json({ ok: true });
@@ -1320,11 +1294,14 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               botInfo.token,
               chatId,
               messageId,
-              `📖 <b>PANDUAN BOT PORTAL UANG</b>\n\n` +
-                `• 📸 <b>Catat Transaksi:</b> Kirim <b>FOTO STRUK</b> langsung (input teks manual dinonaktifkan).\n` +
-                `• /menu — Buka hub semua fitur web di Telegram.\n` +
-                `• /ringkasan, /akun, /anggaran, /tagihan, /tabungan, /investasi, /gajian, /kekayaan, /laporan, /ai, /pengingat, /profil\n\n` +
-                `🔒 <i>Perpanjang paket, ganti password, dan ganti email hanya dapat dilakukan di website.</i>`,
+              `📖 <b>PANDUAN BOT</b>\n\n` +
+                `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
+                `✅ Setujui atau ganti kategori/subkategori\n` +
+                `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
+                `✅ /ringkasan — saldo &amp; arus kas\n` +
+                `✅ /transaksi — riwayat terbaru\n` +
+                `✅ /pengingat — pengingat &amp; auto-bersih chat\n\n` +
+                `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`,
               { inline_keyboard: [BACK_TO_MENU_ROW] }
             );
             return res.status(200).json({ ok: true });
@@ -1845,7 +1822,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
               `1. Buka aplikasi web <a href="${appBaseUrl}">Portal Uang</a>\n` +
               `2. Masuk ke menu <b>Pengaturan</b>\n` +
               `3. Klik tombol <b>Hubungkan Telegram</b>\n\n` +
-              `Jika sudah terhubung, ketik /menu untuk membuka semua fitur.`
+              `Jika sudah terhubung, ketik /menu atau kirim foto struk.`
           );
           return res.status(200).json({ ok: true });
         }
@@ -1961,7 +1938,7 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `📱 <b>MENU LENGKAP PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b> (<code>${escapeHtml(linked.userId)}</code>)\n\nPilih modul di bawah atau langsung kirim <b>FOTO STRUK</b> untuk mencatat transaksi:`,
+          `💚 <b>PORTAL UANG</b>\nHalo <b>${escapeHtml(firstName)}</b>\n\n✅ Kirim <b>foto struk</b> untuk catat transaksi\n✅ Konfirmasi kategori sebelum tersimpan\n✅ Cek ringkasan &amp; atur auto-bersih chat`,
           MAIN_MENU_KEYBOARD
         );
         return res.status(200).json({ ok: true });
@@ -2072,23 +2049,16 @@ ${caption ? `\nCatatan pengirim: "${caption}"` : ''}`;
         await sendReply(
           botInfo.token,
           chatId,
-          `📖 <b>PANDUAN LENGKAP BOT PORTAL UANG</b>\n\n` +
-            `• /menu — Buka hub tombol semua fitur akun\n` +
-            `• 📸 <b>Kirim Foto Struk</b> — Satu-satunya cara mencatat transaksi di bot\n` +
-            `• /ringkasan — Dashboard saldo, kas, &amp; net worth\n` +
-            `• /akun — Daftar dompet, bank, &amp; hutang\n` +
-            `• /anggaran — Zero-Based Budgeting bulan ini\n` +
-            `• /transaksi — Lihat riwayat transaksi terbaru\n` +
-            `• /tagihan — Lihat &amp; bayar/lunas tagihan rutin\n` +
-            `• /tabungan — Cek &amp; top-up Sinking Funds\n` +
-            `• /investasi — Lihat portofolio investasi\n` +
-            `• /gajian — Lihat &amp; eksekusi aturan gajian\n` +
-            `• /kekayaan — Pelacak &amp; snapshot kekayaan bersih\n` +
-            `• /laporan — Laporan keuangan bulanan\n` +
-            `• /ai &lt;pertanyaan&gt; — Konsultasi AI Financial Advisor\n` +
-            `• /pengingat — Kelola pengingat harian\n` +
-            `• /profil — Info profil &amp; status paket\n\n` +
-            `🔒 <i>Demi keamanan, perpanjang paket, ganti password, dan ganti email hanya tersedia di website Portal Uang.</i>`,
+          `📖 <b>PANDUAN BOT</b>\n\n` +
+            `✅ 📸 Kirim <b>foto struk</b> untuk catat transaksi\n` +
+            `✅ Setujui atau ganti kategori/subkategori\n` +
+            `✅ Tap <b>Simpan</b> untuk konfirmasi manual\n` +
+            `✅ /menu — menu utama\n` +
+            `✅ /ringkasan — saldo &amp; arus kas\n` +
+            `✅ /transaksi — riwayat terbaru\n` +
+            `✅ /pengingat — pengingat &amp; auto-bersih chat 30 menit\n` +
+            `✅ /status — status keterhubungan\n\n` +
+            `🔒 <i>Fitur admin, perpanjang paket, ganti password/email hanya di website.</i>`,
           MAIN_MENU_KEYBOARD
         );
         return res.status(200).json({ ok: true });
