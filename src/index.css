@@ -120,14 +120,15 @@ button, input, select, textarea {
 
 /* Hero headline typing cursor: absolute so words never shift layout */
 .hero-type-cursor {
+  visibility: visible;
   position: absolute;
-  right: -0.16em;
-  top: 0.12em;
-  width: 0.07em;
+  right: -0.18em;
+  top: 0.1em;
+  width: 0.09em;
   height: 0.82em;
   border-radius: 999px;
   background: #2563eb;
-  animation: heroTypeBlink 0.85s steps(1) infinite;
+  animation: heroTypeBlink 0.9s steps(1) infinite;
 }
 
 @keyframes heroTypeBlink {
@@ -135,11 +136,7 @@ button, input, select, textarea {
   56%, 100% { opacity: 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hero-type-cursor {
-    display: none;
-  }
-}
+/* Kursor ketik hero selalu tampil agar efek mengetik terlihat live. */
 
 /* Front-page running text: clean strip below the header */
 .running-text {

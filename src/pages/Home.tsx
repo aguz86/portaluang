@@ -6,6 +6,7 @@ import { LandingLayout } from "../components/LandingLayout";
 import { BannerSlider } from "../components/BannerSlider";
 import { RunningText } from "../components/RunningText";
 import { RatingDistribution, RatingDistributionData } from "../components/RatingDistribution";
+import { useSiteSettings, clampHeroTypingSpeed } from "../hooks/useSiteSettings";
 import {
   ArrowRight,
   Zap,
@@ -24,73 +25,76 @@ import {
   Camera,
 } from "lucide-react";
 
-type HeroWord = { text: string; tone: "plain" | "green" | "blue"; line: 1 | 2 };
+type HeroWord = { text: string; tone: "plain" | "green" | "red" | "blue"; line: 1 | 2 };
 
-function TypedHeroTitle({ title1, title2Prefix, appName }: { title1: string; title2Prefix: string; appName: string }) {
+export const HERO_TITLE_1 = "Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,";
+export const HERO_TITLE_2_PREFIX = "kuasai laporan keuanganmu dengan ";
+
+function TypedHeroTitle({ title1, title2Prefix, appName, speedMs }: { title1: string; title2Prefix: string; appName: string; speedMs: number }) {
+  // Mengetik teks per teks: frasa highlight tampil sebagai satu teks utuh,
+  // kata lain satu per satu, kursor kedip mengikuti teks terakhir.
+  const tokenize = (text: string) =>
+    text.trim().match(/spreadsheet rumit|aplikasi berat penuh iklan|laporan keuanganmu|\S+/gi) || [];
   const words: HeroWord[] = [
-    ...title1.trim().split(/\s+/).filter(Boolean).map((text): HeroWord => ({
+    ...tokenize(title1).map((text): HeroWord => ({
       text,
-      tone: /^(spreadsheet|rumit)[.!?]*$/i.test(text) ? "green" : "plain",
+      tone: /^spreadsheet rumit[.,!?]*$/i.test(text)
+        ? "green"
+        : /^aplikasi berat penuh iklan[.,!?]*$/i.test(text)
+          ? "red"
+          : "plain",
       line: 1,
     })),
-    ...title2Prefix.trim().split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
+    ...tokenize(title2Prefix).map((text): HeroWord => ({ text, tone: "plain", line: 2 })),
     ...`${appName.trim()}.`.split(/\s+/).filter(Boolean).map((text): HeroWord => ({ text, tone: "blue", line: 2 })),
   ];
   const [visibleCount, setVisibleCount] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const speed = clampHeroTypingSpeed(speedMs);
 
+  // Efek ketik kata demi kata mulai segera dan selalu jalan (kecepatan
+  // diatur admin di Pengaturan Situs, berlaku live lewat polling).
   useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReducedMotion(query.matches);
-    update();
-    query.addEventListener?.("change", update);
-    return () => query.removeEventListener?.("change", update);
-  }, []);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      setVisibleCount(words.length);
-      return;
-    }
     let count = 0;
     let timer: number;
     const tick = () => {
       count += 1;
       setVisibleCount(count);
       if (count < words.length) {
-        timer = window.setTimeout(tick, 430);
+        timer = window.setTimeout(tick, speed);
       } else {
         timer = window.setTimeout(() => {
           count = 0;
           setVisibleCount(0);
-          timer = window.setTimeout(tick, 650);
-        }, 3200);
+          timer = window.setTimeout(tick, Math.max(240, speed));
+        }, 2600);
       }
     };
-    timer = window.setTimeout(tick, 350);
+    timer = window.setTimeout(tick, 120);
     return () => window.clearTimeout(timer);
-    // Restart only when the headline text itself changes.
+    // Restart only when the headline text or admin speed changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title1, title2Prefix, appName, reducedMotion]);
+  }, [title1, title2Prefix, appName, speed]);
 
   const fullText = `${title1} ${title2Prefix}${appName}.`;
   return (
     <span aria-label={fullText}>
       <span aria-hidden="true">
         {words.map((word, index) => {
-          const visible = reducedMotion || index < visibleCount;
-          const isCurrent = !reducedMotion && index === visibleCount - 1;
+          const visible = index < visibleCount;
+          const isCurrent = index === Math.max(0, visibleCount - 1);
           const highlight =
             word.tone === "green"
               ? { backgroundColor: "#BBF7D0", color: "#14532D" }
-              : word.tone === "blue"
+              : word.tone === "red"
+                ? { backgroundColor: "#FECACA", color: "#7F1D1D" }
+                : word.tone === "blue"
                 ? { backgroundColor: "#2563EB", color: "#FFFFFF" }
                 : undefined;
           return (
             <React.Fragment key={`${word.line}-${index}-${word.text}`}>
               {index > 0 && word.line !== words[index - 1].line ? <br /> : index > 0 ? " " : null}
               <span
-                className="relative inline-block rounded-[0.18em] px-[0.14em] -mx-[0.04em]"
+                className="relative rounded-[0.18em] px-[0.14em] -mx-[0.04em] [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
                 style={{
                   ...highlight,
                   visibility: visible ? "visible" : "hidden",
@@ -99,7 +103,7 @@ function TypedHeroTitle({ title1, title2Prefix, appName }: { title1: string; tit
                 }}
               >
                 {word.text}
-                {isCurrent && <span className="hero-type-cursor" />}
+                {isCurrent && <span className="hero-type-cursor" aria-hidden="true" />}
               </span>
             </React.Fragment>
           );
@@ -250,8 +254,9 @@ export default function Home() {
     },
   ];
 
-  const heroTitle1 = settings.heroTitle1 || "Tinggalkan Spreadsheet Rumit.";
-  const heroTitle2Prefix = settings.heroTitle2Prefix || "Kuasai uangmu dengan ";
+  const siteSettings = useSiteSettings();
+  const heroTitle1 = settings.heroTitle1 || HERO_TITLE_1;
+  const heroTitle2Prefix = settings.heroTitle2Prefix || HERO_TITLE_2_PREFIX;
 
   return (
     <LandingLayout>
@@ -278,11 +283,11 @@ export default function Home() {
           <h1
             className="font-display font-extrabold text-slate-900 tracking-tight leading-[1.12] max-w-4xl mx-auto mb-5"
             style={{
-              fontSize: "clamp(2.1rem, 4.5vw, 3.65rem)",
+              fontSize: "clamp(1.85rem, 4.2vw, 3.4rem)",
               fontFamily: settings.heroFont || undefined,
             }}
           >
-            <TypedHeroTitle title1={heroTitle1} title2Prefix={heroTitle2Prefix} appName={settings.appName} />
+            <TypedHeroTitle title1={heroTitle1} title2Prefix={heroTitle2Prefix} appName={settings.appName} speedMs={siteSettings.heroTypingSpeedMs} />
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed mb-8">

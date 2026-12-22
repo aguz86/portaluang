@@ -21,13 +21,26 @@ export type SiteSettings = {
   contactEmail: string;
   address: string;
   socials: SocialLink[];
+  /** Jeda antar kata efek ketik hero (ms), diatur admin. */
+  heroTypingSpeedMs: number;
 };
+
+export const HERO_TYPING_SPEED_DEFAULT_MS = 380;
+export const HERO_TYPING_SPEED_MIN_MS = 120;
+export const HERO_TYPING_SPEED_MAX_MS = 1200;
+
+export function clampHeroTypingSpeed(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return HERO_TYPING_SPEED_DEFAULT_MS;
+  return Math.min(HERO_TYPING_SPEED_MAX_MS, Math.max(HERO_TYPING_SPEED_MIN_MS, n));
+}
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   tagline: 'Uang tenang, keputusan jelas',
   contactEmail: 'support@portaluang.id',
   address: 'Jakarta, Indonesia',
   socials: SOCIAL_PLATFORMS.map((platform) => ({ platform, url: '', active: false })),
+  heroTypingSpeedMs: HERO_TYPING_SPEED_DEFAULT_MS,
 };
 
 const cleanText = (value: unknown, max: number) =>
@@ -75,7 +88,7 @@ export function sanitizeSiteSettings(input: any): { settings: SiteSettings } | {
     socials.push({ platform, url, active });
   }
 
-  return { settings: { tagline, contactEmail, address, socials } };
+  return { settings: { tagline, contactEmail, address, socials, heroTypingSpeedMs: clampHeroTypingSpeed(input?.heroTypingSpeedMs) } };
 }
 
 async function loadSiteSettings(pool: any): Promise<SiteSettings> {
@@ -159,7 +172,7 @@ export function registerSiteSettingsRoutes(app: express.Express, pool: any) {
       res.json({
         success: true,
         settings: clean.settings,
-        message: 'Pengaturan situs tersimpan dan langsung tampil di footer dan halaman kontak.',
+        message: 'Pengaturan situs tersimpan dan langsung tampil di footer, halaman kontak, dan kecepatan ketik hero.',
       });
     } catch (err) {
       console.error('Admin save site settings error:', err);

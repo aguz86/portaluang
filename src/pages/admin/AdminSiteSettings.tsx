@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Check, Eye, EyeOff, Globe, Loader2, Mail, MapPin, Save,
+  Check, Eye, EyeOff, Globe, Keyboard, Loader2, Mail, MapPin, Save,
 } from 'lucide-react';
 import {
-  SOCIAL_PLATFORM_LABELS, type SiteSettings, type SocialPlatform,
+  SOCIAL_PLATFORM_LABELS, clampHeroTypingSpeed, HERO_TYPING_SPEED_DEFAULT_MS,
+  HERO_TYPING_SPEED_MAX_MS, HERO_TYPING_SPEED_MIN_MS,
+  type SiteSettings, type SocialPlatform,
 } from '../../hooks/useSiteSettings';
 import { SocialIcons } from '../../components/SocialIcons';
 
@@ -29,7 +31,10 @@ const EMPTY: SiteSettings = {
   contactEmail: '',
   address: '',
   socials: PLATFORMS.map((platform) => ({ platform, url: '', active: false })),
+  heroTypingSpeedMs: HERO_TYPING_SPEED_DEFAULT_MS,
 };
+
+const HERO_PREVIEW_WORDS = 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan, kuasai laporan keuanganmu dengan Portal Uang.'.split(' ');
 
 export const AdminSiteSettings: React.FC = () => {
   const [settings, setSettings] = useState<SiteSettings>(EMPTY);
@@ -41,6 +46,21 @@ export const AdminSiteSettings: React.FC = () => {
 
   const dirty = useMemo(() => JSON.stringify(settings) !== savedSnapshot, [settings, savedSnapshot]);
   const activeSocials = settings.socials.filter((s) => s.active && s.url.trim());
+  const [previewCount, setPreviewCount] = useState(0);
+  const previewSpeed = clampHeroTypingSpeed(settings.heroTypingSpeedMs);
+
+  useEffect(() => {
+    let count = 0;
+    let timer: number;
+    const tick = () => {
+      count += 1;
+      setPreviewCount(count);
+      timer = window.setTimeout(tick, count < HERO_PREVIEW_WORDS.length ? previewSpeed : 2600);
+      if (count >= HERO_PREVIEW_WORDS.length) count = 0;
+    };
+    timer = window.setTimeout(tick, 120);
+    return () => window.clearTimeout(timer);
+  }, [previewSpeed]);
 
   const load = async () => {
     setLoading(true); setError('');
@@ -53,6 +73,7 @@ export const AdminSiteSettings: React.FC = () => {
       const loaded: SiteSettings = {
         ...EMPTY,
         ...data.settings,
+        heroTypingSpeedMs: clampHeroTypingSpeed(data.settings.heroTypingSpeedMs),
         socials: PLATFORMS.map((platform) => {
           const found = (data.settings.socials || []).find((s: any) => s.platform === platform);
           return { platform, url: found?.url || '', active: Boolean(found?.active) };
@@ -102,7 +123,7 @@ export const AdminSiteSettings: React.FC = () => {
             <Globe className="h-6 w-6 text-rose-400" /> Pengaturan Situs
           </h1>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-stone-400">
-            Tagline web, email kontak, alamat, dan link icon sosmed footer. Tampil di halaman kontak
+            Tagline web, email kontak, alamat, link icon sosmed footer, dan kecepatan ketik hero. Tampil di halaman kontak
             dan footer, perubahan langsung tampil ke pengguna tanpa reload. Menu ini tidak menampilkan
             saldo pengguna mana pun.
           </p>
@@ -186,6 +207,80 @@ export const AdminSiteSettings: React.FC = () => {
                   placeholder="Jakarta, Indonesia"
                 />
               </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-800 bg-stone-900/60 p-4">
+            <h2 className="mb-1 flex items-center gap-2 text-sm font-extrabold text-white">
+              <Keyboard className="h-4 w-4 text-rose-400" /> Kecepatan Ketik Hero
+            </h2>
+            <p className="mb-3 text-xs leading-relaxed text-stone-400">
+              Jeda munculnya tiap kata di judul halaman depan. Makin kecil makin cepat.
+              Batas aman {HERO_TYPING_SPEED_MIN_MS}–{HERO_TYPING_SPEED_MAX_MS} milidetik per kata,
+              bawaan {HERO_TYPING_SPEED_DEFAULT_MS}. Tersimpan di Supabase dan berlaku live
+              tanpa deploy, paling lama sekitar 20 detik di tab pengguna yang terbuka.
+            </p>
+            <div className="rounded-2xl bg-white p-4 text-slate-900">
+              <p className="min-h-[3.5rem] text-lg font-extrabold leading-snug sm:text-xl" aria-label={HERO_PREVIEW_WORDS.join(' ')}>
+                {HERO_PREVIEW_WORDS.map((word, i) => (
+                  <span key={i} style={{ visibility: i < previewCount ? 'visible' : 'hidden' }}>
+                    {word}{' '}
+                    {i === Math.max(0, previewCount - 1) && (
+                      <span className="ml-0.5 inline-block h-[1em] w-[3px] animate-pulse rounded bg-[#2563EB] align-[-0.12em]" aria-hidden="true" />
+                    )}
+                  </span>
+                ))}
+              </p>
+              <p className="mt-2 text-xs font-medium text-slate-500">
+                Pratinjau langsung pada {previewSpeed} milidetik per kata
+                ({(1000 / previewSpeed).toFixed(1)} kata per detik).
+              </p>
+            </div>
+            <div className="mt-4 grid items-end gap-3 sm:grid-cols-[1fr_170px]">
+              <div>
+                <label className={labelClass} htmlFor="hero-typing-speed">
+                  Kecepatan ketik hero: {previewSpeed} milidetik per kata
+                </label>
+                <input
+                  id="hero-typing-speed" type="range" className="w-full accent-rose-500"
+                  min={HERO_TYPING_SPEED_MIN_MS} max={HERO_TYPING_SPEED_MAX_MS} step={20}
+                  value={previewSpeed}
+                  onChange={(e) => setSettings({ ...settings, heroTypingSpeedMs: clampHeroTypingSpeed(e.target.value) })}
+                />
+                <div className="flex justify-between text-[11px] text-stone-500">
+                  <span>{HERO_TYPING_SPEED_MIN_MS} cepat</span>
+                  <span>{HERO_TYPING_SPEED_DEFAULT_MS} bawaan</span>
+                  <span>{HERO_TYPING_SPEED_MAX_MS} lambat</span>
+                </div>
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="hero-typing-speed-number">Milidetik per kata</label>
+                <input
+                  id="hero-typing-speed-number" type="number" className={inputClass}
+                  min={HERO_TYPING_SPEED_MIN_MS} max={HERO_TYPING_SPEED_MAX_MS} step={20}
+                  value={settings.heroTypingSpeedMs}
+                  onChange={(e) => setSettings({ ...settings, heroTypingSpeedMs: clampHeroTypingSpeed(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {[
+                { label: 'Cepat 200', value: 200 },
+                { label: 'Bawaan 380', value: 380 },
+                { label: 'Santai 650', value: 650 },
+                { label: 'Lambat 1000', value: 1000 },
+              ].map((preset) => (
+                <button
+                  key={preset.value} type="button"
+                  onClick={() => setSettings({ ...settings, heroTypingSpeedMs: preset.value })}
+                  aria-pressed={previewSpeed === preset.value}
+                  className={`min-h-[40px] rounded-xl px-3 text-xs font-bold ${
+                    previewSpeed === preset.value ? 'bg-rose-500 text-stone-950' : 'bg-stone-800 text-stone-200'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </section>
 

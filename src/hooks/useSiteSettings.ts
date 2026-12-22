@@ -16,6 +16,17 @@ export interface SiteSettings {
   contactEmail: string;
   address: string;
   socials: SocialLink[];
+  heroTypingSpeedMs: number;
+}
+
+export const HERO_TYPING_SPEED_DEFAULT_MS = 380;
+export const HERO_TYPING_SPEED_MIN_MS = 120;
+export const HERO_TYPING_SPEED_MAX_MS = 1200;
+
+export function clampHeroTypingSpeed(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return HERO_TYPING_SPEED_DEFAULT_MS;
+  return Math.min(HERO_TYPING_SPEED_MAX_MS, Math.max(HERO_TYPING_SPEED_MIN_MS, n));
 }
 
 export const SOCIAL_PLATFORM_LABELS: Record<SocialPlatform, string> = {
@@ -36,12 +47,14 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   contactEmail: 'support@portaluang.id',
   address: 'Jakarta, Indonesia',
   socials: [],
+  heroTypingSpeedMs: HERO_TYPING_SPEED_DEFAULT_MS,
 };
 
 /**
  * Pengaturan situs dari server (tagline, email kontak, alamat, sosmed
- * footer) yang dikontrol admin di /admin/site-settings. Polling ringan
- * 60 detik + saat tab fokus agar perubahan admin tampil realtime.
+ * footer, kecepatan ketik hero) yang dikontrol admin di
+ * /admin/site-settings. Polling ringan 20 detik + saat tab fokus agar
+ * perubahan admin tampil live tanpa deploy/reload.
  */
 export function useSiteSettings(): SiteSettings {
   const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
@@ -58,6 +71,7 @@ export function useSiteSettings(): SiteSettings {
             contactEmail: data.settings.contactEmail || DEFAULT_SITE_SETTINGS.contactEmail,
             address: data.settings.address || DEFAULT_SITE_SETTINGS.address,
             socials: Array.isArray(data.settings.socials) ? data.settings.socials : [],
+            heroTypingSpeedMs: clampHeroTypingSpeed(data.settings.heroTypingSpeedMs),
           });
         }
       } catch { /* abaikan, tetap pakai bawaan */ }
@@ -65,7 +79,7 @@ export function useSiteSettings(): SiteSettings {
     load();
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') load();
-    }, 60_000);
+    }, 20_000);
     const onFocus = () => load();
     window.addEventListener('focus', onFocus);
     return () => {

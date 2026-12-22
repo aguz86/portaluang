@@ -17,6 +17,15 @@ export interface GlobalSettings {
   emailOtpEnabled?: boolean;
 }
 
+// Judul hero lama bawaan dimigrasi ke teks baru Sam; judul kustom admin
+// yang berbeda tidak disentuh.
+const OLD_HERO_TITLES = ['Tinggalkan Spreadsheet Rumit.', 'Tinggalkan spreadsheet rumit.'];
+const OLD_HERO_PREFIXES = ['Kuasai uangmu dengan ', 'Kuasai Uang Anda dengan ', 'Kuasai uang Anda dengan '];
+export function migrateHeroTitle(value: unknown, fallback: string, oldValues: string[]): string {
+  const text = typeof value === 'string' ? value : '';
+  return !text || oldValues.includes(text) ? fallback : text;
+}
+
 const DEFAULT_SETTINGS: GlobalSettings = {
   appName: "Portal Uang",
   supportEmail: "support@portaluang.id",
@@ -25,8 +34,8 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   aiRoleTitle: "AI Wealth Strategist",
   aiTone: "professional_supportive",
   aiSystemPrompt: "",
-  heroTitle1: 'Tinggalkan Spreadsheet Rumit.',
-  heroTitle2Prefix: 'Kuasai uangmu dengan ',
+  heroTitle1: 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,',
+  heroTitle2Prefix: 'kuasai laporan keuanganmu dengan ',
   heroSubtitle: 'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Terencanaing</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.',
   heroFont: '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 };
@@ -36,7 +45,13 @@ export const useGlobalSettings = () => {
     try {
       const stored = localStorage.getItem('auraledger_global_settings');
       if (stored) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(stored) };
+        const parsed = JSON.parse(stored);
+        return {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          heroTitle1: migrateHeroTitle(parsed.heroTitle1, DEFAULT_SETTINGS.heroTitle1!, OLD_HERO_TITLES),
+          heroTitle2Prefix: migrateHeroTitle(parsed.heroTitle2Prefix, DEFAULT_SETTINGS.heroTitle2Prefix!, OLD_HERO_PREFIXES),
+        };
       }
     } catch (e) {
       console.error(e);
@@ -57,8 +72,8 @@ export const useGlobalSettings = () => {
           aiRoleTitle: data.aiRoleTitle || DEFAULT_SETTINGS.aiRoleTitle,
           aiTone: data.aiTone || DEFAULT_SETTINGS.aiTone,
           aiSystemPrompt: data.aiSystemPrompt || DEFAULT_SETTINGS.aiSystemPrompt,
-          heroTitle1: data.heroTitle1 || DEFAULT_SETTINGS.heroTitle1,
-          heroTitle2Prefix: data.heroTitle2Prefix || DEFAULT_SETTINGS.heroTitle2Prefix,
+          heroTitle1: migrateHeroTitle(data.heroTitle1, DEFAULT_SETTINGS.heroTitle1!, OLD_HERO_TITLES),
+          heroTitle2Prefix: migrateHeroTitle(data.heroTitle2Prefix, DEFAULT_SETTINGS.heroTitle2Prefix!, OLD_HERO_PREFIXES),
           heroSubtitle: data.heroSubtitle || DEFAULT_SETTINGS.heroSubtitle,
           heroFont: /Plus Jakarta|Outfit|Inter/.test(data.heroFont || '') ? DEFAULT_SETTINGS.heroFont : (data.heroFont || DEFAULT_SETTINGS.heroFont),
           emailConfigured: Boolean(data.emailConfigured),

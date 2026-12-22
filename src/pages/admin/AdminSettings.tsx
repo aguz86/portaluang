@@ -90,8 +90,8 @@ export const AdminSettings: React.FC = () => {
   }, [settings]);
 
   // Hero Section Settings
-  const [heroTitle1, setHeroTitle1] = useState(settings.heroTitle1 || 'Tinggalkan Spreadsheet Rumit.');
-  const [heroTitle2Prefix, setHeroTitle2Prefix] = useState(settings.heroTitle2Prefix || 'Kuasai uangmu dengan ');
+  const [heroTitle1, setHeroTitle1] = useState(settings.heroTitle1 || 'Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,');
+  const [heroTitle2Prefix, setHeroTitle2Prefix] = useState(settings.heroTitle2Prefix || 'kuasai laporan keuanganmu dengan ');
   const [heroSubtitle, setHeroSubtitle] = useState(
     settings.heroSubtitle ||
       'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Semua Uang Ada Tugasnya</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
@@ -730,7 +730,7 @@ export const AdminSettings: React.FC = () => {
                   type="text"
                   value={heroTitle1}
                   onChange={(e) => setHeroTitle1(e.target.value)}
-                  placeholder="Tinggalkan Spreadsheet Rumit."
+                  placeholder="Tinggalkan spreadsheet rumit dan aplikasi berat penuh iklan,"
                   className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 font-mono text-sm focus:border-indigo-500/50"
                 />
               </div>
@@ -740,7 +740,7 @@ export const AdminSettings: React.FC = () => {
                   type="text"
                   value={heroTitle2Prefix}
                   onChange={(e) => setHeroTitle2Prefix(e.target.value)}
-                  placeholder="Kuasai uangmu dengan "
+                  placeholder="kuasai laporan keuanganmu dengan "
                   className="mt-2 block w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 font-mono text-sm focus:border-indigo-500/50"
                 />
               </div>
