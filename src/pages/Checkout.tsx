@@ -141,9 +141,30 @@ const VA_METHOD_CODES = new Set([
 const RETAIL_METHOD_CODES = new Set(["FT", "IR", "AL", "R1"]);
 const CC_PAYLATER_CODES = new Set(["VC", "DN", "AT", "KD"]);
 
+// Nama ramah per kode kanal: dipakai bila nama dari gateway kosong/generik
+// (mis. "RETAIL") supaya tombol dan instruksi tidak menyesatkan user.
+const PAYMENT_NAME_BY_CODE: Record<string, string> = {
+  NQ: "QRIS", AQ: "QRIS", SQ: "QRIS", GQ: "QRIS", QR: "QRIS",
+  SP: "ShopeePay QRIS", LQ: "LinkAja QRIS", DQ: "DANA QRIS",
+  BC: "BCA Virtual Account", M2: "Mandiri Virtual Account (Livin)", M1: "Mandiri Virtual Account",
+  BR: "BRI Virtual Account (BRIVA)", I1: "BNI Virtual Account", B1: "CIMB Niaga Virtual Account",
+  NC: "BNC Virtual Account", VA: "Maybank Virtual Account", BT: "Permata Virtual Account",
+  BV: "BSI Virtual Account", DM: "Danamon Virtual Account", AG: "Artha Graha Virtual Account",
+  S1: "Sahabat Sampoerna Virtual Account", A1: "ATM Bersama Virtual Account",
+  GP: "GoPay", SA: "ShopeePay", SL: "ShopeePay", OV: "OVO", OL: "OVO",
+  DA: "DANA", LA: "LinkAja", LF: "LinkAja", JP: "Jenius Pay",
+  FT: "Alfamart / Pegadaian / Pos Indonesia", AL: "Alfamart", IR: "Indomaret", R1: "Gerai Retail",
+  VC: "Kartu Kredit", DN: "Indodana Paylater", AT: "Atome Paylater", KD: "Kredivo Paylater",
+};
+
 const cleanPaymentName = (value?: string, code?: string) => {
-  const raw = String(value || "Pembayaran Aman Portal Uang").replace(/duitku/gi, "Portal Uang").replace(/\s+/g, " ").trim();
   const upperCode = String(code || "").trim().toUpperCase();
+  const rawInput = String(value || "").replace(/duitku/gi, "Portal Uang").replace(/\s+/g, " ").trim();
+  // Nama generik/kosong dari gateway diganti nama kanal yang jelas per kode.
+  if (!rawInput || /^(retail|va|virtual account|ewallet|e-wallet|qris|payment|pembayaran)$/i.test(rawInput)) {
+    return PAYMENT_NAME_BY_CODE[upperCode] || "Pembayaran Aman Portal Uang";
+  }
+  const raw = rawInput;
   if (upperCode === "LA" || upperCode === "LF" || /linkaja.*(app|pct)/i.test(raw)) return "LinkAja";
   if (upperCode === "LQ" || /linkaja.*qris/i.test(raw)) return "LinkAja QRIS";
   if (upperCode === "SQ" || /nusapay/i.test(raw)) return "QRIS";
@@ -1909,11 +1930,22 @@ export default function Checkout() {
                                   )}
 
                                   <div className="text-xs text-slate-600 bg-white p-4 rounded-xl border border-slate-200 text-left space-y-1.5">
-                                    <div className="font-bold text-slate-900">Panduan Pembayaran QRIS:</div>
-                                    <p>
-                                      1. Buka aplikasi m-Banking (BCA, Mandiri, BRI, BNI) atau E-Wallet (GoPay, OVO,
-                                      DANA, ShopeePay).
-                                    </p>
+                                    <div className="font-bold text-slate-900">
+                                      {channelType === "qris"
+                                        ? "Panduan Pembayaran QRIS:"
+                                        : `Panduan Pembayaran ${cleanPaymentName(duitkuInvoice.paymentMethodName || "E-Wallet", duitkuInvoice.paymentMethod)}:`}
+                                    </div>
+                                    {channelType === "qris" ? (
+                                      <p>
+                                        1. Buka aplikasi m-Banking (BCA, Mandiri, BRI, BNI) atau E-Wallet (GoPay, OVO,
+                                        DANA, ShopeePay).
+                                      </p>
+                                    ) : (
+                                      <p>
+                                        1. Buka aplikasi {cleanPaymentName(duitkuInvoice.paymentMethodName || "e-wallet", duitkuInvoice.paymentMethod)}.
+                                        Kode QR ini khusus metode tersebut, jadi pindai dari aplikasi itu saja.
+                                      </p>
+                                    )}
                                     <p>
                                       2. Pilih menu Scan QR / QRIS lalu arahkan kamera ke kode di atas (atau unggah
                                       gambar QRIS).
@@ -1989,6 +2021,7 @@ export default function Checkout() {
                                       </p>
                                       <p>
                                         2. Sampaikan ke kasir ingin membayar transaksi <strong>Portal Uang</strong>.
+                                        Bila kasir bertanya kategori, sebut pembayaran e-commerce / tagihan online.
                                       </p>
                                       <p>
                                         3. Sebutkan atau tunjukkan Kode Pembayaran{" "}
@@ -2052,8 +2085,21 @@ export default function Checkout() {
                                     </div>
 
                                     <div className="text-xs text-slate-600 leading-relaxed space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                                      <div className="font-bold text-slate-900 mb-1">Panduan Transfer Virtual Account:</div>
-                                      <p>1. Buka aplikasi m-Banking, Internet Banking, atau ATM bank terkait.</p>
+                                      <div className="font-bold text-slate-900 mb-1">
+                                        Panduan Transfer {cleanPaymentName(duitkuInvoice.paymentMethodName || "Virtual Account", duitkuInvoice.paymentMethod)}:
+                                      </div>
+                                      {(duitkuInvoice.paymentMethod || "").toUpperCase() === "A1" ? (
+                                        <p>
+                                          1. Gunakan ATM bank mana pun yang berlogo ATM Bersama, atau m-Banking bank
+                                          kamu dengan menu transfer antarbank / Virtual Account.
+                                        </p>
+                                      ) : (
+                                        <p>
+                                          1. Buka aplikasi m-Banking, Internet Banking, atau ATM{" "}
+                                          {cleanPaymentName(duitkuInvoice.paymentMethodName || "bank terkait", duitkuInvoice.paymentMethod).replace(/\s*Virtual Account.*$/i, "")}.
+                                          Transfer dari bank lain juga bisa lewat menu transfer antarbank.
+                                        </p>
+                                      )}
                                       <p>
                                         2. Pilih menu <strong>Transfer Virtual Account</strong> dan masukkan nomor VA di
                                         atas.
