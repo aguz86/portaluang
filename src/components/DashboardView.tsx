@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Account, Bill, BudgetCategory, Investment, SinkingFund, Transaction, ActiveTab, formatRupiah } from '../types';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { BudgetGuard } from './BudgetGuard';
+import { useLanguage } from '../i18n';
 import {
   TrendingUp,
   ArrowUpRight,
@@ -73,6 +74,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAiAdvisor,
 }) => {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const { settings } = useGlobalSettings();
   const aiName = settings.aiName || 'Portal Uang Advisor';
 
@@ -305,19 +307,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Assets & Monthly Cashflow Summary */}
             <div className="grid grid-cols-3 gap-2 sm:gap-3 py-3 px-3 sm:px-4 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15">
               <div className="min-w-0">
-                <p className="text-[11px] text-blue-100/80 font-medium">Total Aset</p>
+                <p className="text-[11px] text-blue-100/80 font-medium">{t('dash.totalAssets')}</p>
                 <p className="text-xs sm:text-sm font-bold text-white tabular-nums truncate mt-0.5">
                   {maskVal(totalAssets)}
                 </p>
               </div>
               <div className="min-w-0 border-l border-white/15 pl-3">
-                <p className="text-[11px] text-blue-100/80 font-medium">Pemasukan Bln Ini</p>
+                <p className="text-[11px] text-blue-100/80 font-medium">{t('common.income')}</p>
                 <p className="text-xs sm:text-sm font-bold text-emerald-200 tabular-nums truncate mt-0.5">
                   {maskVal(monthlyIncome, '+')}
                 </p>
               </div>
               <div className="min-w-0 border-l border-white/15 pl-3">
-                <p className="text-[11px] text-blue-100/80 font-medium">Pengeluaran Bln Ini</p>
+                <p className="text-[11px] text-blue-100/80 font-medium">{t('common.expense')}</p>
                 <p className="text-xs sm:text-sm font-bold text-rose-200 tabular-nums truncate mt-0.5">
                   {maskVal(monthlyExpenses, '-')}
                 </p>
@@ -425,7 +427,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-blue-200 uppercase tracking-wider">
-                Zero-Based Budget
+                Anggaran Semua Uang Ada Tugasnya
               </p>
               <p className="text-sm font-bold truncate mt-0.5">
                 {totalBudgetAssigned > 0
@@ -612,8 +614,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }}
                     formatter={(val: number) => formatRupiah(val)}
                   />
-                  <Bar dataKey="income" name="Pemasukan" fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
-                  <Bar dataKey="expense" name="Pengeluaran" fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
+                  <Bar dataKey="income" name={t('common.income')} fill="var(--ut-accent)" radius={[6, 6, 0, 0]} maxBarSize={24} />
+                  <Bar dataKey="expense" name={t('common.expense')} fill="#94A3B8" radius={[6, 6, 0, 0]} maxBarSize={24} />
                 </BarChart>
               ) : (
                 <AreaChart data={cashFlowTrendData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
@@ -652,7 +654,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Area
                     type="monotone"
                     dataKey="income"
-                    name="Pemasukan"
+                    name={t('common.income')}
                     stroke="#3B82F6"
                     fillOpacity={1}
                     fill="url(#cobaltIncomeGrad)"
@@ -661,7 +663,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Area
                     type="monotone"
                     dataKey="expense"
-                    name="Pengeluaran"
+                    name={t('common.expense')}
                     stroke="#10B981"
                     fillOpacity={1}
                     fill="url(#emeraldExpGrad)"

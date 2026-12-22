@@ -4,6 +4,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { MetaPixel } from './components/MetaPixel';
 import { MaintenanceGate } from './components/MaintenanceGate';
 import { getStoredThemeMode, getThemeMeta } from './utils/theme';
+import { LanguageProvider, useLanguage } from './i18n';
 
 // Lazy-loaded user & member routes for lightweight initial bundle & fast mobile load
 const DashboardApp = lazy(() => import('./DashboardApp'));
@@ -51,6 +52,7 @@ const AdminReviews = lazy(() => import('./pages/admin/AdminReviews').then((m) =>
 const AdminAffiliate = lazy(() => import('./pages/admin/AdminAffiliate').then((m) => ({ default: m.AdminAffiliate })));
 
 const RouteFallback = () => {
+  const { t } = useLanguage();
   const theme = getThemeMeta(getStoredThemeMode());
   return (
     <div
@@ -60,7 +62,7 @@ const RouteFallback = () => {
     >
       <div className="flex flex-col items-center gap-3">
         <div className="w-9 h-9 rounded-full border-2 border-slate-200 border-t-[#2563EB] animate-spin" />
-        <span className="text-xs font-medium text-slate-500">Memuat halaman...</span>
+        <span className="text-xs font-medium text-slate-500">{t('common.loading')}</span>
       </div>
     </div>
   );
@@ -85,6 +87,7 @@ export default function App() {
   }
   return (
     <BrowserRouter>
+      <LanguageProvider>
       <MetaPixel />
       <MaintenanceGate>
         <Suspense fallback={<RouteFallback />}>
@@ -149,6 +152,7 @@ export default function App() {
           </Routes>
         </Suspense>
       </MaintenanceGate>
+      </LanguageProvider>
     </BrowserRouter>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { LanguageToggle, useLanguage } from '../i18n';
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import QRCode from "qrcode";
 import {
@@ -156,6 +157,7 @@ function computeRemainingSeconds(expiresAt?: string, paymentType?: DuitkuPayment
 }
 
 export default function Checkout() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -1180,13 +1182,13 @@ export default function Checkout() {
               )}
 
               <div className="flex justify-between text-xs text-slate-500">
-                <span>Biaya Transaksi &amp; Layanan</span>
-                <span className="text-emerald-700 font-bold">Gratis (Rp 0)</span>
+                <span>{t('checkout.serviceFee')}</span>
+                <span className="text-emerald-700 font-bold">{t('checkout.free')} (Rp 0)</span>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline">
                 <div>
-                  <span className="text-xs text-slate-500 block font-medium">Total Tagihan</span>
+                  <span className="text-xs text-slate-500 block font-medium">{t('checkout.totalBill')}</span>
                   <span className="text-xs text-emerald-700 font-semibold">
                     {isTrial ? "Uji Coba 24 Jam" : "Aktivasi Instan"}
                   </span>
@@ -1300,7 +1302,7 @@ export default function Checkout() {
                   <div>
                     <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
                       <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                      Pilih Metode Pembayaran
+                      {t('checkout.chooseMethod')}
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
                       Menampilkan kanal yang aktif dan normal sesuai pengaturan Duitku Anda.
@@ -1658,7 +1660,7 @@ export default function Checkout() {
 
                         <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
                           <div>
-                            <div className="text-[11px] font-semibold text-slate-500">Total Tagihan Exact</div>
+                            <div className="text-[11px] font-semibold text-slate-500">{t('checkout.totalBill')}</div>
                             <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono tracking-tight tabular-nums">
                               Rp {invoicePayableTotal.toLocaleString("id-ID")}
                             </div>

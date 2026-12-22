@@ -3,12 +3,20 @@ import { Link } from 'react-router-dom';
 import { LandingLayout } from '../components/LandingLayout';
 import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { Compass, HeartHandshake, ShieldCheck, Sparkles, Target, Users, Wallet } from 'lucide-react';
+import { useLanguage } from '../i18n';
 
 export default function VisionMission() {
   const { settings } = useGlobalSettings();
+  const { t, lang } = useLanguage();
   const appName = settings.appName || 'Portal Uang';
 
-  const missions = [
+  const missions = lang === 'en' ? [
+    'Help you record money in and out quickly, without hassle and without judgment.',
+    'Make budgeting feel like clear envelopes: every rupiah has a job, and your daily safe amount is visible before you spend.',
+    'Gently remind you when spending approaches or passes your budget, so impulse buying can pause first.',
+    'Keep savings goals visible, however small the progress, so good habits feel real.',
+    'Explain money in plain language with your own real data, not sweet promises or made-up numbers.',
+  ] : [
     'Membantu kamu mencatat uang masuk dan keluar dengan cepat, tanpa ribet dan tanpa menghakimi.',
     'Membuat anggaran terasa seperti amplop yang jelas: tiap rupiah punya tugas, sisa harian terlihat sebelum belanja.',
     'Mengingatkan dengan lembut saat pengeluaran mendekati atau melewati anggaran, supaya lapar mata bisa dijeda dulu.',
@@ -27,10 +35,10 @@ export default function VisionMission() {
       <main className="mx-auto w-full max-w-4xl px-4 py-10 sm:py-14">
         <section className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.04)] sm:p-10">
           <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#2563EB]">
-            <Compass className="h-4 w-4" /> Visi &amp; Misi
+            <Compass className="h-4 w-4" /> {t('vision.title')}
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-            Uang yang tenang, keputusan yang jelas.
+            {t('vision.headline')}.
           </h1>
           <p className="mt-4 text-base leading-relaxed text-slate-600">
             <strong className="text-slate-900">Visi {appName}:</strong> membantu setiap orang Indonesia
@@ -60,7 +68,7 @@ export default function VisionMission() {
           </p>
 
           <h2 className="mt-10 flex items-center gap-2 text-xl font-bold text-slate-900">
-            <Wallet className="h-5 w-5 text-[#2563EB]" /> Cara kami membantu kamu tidak overbudget
+            <Wallet className="h-5 w-5 text-[#2563EB]" /> Cara kami membantu kamu tidak melewati anggaran
           </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {[

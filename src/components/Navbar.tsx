@@ -4,6 +4,7 @@ import { useGlobalSettings } from '../hooks/useGlobalSettings';
 import { ActiveTab, ThemeMode, formatRupiah, Bill, Transaction, BudgetCategory, NotificationSettings } from '../types';
 import { getUserProfile, getUserSubscription, getRemainingTimeDisplay } from '../utils/subscription';
 import { CURATED_THEMES, normalizeThemeMode } from '../utils/theme';
+import { LanguageToggle, useLanguage } from '../i18n';
 import {
   LayoutDashboard,
   Calculator,
@@ -82,6 +83,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
   const normalizedTheme = normalizeThemeMode(themeMode);
+  const { t } = useLanguage();
 
   const [sub, setSub] = useState(() => getUserSubscription());
   const [profile, setProfile] = useState(() => getUserProfile());
@@ -195,61 +197,61 @@ export const Navbar: React.FC<NavbarProps> = ({
     items: { id: ActiveTab; path: string; label: string; icon: React.ReactNode }[];
   }[] = [
     {
-      title: 'Utama',
+      title: t('menu.main'),
       items: [
-        { id: 'dashboard', path: '/app/dashboard', label: 'Beranda', icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
-        { id: 'transactions', path: '/app/transactions', label: 'Transaksi', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
-        { id: 'zero_based', path: '/app/budget', label: 'Anggaran Nol', icon: <Calculator className="w-[18px] h-[18px]" /> },
-        { id: 'accounts_debt', path: '/app/accounts', label: 'Dompet & Hutang', icon: <CreditCard className="w-[18px] h-[18px]" /> },
+        { id: 'dashboard', path: '/app/dashboard', label: t('menu.home'), icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
+        { id: 'transactions', path: '/app/transactions', label: t('menu.transactions'), icon: <ReceiptText className="w-[18px] h-[18px]" /> },
+        { id: 'zero_based', path: '/app/budget', label: t('menu.budgetZero'), icon: <Calculator className="w-[18px] h-[18px]" /> },
+        { id: 'accounts_debt', path: '/app/accounts', label: t('menu.walletDebt'), icon: <CreditCard className="w-[18px] h-[18px]" /> },
       ],
     },
     {
-      title: 'Perencanaan',
+      title: t('menu.planning'),
       items: [
-        { id: 'bills', path: '/app/bills', label: 'Kalender Tagihan', icon: <CalendarDays className="w-[18px] h-[18px]" /> },
-        { id: 'sinking_funds', path: '/app/goals', label: 'Pos Tabungan', icon: <Target className="w-[18px] h-[18px]" /> },
-        { id: 'investments', path: '/app/investments', label: 'Investasi', icon: <TrendingUp className="w-[18px] h-[18px]" /> },
-        { id: 'payday', path: '/app/payday', label: 'Perencana Gajian', icon: <DollarSign className="w-[18px] h-[18px]" /> },
+        { id: 'bills', path: '/app/bills', label: t('menu.billsCalendar'), icon: <CalendarDays className="w-[18px] h-[18px]" /> },
+        { id: 'sinking_funds', path: '/app/goals', label: t('menu.savingsGoals'), icon: <Target className="w-[18px] h-[18px]" /> },
+        { id: 'investments', path: '/app/investments', label: t('menu.investments'), icon: <TrendingUp className="w-[18px] h-[18px]" /> },
+        { id: 'payday', path: '/app/payday', label: t('menu.paydayPlanner'), icon: <DollarSign className="w-[18px] h-[18px]" /> },
       ],
     },
     {
-      title: 'Analitik & Sistem',
+      title: t('menu.analytics'),
       items: [
-        { id: 'net_worth', path: '/app/net-worth', label: 'Kekayaan Bersih', icon: <Wallet className="w-[18px] h-[18px]" /> },
-        { id: 'reports', path: '/app/reports', label: 'Laporan Finansial', icon: <PieChart className="w-[18px] h-[18px]" /> },
-        { id: 'guide', path: '/app/guide', label: 'Panduan', icon: <BookOpen className="w-[18px] h-[18px]" /> },
-        { id: 'settings', path: '/app/settings', label: 'Pengaturan', icon: <Settings className="w-[18px] h-[18px]" /> },
+        { id: 'net_worth', path: '/app/net-worth', label: t('menu.netWorth'), icon: <Wallet className="w-[18px] h-[18px]" /> },
+        { id: 'reports', path: '/app/reports', label: t('menu.reportsFull'), icon: <PieChart className="w-[18px] h-[18px]" /> },
+        { id: 'guide', path: '/app/guide', label: t('menu.guide'), icon: <BookOpen className="w-[18px] h-[18px]" /> },
+        { id: 'settings', path: '/app/settings', label: t('menu.settings'), icon: <Settings className="w-[18px] h-[18px]" /> },
       ],
     },
   ];
 
   const mobileSheetModules = [
-    { path: '/app/reports', label: 'Statistik', icon: BarChart3, badge: false },
-    { path: '/app/accounts', label: 'Dompet', icon: CreditCard, badge: false },
-    { path: '/app/bills', label: 'Tagihan', icon: CalendarDays, badge: hasDueBills },
-    { path: '/app/goals', label: 'Tabungan', icon: Target, badge: false },
-    { path: '/app/investments', label: 'Investasi', icon: TrendingUp, badge: false },
-    { path: '/app/payday', label: 'Gajian', icon: DollarSign, badge: false },
-    { path: '/app/net-worth', label: 'Kekayaan', icon: Wallet, badge: false },
-    { path: '/app/guide', label: 'Panduan', icon: BookOpen, badge: false },
-    { path: '/app/settings', label: 'Pengaturan', icon: Settings, badge: false },
-    { path: '/app/profile', label: 'Profil', icon: User, badge: false },
+    { path: '/app/reports', label: t('menu.reports'), icon: BarChart3, badge: false },
+    { path: '/app/accounts', label: t('menu.wallet'), icon: CreditCard, badge: false },
+    { path: '/app/bills', label: t('menu.bills'), icon: CalendarDays, badge: hasDueBills },
+    { path: '/app/goals', label: t('menu.savings'), icon: Target, badge: false },
+    { path: '/app/investments', label: t('menu.investments'), icon: TrendingUp, badge: false },
+    { path: '/app/payday', label: t('menu.payday'), icon: DollarSign, badge: false },
+    { path: '/app/net-worth', label: t('menu.netWorthShort'), icon: Wallet, badge: false },
+    { path: '/app/guide', label: t('menu.guide'), icon: BookOpen, badge: false },
+    { path: '/app/settings', label: t('menu.settings'), icon: Settings, badge: false },
+    { path: '/app/profile', label: t('menu.profile'), icon: User, badge: false },
   ];
 
   const pageTitleMap: { prefix: string; title: string; subtitle: string }[] = [
-    { prefix: '/app/dashboard', title: `Halo, ${firstName}`, subtitle: 'Ringkasan finansial & arus kas kamu' },
-    { prefix: '/app/transactions', title: 'Riwayat Transaksi', subtitle: 'Catat dan pantau seluruh arus uang masuk & keluar' },
-    { prefix: '/app/budget', title: 'Anggaran Berbasis Nol', subtitle: 'Pastikan setiap rupiah memiliki tugas yang jelas' },
-    { prefix: '/app/accounts', title: 'Dompet, Rekening & Hutang', subtitle: 'Kelola saldo rekening dan simulasi pelunasan' },
-    { prefix: '/app/bills', title: 'Kalender Tagihan', subtitle: 'Pantau tagihan rutin agar bebas denda keterlambatan' },
-    { prefix: '/app/goals', title: 'Pos Tabungan Target', subtitle: 'Sinking fund untuk rencana penting kamu' },
-    { prefix: '/app/investments', title: 'Portofolio Investasi', subtitle: 'Saham BEI, logam mulia, reksadana, dan obligasi' },
-    { prefix: '/app/payday', title: 'Perencana Gajian', subtitle: 'Bagi otomatis penghasilan begitu gajian cair' },
-    { prefix: '/app/net-worth', title: 'Kekayaan Bersih', subtitle: 'Rekam pertumbuhan aset dikurangi kewajiban' },
-    { prefix: '/app/reports', title: 'Statistik & Laporan', subtitle: 'Analisis perbandingan anggaran dan arus kas' },
-    { prefix: '/app/guide', title: 'Panduan Finansial', subtitle: 'Strategi lengkap mengelola keuangan pribadi' },
-    { prefix: '/app/settings', title: 'Pengaturan & Tema', subtitle: 'Pilih mode warna, Bot Telegram & PWA' },
-    { prefix: '/app/profile', title: 'Profil & Langganan', subtitle: 'Informasi keanggotaan, invois, dan keamanan' },
+    { prefix: '/app/dashboard', title: `${t('common.hello')}, ${firstName}`, subtitle: t('page.dashboardSub') },
+    { prefix: '/app/transactions', title: t('page.transactions'), subtitle: t('page.transactionsSub') },
+    { prefix: '/app/budget', title: t('page.budget'), subtitle: t('page.budgetSub') },
+    { prefix: '/app/accounts', title: t('page.accounts'), subtitle: t('page.accountsSub') },
+    { prefix: '/app/bills', title: t('menu.billsCalendar'), subtitle: t('page.billsSub') },
+    { prefix: '/app/goals', title: t('page.goals'), subtitle: t('page.goalsSub') },
+    { prefix: '/app/investments', title: t('page.investments'), subtitle: t('page.investmentsSub') },
+    { prefix: '/app/payday', title: t('menu.paydayPlanner'), subtitle: t('page.paydaySub') },
+    { prefix: '/app/net-worth', title: t('menu.netWorth'), subtitle: t('page.netWorthSub') },
+    { prefix: '/app/reports', title: t('page.reports'), subtitle: t('page.reportsSub') },
+    { prefix: '/app/guide', title: t('page.guide'), subtitle: t('page.guideSub') },
+    { prefix: '/app/settings', title: t('page.settings'), subtitle: t('page.settingsSub') },
+    { prefix: '/app/profile', title: t('page.profile'), subtitle: t('page.profileSub') },
   ];
 
   const activePageMeta = pageTitleMap.find((p) => currentPath.startsWith(p.prefix)) || pageTitleMap[0];
@@ -370,7 +372,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] whitespace-nowrap"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Catat Transaksi</span>
+            <span>{t('menu.record')} {t('menu.transactions')}</span>
           </button>
         </div>
       </aside>
@@ -399,6 +401,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <LanguageToggle />
             {/* Zero-Based Pool Status */}
             <button
               onClick={() => navigate('/app/budget')}
@@ -751,7 +754,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="min-h-[44px] px-3 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>Tanya AI Advisor</span>
+                  <span>Tanya Penasihat AI</span>
                 </button>
               )}
             </div>
@@ -772,7 +775,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <LayoutDashboard className="w-5 h-5" />
-            <span>Beranda</span>
+            <span>{t('menu.home')}</span>
           </Link>
 
           <Link
@@ -782,7 +785,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <ReceiptText className="w-5 h-5" />
-            <span>Riwayat</span>
+            <span>{t('menu.history')}</span>
           </Link>
 
           <div className="flex items-center justify-center">
@@ -804,7 +807,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <Calculator className="w-5 h-5" />
-            <span>Anggaran</span>
+            <span>{t('menu.budget')}</span>
           </Link>
 
           <button
@@ -816,7 +819,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             aria-label="Menu Lainnya"
           >
             <LayoutGrid className="w-5 h-5" />
-            <span>Menu</span>
+            <span>{t('menu.more')}</span>
           </button>
         </div>
       </nav>

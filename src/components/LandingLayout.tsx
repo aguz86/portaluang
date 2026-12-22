@@ -8,12 +8,14 @@ import { checkIsAuthenticated, clearUserAuthSession } from '../utils/auth';
 import { getUserProfile } from '../utils/subscription';
 import { safeParseJson } from '../utils/safeFetch';
 import { CURATED_THEMES, useUserTheme } from '../utils/theme';
+import { LanguageToggle, useLanguage } from '../i18n';
 
 export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { settings } = useGlobalSettings();
   const { themeMode, setThemeMode, isDark } = useUserTheme();
+  const { t } = useLanguage();
   const [socials, setSocials] = useState<any>({});
 
   const [isAuth, setIsAuth] = useState(checkIsAuthenticated);
@@ -59,12 +61,12 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const navLinks = [
-    { to: '/features', label: 'Fitur' },
-    { to: '/pricing', label: 'Harga' },
-    { to: '/blog', label: 'Blog' },
-    { to: '/about', label: 'Tentang Kami' },
-    { to: '/visi-misi', label: 'Visi Misi' },
-    { to: '/faq', label: 'FAQ' },
+    { to: '/features', label: t('nav.features') },
+    { to: '/pricing', label: t('nav.pricing') },
+    { to: '/blog', label: t('nav.blog') },
+    { to: '/about', label: t('nav.about') },
+    { to: '/visi-misi', label: t('nav.vision') },
+    { to: '/faq', label: t('nav.faq') },
   ];
 
   return (
@@ -107,6 +109,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
 
             {/* Right Action Zone */}
             <div className="flex items-center gap-2.5 shrink-0">
+              <LanguageToggle className="hidden sm:inline-flex" />
               {isAuth ? (
                 <div className="relative" ref={dropdownRef}>
                   <button
@@ -116,7 +119,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                   >
                     <div className="flex flex-col items-end text-right">
                       <span className="text-slate-900 text-xs sm:text-sm font-semibold truncate max-w-[110px] sm:max-w-[170px]">
-                        {userProfile?.email || 'Pengguna'}
+                        {userProfile?.email || t('nav.user')}
                       </span>
                       {userProfile?.subscription &&
                         (() => {
@@ -128,7 +131,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                           const subText = isExpired
                             ? 'Kedaluwarsa'
                             : isTrial
-                            ? 'Free Trial'
+                            ? t('nav.freeTrial')
                             : `Pro (${remainingDays} hr)`;
                           const subColor = isExpired
                             ? 'text-rose-600'
@@ -152,14 +155,14 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                         to="/app/dashboard"
                         className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
                       >
-                        <User className="w-4 h-4" /> Dashboard
+                        <User className="w-4 h-4" /> Halaman Utama
                       </Link>
                       <Link
                         onClick={() => setShowDropdown(false)}
                         to="/app/profile"
                         className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 transition-colors"
                       >
-                        <Settings className="w-4 h-4" /> Pengaturan Akun
+                        <Settings className="w-4 h-4" /> {t('nav.accountSettings')}
                       </Link>
                       <div className="h-px bg-slate-100 my-1" />
                       <button
@@ -170,7 +173,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                         }}
                         className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors text-left"
                       >
-                        <LogOut className="w-4 h-4" /> Keluar
+                        <LogOut className="w-4 h-4" /> {t('nav.logout')}
                       </button>
                     </div>
                   )}
@@ -181,13 +184,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                     to="/login"
                     className="hidden sm:inline-flex items-center px-3 py-2 text-slate-600 hover:text-slate-900 transition-colors text-sm font-semibold whitespace-nowrap"
                   >
-                    Masuk
+                    {t('nav.login')}
                   </Link>
                   <Link
                     to="/register"
                     className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors shadow-sm shadow-blue-600/20 whitespace-nowrap shrink-0"
                   >
-                    Coba 24 Jam
+                    {t('nav.trial')}
                   </Link>
                 </>
               )}
@@ -269,13 +272,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode }> = ({ childre
                     to="/login"
                     className="flex-1 text-center py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm"
                   >
-                    Masuk
+                    {t('nav.login')}
                   </Link>
                   <Link
                     to="/register"
                     className="flex-1 text-center py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold text-sm"
                   >
-                    Mulai Trial
+                    Mulai Uji Coba
                   </Link>
                 </div>
               )}

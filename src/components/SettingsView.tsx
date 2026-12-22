@@ -23,6 +23,7 @@ import {
   Palette,
 } from 'lucide-react';
 import { TelegramLinkModal } from './TelegramLinkModal';
+import { LanguageToggle, useLanguage } from '../i18n';
 
 interface SettingsViewProps {
   isStandalone?: boolean;
@@ -50,6 +51,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   setAccentColor,
 }) => {
   const normalizedTheme = normalizeThemeMode(themeMode);
+  const { t } = useLanguage();
   const [localSettings, setLocalSettings] = useState<NotificationSettings>(settings);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [testingTelegram, setTestingTelegram] = useState<boolean>(false);
@@ -197,6 +199,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Save className="w-4 h-4" />
           <span>Simpan Pengaturan</span>
         </button>
+      </div>
+
+            {/* Language Picker Card */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h3 className="font-bold text-slate-900 text-base">{t('settings.language')}</h3>
+          <p className="text-xs text-slate-500">{t('settings.languageDesc')}</p>
+          <p className="text-xs text-slate-400 mt-1">{t('settings.indonesian')} / {t('settings.english')}</p>
+        </div>
+        <LanguageToggle />
       </div>
 
       {/* Color Theme Mode Picker Card */}

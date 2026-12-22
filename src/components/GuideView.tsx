@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { GUIDE_CHAPTERS, GuideTopic } from '../data/guideContent';
 import { ActiveTab } from '../types';
 import { SafeMarkdown } from './SafeMarkdown';
+import { useLanguage } from '../i18n';
 import { safeParseJson } from '../utils/safeFetch';
 import {
   BookOpen,
@@ -24,6 +25,7 @@ interface GuideViewProps {
 
 export const GuideView: React.FC<GuideViewProps> = () => {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [chapters, setChapters] = useState<CmsGuideTopic[]>(GUIDE_CHAPTERS);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('SEMUA');
@@ -92,13 +94,13 @@ export const GuideView: React.FC<GuideViewProps> = () => {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <BookOpen className="w-5 h-5 text-[#2563EB]" />
-            <h2 className="text-xl font-bold text-slate-900">Panduan &amp; Strategi Keuangan</h2>
+            <h2 className="text-xl font-bold text-slate-900">{t('page.guide')}</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Panduan lengkap penganggaran Zero-Based, pelunasan hutang Avalanche/Snowball, Sinking Fund, serta keamanan data finansial. Baru mulai? Baca juga visi misi kami agar tahu kenapa Portal Uang dibuat.
+            Panduan lengkap penganggaran Semua Uang Ada Tugasnya, pelunasan hutang Lunasi Bunga Terbesar Dulu/Lunasi Terkecil Dulu, Tabungan Tujuan, serta keamanan data finansial. Baru mulai? Baca juga visi misi kami agar tahu kenapa Portal Uang dibuat.
           </p>
         </div>
-        <button type="button" onClick={() => navigate('/visi-misi')} className="px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">Visi Misi</button>
+        <button type="button" onClick={() => navigate('/visi-misi')} className="px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">{t('nav.vision')}</button>
       </div>
 
       {/* Main Grid */}
