@@ -990,7 +990,8 @@ body { background-color: #F7F8FA; color: #0F172A; }
 
 /* Badge bank/e-wallet: chip putih netral agar logo terbaca di semua tema,
    border mengikuti tema. Ticker: netral satu warna, tanpa gradien pelangi. */
-.user-theme-scope img[src*="/assets/payment/"] {
+.user-theme-scope img[src*="/assets/payment/"],
+.user-theme-scope img[src*="/assets/brands/"] {
   background-color: #FFFFFF;
   border: 1px solid var(--ut-border-soft);
   border-radius: 0.5rem;

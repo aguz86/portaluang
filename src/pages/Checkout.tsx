@@ -27,6 +27,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { LandingLayout } from "../components/LandingLayout";
+import { PaymentStatusBadge } from "../components/PaymentStatusBadge";
 import { checkIsAuthenticated } from "../utils/auth";
 import {
   SUBSCRIPTION_PLANS,
@@ -59,7 +60,7 @@ interface DuitkuInvoiceData {
   createdAt?: string;
 }
 
-// Local PNG payment badges (no external hotlink that can 404)
+// Local brand logo SVGs menyerupai identitas perusahaan (no external hotlink)
 // Kode metode Duitku (docs.duitku.com): B1=CIMB Niaga, I1=BNI, NC=BNC,
 // VA=Maybank, BT=Permata, BC=BCA, M1/M2=Mandiri, BR=BRI, BV=BSI,
 // DM=Danamon, AG=Artha Graha, S1=Sahabat Sampoerna, A1=ATM Bersama.
@@ -88,7 +89,7 @@ const paymentIconSrc = (m: any): string => {
   const label = String(m?.paymentName || m?.name || '');
   const byName = PAYMENT_ICON_BY_NAME.find(([re]) => re.test(label))?.[1];
   const name = byName || PAYMENT_ICON_BY_CODE[code] || (VA_METHOD_CODES.has(code) ? 'va' : RETAIL_METHOD_CODES.has(code) ? 'retail' : 'ewallet');
-  return `/assets/payment/${name}.png`;
+  return `/assets/brands/${name}.svg`;
 };
 
 const INSTANT_METHOD_CODES = new Set([
@@ -1418,9 +1419,9 @@ export default function Checkout() {
                             <img
                               src={paymentIconSrc(m)}
                               alt={m.paymentName}
-                              className="h-8 w-auto max-w-[96px] object-contain"
+                              className="h-9 w-auto max-w-[110px] object-contain rounded-lg"
                               loading="lazy"
-                              onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/assets/payment/ewallet.png'; }}
+                              onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/assets/brands/ewallet.svg'; }}
                             />
                             <span
                               className={`text-[11px] font-bold leading-tight text-center ${
@@ -1555,17 +1556,17 @@ export default function Checkout() {
                     </div>
                   )}
 
-                  {invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED" ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold uppercase tracking-wider">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      {invoiceStatusState === "EXPIRED" ? "Invoice Kedaluwarsa" : "Pembayaran Gagal"}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold uppercase tracking-wider">
-                      <Clock className="w-3.5 h-3.5" />
-                      Menunggu Pembayaran
-                    </span>
-                  )}
+                  <PaymentStatusBadge
+                    status={invoiceStatusState}
+                    label={
+                      invoiceStatusState === "EXPIRED"
+                        ? "Invoice Kedaluwarsa"
+                        : invoiceStatusState === "FAILED"
+                        ? "Pembayaran Gagal"
+                        : "Menunggu Pembayaran"
+                    }
+                    className="uppercase tracking-wider"
+                  />
                 </div>
 
                 <div className="p-5 sm:p-8 space-y-6">
@@ -1696,8 +1697,20 @@ export default function Checkout() {
 
                       {/* Expired / Failed Recovery Banner */}
                       {(invoiceStatusState === "EXPIRED" || invoiceStatusState === "FAILED") && (
-                        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-3">
-                          <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                        <div
+                          className={`border rounded-2xl p-6 text-center space-y-3 ${
+                            invoiceStatusState === "FAILED"
+                              ? "bg-red-100 border-red-400"
+                              : "bg-red-50 border-red-300"
+                          }`}
+                        >
+                          <div
+                            className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                              invoiceStatusState === "FAILED"
+                                ? "bg-red-700 text-white"
+                                : "bg-red-100 text-red-700"
+                            }`}
+                          >
                             <AlertCircle className="w-6 h-6" />
                           </div>
                           <div className="text-sm font-extrabold text-slate-900">
@@ -1705,7 +1718,7 @@ export default function Checkout() {
                               ? "Batas Waktu Tagihan Telah Berakhir"
                               : "Transaksi Gagal / Dibatalkan"}
                           </div>
-                          <p className="text-xs text-rose-700 max-w-md mx-auto leading-relaxed">
+                          <p className="text-xs text-red-900 max-w-md mx-auto leading-relaxed">
                             {invoiceStatusState === "EXPIRED"
                               ? "Invoice sebelumnya sudah kedaluwarsa. Anda kini diperbolehkan membuat order & tagihan baru."
                               : "Transaksi tidak dapat diselesaikan. Silakan buat tagihan pembayaran baru."}
@@ -2046,9 +2059,7 @@ export default function Checkout() {
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs space-y-2.5 text-left tabular-nums">
               <div className="flex justify-between text-slate-500">
                 <span>Status Transaksi:</span>
-                <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                  LUNAS / TERVERIFIKASI
-                </span>
+                <PaymentStatusBadge status="SUCCESS" label="LUNAS / TERVERIFIKASI" />
               </div>
               <div className="flex justify-between text-slate-500">
                 <span>No. Tagihan:</span>

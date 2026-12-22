@@ -7,7 +7,8 @@ import {
   HandCoins, Building2, CircleDollarSign,
 } from 'lucide-react';
 
-/* Badge bank/e-wallet lokal dari aset PNG pembayaran yang sudah ada di repo.
+/* Logo merek bank/minimarket/e-wallet lokal (SVG di public/assets/brands,
+   digambar menyerupai identitas perusahaan: nama, warna merek, bentuk khas).
    Tidak ada hotlink eksternal. */
 const BANK_BADGES: Array<[RegExp, string]> = [
   [/\bbca\b/i, 'bca'], [/\bbri\b/i, 'bri'], [/\bbni\b/i, 'bni'],
@@ -19,13 +20,13 @@ const BANK_BADGES: Array<[RegExp, string]> = [
   [/indodana/i, 'indodana'], [/atome/i, 'atome'],
   [/alfamart/i, 'alfamart'], [/indomaret/i, 'indomaret'],
   [/\bbnc\b|neo commerce/i, 'bnc'], [/artha graha/i, 'artha'],
-  [/sampoerna/i, 'sampoerna'], [/atm bersama/i, 'atmb'],
+  [/sampoerna/i, 'sampoerna'], [/atm bersama/i, 'atmb'], [/\bjago\b/i, 'jago'],
 ];
 
 export function bankBadgeSrc(name?: string): string | null {
   if (!name) return null;
   const hit = BANK_BADGES.find(([re]) => re.test(name));
-  return hit ? `/assets/payment/${hit[1]}.png` : null;
+  return hit ? `/assets/brands/${hit[1]}.svg` : null;
 }
 
 export const BankBadge: React.FC<{ name?: string; className?: string }> = ({ name, className = 'h-6 w-auto' }) => {
@@ -105,26 +106,39 @@ export const DebtIcon: React.FC<{ name?: string; type?: string }> = ({ name, typ
 
 export { CircleDollarSign };
 
-/* Badge ticker saham buatan sendiri (bukan logo resmi emiten): inisial ticker
-   modern gaya fintech, warna konsisten per ticker, terbaca di ukuran kecil. */
-const TICKER_TONES = [
-  'from-blue-600 to-indigo-700', 'from-emerald-600 to-teal-700',
-  'from-rose-600 to-red-700', 'from-amber-500 to-orange-600',
-  'from-violet-600 to-purple-700', 'from-sky-600 to-cyan-700',
-  'from-fuchsia-600 to-pink-700', 'from-slate-700 to-slate-900',
-];
+/* Logo perusahaan emiten saham lokal (SVG public/assets/brands) untuk ticker
+   yang dikenal; ticker lain memakai badge kode ticker warna netral. */
+const TICKER_BRANDS: Record<string, string> = {
+  BBCA: 'bca', BBRI: 'bri', BMRI: 'mandiri', BBNI: 'bni', BRIS: 'bsi',
+  BBTN: 'va', TLKM: 'telkom', ASII: 'astra', GOTO: 'goto', BUKA: 'bukalapak',
+  UNVR: 'unilever', ICBP: 'indofood', INDF: 'indofood', MYOR: 'mayora',
+  ANTM: 'antam', ARTO: 'jago', AMRT: 'alfamart', MIDI: 'alfamidi',
+  HMSP: 'sampoerna-hm', GGRM: 'gudanggaram', KLBF: 'kalbe', CPIN: 'charoen',
+  JPFA: 'jpfa', SMGR: 'sig', INTP: 'indocement', ADRO: 'adaro',
+  PTBA: 'bukitasam', PGAS: 'pgn', JSMR: 'jasamarga', WIKA: 'wika',
+  PTPP: 'ptpp', EXCL: 'xl', ISAT: 'indosat', FREN: 'smartfren',
+  ACES: 'ace', MAPI: 'mapi', ERAA: 'erajaya', UNTR: 'unitedtractors',
+  AUTO: 'astra', BRPT: 'barito', TPIA: 'chandraasri', MDKA: 'merdeka',
+  INCO: 'vale', DANA: 'dana',
+};
 export const TickerBadge: React.FC<{ ticker?: string; name?: string; size?: 'sm' | 'md' }> = ({ ticker, name, size = 'md' }) => {
   const code = String(ticker || '').replace(/\.JK$/i, '').trim().toUpperCase();
+  const brand = TICKER_BRANDS[code];
+  if (brand) {
+    const box = size === 'sm' ? 'h-8 w-14' : 'h-11 w-[72px]';
+    return (
+      <span className={`${box} rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden`} title={code || name}>
+        <img src={`/assets/brands/${brand}.svg`} alt={name || code} className="h-full w-full object-contain" loading="lazy" />
+      </span>
+    );
+  }
   const initials = code
     ? code.slice(0, 4)
     : String(name || '?').replace(/^(PT|Beli|Jual)\s+/i, '').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-  let hash = 0;
-  for (const ch of initials) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  const tone = TICKER_TONES[hash % TICKER_TONES.length];
   const box = size === 'sm' ? 'h-8 min-w-8 px-1.5 rounded-xl text-[10px]' : 'h-11 min-w-11 px-2 rounded-2xl text-xs';
   return (
     <span
-      className={`${box} bg-gradient-to-br ${tone} text-white font-extrabold tracking-wide flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/40`}
+      className={`${box} bg-slate-800 text-white font-extrabold tracking-wide flex items-center justify-center shrink-0`}
       aria-label={code ? `Ticker ${code}` : name}
       title={code || name}
     >
