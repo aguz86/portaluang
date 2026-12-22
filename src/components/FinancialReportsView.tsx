@@ -346,13 +346,13 @@ export const FinancialReportsView: React.FC<FinancialReportsViewProps> = ({
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 font-semibold uppercase text-[11px] border-b border-slate-200/80">
+              <thead className="bg-blue-50 text-[#1E3A8A] font-bold uppercase text-[13px] tracking-wide border-b-2 border-blue-200">
                 <tr>
                   <th className="py-3 px-4">Kelompok</th>
                   <th className="py-3 px-4">Jenis Anggaran</th>
-                  <th className="py-3 px-4 text-right">Rencana</th>
-                  <th className="py-3 px-4 text-right">Sudah Terpakai</th>
-                  <th className="py-3 px-4 text-right">Selisih</th>
+                  <th className="py-3 px-4 text-right bg-blue-100">Rencana</th>
+                  <th className="py-3 px-4 text-right bg-rose-50 text-rose-700">Sudah Terpakai</th>
+                  <th className="py-3 px-4 text-right bg-emerald-50 text-emerald-700">Selisih</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">

@@ -715,13 +715,13 @@ export const AdminMaintenance: React.FC = () => {
 
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-stone-800">
-            <thead className="bg-stone-950/60">
+            <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Waktu</th>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Tambahan</th>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Alasan & Target</th>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Statistik</th>
-                <th className="px-6 py-3 text-left text-xs font-bold text-stone-400 uppercase tracking-wider">Sampel Tagihan</th>
+                <th className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Waktu</th>
+                <th className="px-6 py-3 text-left text-[13px] font-bold text-emerald-300 uppercase tracking-wider">Tambahan</th>
+                <th className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Alasan & Target</th>
+                <th className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Statistik</th>
+                <th className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Sampel Tagihan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-800 bg-stone-900">

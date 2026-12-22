@@ -937,13 +937,13 @@ export const AdminEmailCenter: React.FC = () => {
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-800">
-              <thead className="bg-stone-950/60">
+              <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
                 <tr>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-stone-400 uppercase">Waktu</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-stone-400 uppercase">Kategori</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-stone-400 uppercase">Subjek</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-stone-400 uppercase">Target</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-stone-400 uppercase">Status</th>
+                  <th className="px-5 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Waktu</th>
+                  <th className="px-5 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Kategori</th>
+                  <th className="px-5 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Subjek</th>
+                  <th className="px-5 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Target</th>
+                  <th className="px-5 py-3 text-left text-[13px] font-bold text-emerald-300 uppercase">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-800">

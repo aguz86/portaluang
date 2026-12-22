@@ -592,13 +592,13 @@ export const AdminPosts: React.FC = () => {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left">
-                <thead className="bg-stone-950/50 border-b border-stone-800 text-xs uppercase tracking-wider text-stone-500">
+                <thead className="bg-blue-950/60 border-b-2 border-blue-900/60 text-[13px] uppercase tracking-wide text-blue-200">
                   <tr>
-                    <th className="px-6 py-4 font-medium">Judul & Kategori</th>
-                    <th className="px-6 py-4 font-medium">Sumber</th>
-                    <th className="px-6 py-4 font-medium">Status</th>
-                    <th className="px-6 py-4 font-medium">Tanggal</th>
-                    <th className="px-6 py-4 font-medium text-right">Aksi</th>
+                    <th className="px-6 py-4 font-bold">Judul & Kategori</th>
+                    <th className="px-6 py-4 font-bold">Sumber</th>
+                    <th className="px-6 py-4 font-bold text-emerald-300">Status</th>
+                    <th className="px-6 py-4 font-bold">Tanggal</th>
+                    <th className="px-6 py-4 font-bold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-800">

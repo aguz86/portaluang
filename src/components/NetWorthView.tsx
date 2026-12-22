@@ -164,14 +164,14 @@ export const NetWorthView: React.FC<NetWorthViewProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 font-semibold uppercase text-[11px] border-b border-slate-200/70">
+            <thead className="bg-blue-50 text-[#1E3A8A] font-bold uppercase text-[13px] tracking-wide border-b-2 border-blue-200">
               <tr>
                 <th className="py-3 px-4">Bulan</th>
-                <th className="py-3 px-4">Total Aset</th>
-                <th className="py-3 px-4">Total Utang</th>
-                <th className="py-3 px-4">Kekayaan Bersih</th>
+                <th className="py-3 px-4 bg-emerald-50 text-emerald-700">Total Aset</th>
+                <th className="py-3 px-4 bg-rose-50 text-rose-700">Total Utang</th>
+                <th className="py-3 px-4 bg-blue-100">Kekayaan Bersih</th>
                 <th className="py-3 px-4">Catatan</th>
-                <th className="py-3 px-4 text-center">Hapus</th>
+                <th className="py-3 px-4 text-center bg-rose-50 text-rose-700">Hapus</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">

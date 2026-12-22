@@ -702,14 +702,14 @@ export const AdminErrorMonitor: React.FC = () => {
 
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-800">
-              <thead className="bg-stone-950/70">
+              <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
                 <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Status</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Integrasi</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Aksi & Pesan Error</th>
-                  <th className="px-4 py-3 text-center text-[11px] font-bold text-stone-400 uppercase">Hits</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Terakhir</th>
-                  <th className="px-4 py-3 text-right text-[11px] font-bold text-stone-400 uppercase">Tindakan</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Status</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Integrasi</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Aksi & Pesan Error</th>
+                  <th className="px-4 py-3 text-center text-[13px] font-bold text-rose-300 uppercase">Hits</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Terakhir</th>
+                  <th className="px-4 py-3 text-right text-[13px] font-bold text-blue-200 uppercase">Tindakan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-800">
@@ -846,10 +846,10 @@ export const AdminErrorMonitor: React.FC = () => {
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-800 text-white">
-                        <th className="p-2 border border-slate-700 text-left">Integrasi</th>
-                        <th className="p-2 border border-slate-700 text-center">Status</th>
-                        <th className="p-2 border border-slate-700 text-center">Total Hits</th>
+                      <tr className="bg-blue-900 text-white">
+                        <th className="p-2 border border-blue-800 text-left">Integrasi</th>
+                        <th className="p-2 border border-blue-800 text-center">Status</th>
+                        <th className="p-2 border border-blue-800 text-center">Total Hits</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -886,13 +886,13 @@ export const AdminErrorMonitor: React.FC = () => {
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-800 text-white">
-                        <th className="p-2 border border-slate-700">No</th>
-                        <th className="p-2 border border-slate-700 text-left">Integrasi</th>
-                        <th className="p-2 border border-slate-700">Level</th>
-                        <th className="p-2 border border-slate-700 text-left">Endpoint / Aksi</th>
-                        <th className="p-2 border border-slate-700 text-left">Pesan Error</th>
-                        <th className="p-2 border border-slate-700">Hits</th>
+                      <tr className="bg-blue-900 text-white">
+                        <th className="p-2 border border-blue-800">No</th>
+                        <th className="p-2 border border-blue-800 text-left">Integrasi</th>
+                        <th className="p-2 border border-blue-800">Level</th>
+                        <th className="p-2 border border-blue-800 text-left">Endpoint / Aksi</th>
+                        <th className="p-2 border border-blue-800 text-left">Pesan Error</th>
+                        <th className="p-2 border border-blue-800">Hits</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -929,14 +929,14 @@ export const AdminErrorMonitor: React.FC = () => {
         <div className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-stone-800">
-              <thead className="bg-stone-950/70">
+              <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
                 <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Waktu</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Mode</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Email Tujuan</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Subjek</th>
-                  <th className="px-4 py-3 text-center text-[11px] font-bold text-stone-400 uppercase">Error</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-stone-400 uppercase">Status</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Waktu</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Mode</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Email Tujuan</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Subjek</th>
+                  <th className="px-4 py-3 text-center text-[13px] font-bold text-rose-300 uppercase">Error</th>
+                  <th className="px-4 py-3 text-left text-[13px] font-bold text-blue-200 uppercase">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-800">

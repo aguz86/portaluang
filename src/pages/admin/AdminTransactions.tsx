@@ -123,13 +123,13 @@ export const AdminTransactions: React.FC = () => {
       <div className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-stone-800">
-            <thead className="bg-stone-950/50">
+            <thead className="bg-blue-950/60 border-b-2 border-blue-900/60">
               <tr>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Tagihan ID / Tanggal</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">User</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Kategori / Paket</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-stone-400 uppercase tracking-wider">Nominal</th>
-                <th scope="col" className="px-6 py-3 text-right text-xs font-semibold text-stone-400 uppercase tracking-wider">Tagihan PDF</th>
+                <th scope="col" className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Tagihan ID / Tanggal</th>
+                <th scope="col" className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">User</th>
+                <th scope="col" className="px-6 py-3 text-left text-[13px] font-bold text-blue-200 uppercase tracking-wider">Kategori / Paket</th>
+                <th scope="col" className="px-6 py-3 text-left text-[13px] font-bold text-emerald-300 uppercase tracking-wider">Nominal</th>
+                <th scope="col" className="px-6 py-3 text-right text-[13px] font-bold text-blue-200 uppercase tracking-wider">Tagihan PDF</th>
               </tr>
             </thead>
             <tbody className="bg-stone-900 divide-y divide-stone-800">

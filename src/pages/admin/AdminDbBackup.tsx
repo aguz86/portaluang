@@ -352,14 +352,14 @@ export const AdminDbBackup: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-800 text-xs uppercase tracking-wide text-slate-400">
-                  <th className="py-2 pr-3">Waktu</th>
-                  <th className="py-2 pr-3">Jenis</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">User / Baris</th>
-                  <th className="py-2 pr-3">Ukuran</th>
-                  <th className="py-2 pr-3">Checksum</th>
-                  <th className="py-2">Aksi</th>
+                <tr className="bg-blue-950/60 border-b-2 border-blue-900/60 text-[13px] font-bold uppercase tracking-wide text-blue-200">
+                  <th className="py-3 px-3">Waktu</th>
+                  <th className="py-3 px-3">Jenis</th>
+                  <th className="py-3 px-3 text-emerald-300">Status</th>
+                  <th className="py-3 px-3">User / Baris</th>
+                  <th className="py-3 px-3">Ukuran</th>
+                  <th className="py-3 px-3">Checksum</th>
+                  <th className="py-3 px-3">Aksi</th>
                 </tr>
               </thead>
               <tbody>

@@ -309,13 +309,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="text-slate-500 border-b border-slate-100">
-                    <th className="py-2.5 px-3 font-semibold">No. Invois</th>
-                    <th className="py-2.5 px-3 font-semibold">Tanggal</th>
-                    <th className="py-2.5 px-3 font-semibold">Paket</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Jumlah</th>
-                    <th className="py-2.5 px-3 font-semibold text-center">Status</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">PDF</th>
+                  <tr className="bg-blue-50 text-[#1E3A8A] text-[13px] uppercase tracking-wide border-b-2 border-blue-200">
+                    <th className="py-2.5 px-3 font-bold">No. Invois</th>
+                    <th className="py-2.5 px-3 font-bold">Tanggal</th>
+                    <th className="py-2.5 px-3 font-bold">Paket</th>
+                    <th className="py-3 px-3 font-bold text-right bg-blue-100">Jumlah</th>
+                    <th className="py-3 px-3 font-bold text-center bg-emerald-50 text-emerald-700">Status</th>
+                    <th className="py-2.5 px-3 font-bold text-right">PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">

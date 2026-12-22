@@ -100,7 +100,7 @@ export const SafeMarkdown: React.FC<SafeMarkdownProps> = ({ children, className,
             </div>
           ),
           th: ({ children: thChildren }) => (
-            <th className={`px-4 py-2.5 text-left text-xs font-bold uppercase tracking-wider ${isLight ? 'bg-slate-50 text-slate-700' : 'bg-stone-900 text-stone-300'}`}>
+            <th className={`px-4 py-2.5 text-left text-[13px] font-bold uppercase tracking-wide ${isLight ? 'bg-blue-50 text-[#1E3A8A] border-b-2 border-blue-200' : 'bg-blue-950/60 text-blue-200 border-b-2 border-blue-900/60'}`}>
               {thChildren}
             </th>
           ),

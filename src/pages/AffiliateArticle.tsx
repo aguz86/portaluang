@@ -53,10 +53,10 @@ export default function AffiliateArticle() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-slate-500 border-b">
-                    <th className="py-2 pr-3">Paket pengguna yang kamu ajak</th>
-                    <th className="py-2 pr-3">Harga</th>
-                    <th className="py-2">Komisimu (30%)</th>
+                  <tr className="text-left bg-blue-50 text-[#1E3A8A] text-[13px] font-bold uppercase tracking-wide border-b-2 border-blue-200">
+                    <th className="py-3 px-3">Paket pengguna yang kamu ajak</th>
+                    <th className="py-3 px-3 bg-blue-100">Harga</th>
+                    <th className="py-3 px-3 bg-emerald-50 text-emerald-700">Komisimu (30%)</th>
                   </tr>
                 </thead>
                 <tbody>
