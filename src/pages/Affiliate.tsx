@@ -221,9 +221,9 @@ export default function Affiliate() {
 
   return (
     <LandingLayout>
-    <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 p-4 sm:p-6 w-full">
-      <div className="max-w-3xl mx-auto space-y-4">
-        <header className="relative z-10 rounded-2xl bg-white/95 p-4 shadow-sm backdrop-blur-md sm:sticky sm:top-3 sm:z-40 sm:p-5">
+    <main data-user-theme={themeMode} data-theme-dark={isDark ? 'true' : 'false'} className="pu-affiliate-shell landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 w-full">
+      <div className="pu-affiliate-shell__inner max-w-3xl mx-auto space-y-4">
+        <header className="pu-affiliate-shell__header relative z-10 rounded-2xl bg-white/95 p-4 shadow-sm backdrop-blur-md sm:sticky sm:top-3 sm:z-40 sm:p-5">
           <nav aria-label="Navigasi afiliasi" className="flex flex-wrap gap-2 mb-3 text-sm font-semibold">
             <a href="/" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">← Kembali ke Beranda</a>
             <a href="/app/dashboard" className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:text-[#2563EB]">Ke Dashboard</a>
@@ -254,7 +254,7 @@ export default function Affiliate() {
               <li>Isi nomor akun itu dan buat PIN 6 digit. Nomor itu menjadi kode ajakanmu dan langsung terkunci.</li>
             </ol>
             <input className="w-full border rounded-xl p-3 min-h-[48px]" type="email" placeholder="Email member Portal Uang" value={email} onChange={(e) => { setEmail(e.target.value); setEmailChecked(false); setEmailOk(false); setRedirectSeconds(null); setRedirectCancelled(false); }} />
-            <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
+            <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={validateEmail}>{busy === 'validate' ? 'Memeriksa…' : 'Periksa email saya'}</button>
             {emailChecked && !emailOk && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
                 Email ini belum terdaftar di Portal Uang, jadi kamu belum bisa bergabung sebagai afiliator.
@@ -280,12 +280,12 @@ export default function Affiliate() {
                   )}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <a href="https://jargonpayment.com/register"
-                       className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl bg-emerald-600 text-white font-bold">
+                       className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold">
                       {lang === 'en' ? 'Register Now' : 'Daftar Sekarang'}
                     </a>
                     {redirectSeconds !== null && !redirectCancelled && (
                       <button type="button"
-                        className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl border border-emerald-600 bg-white text-emerald-700 font-bold"
+                        className="flex-1 min-h-[48px] flex items-center justify-center rounded-xl border border-[#2563EB] bg-white text-[#1D4ED8] font-bold"
                         onClick={() => { setRedirectCancelled(true); setRedirectSeconds(null); }}>
                         {lang === 'en' ? 'Cancel Redirect' : 'Batalkan Pengalihan'}
                       </button>
@@ -299,13 +299,13 @@ export default function Affiliate() {
                 <p className="text-xs text-slate-500">Sekali bergabung, kode terkunci dan tidak bisa diubah olehmu maupun admin. Afiliator lama yang sudah terkunci boleh mengosongkan kolom ini saat masuk lagi.</p>
                 <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN afiliator 6 digit" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
                 <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-                <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
+                <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={login}>{busy === 'login' ? 'Memproses…' : 'Bergabung / masuk ke halaman afiliator'}</button>
               </>
             )}
           </section>
         ) : (
           <>
-            <section className="grid grid-cols-1 min-[480px]:grid-cols-3 gap-3">
+            <section className="pu-affiliate-balance grid grid-cols-1 min-[480px]:grid-cols-3 gap-3">
               {[[t('affiliate.available'), data.balance.available], [t('affiliate.pending'), data.balance.pending], [t('affiliate.paidOut'), data.balance.paid]].map(([label, v]: any) => (
                 <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
                   <div className="text-xs text-slate-500">{t('affiliate.balance')} · {label}</div>
@@ -325,10 +325,10 @@ export default function Affiliate() {
               <h2 className="font-semibold">{t('affiliate.marketingKit')}</h2>
               <div className="text-sm">Kode ajakan = nomor akun JargonPayment: <strong>{data.code}</strong> <span className="ml-1 rounded-full bg-slate-900 text-white text-xs font-bold px-2 py-0.5">🔒 Terkunci</span></div>
               <p className="text-xs text-slate-500">Tautan, QR, dan tujuan pencairan memakai kode terkunci yang sama.</p>
-              <div className="flex gap-2"><input readOnly className="flex-1 border rounded-xl p-3 text-sm" value={link} />
-                <button type="button" className="px-4 min-h-[44px] rounded-xl bg-slate-900 text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
+              <div className="flex gap-2"><input readOnly className="flex-1 min-w-0 border rounded-xl p-3 text-sm" value={link} />
+                <button type="button" className="px-4 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white shrink-0" onClick={() => copy(link)}>Salin tautan</button></div>
               <textarea readOnly className="w-full border rounded-xl p-3 text-sm" rows={3} value={promo} />
-              <button className="px-4 py-3 rounded-xl bg-slate-900 text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
+              <button className="px-4 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white" onClick={() => copy(promo)}>Salin teks promosi</button>
               <div className="rounded-2xl border border-slate-200 p-4 flex flex-col items-center gap-3 text-center">
                 <div className="font-semibold text-sm">QR tautan ajakanmu</div>
                 {qrUrl
@@ -336,7 +336,7 @@ export default function Affiliate() {
                   : <div className="w-44 h-44 flex items-center justify-center text-xs text-slate-400">QR sedang dibuat…</div>}
                 <p className="text-xs text-slate-500 max-w-xs">Orang yang memindai QR ini diarahkan ke pendaftaran dengan kode ajakanmu terisi otomatis.</p>
                 <div className="flex flex-wrap justify-center gap-2">
-                  <button className="min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white font-semibold" onClick={downloadQr}>Unduh QR (PNG)</button>
+                  <button className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold" onClick={downloadQr}>Unduh QR (PNG)</button>
                   </div>
               </div>
               <div className="rounded-2xl bg-emerald-600 text-white p-5">
@@ -357,7 +357,7 @@ export default function Affiliate() {
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="Konfirmasi PIN afiliator" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} />
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                 Saya memastikan nominal pencairan di atas sudah benar dan masuk ke nomor akun JargonPayment terkunci milik saya.</label>
-              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-emerald-600 text-white font-semibold disabled:opacity-60" onClick={payout}>{busy === 'payout' ? 'Mengajukan…' : 'Ajukan Pencairan'}</button>
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={payout}>{busy === 'payout' ? 'Mengajukan…' : 'Ajukan Pencairan'}</button>
             </section>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
@@ -365,7 +365,7 @@ export default function Affiliate() {
               <p className="text-xs text-slate-500">PIN afiliator dipakai saat masuk dashboard afiliator dan konfirmasi pencairan. Ganti berkala dan jangan bagikan ke siapa pun.</p>
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN saat ini" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))} />
               <input className="w-full border rounded-xl p-3 min-h-[48px]" type="password" inputMode="numeric" maxLength={6} placeholder="PIN baru 6 digit" value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
-              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={changePin}>{busy === 'pin' ? 'Mengganti…' : 'Ganti PIN'}</button>
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={changePin}>{busy === 'pin' ? 'Mengganti…' : 'Ganti PIN'}</button>
             </section>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm">
@@ -404,7 +404,7 @@ export default function Affiliate() {
               <label className="block text-sm font-semibold">Tujuan pencairan simulasi (terkunci)
                 <input readOnly aria-readonly="true" className="mt-1 w-full border rounded-xl p-3 min-h-[48px] uppercase bg-slate-100 text-slate-700 cursor-not-allowed" value={data.code} />
               </label>
-              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-semibold disabled:opacity-60" onClick={simulate}>{busy === 'simulate' ? 'Menghitung…' : 'Jalankan Simulasi (tanpa mengajukan pencairan)'}</button>
+              <button type="button" disabled={Boolean(busy)} className="w-full min-h-[48px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-60" onClick={simulate}>{busy === 'simulate' ? 'Menghitung…' : 'Jalankan Simulasi (tanpa mengajukan pencairan)'}</button>
               {simResult && (
                 <div className="rounded-2xl border border-slate-200 p-4 space-y-1 text-sm" role="status">
                   <div className="flex justify-between gap-3"><span>Komisi per pembayaran (30% × {rp(simResult.planPrice, lang)})</span><strong className="tabular-nums">{rp(simResult.commissionPerPayment, lang)}</strong></div>

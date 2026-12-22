@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Shield, Key, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck, Check, X, Sparkles, Copy } from 'lucide-react';
+import { LanguageToggle, useLanguage } from '../../i18n';
+import { Shield, Key, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck, Check, X, Sparkles, Copy, ArrowLeft } from 'lucide-react';
 
 export const AdminLogin: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -18,6 +19,8 @@ export const AdminLogin: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const navigate = useNavigate();
+  const { lang } = useLanguage();
+  const en = lang === 'en';
   const [searchParams] = useSearchParams();
   const isExpired = searchParams.get('expired') === '1';
 
@@ -77,7 +80,7 @@ export const AdminLogin: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!isPasswordValid) {
+    if (needsBootstrap && !isPasswordValid) {
       setError('Kata sandi belum memenuhi semua kriteria keamanan');
       return;
     }
@@ -152,18 +155,22 @@ export const AdminLogin: React.FC = () => {
 
   const canSubmit =
     !submitting &&
-    isPasswordValid &&
+    (needsBootstrap ? isPasswordValid : Boolean(password)) &&
     Boolean(email.trim()) &&
     (needsBootstrap || !totpRequired || Boolean(twoFactor.trim()));
 
   return (
-    <div className="min-h-screen bg-stone-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8 selection:bg-rose-500 selection:text-stone-950 font-sans">
+    <div className="min-h-screen bg-stone-950 flex flex-col justify-center py-8 sm:py-12 px-4 sm:px-6 lg:px-8 selection:bg-[#2563EB] selection:text-white font-sans">
+      <div className="mx-auto w-full max-w-md flex items-center justify-between gap-3">
+        <a href="/" className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-stone-300 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]"><ArrowLeft className="w-4 h-4" />{en ? 'Back to site' : 'Kembali ke situs'}</a>
+        <LanguageToggle className="shrink-0" />
+      </div>
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <div className="flex justify-center">
-          <img src="/icon.svg" alt="Logo Portal Uang" className="w-16 h-16 rounded-2xl" />
+          <img src="/icon.svg" alt="Logo Portal Uang" className="w-16 h-[4.5rem] drop-shadow-[0_10px_18px_rgba(0,0,0,0.4)]" />
         </div>
         <h2 className="mt-6 text-center text-3xl font-extrabold text-stone-100 tracking-tight">
-          {recoveryCodes.length > 0 ? 'Simpan Kode Pemulihan' : enrollment ? 'Aktifkan Authenticator 2FA' : needsBootstrap ? 'Setup Admin Pertama' : 'Admin Portal'}
+          {recoveryCodes.length > 0 ? 'Simpan Kode Pemulihan' : enrollment ? 'Aktifkan Authenticator 2FA' : needsBootstrap ? (en ? 'First Admin Setup' : 'Setup Admin Pertama') : (en ? 'Admin Portal' : 'Portal Admin')}
         </h2>
         <p className="mt-2 text-center text-sm text-stone-400">
           {recoveryCodes.length > 0
@@ -172,7 +179,7 @@ export const AdminLogin: React.FC = () => {
               ? 'Langkah wajib instalasi baru: pindai QR code dengan aplikasi Authenticator, lalu masukkan kode 6 digit.'
               : needsBootstrap
                 ? 'Buat kredensial admin perdana, lalu wajib enrollment QR code Authenticator 2FA sebelum masuk dashboard.'
-                : 'Restricted Access. IP Address Logged.'}
+                : (en ? 'Restricted access. Your IP address is logged.' : 'Akses terbatas. Alamat IP Anda dicatat.')}
         </p>
       </div>
 
@@ -217,7 +224,7 @@ export const AdminLogin: React.FC = () => {
               <button
                 type="button"
                 onClick={enterDashboard}
-                className="w-full inline-flex justify-center items-center gap-2 py-3 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-stone-950 text-sm font-bold"
+                className="w-full inline-flex justify-center items-center gap-2 py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold"
               >
                 Sudah kusimpan, masuk dashboard <ArrowRight className="w-4 h-4" />
               </button>
@@ -250,13 +257,13 @@ export const AdminLogin: React.FC = () => {
                   value={enrollCode}
                   onChange={(e) => setEnrollCode(e.target.value.replace(/\D/g, ''))}
                   placeholder="123456"
-                  className="mt-2 block w-full px-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 text-center font-mono tracking-[0.3em] text-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  className="mt-2 block w-full px-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 text-center font-mono tracking-[0.3em] text-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={enrollCode.length !== 6 || submitting}
-                className="w-full flex justify-center items-center gap-2 py-3 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-stone-950 text-sm font-bold disabled:opacity-50"
+                className="w-full flex justify-center items-center gap-2 py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold disabled:opacity-50"
               >
                 {submitting ? 'Memverifikasi...' : 'Verifikasi & Aktifkan 2FA'} <ArrowRight className="w-4 h-4" />
               </button>
@@ -265,14 +272,14 @@ export const AdminLogin: React.FC = () => {
           <form className="space-y-6" onSubmit={handleSubmit}>
               <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
             <div>
-              <label className="block text-sm font-medium text-stone-300">Admin Email</label>
+              <label className="block text-sm font-medium text-stone-300">{en ? 'Admin Email' : 'Email Admin'}</label>
               <div className="mt-2">
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="appearance-none block w-full px-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500 sm:text-sm transition-shadow"
+                  className="appearance-none block w-full px-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] sm:text-sm transition-shadow"
                   placeholder="admin@portaluang.id"
                 />
               </div>
@@ -286,20 +293,23 @@ export const AdminLogin: React.FC = () => {
             )}
 
             <div>
-              <label className="block text-sm font-medium text-stone-300">Admin Password</label>
+              <label className="block text-sm font-medium text-stone-300">{en ? 'Admin Password' : 'Kata Sandi Admin'}</label>
               <div className="mt-2 relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="appearance-none block w-full px-4 py-3 pr-11 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500 sm:text-sm transition-shadow"
-                  placeholder="Enter admin password"
+                  className="appearance-none block w-full px-4 py-3 pr-14 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] sm:text-sm transition-shadow"
+                  placeholder={en ? 'Enter admin password' : 'Masukkan kata sandi admin'}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300 p-1 transition-colors"
+                  aria-label={showPassword ? (en ? 'Hide password' : 'Sembunyikan kata sandi') : (en ? 'Show password' : 'Tampilkan kata sandi')}
+                  aria-pressed={showPassword}
+                  title={showPassword ? (en ? 'Hide password' : 'Sembunyikan kata sandi') : (en ? 'Show password' : 'Tampilkan kata sandi')}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-xl text-stone-400 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#2563EB] transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
@@ -309,7 +319,7 @@ export const AdminLogin: React.FC = () => {
             {!needsBootstrap && (
               <div>
                 <label className="block text-sm font-medium text-stone-300">
-                  2FA Code {totpRequired ? '(Wajib)' : '(Opsional jika 2FA belum aktif)'}
+                  {en ? '2FA Code' : 'Kode 2FA'} {totpRequired ? (en ? '(Required)' : '(Wajib)') : (en ? '(Optional if 2FA is not active yet)' : '(Opsional jika 2FA belum aktif)')}
                 </label>
                 <div className="mt-2 relative">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
@@ -320,13 +330,14 @@ export const AdminLogin: React.FC = () => {
                     required={totpRequired}
                     value={twoFactor}
                     onChange={(e) => setTwoFactor(e.target.value)}
-                    className="appearance-none block w-full pl-11 pr-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500 sm:text-sm transition-shadow"
-                    placeholder="Kode 6 digit atau kode pemulihan"
+                    className="appearance-none block w-full pl-11 pr-4 py-3 border border-stone-700 rounded-xl bg-stone-950 text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] sm:text-sm transition-shadow"
+                    placeholder={en ? '6-digit code or recovery code' : 'Kode 6 digit atau kode pemulihan'}
                   />
                 </div>
               </div>
             )}
 
+            {needsBootstrap && (
             <div className="bg-stone-950 border border-stone-800 rounded-xl p-4 mt-4">
               <h3 className="text-xs font-bold text-stone-300 mb-3 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-rose-500" />
@@ -351,6 +362,7 @@ export const AdminLogin: React.FC = () => {
                 </div>
               </div>
             </div>
+            )}
 
             <button
               type="submit"
@@ -358,10 +370,10 @@ export const AdminLogin: React.FC = () => {
               className={`w-full flex justify-center items-center gap-2 py-3 px-4 border border-transparent rounded-xl shadow-sm text-sm font-bold transition-all ${
                 !canSubmit
                   ? 'bg-stone-800 text-stone-500 cursor-not-allowed'
-                  : 'text-stone-950 bg-rose-500 hover:bg-rose-400 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-rose-500'
+                  : 'text-white bg-[#2563EB] hover:bg-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-stone-900 focus:ring-[#2563EB]'
               }`}
             >
-              {needsBootstrap ? 'Buat Admin & Lanjut Enrollment 2FA' : 'Authenticate'} <ArrowRight className="w-4 h-4" />
+              {needsBootstrap ? (en ? 'Create Admin & Continue 2FA Enrollment' : 'Buat Admin & Lanjut Enrollment 2FA') : (en ? 'Sign In' : 'Masuk')} <ArrowRight className="w-4 h-4" />
             </button>
           </form>
           )}

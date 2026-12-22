@@ -2724,3 +2724,18 @@ td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-de
 .member-portal-shell main :focus-visible{outline:3px solid #2563EB;outline-offset:2px}
 .member-portal-shell main .text-slate-400,.member-portal-shell main .text-gray-400,.member-portal-shell main .text-zinc-400{color:#475569}
 .member-portal-shell main .text-slate-500,.member-portal-shell main .text-gray-500{color:#334155}
+
+/* Afiliator standalone shell (UI/UX Pro): biru bawaan #2563EB/#1D4ED8,
+   safe-area, target sentuh, anti overflow/zoom. Hero tidak disentuh. */
+.pu-affiliate-shell{padding:calc(1rem + env(safe-area-inset-top,0px)) calc(1rem + env(safe-area-inset-right,0px)) calc(2rem + env(safe-area-inset-bottom,0px)) calc(1rem + env(safe-area-inset-left,0px));overflow-x:clip}
+@media(min-width:640px){.pu-affiliate-shell{padding:2rem}}
+.pu-affiliate-shell__inner{min-width:0}
+.pu-affiliate-shell__header{top:calc(.75rem + env(safe-area-inset-top,0px));border:1px solid #DBEAFE;box-shadow:0 8px 24px rgba(37,99,235,.10)}
+.pu-affiliate-shell h1{text-wrap:balance;overflow-wrap:anywhere}
+.pu-affiliate-shell section{border:1px solid #E2E8F0;min-width:0}
+.pu-affiliate-shell input,.pu-affiliate-shell textarea{font-size:16px;min-width:0}
+.pu-affiliate-shell button,.pu-affiliate-shell a{min-height:44px}
+.pu-affiliate-shell :focus-visible{outline:3px solid rgba(37,99,235,.45);outline-offset:2px}
+.pu-affiliate-shell img{max-width:100%;height:auto}
+@media(max-width:420px){.pu-affiliate-balance{grid-template-columns:1fr 1fr}.pu-affiliate-balance>*:last-child{grid-column:span 2}}
+@media(prefers-reduced-motion:reduce){.pu-affiliate-shell *{transition:none!important}}
