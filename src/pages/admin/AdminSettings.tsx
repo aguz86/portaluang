@@ -96,7 +96,7 @@ export const AdminSettings: React.FC = () => {
     settings.heroSubtitle ||
       'Hentikan "bocor halus" seketika dengan sistem <strong class="text-amber-300">Anggaran Semua Uang Ada Tugasnya</strong>, integrasi <strong class="text-cyan-300">Telegram Bot 3 Detik</strong>, dan wawasan <strong class="text-emerald-300">AI Cerdas</strong>.'
   );
-  const [heroFont, setHeroFont] = useState(settings.heroFont || 'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
+  const [heroFont, setHeroFont] = useState(settings.heroFont || '"Microsoft YaHei", "Microsoft YaHei UI", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif');
 
   const [messages, setMessages] = useState<{ [key: string]: { type: 'success' | 'error'; text: string } }>({});
 
