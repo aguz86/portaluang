@@ -24,7 +24,9 @@
 // tidak pernah menggagalkan request: hanya dicatat di log dan dicoba
 // lagi pada jadwal berikutnya.
 
-const EMAIL_SQL = String.raw`'^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'`;
+// Setegas email akun: lokal tanpa titik tepi/dobel, label domain tidak
+// diawali/diakhiri hubung, TLD huruf >=2 atau punycode xn--.
+const EMAIL_SQL = String.raw`'^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\.([A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})$'`;
 
 const OWNER_EMAIL_EXPR = `
   CASE
@@ -84,7 +86,10 @@ LANGUAGE plpgsql
 IMMUTABLE
 AS $$
 BEGIN
-  IF value IS NULL OR btrim(value) = '' THEN
+  IF value IS NULL OR btrim(value) = '' OR btrim(value) ~ '^[0-9]+$' THEN
+    RETURN NULL;
+  END IF;
+  IF EXTRACT(YEAR FROM value::TIMESTAMPTZ) NOT BETWEEN 2020 AND 2100 THEN
     RETURN NULL;
   END IF;
   RETURN value::TIMESTAMPTZ;
@@ -212,14 +217,18 @@ const BACKFILL: Array<{ name: string; sql: string }> = [
 INSERT INTO portal_users (owner_email, display_name, city, profile, source_updated_at)
 SELECT
   owner_email,
-  NULLIF(btrim(COALESCE(data->>'name', data->>'fullName', '')), ''),
-  NULLIF(btrim(COALESCE(data->>'city', '')), ''),
+  NULLIF(btrim(CASE WHEN jsonb_typeof(data->'name') = 'string' THEN data->>'name'
+                    WHEN jsonb_typeof(data->'fullName') = 'string' THEN data->>'fullName'
+                    ELSE '' END), ''),
+  NULLIF(btrim(CASE WHEN jsonb_typeof(data->'city') = 'string' THEN data->>'city' ELSE '' END), ''),
   COALESCE(data, '{}'::jsonb)
-    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret',
+    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret'
+    - 'accessToken' - 'refreshToken' - 'sessionToken' - 'otp' - 'pin' - 'pinHash'
+    - 'phoneNumber' - 'phone' - 'whatsapp',
   updated_at
 FROM app_state
 WHERE owner_email IS NOT NULL
-  AND id = 'user_profile_' || owner_email
+  AND lower(id) = 'user_profile_' || owner_email
   AND jsonb_typeof(COALESCE(data, '{}'::jsonb)) = 'object'
 ON CONFLICT (owner_email) DO UPDATE SET
   display_name = EXCLUDED.display_name,
@@ -248,7 +257,9 @@ INSERT INTO portal_user_workspaces (owner_email, data, source_updated_at)
 SELECT
   owner_email,
   COALESCE(data, '{}'::jsonb)
-    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret',
+    - 'passwordHash' - 'password' - 'token' - 'apiKey' - 'secret'
+    - 'accessToken' - 'refreshToken' - 'sessionToken' - 'otp' - 'pin' - 'pinHash'
+    - 'phoneNumber' - 'phone' - 'whatsapp',
   updated_at
 FROM app_state
 WHERE owner_email IS NOT NULL
@@ -268,20 +279,21 @@ INSERT INTO portal_payments (
   payment_method, payment_type, expires_at, paid_at, payload,
   created_at, updated_at
 )
-SELECT
+SELECT DISTINCT ON (tx->>'merchantOrderId')
   tx->>'merchantOrderId',
   CASE WHEN lower(COALESCE(tx->>'email', tx->>'userId', '')) ~ ${EMAIL_SQL}
        THEN lower(COALESCE(tx->>'email', tx->>'userId')) END,
   NULLIF(tx->>'status', ''),
   NULLIF(tx->>'planId', ''),
-  CASE WHEN tx->>'amount' ~ '^-?[0-9]+(\\.[0-9]+)?$'
+  CASE WHEN tx->>'amount' ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$'
        THEN (tx->>'amount')::NUMERIC END,
   NULLIF(tx->>'paymentMethod', ''),
   NULLIF(tx->>'paymentType', ''),
   portal_safe_timestamptz(tx->>'expiresAt'),
   portal_safe_timestamptz(tx->>'paidAt'),
-  tx - 'phoneNumber' - 'qrString' - 'paymentUrl' - 'vaNumber'
-     - 'paymentCode' - 'duitkuResponse',
+  tx - 'phoneNumber' - 'phone' - 'qrString' - 'paymentUrl' - 'vaNumber'
+     - 'paymentCode' - 'duitkuResponse' - 'token' - 'apiKey' - 'secret'
+     - 'password' - 'passwordHash' - 'otp' - 'pin' - 'pinHash',
   COALESCE(portal_safe_timestamptz(tx->>'createdAt'), NOW()),
   NOW()
 FROM app_state,
@@ -289,7 +301,10 @@ FROM app_state,
        CASE WHEN jsonb_typeof(data) = 'array' THEN data ELSE '[]'::jsonb END
      ) AS tx
 WHERE id = 'duitku_transactions'
+  AND jsonb_typeof(tx) = 'object'
   AND COALESCE(tx->>'merchantOrderId', '') <> ''
+ORDER BY tx->>'merchantOrderId',
+         COALESCE(portal_safe_timestamptz(tx->>'createdAt'), NOW()) DESC
 ON CONFLICT (merchant_order_id) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
   status = EXCLUDED.status,
@@ -309,13 +324,13 @@ WHERE portal_payments.payload IS DISTINCT FROM EXCLUDED.payload`,
 INSERT INTO portal_contact_tickets (
   ticket_number, owner_email, status, subject, payload, created_at, updated_at
 )
-SELECT
+SELECT DISTINCT ON (ticket->>'ticketNumber')
   ticket->>'ticketNumber',
   CASE WHEN lower(COALESCE(ticket->>'email', '')) ~ ${EMAIL_SQL}
        THEN lower(ticket->>'email') END,
   NULLIF(ticket->>'status', ''),
   NULLIF(ticket->>'subject', ''),
-  ticket,
+  ticket - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp',
   COALESCE(portal_safe_timestamptz(ticket->>'createdAt'), NOW()),
   COALESCE(portal_safe_timestamptz(ticket->>'updatedAt'), NOW())
 FROM app_state,
@@ -324,7 +339,10 @@ FROM app_state,
             THEN data->'tickets' ELSE '[]'::jsonb END
      ) AS ticket
 WHERE id = 'contact_tickets'
+  AND jsonb_typeof(ticket) = 'object'
   AND COALESCE(ticket->>'ticketNumber', '') <> ''
+ORDER BY ticket->>'ticketNumber',
+         COALESCE(portal_safe_timestamptz(ticket->>'updatedAt'), NOW()) DESC
 ON CONFLICT (ticket_number) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
   status = EXCLUDED.status,
@@ -339,14 +357,14 @@ WHERE portal_contact_tickets.payload IS DISTINCT FROM EXCLUDED.payload`,
 INSERT INTO portal_reviews (
   id, owner_email, status, rating, payload, created_at, updated_at
 )
-SELECT
+SELECT DISTINCT ON (review->>'id')
   review->>'id',
   CASE WHEN lower(COALESCE(review->>'email', '')) ~ ${EMAIL_SQL}
        THEN lower(review->>'email') END,
   NULLIF(review->>'status', ''),
   CASE WHEN review->>'rating' ~ '^[1-5]$'
        THEN (review->>'rating')::SMALLINT END,
-  review,
+  review - 'token' - 'apiKey' - 'secret' - 'password' - 'passwordHash' - 'otp',
   COALESCE(portal_safe_timestamptz(review->>'createdAt'), NOW()),
   COALESCE(
     portal_safe_timestamptz(review->>'moderatedAt'),
@@ -358,7 +376,10 @@ FROM app_state,
        CASE WHEN jsonb_typeof(data) = 'array' THEN data ELSE '[]'::jsonb END
      ) AS review
 WHERE id = 'user_reviews'
+  AND jsonb_typeof(review) = 'object'
   AND COALESCE(review->>'id', '') <> ''
+ORDER BY review->>'id',
+         COALESCE(portal_safe_timestamptz(review->>'createdAt'), NOW()) DESC
 ON CONFLICT (id) DO UPDATE SET
   owner_email = EXCLUDED.owner_email,
   status = EXCLUDED.status,
@@ -399,7 +420,7 @@ SET display_name = NULL, city = NULL, profile = '{}'::jsonb,
 WHERE NOT EXISTS (
     SELECT 1 FROM app_state a
     WHERE a.owner_email = u.owner_email
-      AND a.id = 'user_profile_' || u.owner_email
+      AND lower(a.id) = 'user_profile_' || u.owner_email
       AND jsonb_typeof(COALESCE(a.data, '{}'::jsonb)) = 'object'
   )
   AND EXISTS (
@@ -416,7 +437,7 @@ DELETE FROM portal_users u
 WHERE NOT EXISTS (
     SELECT 1 FROM app_state a
     WHERE a.owner_email = u.owner_email
-      AND a.id = 'user_profile_' || u.owner_email
+      AND lower(a.id) = 'user_profile_' || u.owner_email
       AND jsonb_typeof(COALESCE(a.data, '{}'::jsonb)) = 'object'
   )
   AND NOT EXISTS (
@@ -472,10 +493,13 @@ WHERE EXISTS (
 ];
 
 let running = false;
+let scheduled = false;
+const relationalOff = () =>
+  ['off', 'false', '0', 'no'].includes((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase());
 
 export async function ensureRelationalSchema(pool: any): Promise<boolean> {
   if (!pool || !(process.env.DATABASE_URL || '').trim()) return false;
-  if ((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase() === 'off') return false;
+  if (relationalOff()) return false;
   if (running) return false;
   running = true;
   try {
@@ -524,7 +548,8 @@ export async function ensureRelationalSchema(pool: any): Promise<boolean> {
 // Altare, jadi mutex dalam proses cukup; semua pernyataan idempoten.
 export function scheduleRelationalSchemaSync(pool: any) {
   if (!pool || !(process.env.DATABASE_URL || '').trim()) return;
-  if ((process.env.RELATIONAL_SCHEMA || '').trim().toLowerCase() === 'off') return;
+  if (relationalOff() || scheduled) return;
+  scheduled = true;
   const run = () => { void ensureRelationalSchema(pool); };
   const firstTimer = setTimeout(run, 20 * 1000);
   const timer = setInterval(run, 30 * 60 * 1000);

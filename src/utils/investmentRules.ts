@@ -111,11 +111,21 @@ export function validateInvestmentInput(
   type: 'buy' | 'sell'
 ): string | null {
   const rule = CATEGORY_RULES[category];
+  // Kategori asing dari data lama sebelumnya membuat rule undefined lalu crash.
+  if (!rule) {
+    return 'Kategori investasi tidak dikenal. Pilih saham, reksa dana, obligasi, atau logam mulia.';
+  }
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return `Kuantitas harus lebih dari 0 ${rule.unitLabel}.`;
   }
+  if (quantity < rule.quantityMin) {
+    return `Kuantitas minimal kategori ini ${String(rule.quantityMin).replace('.', ',')} ${rule.unitLabel}.`;
+  }
   if (!Number.isFinite(price) || price <= 0) {
     return 'Harga harus lebih dari Rp0.';
+  }
+  if (!Number.isFinite(quantity * price)) {
+    return 'Total transaksi terlalu besar. Periksa lagi kuantitas dan harganya.';
   }
 
   if (category === 'saham') {

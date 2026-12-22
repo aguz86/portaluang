@@ -670,7 +670,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {pieData.map((item, i) => {
                   const pct = monthlyExpenses > 0 ? Math.round((item.value / monthlyExpenses) * 100) : 0;
                   return (
-                    <button key={item.name} type="button" onClick={() => handleTabNavigate('reports', '/app/reports')} aria-label={`Buka Statistik kategori ${item.name}`} className="flex w-full items-center justify-between rounded-lg px-1 py-1 text-left text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
+                    <button key={item.name} type="button" onClick={() => handleTabNavigate('reports', '/app/reports')} aria-label={`Buka Statistik kategori ${item.name}`} className="flex w-full items-center justify-between rounded-lg px-1 py-2 min-h-[44px] text-left text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -837,7 +837,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {sinkingFunds.slice(0, 3).map((sf) => {
                   const pct = sf.targetAmount > 0 ? Math.min(100, Math.round((sf.currentAmount / sf.targetAmount) * 100)) : 0;
                   return (
-                    <button key={sf.id} type="button" onClick={() => handleTabNavigate('sinking_funds', '/app/goals')} aria-label={`Buka Tabungan ${sf.name}`} className="block w-full space-y-1.5 rounded-xl p-1 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
+                    <button key={sf.id} type="button" onClick={() => handleTabNavigate('sinking_funds', '/app/goals')} aria-label={`Buka Tabungan ${sf.name}`} className="block w-full space-y-1.5 rounded-xl p-2 min-h-[44px] text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-800 truncate">{sf.name}</span>
                         <span className="font-mono font-bold text-[#2563EB] tabular-nums">{pct}%</span>

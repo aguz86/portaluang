@@ -6,10 +6,25 @@ window.addEventListener('beforeinstallprompt', function (e) {
 });
 if ('serviceWorker' in navigator) {
   let swReloaded = false;
+  // Anti reload-loop berbasis waktu: reload paling cepat sekali per
+  // 10 detik, deploy berikutnya di tab sama tetap boleh reload.
+  // Storage diblokir (mode privat) tidak boleh melempar error.
+  const swMark = () => {
+    try {
+      const last = Number(sessionStorage.getItem('pu-sw-reloaded-at'));
+      if (Number.isFinite(last) && Date.now() - last < 10000) return false;
+      sessionStorage.setItem('pu-sw-reloaded-at', String(Date.now()));
+      return true;
+    } catch (e) {
+      const m = /(?:^|;)pu-sw-reloaded-at=(\d+)/.exec(window.name || '');
+      if (m && Date.now() - Number(m[1]) < 10000) return false;
+      try { window.name = 'pu-sw-reloaded-at=' + Date.now(); } catch (e2) {}
+      return true;
+    }
+  };
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (swReloaded || sessionStorage.getItem('pu-sw-reloaded')) return;
+    if (swReloaded || !swMark()) return;
     swReloaded = true;
-    sessionStorage.setItem('pu-sw-reloaded', '1');
     window.location.reload();
   });
   window.addEventListener('load', () => {

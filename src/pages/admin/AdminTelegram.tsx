@@ -43,44 +43,62 @@ export const AdminTelegram: React.FC = () => {
   const [suggestedWebhookUrl, setSuggestedWebhookUrl] = useState(`${window.location.origin}/api/telegram/webhook`);
   const [webhookFromEnv, setWebhookFromEnv] = useState(false);
   const [feedback, setFeedback] = useState<{ success: boolean; text: string } | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [loaded, setLoaded] = useState(false);
 
   const expectedWebhookUrl = suggestedWebhookUrl;
+  const adminToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+  const busy = testingBot || settingWebhook || broadcasting;
+  const safeText = (v: unknown) => (typeof v === 'string' ? v : '');
+  const safeCount = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; };
+  const parseJson = async (res: Response) => { try { return await res.json(); } catch { return null; } };
+  const safeWebhook = (w: any) => (w && typeof w === 'object' ? {
+    url: safeText(w.url),
+    isConfiguredOnTelegram: Boolean(w.isConfiguredOnTelegram),
+    isMatch: Boolean(w.isMatch),
+    pendingUpdateCount: safeCount(w.pendingUpdateCount),
+    lastErrorMessage: safeText(w.lastErrorMessage) || undefined,
+    lastErrorDate: Number(w.lastErrorDate) > 0 ? Number(w.lastErrorDate) : undefined,
+  } : null);
 
 
   const fetchTelegramStatus = async () => {
     try {
-      const token = localStorage.getItem('admin_token');
       const res = await fetch('/api/admin/telegram/status', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${adminToken()}` },
       });
       if (res.status === 401) {
         localStorage.removeItem('admin_token');
+        localStorage.removeItem('adminToken');
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
-      if (data.success) {
-        setConfigured(Boolean(data.configured));
-        setBotUsername(data.username || '');
-        setLinkedUsersCount(Number(data.linkedUsersCount || 0));
-        setWebhookStatus(data.webhook || null);
-        if (data.suggestedWebhookUrl) setSuggestedWebhookUrl(String(data.suggestedWebhookUrl));
-        setWebhookFromEnv(Boolean(data.webhookFromEnv));
-      }
+      const data = await parseJson(res);
+      if (!res.ok || !data?.success) throw new Error('status');
+      setConfigured(Boolean(data.configured));
+      setBotUsername(safeText(data.username).replace(/^@/, ''));
+      setLinkedUsersCount(safeCount(data.linkedUsersCount));
+      setWebhookStatus(safeWebhook(data.webhook));
+      const suggested = safeText(data.suggestedWebhookUrl);
+      if (/^https:\/\/[^\s]+$/.test(suggested)) setSuggestedWebhookUrl(suggested);
+      setWebhookFromEnv(Boolean(data.webhookFromEnv));
+      setLoadError('');
+      setLoaded(true);
     } catch (err) {
       console.error(err);
+      setLoadError('Status Telegram gagal dimuat. Tampilan di bawah bisa basi, jadi uji bot, webhook, dan broadcast diblokir sampai muat ulang berhasil.');
+      setLoaded(false);
     } finally {
       setLoading(false);
     }
   };
 
   const handleVerifyBotServer = async () => {
+    if (busy || !loaded) return;
     setTestingBot(true);
     setFeedback(null);
     try {
-      const token = localStorage.getItem('admin_token');
+      const token = adminToken();
       const res = await fetch('/api/admin/telegram/verify', {
         method: 'POST',
         headers: {
@@ -91,22 +109,23 @@ export const AdminTelegram: React.FC = () => {
       });
       if (res.status === 401) {
         localStorage.removeItem('admin_token');
+        localStorage.removeItem('adminToken');
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const data = await parseJson(res);
+      if (res.ok && data?.success) {
         setConfigured(true);
-        setBotUsername(data.username || '');
-        if (data.webhook) setWebhookStatus(data.webhook);
+        setBotUsername(safeText(data.username).replace(/^@/, ''));
+        if (data.webhook) setWebhookStatus(safeWebhook(data.webhook));
         setFeedback({
           success: true,
-          text: `Bot terverifikasi (@${data.username} - ${data.firstName}) dan daftar perintah bot sudah disinkronkan.`,
+          text: `Bot terverifikasi (@${safeText(data.username).replace(/^@/, '')}${safeText(data.firstName) ? ` - ${safeText(data.firstName)}` : ''}) dan daftar perintah bot sudah disinkronkan.`,
         });
       } else {
         setFeedback({
           success: false,
-          text: data.error || 'Gagal memverifikasi TELEGRAM_BOT_TOKEN di server.',
+          text: safeText(data?.error) || 'Gagal memverifikasi TELEGRAM_BOT_TOKEN di server.',
         });
       }
     } catch {
@@ -117,10 +136,11 @@ export const AdminTelegram: React.FC = () => {
   };
 
   const handleRegisterWebhook = async () => {
+    if (busy || !loaded || !configured) return;
     setSettingWebhook(true);
     setFeedback(null);
     try {
-      const token = localStorage.getItem('admin_token');
+      const token = adminToken();
       const res = await fetch('/api/admin/telegram/set-webhook', {
         method: 'POST',
         headers: {
@@ -131,20 +151,21 @@ export const AdminTelegram: React.FC = () => {
       });
       if (res.status === 401) {
         localStorage.removeItem('admin_token');
+        localStorage.removeItem('adminToken');
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setWebhookStatus(data.webhook || null);
+      const data = await parseJson(res);
+      if (res.ok && data?.success) {
+        setWebhookStatus(safeWebhook(data.webhook));
         setFeedback({
           success: true,
-          text: data.message || `Webhook Telegram berhasil diaktifkan ke ${expectedWebhookUrl}`,
+          text: safeText(data.message) || `Webhook Telegram berhasil diaktifkan ke ${expectedWebhookUrl}`,
         });
       } else {
         setFeedback({
           success: false,
-          text: data.error || 'Gagal mendaftarkan webhook ke Telegram.',
+          text: safeText(data?.error) || 'Gagal mendaftarkan webhook ke Telegram.',
         });
       }
     } catch {
@@ -156,39 +177,40 @@ export const AdminTelegram: React.FC = () => {
 
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!message.trim()) return;
+    if (!message.trim() || message.trim().length > 4096 || busy || !loaded) return;
     setBroadcasting(true);
     setFeedback(null);
 
     try {
-      const token = localStorage.getItem('admin_token');
+      const token = adminToken();
       const res = await fetch('/api/admin/telegram/broadcast', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message: message.trim() }),
       });
       if (res.status === 401) {
         localStorage.removeItem('admin_token');
+        localStorage.removeItem('adminToken');
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
+      const data = await parseJson(res);
 
-      if (res.ok && data.success) {
+      if (res.ok && data?.success) {
         setFeedback({
           success: true,
           text:
-            data.message ||
-            `Broadcast selesai: terkirim ke ${data.sentCount || 0} dari ${data.totalTargets || 0} pengguna Telegram terhubung.`,
+            safeText(data.message) ||
+            `Broadcast selesai: terkirim ke ${safeCount(data.sentCount)} dari ${safeCount(data.totalTargets)} pengguna Telegram terhubung.`,
         });
-        if ((data.sentCount || 0) > 0) setMessage('');
+        if (safeCount(data.sentCount) > 0) setMessage('');
       } else {
         setFeedback({
           success: false,
-          text: data.error || 'Gagal mengirim broadcast Telegram.',
+          text: safeText(data?.error) || 'Gagal mengirim broadcast Telegram.',
         });
       }
     } catch {
@@ -198,10 +220,15 @@ export const AdminTelegram: React.FC = () => {
     }
   };
 
-  const copyWebhookUrl = () => {
-    navigator.clipboard.writeText(expectedWebhookUrl);
-    setCopiedWebhook(true);
-    setTimeout(() => setCopiedWebhook(false), 2000);
+  const copyWebhookUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(expectedWebhookUrl);
+      setCopiedWebhook(true);
+      setTimeout(() => setCopiedWebhook(false), 2000);
+    } catch {
+      setCopiedWebhook(false);
+      setFeedback({ success: false, text: 'Gagal menyalin otomatis. Salin alamat webhook secara manual dari kotak di atas.' });
+    }
   };
 
   const { lastUpdated, refreshing, refreshNow } = useAdminRealtime(fetchTelegramStatus);
@@ -212,7 +239,7 @@ export const AdminTelegram: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
-            <Bot className="w-7 h-7 text-cyan-400" />
+            <Bot className="w-7 h-7 text-[#2563EB]" />
             <span>Telegram Bot & Notifikasi Pengguna</span>
           </h1>
           <p className="text-sm text-stone-400 mt-1">
@@ -223,20 +250,26 @@ export const AdminTelegram: React.FC = () => {
           type="button"
           onClick={fetchTelegramStatus}
           disabled={loading}
-          className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 border border-stone-800 rounded-xl text-xs font-bold text-stone-300 flex items-center gap-2 self-start"
+          className="min-h-[44px] px-3.5 py-2 bg-stone-900 hover:bg-stone-800 border border-stone-800 rounded-xl text-xs font-bold text-stone-300 flex items-center gap-2 self-start"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Muat Ulang Status
         </button>
       </div>
 
+      {loadError && (
+        <div role="alert" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm flex flex-col sm:flex-row sm:items-center gap-3">
+          <span className="flex-1">{loadError}</span>
+          <button type="button" onClick={fetchTelegramStatus} disabled={loading} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold disabled:opacity-50">Coba Lagi</button>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           {/* BOT CONFIGURATION STATUS CARD (ENV-ONLY) */}
           <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-                <Settings className="w-5 h-5 text-amber-500" />
+                <Settings className="w-5 h-5 text-[#2563EB]" />
                 <span>Kredensial Bot Telegram (ENV Server Only)</span>
               </h3>
               <PluConnectedBadge
@@ -261,9 +294,9 @@ export const AdminTelegram: React.FC = () => {
                       Token Bot disimpan eksklusif di Environment Variable server
                     </div>
                     <p className="text-stone-400 leading-relaxed">
-                      <code className="text-cyan-400">TELEGRAM_BOT_TOKEN</code> (dan opsional{' '}
-                      <code className="text-cyan-400">TELEGRAM_BOT_USERNAME</code>) dibaca langsung dari file{' '}
-                      <code className="text-cyan-400">.env</code> server dan tidak pernah dikirim ke browser.
+                      <code className="text-[#2563EB]">TELEGRAM_BOT_TOKEN</code> (dan opsional{' '}
+                      <code className="text-[#2563EB]">TELEGRAM_BOT_USERNAME</code>) dibaca langsung dari file{' '}
+                      <code className="text-[#2563EB]">.env</code> server dan tidak pernah dikirim ke browser.
                     </p>
                   </div>
                 </div>
@@ -273,15 +306,15 @@ export const AdminTelegram: React.FC = () => {
                     <div className="text-[11px] uppercase tracking-wider font-bold text-stone-500">
                       Bot Username Terdeteksi
                     </div>
-                    <div className="text-sm font-mono text-cyan-400 mt-0.5">
+                    <div className="text-sm font-mono text-[#2563EB] mt-0.5">
                       {botUsername ? `@${botUsername.replace(/^@/, '')}` : 'Belum terdeteksi'}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={handleVerifyBotServer}
-                    disabled={testingBot}
-                    className="px-4 py-2.5 bg-stone-800 hover:bg-stone-700 text-cyan-400 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                    disabled={busy || !loaded}
+                    className="min-h-[44px] px-4 py-2.5 bg-stone-800 hover:bg-stone-700 text-[#2563EB] rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                   >
                     {testingBot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
                     <span>Uji Koneksi Bot (via Server)</span>
@@ -290,6 +323,7 @@ export const AdminTelegram: React.FC = () => {
 
                 {feedback && (
                   <div
+                    role={feedback.success ? 'status' : 'alert'}
                     className={`p-3.5 rounded-2xl text-xs flex items-center gap-2 ${
                       feedback.success
                         ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
@@ -309,10 +343,10 @@ export const AdminTelegram: React.FC = () => {
           </div>
 
           {/* WEBHOOK INTEGRATION & EXPLANATION CARD */}
-          <div className="bg-stone-900 border border-cyan-500/25 rounded-3xl p-6 shadow-sm space-y-4">
+          <div className="bg-stone-900 border border-[#2563EB]/40 rounded-3xl p-6 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-                <Webhook className="w-5 h-5 text-cyan-400" />
+                <Webhook className="w-5 h-5 text-[#2563EB]" />
                 <span>Status & Aktivasi Link Pemberitahuan Otomatis Bot</span>
               </h3>
               <PluConnectedBadge
@@ -325,15 +359,15 @@ export const AdminTelegram: React.FC = () => {
               />
             </div>
 
-            <div className="p-4 rounded-2xl bg-cyan-500/5 border border-cyan-500/20 flex items-start gap-3 text-xs text-stone-300 leading-relaxed">
-              <Info className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+            <div className="p-4 rounded-2xl bg-[#2563EB]/10 border border-[#2563EB]/30 flex items-start gap-3 text-xs text-stone-300 leading-relaxed">
+              <Info className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
               <div className="space-y-1.5">
-                <div className="font-bold text-cyan-200">Apa kegunaan Link Pemberitahuan Otomatis ini?</div>
+                <div className="font-bold text-[#BFDBFE]">Apa kegunaan Link Pemberitahuan Otomatis ini?</div>
                 <p className="text-stone-400">
                   Link Webhook adalah alamat &ldquo;penerima pesan masuk&rdquo; di server Anda. Setiap kali pengguna
-                  menekan <strong>Start</strong>, mengetik <code className="text-cyan-300">/status</code>,{' '}
-                  <code className="text-cyan-300">/tagihan</code>, atau{' '}
-                  <code className="text-cyan-300">/ringkasan</code> di Telegram, server Telegram langsung meneruskan
+                  menekan <strong>Start</strong>, mengetik <code className="text-[#93C5FD]">/status</code>,{' '}
+                  <code className="text-[#93C5FD]">/tagihan</code>, atau{' '}
+                  <code className="text-[#93C5FD]">/ringkasan</code> di Telegram, server Telegram langsung meneruskan
                   chat tersebut ke link ini agar Portal Uang otomatis menghubungkan akun &amp; membalas pesan user.
                 </p>
                 <p className="text-stone-400">
@@ -349,13 +383,13 @@ export const AdminTelegram: React.FC = () => {
                 Endpoint Webhook Aplikasi Anda {webhookFromEnv && <span className="text-emerald-400">(Dari ENV TELEGRAM_WEBHOOK_URL)</span>}
               </div>
               <div className="flex items-center gap-2">
-                <div className="flex-1 p-2.5 rounded-xl bg-stone-950 border border-stone-800 font-mono text-xs text-cyan-300 break-all select-all">
+                <div className="flex-1 p-2.5 rounded-xl bg-stone-950 border border-stone-800 font-mono text-xs text-[#93C5FD] break-all select-all">
                   {expectedWebhookUrl}
                 </div>
                 <button
                   type="button"
                   onClick={copyWebhookUrl}
-                  className="px-3 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold flex items-center gap-1.5 shrink-0"
                 >
                   {copiedWebhook ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copiedWebhook ? 'Tersalin' : 'Salin'}</span>
@@ -378,6 +412,7 @@ export const AdminTelegram: React.FC = () => {
                 {webhookStatus.lastErrorMessage && (
                   <div className="text-rose-400 pt-1 border-t border-stone-900">
                     Error terakhir Telegram: {webhookStatus.lastErrorMessage}
+                    {webhookStatus.lastErrorDate ? ` (${new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(new Date(webhookStatus.lastErrorDate * 1000))} WIB)` : ''}
                   </div>
                 )}
               </div>
@@ -392,8 +427,8 @@ export const AdminTelegram: React.FC = () => {
               <button
                 type="button"
                 onClick={handleRegisterWebhook}
-                disabled={settingWebhook || !configured}
-                className="px-5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-bold rounded-xl text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
+                disabled={busy || !loaded || !configured}
+                className="min-h-[44px] px-5 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
               >
                 {settingWebhook ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link className="w-4 h-4" />}
                 <span>
@@ -409,11 +444,11 @@ export const AdminTelegram: React.FC = () => {
           <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-2">
               <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-rose-400" />
+                <MessageSquare className="w-5 h-5 text-[#2563EB]" />
                 <span>Kirim Pengumuman (Broadcast Telegram)</span>
               </h3>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-950 border border-stone-800 text-[11px] font-bold text-stone-300">
-                <Users className="w-3.5 h-3.5 text-cyan-400" />
+                <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                 {linkedUsersCount} User Terhubung
               </span>
             </div>
@@ -424,17 +459,20 @@ export const AdminTelegram: React.FC = () => {
             <form onSubmit={handleBroadcast}>
               <textarea
                 rows={4}
-                className="w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-2xl text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500 transition-shadow resize-none text-xs"
+                className="w-full px-4 py-3 bg-stone-950 border border-stone-800 rounded-2xl text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] transition-shadow resize-none text-base sm:text-sm"
+                aria-label="Pesan pengumuman broadcast Telegram"
+                maxLength={4096}
                 placeholder="Tulis pesan pengumuman kirim massal..."
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 required
               />
+              <div className="mt-2 text-[11px] text-stone-500" role="status">{message.trim().length}/4096 karakter</div>
               <div className="mt-3 flex justify-end">
                 <button
                   type="submit"
-                  disabled={broadcasting || !configured || linkedUsersCount === 0}
-                  className="px-6 py-2.5 bg-rose-500 hover:bg-rose-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors disabled:opacity-50 text-xs shadow-md"
+                  disabled={busy || !loaded || !configured || linkedUsersCount === 0 || !message.trim()}
+                  className="min-h-[44px] px-6 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl flex items-center gap-2 transition-colors disabled:opacity-50 text-xs shadow-md"
                 >
                   {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   Kirim Broadcast ({linkedUsersCount})
@@ -447,7 +485,7 @@ export const AdminTelegram: React.FC = () => {
         {/* SIDEBAR INFO & WEBHOOK */}
         <div className="space-y-6">
           <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm text-center">
-            <div className="w-14 h-14 mx-auto bg-cyan-500/10 border border-cyan-500/20 rounded-2xl flex items-center justify-center text-cyan-400 mb-3">
+            <div className="w-14 h-14 mx-auto bg-[#2563EB]/10 border border-[#2563EB]/30 rounded-2xl flex items-center justify-center text-[#2563EB] mb-3">
               <Send className="w-7 h-7 ml-[-2px]" />
             </div>
             <h3 className="text-base font-bold text-stone-100">Status Bot</h3>
@@ -456,7 +494,7 @@ export const AdminTelegram: React.FC = () => {
               <div className="mt-2 space-y-2 flex flex-col items-center">
                 <PluConnectedBadge connected={true} size="sm" labelConnected="CONNECTED" />
                 {botUsername && (
-                  <p className="text-xs text-cyan-400 font-mono pt-1">@{botUsername.replace(/^@/, '')}</p>
+                  <p className="text-xs text-[#2563EB] font-mono pt-1">@{botUsername.replace(/^@/, '')}</p>
                 )}
                 <p className="text-[11px] text-stone-400">
                   {linkedUsersCount} akun user terhubung ke bot
@@ -482,24 +520,24 @@ export const AdminTelegram: React.FC = () => {
 
           <div className="bg-stone-900 border border-stone-800 rounded-3xl p-6 shadow-sm space-y-3">
             <div className="flex items-center gap-2 text-stone-200 font-bold text-xs">
-              <Bot className="w-4 h-4 text-cyan-400" />
+              <Bot className="w-4 h-4 text-[#2563EB]" />
               <span>Daftar Perintah Bot User</span>
             </div>
             <div className="space-y-2 text-[11px] text-stone-400">
               <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                <code className="text-cyan-300 font-bold">/start</code> — Panduan &amp; verifikasi pairing akun
+                <code className="text-[#93C5FD] font-bold">/start</code> — Panduan &amp; verifikasi pairing akun
               </div>
               <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                <code className="text-cyan-300 font-bold">/status</code> — Cek apakah chat Telegram sudah tersambung
+                <code className="text-[#93C5FD] font-bold">/status</code> — Cek apakah chat Telegram sudah tersambung
               </div>
               <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                <code className="text-cyan-300 font-bold">/tagihan</code> — Lihat daftar tagihan yang belum lunas
+                <code className="text-[#93C5FD] font-bold">/tagihan</code> — Lihat daftar tagihan yang belum lunas
               </div>
               <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                <code className="text-cyan-300 font-bold">/ringkasan</code> — Lihat ringkasan saldo &amp; pengeluaran
+                <code className="text-[#93C5FD] font-bold">/ringkasan</code> — Lihat ringkasan saldo &amp; pengeluaran
               </div>
               <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                <code className="text-cyan-300 font-bold">/bantuan</code> — Tampilkan daftar perintah
+                <code className="text-[#93C5FD] font-bold">/bantuan</code> — Tampilkan daftar perintah
               </div>
             </div>
           </div>

@@ -25,7 +25,8 @@ interface GuideViewProps {
 
 export const GuideView: React.FC<GuideViewProps> = () => {
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const en = lang === 'en';
   const [chapters, setChapters] = useState<CmsGuideTopic[]>(GUIDE_CHAPTERS);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('SEMUA');
@@ -35,10 +36,20 @@ export const GuideView: React.FC<GuideViewProps> = () => {
 
   useEffect(() => {
     fetch('/api/guides')
-      .then((res) => safeParseJson(res))
+      .then(async (res) => {
+        const data = await safeParseJson(res);
+        return res.ok ? data : null;
+      })
       .then((data) => {
-        if (data?.success && Array.isArray(data.data) && data.data.length > 0) {
-          const sorted = [...data.data].sort(
+        const rows = Array.isArray(data?.data)
+          ? data.data.filter(
+              (ch: any) =>
+                ch && typeof ch.title === 'string' && ch.title.trim() &&
+                typeof ch.summary === 'string'
+            )
+          : [];
+        if (data?.success && rows.length > 0) {
+          const sorted = [...rows].sort(
             (a: CmsGuideTopic, b: CmsGuideTopic) => Number(a.chapterNumber || 0) - Number(b.chapterNumber || 0)
           );
           setChapters(sorted);
@@ -59,9 +70,11 @@ export const GuideView: React.FC<GuideViewProps> = () => {
   }, [chapters]);
 
   const filteredChapters = chapters.filter((ch) => {
+    const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
-      ch.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      ch.summary.toLowerCase().includes(searchTerm.toLowerCase());
+      !q ||
+      String(ch.title || '').toLowerCase().includes(q) ||
+      String(ch.summary || '').toLowerCase().includes(q);
 
     const matchesCat = activeCategory === 'SEMUA' || ch.category === activeCategory || activeCategory === 'ALL';
 
@@ -92,7 +105,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
   };
 
   const getTargetRoute = (ch: CmsGuideTopic): string => {
-    if (ch.actionRoute && ch.actionRoute.startsWith('/')) return ch.actionRoute;
+    if (ch.actionRoute && /^\/(?![/\\])/.test(ch.actionRoute)) return ch.actionRoute;
     if (ch.chapterNumber === 2) return '/app/budget';
     if (ch.chapterNumber === 3) return '/app/goals';
     if (ch.chapterNumber === 4) return '/app/accounts';
@@ -113,7 +126,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             <h2 className="text-xl font-bold text-slate-900">{t('page.guide')}</h2>
           </div>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Panduan lengkap tentang anggaran bulanan yang terencana, cara melunasi utang, tabungan untuk tujuanmu, dan keamanan data keuangan. Baru mulai? Baca juga visi dan misi kami untuk memahami alasan Portal Uang dibuat.
+            {en ? 'A complete guide to planned monthly budgeting, paying off debt, goal savings, and financial data security. Just starting? Read our vision and mission to understand why Portal Uang exists.' : 'Panduan lengkap tentang anggaran bulanan yang terencana, cara melunasi utang, tabungan untuk tujuanmu, dan keamanan data keuangan. Baru mulai? Baca juga visi dan misi kami untuk memahami alasan Portal Uang dibuat.'}
           </p>
         </div>
         <button type="button" onClick={() => navigate('/visi-misi')} className="min-h-[44px] px-4 py-2.5 bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors font-bold text-xs rounded-xl shrink-0">{t('nav.vision')}</button>
@@ -130,11 +143,13 @@ export const GuideView: React.FC<GuideViewProps> = () => {
               <input
                 id="guide-search"
                 type="search"
-                placeholder="Cari topik panduan..."
+                placeholder={en ? 'Search guide topics...' : 'Cari topik panduan...'}
+                aria-label={en ? 'Search guide topics' : 'Cari topik panduan'}
+                autoComplete="off"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Escape' && searchTerm) { e.preventDefault(); setSearchTerm(''); } }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
+                className="w-full min-h-[44px] bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 py-2 text-base sm:text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB] focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               />
             </div>
 
@@ -148,7 +163,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
                   tabIndex={categoryIndex === tabbableCategoryIndex ? 0 : -1}
                   data-guide-category={categoryIndex}
                   aria-pressed={activeCategory === cat}
-                  className={`min-h-[44px] px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors font-semibold ${
+                  className={`min-h-[44px] px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                     activeCategory === cat
                       ? 'bg-[#2563EB] text-white'
                       : 'bg-slate-100 text-slate-600 hover:text-slate-900'
@@ -164,10 +179,11 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             {filteredChapters.map((ch, chapterIndex) => {
               const isSelected = selectedChapter.id === ch.id;
               return (
-                <div
+                <button
                   key={ch.id}
-                  role="button"
+                  type="button"
                   tabIndex={chapterIndex === tabbableChapterIndex ? 0 : -1}
+                  aria-current={isSelected ? 'true' : undefined}
                   aria-pressed={isSelected}
                   aria-label={ch.title}
                   data-guide-chapter={chapterIndex}
@@ -184,7 +200,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
                       document.querySelector<HTMLElement>(`[data-guide-chapter="${target}"]`)?.focus();
                     }
                   }}
-                  className={`p-4 rounded-2xl border cursor-pointer transition-all ${
+                  className={`w-full text-left min-h-[44px] p-4 rounded-2xl border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                     isSelected
                       ? 'bg-blue-50/70 border-[#2563EB] shadow-sm'
                       : 'bg-white border-slate-200/80 hover:border-slate-300'
@@ -198,12 +214,17 @@ export const GuideView: React.FC<GuideViewProps> = () => {
                       <Clock className="w-3 h-3" /> {ch.readTimeMinutes} mnt
                     </span>
                   </div>
-                  <h4 className={`font-bold text-xs ${isSelected ? 'text-[#2563EB]' : 'text-slate-900'}`}>
+                  <span className={`block font-bold text-xs ${isSelected ? 'text-[#2563EB]' : 'text-slate-900'}`}>
                     {ch.title}
-                  </h4>
-                </div>
+                  </span>
+                </button>
               );
             })}
+            {filteredChapters.length === 0 && (
+              <p role="status" className="p-4 rounded-2xl border border-slate-200 bg-white text-xs text-slate-600">
+                {en ? 'No guide topic matches your search.' : 'Tidak ada topik panduan yang cocok dengan pencarian.'}
+              </p>
+            )}
           </div>
         </div>
 
@@ -230,7 +251,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
             </div>
           ) : (
             <div className="space-y-4 text-slate-700 text-sm leading-relaxed">
-              {selectedChapter.content.map((p, idx) => (
+              {(Array.isArray(selectedChapter.content) ? selectedChapter.content : []).map((p, idx) => (
                 <p key={idx}>{p}</p>
               ))}
             </div>
@@ -239,7 +260,7 @@ export const GuideView: React.FC<GuideViewProps> = () => {
           {selectedChapter.keyTakeaways && selectedChapter.keyTakeaways.length > 0 && (
             <div className="bg-blue-50/70 border border-blue-200 p-5 rounded-2xl space-y-3">
               <h4 className="text-xs font-bold uppercase text-[#2563EB] flex items-center gap-1.5">
-                <Zap className="w-4 h-4" /> Poin Penting &amp; Aturan Utama
+                <Zap className="w-4 h-4" /> {en ? 'Key Points & Main Rules' : 'Poin Penting & Aturan Utama'}
               </h4>
               <ul className="space-y-2 text-xs text-slate-700">
                 {selectedChapter.keyTakeaways.map((takeaway, i) => (
@@ -254,16 +275,16 @@ export const GuideView: React.FC<GuideViewProps> = () => {
 
           <div className="bg-slate-50 border border-slate-200/80 p-4 rounded-2xl flex items-center justify-between gap-4 flex-wrap">
             <div>
-              <span className="text-[10px] uppercase font-bold text-slate-500 block">Langkah Aksi Langsung</span>
+              <span className="text-[10px] uppercase font-bold text-slate-500 block">{en ? 'Direct Action Step' : 'Langkah Aksi Langsung'}</span>
               <p className="text-xs text-slate-800 font-semibold mt-0.5">{selectedChapter.actionableStep}</p>
             </div>
 
             <button
               type="button"
               onClick={() => navigate(getTargetRoute(selectedChapter))}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm shadow-blue-600/20"
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-sm shadow-blue-600/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
             >
-              <span>Buka Fitur Ini</span>
+              <span>{en ? 'Open This Feature' : 'Buka Fitur Ini'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

@@ -11,8 +11,8 @@ check('/api/pricing ada', pricing.status === 200, `HTTP ${pricing.status} ${pric
 const plans = pricing.j?.data || pricing.j?.plans || [];
 check('plans >=4', Array.isArray(plans) && plans.length >= 4, `n=${plans.length}`);
 for (const [id, price] of [['free_trial',0],['monthly',49000],['semi_annual',199000],['annual',349000]]) {
-  const p = plans.find(x => x.id === id);
-  check(`harga ${id}`, !!p && p.price === price, p ? `=${p.price}` : 'paket tidak ditemukan');
+  const p = plans.find(x => x.id === id || (id === 'semi_annual' && x.id === 'semiannual'));
+  check(`harga ${id}`, Boolean(p) && p.price === price, p ? `=${p.price}` : 'paket tidak ditemukan');
 }
 const subs = await get('/api/subscriptions');
 check('/api/subscriptions', subs.status === 200, `HTTP ${subs.status}`);

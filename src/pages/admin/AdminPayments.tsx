@@ -52,9 +52,9 @@ export const AdminPayments: React.FC = () => {
         window.location.href = '/admin/login?expired=1';
         return;
       }
-      const data = await res.json();
-      if (data.success) {
-        setTransactions(data.transactions || []);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
         setConfig(data.config || {});
         setLoadError('');
       } else {

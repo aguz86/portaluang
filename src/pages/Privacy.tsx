@@ -3,8 +3,10 @@ import { LandingLayout } from "../components/LandingLayout";
 import { SafeMarkdown } from "../components/SafeMarkdown";
 import { Loader2 } from "lucide-react";
 import { safeParseJson } from "../utils/safeFetch";
+import { useLanguage } from "../i18n";
 
 export default function Privacy() {
+  const { lang } = useLanguage();
   const [content, setContent] = useState(`## **1. Informasi yang Kami Kumpulkan**
 
 Dalam menyediakan layanan manajemen keuangan komprehensif, Portal Uang mengumpulkan beberapa jenis informasi:
@@ -53,14 +55,14 @@ Portal Uang terhubung dengan penyedia data publik (contoh: Yahoo Finance, Antam)
     <LandingLayout>
       <div className="py-12 sm:py-16 max-w-4xl mx-auto px-4 w-full">
         {loading ? (
-          <div className="flex justify-center items-center h-64">
+          <div className="flex justify-center items-center h-64" role="status" aria-label={lang === 'en' ? 'Loading' : 'Memuat'}>
             <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
           </div>
         ) : (
           <article className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-10 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
             <div className="mb-8 pb-5 border-b border-slate-100">
               <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
-                Dokumen Legal
+                {lang === 'en' ? 'Legal Document' : 'Dokumen Legal'}
               </div>
               <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
                 {title}

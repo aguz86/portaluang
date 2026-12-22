@@ -91,22 +91,315 @@ export const syncSubscriptionPlans = async () => {
   // admin (pricing/checkout/artikel sesaat beda). Satu sync saja berjalan.
   if (pricingSyncInFlight) return;
   pricingSyncInFlight = true;
+  // Fetch tanpa timeout yang macet (jaringan menggantung) mengunci
+  // pricingSyncInFlight selamanya: polling 10 detik berikutnya selalu
+  // pulang dini dan harga realtime berhenti total sampai reload.
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
   try {
-    const res = await fetch('/api/pricing', { cache: 'no-store' });
+    const res = await fetch('/api/pricing', { cache: 'no-store', signal: controller?.signal });
     const data = await safeParseJson(res);
     // Tolak payload rusak/parsial: baris tanpa id/harga/durasi sah tidak
-    // boleh mengganti fallback jadi NaN di pricing/checkout.
-    const rows = res.ok && data?.success && Array.isArray(data.data)
-      ? data.data.filter((p: any) => p && typeof p.id === 'string' && p.id
-          && Number.isFinite(Number(p.price)) && Number(p.price) >= 0
-          && Number(p.durationDays) > 0)
+    // boleh mengganti fallback jadi NaN di pricing/checkout. Angka string
+    // dari JSON admin ("49000") dinormalisasi jadi number: tanpa ini
+    // price === 0 gagal untuk trial "0" dan toLocaleString tidak
+    // mengelompokkan ribuan. Boolean/null/"" bukan angka sah
+    // (Number(true)=1, Number(null)=0 akan lolos diam-diam).
+    const num = (v: any, grouped = false): number | null => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      if (typeof v === 'string' && stripInvisibleChars(v).trim() !== '') {
+        // Harga/hitungan kuota string format Indonesia dari JSON admin
+        // ("49.000", "Rp 349.000,00", kuota "1.000") sebelumnya dibaca
+        // Number() sebagai 49/NaN/1: kartu menampilkan harga jauh lebih
+        // murah dari yang ditetapkan admin. Titik ribuan hanya untuk
+        // field grouped; durasi tetap desimal titik biasa.
+        // Zero-width/fullwidth salin-tempel admin ("49.000\u200b",
+        // "４９０００") sebelumnya NaN: baris paket dibuang atau kuota
+        // terbaca tanpa batas, padahal id/teks sudah dibersihkan.
+        let s = stripInvisibleChars(v).trim();
+        if (grouped) {
+          // "Rp. 49.000"/"IDR 49.000"/"49.000 rupiah" dari JSON admin
+          // sebelumnya NaN dan baris paket dibuang diam-diam.
+          s = s.replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)$/i, '').replace(/,-$/, '');
+          // Format Inggris "49,000"/"349,000.00", Indonesia titik/spasi
+          // ribuan "49.000"/"49 000", dan akhiran ",-" ("Rp49.000,-")
+          // sebelumnya terbaca 49 atau NaN (baris dibuang): harga tampil
+          // jauh lebih murah dari ketetapan admin atau paket hilang.
+          // Koma desimal bukan kelipatan 3 digit ("49,5") tetap desimal.
+          if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+          else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(s)) s = s.replace(/[.\s]/g, '').replace(',', '.');
+          else if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
+        } else if (/^[+-]?\d+,\d+$/.test(s)) {
+          // Durasi/sortOrder desimal koma Indonesia ("1,5" hari,
+          // "0,5" jam) sebelumnya NaN: baris paket dibuang diam-diam.
+          s = s.replace(',', '.');
+        }
+        // Hanya desimal polos: hex "0x10"/notasi ilmiah "1e5" dari
+        // data rusak sebelumnya jadi harga/durasi nyata (Number()
+        // menerimanya), padahal bukan angka yang ditetapkan admin.
+        if (!/^[+-]?\d+(?:\.\d+)?$/.test(s)) return null;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : null;
+      }
+      return null;
+    };
+    const bool = (v: any): boolean | undefined => {
+      if (typeof v === 'boolean') return v;
+      // Boolean numerik JSON admin (isActive: 0, available: 1)
+      // sebelumnya dibuang: paket nonaktif tetap bisa dipilih dan
+      // popular: 0 tetap truthy di permukaan yang membaca mentah.
+      if (v === 1) return true;
+      if (v === 0) return false;
+      // String kapital/ber-spasi dari JSON admin ("False", " TRUE ",
+      // "0") sebelumnya tidak dikenal lalu field dibuang: paket yang
+      // dinonaktifkan admin tetap bisa dipilih di pricing/checkout.
+      if (typeof v === 'string') {
+        // "false\u200b"/fullwidth/"tidak-aktif"/"non_aktif" sebelumnya
+        // tidak dikenal lalu field dibuang: paket nonaktif tetap bisa
+        // dipilih. Pisah -/_ disamakan spasi seperti normalizedStatus.
+        const s = stripInvisibleChars(v).trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+        // Ejaan JSON admin lain ("yes"/"on"/"aktif", "no"/"off"/
+        // "nonaktif") sebelumnya tidak dikenal lalu field dibuang:
+        // paket nonaktif tetap bisa dipilih.
+        if (['true','1','yes','ya','on','aktif','active','enabled','published','live','terbit','tayang','tersedia','available','unggulan','featured','recommended'].includes(s)) return true;
+        if (['false','0','no','tidak','off','nonaktif','non aktif','tidak aktif','inactive','disabled','suspended','ditangguhkan','draft','archived','arsip','pending','menunggu','hidden','tersembunyi','habis','penuh','sold out','tidak tersedia','unavailable'].includes(s)) return false;
+      }
+      return undefined;
+    };
+    const seenIds = new Set<string>();
+    // Admin yang eksplisit mengisi originalPrice <= harga berarti
+    // mencabut harga coret; turunan monthly tidak boleh mengarangnya lagi.
+    const explicitNoStrikethrough = new Set<string>();
+    // success string "false" itu truthy: payload gagal parsial
+    // sebelumnya tetap mengganti harga tampil, dan daftar kosongnya
+    // bahkan mengosongkan semua paket. Hanya boolean true persis.
+    const pricingOk = res.ok && data?.success === true;
+    const rows = pricingOk && Array.isArray(data.data)
+      ? data.data
+          .map((p: any, index: number) => ({ p, index }))
+          .filter(({ p }: any) => {
+            if (!p || typeof p.id !== 'string' || !p.id.trim()) return false;
+            // Id ber-spasi (" monthly ") lolos cek trim tetapi lookup
+            // 'monthly'/checkout gagal dan dedupe bocor: normalisasi dulu.
+            // Id bawaan berkapital ("Free_Trial"/"Monthly" dari JSON
+            // admin) juga tidak dikenali trial/pembanding monthly dan
+            // bisa dobel dengan id huruf kecilnya: kanonikkan id bawaan.
+            // Karakter tak terlihat (zero-width dari salin-tempel admin)
+            // pada id ("monthly\u200b") juga membuat lookup/dedupe bocor.
+            p.id = stripInvisibleChars(p.id).trim();
+            const lowerId = p.id.toLowerCase();
+            if (['free_trial', 'monthly', 'semi_annual', 'annual'].includes(lowerId)) p.id = lowerId;
+            if (seenIds.has(p.id)) return false;
+            const price = num(p.price, true);
+            const days = num(p.durationDays);
+            if (price === null || price < 0 || days === null || days <= 0) return false;
+            seenIds.add(p.id);
+            return true;
+          })
+          .map(({ p, index }: any) => {
+            // IDR tanpa sen: harga pecahan admin tampil terbulatkan
+            // toLocaleString tetapi ditagih pecahan di checkout.
+            // Samakan tampil=tagih dengan bilangan bulat terdekat.
+            const rawPrice = num(p.price, true) as number;
+            // Harga positif di bawah Rp0,5 sebelumnya membulat jadi
+            // Rp0: paket berbayar tampil dan tertagih gratis. Satuan
+            // terkecil yang ditampilkan/ditagih adalah Rp1.
+            p.price = rawPrice > 0 ? Math.min(999999999999, Math.max(1, Math.round(rawPrice))) : 0;
+            // Cap 3650 hari selaras batas aktivasi: durasi admin rusak
+            // raksasa sebelumnya membuat label/expiry overflow.
+            p.durationDays = Math.min(3650, Math.max(1, Math.round(num(p.durationDays) as number)));
+            const hours = num(p.durationHours);
+            // durationHours hanya sah untuk paket pendek (trial 24/48 jam,
+            // paket 36 jam) atau yang persis setara durationDays. Field
+            // basi pada paket multi-hari (monthly 30 hari + durationHours
+            // 24 sisa trial) sebelumnya menang di hitung kedaluwarsa:
+            // kartu menjanjikan 30 hari, masa aktif terpotong jadi 1 hari.
+            // Sebaliknya monthly + 1440 jam diam-diam jadi 60 hari.
+            const roundedHours = hours !== null && hours > 0 ? Math.min(3650 * 24, Math.max(1, Math.round(hours))) : null;
+            if (roundedHours !== null && (p.id === 'free_trial' || (p.durationDays <= 2
+              ? roundedHours <= Math.max(48, p.durationDays * 24)
+              : roundedHours === p.durationDays * 24))) p.durationHours = roundedHours;
+            else delete p.durationHours;
+            const originalRaw = num(p.originalPrice, true);
+            const original = originalRaw !== null ? Math.min(999999999999, Math.round(originalRaw)) : null;
+            if (original !== null && original > p.price) p.originalPrice = original;
+            else { if (original !== null) explicitNoStrikethrough.add(p.id); delete p.originalPrice; }
+            for (const key of ['quota', 'soldCount', 'reservedCount', 'remainingQuota', 'sortOrder']) {
+              const n = num(p[key], key !== 'sortOrder');
+              if (n !== null) p[key] = n; else if (key !== 'quota' && key !== 'remainingQuota') delete p[key];
+              else p[key] = null;
+            }
+            // Hitungan kuota adalah slot utuh >= 0: sold/reserved negatif
+            // atau remainingQuota melebihi quota (baris admin parsial)
+            // sebelumnya membuat "Sisa kuota" tampil lebih besar dari
+            // kuota aslinya di pricing. sortOrder boleh negatif (urutan).
+            for (const key of ['quota', 'soldCount', 'reservedCount']) {
+              if (typeof p[key] === 'number') p[key] = Math.min(1000000000, Math.max(0, Math.floor(p[key])));
+            }
+            if (typeof p.remainingQuota === 'number') {
+              p.remainingQuota = Math.min(1000000000, Math.max(0, Math.floor(p.remainingQuota)));
+              if (typeof p.quota === 'number') p.remainingQuota = Math.min(p.remainingQuota, p.quota);
+            } else if (typeof p.quota === 'number') {
+              // Baris parsial tanpa remainingQuota: isi turunan di
+              // sumber sync, bukan hanya Pricing. Permukaan lain
+              // (checkout/register) yang membaca remainingQuota null
+              // sebelumnya mengira kuota tanpa batas padahal habis.
+              p.remainingQuota = Math.max(0, p.quota
+                - (typeof p.soldCount === 'number' ? p.soldCount : 0)
+                - (typeof p.reservedCount === 'number' ? p.reservedCount : 0));
+            }
+            // sortOrder raksasa berlawanan tanda membuat sa-sb overflow
+            // jadi NaN dan urutan kartu acak: jepit ke rentang urutan wajar.
+            if (typeof p.sortOrder === 'number') p.sortOrder = Math.min(1000000, Math.max(-1000000, p.sortOrder));
+            for (const key of ['popular', 'isActive', 'available']) {
+              const b = bool(p[key]);
+              if (b !== undefined) p[key] = b; else delete p[key];
+            }
+            // available=true yang bertentangan dengan isActive=false/
+            // kuota habis tidak boleh menang di permukaan yang hanya
+            // membaca available: samakan di sumber sync.
+            if (p.isActive === false
+              || (typeof p.quota === 'number' && p.quota < 1)
+              || (typeof p.remainingQuota === 'number' && p.remainingQuota < 1)) {
+              p.available = false;
+            }
+            // Teks/fitur non-string dari baris parsial tidak boleh crash
+            // permukaan lain (checkout/artikel) yang tidak se-defensif Pricing.
+            const textCaps: Record<string, number> = { name: 80, badge: 60, durationLabel: 80, durationShort: 40, discountText: 80, tagline: 300 };
+            for (const key of Object.keys(textCaps)) {
+              // Teks admin raksasa (salin-tempel) tidak boleh menggeser
+              // kartu/checkout atau membekukan render permukaan lain.
+              p[key] = typeof p[key] === 'string' ? [...stripInvisibleChars(p[key]).trim()].slice(0, textCaps[key]).join('') : '';
+            }
+            if (!p.name) p.name = p.id;
+            // Label durasi teks bawaan ("30 Hari"/"Aktif 30 Hari"/"24 Jam")
+            // bisa basi bila admin mengubah durationDays/durationHours
+            // realtime tanpa mengedit teksnya: kartu menjanjikan durasi
+            // lama padahal masa aktif mengikuti angka. Samakan angka pada
+            // pola bawaan persis; teks custom admin lain tidak disentuh.
+            const planHours = typeof p.durationHours === 'number' ? p.durationHours : p.durationDays * 24;
+            const planMonths = Math.max(1, Math.round(p.durationDays / 30));
+            // Label Bulan/Tahun bawaan ("6 Bulan", "Aktif 1 Tahun")
+            // sebelumnya tidak disamakan: admin mengubah durationDays
+            // realtime (180 -> 90) membuat kartu tetap menjanjikan
+            // durasi lama. Satuan dipertahankan hanya bila durasi
+            // memang setara; selain itu jatuh ke Hari yang presisi.
+            const planYears = Math.round(p.durationDays / 365);
+            const cleanMonths = Math.abs(p.durationDays - planMonths * 30) <= 5;
+            const cleanYears = planYears >= 1 && Math.abs(p.durationDays - planYears * 365) <= 5;
+            const monthLabel = cleanMonths ? `${planMonths} Bulan`
+              : cleanYears ? `${planYears} Tahun` : `${p.durationDays} Hari`;
+            const yearLabel = cleanYears ? `${planYears} Tahun` : monthLabel;
+            const syncDurationText = (s: string) => s
+              .replace(/^(\d+) Hari$/i, `${p.durationDays} Hari`)
+              .replace(/^Aktif (\d+) Hari$/i, `Aktif ${p.durationDays} Hari`)
+              .replace(/^(\d+) Jam$/i, `${planHours} Jam`)
+              .replace(/^Aktif (\d+) Jam$/i, `Aktif ${planHours} Jam`)
+              .replace(/^Aktif (\d+) jam sejak email terdaftar$/i, `Aktif ${planHours} jam sejak email terdaftar`)
+              .replace(/^(\d+) Bulan$/i, monthLabel)
+              .replace(/^Aktif (\d+) Bulan$/i, `Aktif ${monthLabel}`)
+              .replace(/^(\d+) Tahun$/i, yearLabel)
+              .replace(/^Aktif (\d+) Tahun$/i, `Aktif ${yearLabel}`);
+            p.durationShort = syncDurationText(p.durationShort);
+            p.durationLabel = syncDurationText(p.durationLabel);
+            // Badge/tagline/fitur bawaan juga menjanjikan durasi dan
+            // harga per bulan ("Uji Coba 24 Jam", "selama 180 hari",
+            // "sekitar Rp29.083 per bulan"): admin mengubah
+            // durationDays/durationHours/harga realtime tanpa mengedit
+            // teksnya membuat kartu menjanjikan angka lama yang beda
+            // dari masa aktif/tagihan sebenarnya. Samakan hanya pola
+            // kalimat bawaan persis; teks custom admin tidak disentuh.
+            // Durasi tak bersih (45 hari) sebelumnya dibulatkan jadi
+            // "2 bulan" dan harga per bulan dibagi 2, padahal masa aktif
+            // hanya 1,5 bulan: tagline menjanjikan lebih lama dan lebih
+            // murah dari sebenarnya. Durasi bersih (180/365 hari) tetap
+            // memakai hitungan bulan lama; selain itu sebut hari presisi
+            // dan ekuivalen per 30 hari.
+            const perMonth = `Rp${Math.round(cleanMonths ? p.price / planMonths : (p.price * 30) / p.durationDays).toLocaleString('id-ID')}`;
+            const syncDefaultCopy = (s: string) => s
+              .replace(/^Uji Coba \d+ Jam$/i, `Uji Coba ${planHours} Jam`)
+              .replace(/^Aktif \d+ jam sejak email terdaftar$/i, `Aktif ${planHours} jam sejak email terdaftar`)
+              .replace(/^Akses penuh ke semua fitur selama \d+ hari$/i, `Akses penuh ke semua fitur selama ${p.durationDays} hari`)
+              .replace(/^Pilihan hemat selama \d+ (?:bulan|hari) untuk membangun disiplin keuangan\.$/i, cleanMonths
+                ? `Pilihan hemat selama ${planMonths} bulan untuk membangun disiplin keuangan.`
+                : `Pilihan hemat selama ${p.durationDays} hari untuk membangun disiplin keuangan.`)
+              .replace(/^(Nilai terbaik, sekitar )Rp[\d.]+( per bulan, untuk kendali keuangan penuh\.)$/i, `$1${perMonth}$2`)
+              .replace(/^Setara sekitar Rp[\d.]+ per bulan$/i, `Setara sekitar ${perMonth} per bulan`);
+            p.badge = syncDefaultCopy(p.badge);
+            p.tagline = syncDefaultCopy(p.tagline);
+            // Fitur dobel salin-tempel admin dibersihkan di sumber
+            // sync, bukan hanya Pricing: checkout/artikel/landing
+            // yang membaca SUBSCRIPTION_PLANS ikut bersih.
+            p.features = Array.isArray(p.features)
+              ? [...new Map(p.features
+                  .filter((f: any) => typeof f === 'string' && stripInvisibleChars(f).trim())
+                  .map((f: string) => syncDefaultCopy([...stripInvisibleChars(f).trim()].slice(0, 200).join('')))
+                  .map((f: string) => [f.toLowerCase(), f] as const)).values()].slice(0, 20)
+              : [];
+            // Nama paket bawaan juga menjanjikan durasi ("Paket 6 Bulan",
+            // "Paket 1 Tahun", "Paket Bulanan"): admin mengubah
+            // durationDays realtime tanpa mengganti nama membuat judul
+            // kartu, CTA, dan checkout tetap menyebut durasi lama.
+            // Samakan hanya pola nama bawaan persis; nama custom utuh.
+            if (/^Paket \d+ Bulan$/i.test(p.name)) p.name = `Paket ${monthLabel}`;
+            else if (/^Paket \d+ Tahun$/i.test(p.name)) p.name = `Paket ${yearLabel}`;
+            else if (/^Paket \d+ Hari$/i.test(p.name)) p.name = `Paket ${p.durationDays} Hari`;
+            else if (/^Paket Bulanan$/i.test(p.name) && Math.abs(p.durationDays - 30) > 5) p.name = `Paket ${monthLabel}`;
+            // Admin bisa memberi harga pada trial realtime: copy bawaan
+            // "Gratis" di nama/tagline/fitur tidak boleh tetap menjanjikan
+            // gratis di kartu/checkout padahal harga tampil > Rp0 (guard
+            // trialFree di Pricing hanya menutup subtitle/CTA). Hanya
+            // kalimat bawaan persis yang diganti; teks custom admin utuh.
+            if (p.id === 'free_trial' && p.price > 0) {
+              if (/^Uji Coba Gratis$/i.test(p.name)) p.name = 'Uji Coba';
+              p.tagline = p.tagline.replace(
+                /^Coba semua fitur gratis, tanpa komitmen dan tanpa kartu kredit\.$/i,
+                'Coba semua fitur, tanpa komitmen dan tanpa kartu kredit.',
+              );
+              p.features = p.features.map((f: string) => f.replace(
+                /^Gratis, tanpa biaya tersembunyi$/i,
+                'Tanpa biaya tersembunyi',
+              ));
+            }
+            return { p, index };
+          })
+          // Urutan tampil ikut sortOrder admin realtime; baris tanpa
+          // sortOrder mempertahankan urutan server di belakang.
+          .sort((a: any, b: any) => {
+            const sa = typeof a.p.sortOrder === 'number' ? a.p.sortOrder : Number.POSITIVE_INFINITY;
+            const sb = typeof b.p.sortOrder === 'number' ? b.p.sortOrder : Number.POSITIVE_INFINITY;
+            return sa - sb || a.index - b.index;
+          })
+          .map(({ p }: any) => p)
       : [];
     // Respons basi (updatedAt lebih lama dari yang sudah tampil) diabaikan.
-    const stale = data?.updatedAt && pricingUpdatedAt && data.updatedAt < pricingUpdatedAt;
-    if (rows.length > 0 && !stale) {
+    // updatedAt hilang/rusak tidak boleh mereset penanda basi ke ''.
+    const incomingRaw = data?.updatedAt;
+    const incomingMs = typeof incomingRaw === 'number' && Number.isFinite(incomingRaw) && incomingRaw > 0
+      ? (incomingRaw < 1e11 ? incomingRaw * 1000 : incomingRaw)
+      : typeof incomingRaw === 'string' && /^\d+(?:\.\d+)?$/.test(incomingRaw.trim())
+        ? (Number(incomingRaw) < 1e11 ? Number(incomingRaw) * 1000 : Number(incomingRaw))
+        : typeof incomingRaw === 'string' ? Date.parse(incomingRaw) : NaN;
+    // Timestamp raksasa (> batas Date) sebelumnya membuat
+    // toISOString() melempar dan seluruh sync harga gagal; timestamp
+    // jauh masa depan (jam server salah) meracuni penanda basi
+    // sehingga update harga sah berikutnya selalu dianggap basi.
+    // Barisnya tetap diterima, hanya penandanya yang diabaikan.
+    const incomingAt = Number.isFinite(incomingMs) && incomingMs > 0
+      && incomingMs <= Date.now() + 7 * 24 * 60 * 60 * 1000
+      ? new Date(incomingMs).toISOString() : '';
+    // Bandingkan epoch, bukan string: ISO ber-offset zona berbeda
+    // ("+07:00" vs "Z") urutan leksikografisnya bisa terbalik.
+    const stale = incomingAt && pricingUpdatedAt
+      && Date.parse(incomingAt) < Date.parse(pricingUpdatedAt);
+    // Server sukses dengan daftar kosong = admin menghapus semua paket:
+    // kartu fallback lama tidak boleh tetap tampil/bisa dipilih. Baris
+    // ada tetapi semua rusak tetap mempertahankan fallback (bukan kosong).
+    const serverEmpty = pricingOk && Array.isArray(data.data) && data.data.length === 0;
+    if ((rows.length > 0 || serverEmpty) && !stale) {
       data.data = rows;
-      pricingSummary = data.summary || null;
-      pricingUpdatedAt = data.updatedAt || '';
+      pricingSummary = data.summary && typeof data.summary === 'object' && !Array.isArray(data.summary) ? data.summary : null;
+      if (incomingAt) pricingUpdatedAt = incomingAt;
       // Ganti isi array yang sama: harga/nama/fitur/kuota dari Supabase,
       // termasuk paket custom admin dan paket nonaktif/habis.
       SUBSCRIPTION_PLANS.length = 0;
@@ -114,25 +407,88 @@ export const syncSubscriptionPlans = async () => {
       // Recompute strikethrough + discount from the synced monthly price
       // when the admin row omits them, so e.g. an annual price change can
       // never keep showing the old "Hemat 30%" / old original price.
+      // Label "Hemat N%" SELALU dihitung ulang dari price/originalPrice
+      // terbaru (paket v1, sempat hilang di basis v9); teks promo custom
+      // admin non-Hemat dipertahankan.
       const monthly = SUBSCRIPTION_PLANS.find((p) => p.id === 'monthly');
-      if (monthly && monthly.price > 0) {
-        SUBSCRIPTION_PLANS.forEach((p) => {
-          if (p.id === 'free_trial' || p.id === 'monthly') return;
-          const months = Math.max(1, Math.round(p.durationDays / 30));
-          const full = monthly.price * months;
-          if (!p.originalPrice && full > p.price) p.originalPrice = full;
-          if (p.originalPrice && p.originalPrice > p.price) {
-            // Always recompute: an admin price edit must not leave a stale
-            // discount label from the previous price (minor-bug target60).
-            p.discountText = `Hemat ${Math.round((1 - p.price / p.originalPrice) * 100)}%`;
-            if (/^Hemat \d+%$/.test(p.badge || '')) p.badge = p.discountText;
-          } else if (p.originalPrice && p.originalPrice <= p.price) {
-            delete p.originalPrice;
-            if (/^Hemat \d+%$/.test(p.discountText || '')) delete p.discountText;
-            if (/^Hemat \d+%$/.test(p.badge || '')) p.badge = '';
+      // Harga coret turunan mengandaikan paket "monthly" benar-benar
+      // sekitar 30 hari dan masih bisa dibeli. Admin mengubah durasi
+      // monthly realtime (mis. 90 hari) atau menonaktifkannya membuat
+      // turunan N x harga monthly mengarang diskon berkali lipat dari
+      // pembanding yang tidak ada; dalam keadaan itu jangan karang.
+      // Sisa kuota pembanding ikut dihitung turunan: baris parsial
+      // tanpa remainingQuota (sync mengisinya null) tetapi quota sudah
+      // habis oleh sold+reserved sebelumnya tetap jadi pembanding,
+      // jadi harga coret turunan dikarang dari paket yang tidak bisa
+      // dibeli lagi (kartu monthly sendiri sudah Tidak Tersedia).
+      const monthlyRemaining = !monthly ? null
+        : typeof monthly.remainingQuota === 'number' ? monthly.remainingQuota
+        : typeof monthly.quota === 'number'
+          ? monthly.quota
+            - (typeof monthly.soldCount === 'number' && Number.isFinite(monthly.soldCount) ? monthly.soldCount : 0)
+            - (typeof monthly.reservedCount === 'number' && Number.isFinite(monthly.reservedCount) ? monthly.reservedCount : 0)
+          : null;
+      const monthlyIsReference = !!monthly && monthly.price > 0
+        && Math.abs(monthly.durationDays - 30) <= 5
+        && monthly.isActive !== false && monthly.available !== false
+        && !(typeof monthly.quota === 'number' && monthly.quota < 1)
+        && !(monthlyRemaining !== null && monthlyRemaining < 1);
+      // Hanya satu Paling Populer di sumber sync: baris admin bisa
+      // menandai beberapa paket popular sekaligus, Pricing memilih
+      // yang pertama tersedia tetapi permukaan lain membaca mentah
+      // dan menampilkan semuanya. Yang pertama tersedia menang.
+      let popularClaimed = false;
+      SUBSCRIPTION_PLANS.forEach((p) => {
+        if (p.popular === true) {
+          if (popularClaimed || p.isActive === false || p.available === false) p.popular = false;
+          else popularClaimed = true;
+        }
+        if (p.id !== 'free_trial' && p.id !== 'monthly' && monthly && monthlyIsReference && !p.originalPrice && !explicitNoStrikethrough.has(p.id)) {
+          const months = Math.round(p.durationDays / 30);
+          // Harga coret turunan hanya sah untuk paket multi-bulan yang
+          // durasinya memang setara N x paket bulanan (180 hari = 6x30,
+          // 365 hari ~ 12x30). Paket custom pendek (7/45 hari) sebelumnya
+          // ikut dikarang originalPrice = harga bulanan/2x bulanan,
+          // sehingga tampil diskon "Hemat" yang tidak pernah ditetapkan
+          // admin dan tidak setara durasinya.
+          if (months >= 2 && Math.abs(p.durationDays - months * 30) <= 5) {
+            const full = Math.min(999999999999, monthly.price * months);
+            if (full > p.price) p.originalPrice = full;
           }
-        });
-      }
+        }
+        if (p.originalPrice && p.originalPrice > p.price) {
+          // Diskon sangat kecil membulat ke "Hemat 0%" dan diskon
+          // 99,6% ke "Hemat 100%" padahal masih bayar: jepit 1-99
+          // selama harga > 0 (100% hanya bila benar Rp0).
+          const pct = Math.round((1 - p.price / p.originalPrice) * 100);
+          const label = `Hemat ${p.price > 0 ? Math.min(99, Math.max(1, pct)) : 100}%`;
+          // Label berimbuhan kata ("Hemat 32% minggu ini"), huruf kecil
+          // ("hemat 32%"), atau persen desimal ("Hemat 32,5%") sebelumnya
+          // lolos regex persis sehingga persen lama tetap tampil sesudah
+          // admin mengubah harga realtime. Ganti persennya di tempat,
+          // kata promo custom admin dipertahankan.
+          const pctLabel = () => /(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/gi;
+          if (!p.discountText) p.discountText = label;
+          else if (pctLabel().test(p.discountText)) p.discountText = p.discountText.replace(pctLabel(), label);
+          if (pctLabel().test(p.badge || '')) p.badge = p.badge.replace(pctLabel(), label);
+          // Persen basi di nama paket ("Paket Hemat 32%") ikut dihitung
+          // ulang: judul kartu/CTA/checkout tidak boleh beda dari chip.
+          if (pctLabel().test(p.name || '')) p.name = p.name.replace(pctLabel(), label);
+          // Persen basi yang sama di tagline/fitur ikut dihitung ulang.
+          if (pctLabel().test(p.tagline || '')) p.tagline = p.tagline.replace(pctLabel(), label);
+          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => pctLabel().test(f) ? f.replace(pctLabel(), label) : f);
+        } else {
+          delete p.originalPrice;
+          // Harga coret hilang: frasa Hemat basi ikut dibuang dari teks
+          // berimbuhan kata, sisa promo custom tetap tampil.
+          const stripHemat = (s: string) => s.replace(/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/ig, '').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, '').trim();
+          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.discountText || '')) p.discountText = stripHemat(p.discountText);
+          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.badge || '')) p.badge = stripHemat(p.badge);
+          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.name || '')) p.name = stripHemat(p.name) || p.id;
+          if (/(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(p.tagline || '')) p.tagline = stripHemat(p.tagline);
+          if (Array.isArray(p.features)) p.features = p.features.map((f: string) => /(?:hemat|diskon|save)(?:\s+(?:hingga|s\.?d\.?|up\s+to))?\s*\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*%\s*(?:hemat|diskon|off)/i.test(f) ? stripHemat(f) : f).filter(Boolean);
+        }
+      });
       RENEWAL_PLANS.length = 0;
       RENEWAL_PLANS.push(...SUBSCRIPTION_PLANS.filter(p => p.id !== 'free_trial'));
       window.dispatchEvent(new CustomEvent('plans-updated', { detail: data }));
@@ -140,6 +496,7 @@ export const syncSubscriptionPlans = async () => {
   } catch (err) {
     console.error('Failed to sync plans', err);
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     pricingSyncInFlight = false;
   }
   // Realtime ringan: polling 10 detik saat tab terlihat + saat fokus.
@@ -247,14 +604,47 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
 export const SELECTED_PLAN_KEY = 'pu_selected_plan';
 
 export const saveSelectedPlan = (planId: SubscriptionPlanId): void => {
-  try { localStorage.setItem(SELECTED_PLAN_KEY, planId); } catch {}
+  try {
+    const clean = typeof planId === 'string' ? stripInvisibleChars(planId).trim() : '';
+    if (!clean) { localStorage.removeItem(SELECTED_PLAN_KEY); return; }
+    const lower = clean.toLowerCase();
+    localStorage.setItem(SELECTED_PLAN_KEY,
+      ['free_trial', 'monthly', 'semi_annual', 'annual'].includes(lower) ? lower : clean);
+  } catch {}
 };
 
 export const getSavedSelectedPlan = (): SubscriptionPlanId | null => {
   try {
     const saved = localStorage.getItem(SELECTED_PLAN_KEY) as SubscriptionPlanId | null;
-    return saved && SUBSCRIPTION_PLANS.some((plan) => plan.id === saved) ? saved : null;
+    // Nilai tersimpan berkapital/ber-spasi/zero-width (" Monthly ")
+    // adalah paket yang sama, bukan pilihan hilang.
+    return saved ? (findPlanById(saved)?.id ?? null) : null;
   } catch { return null; }
+};
+
+// Lookup paket kanonis: planId dari URL/storage/server berkapital,
+// ber-spasi, atau zero-width ("Monthly", " monthly\u200b") sebelumnya
+// tidak ketemu lalu jatuh ke fallback trial 24 jam — masa aktif paket
+// berbayar terpotong. Id custom admin tetap peka huruf persis; hanya
+// id bawaan yang dikanonikkan huruf kecil, selaras normalisasi sync.
+export const findPlanById = (planId: unknown): SubscriptionPlan | undefined => {
+  if (typeof planId !== 'string') return undefined;
+  const clean = stripInvisibleChars(planId).trim();
+  if (!clean) return undefined;
+  const lower = clean.toLowerCase();
+  const canonical = ['free_trial', 'monthly', 'semi_annual', 'annual'].includes(lower) ? lower : clean;
+  // Baris fallback sebelum sync bisa membawa id kotornya sendiri
+  // (" Monthly ", "Free_Trial\u200b"): kanonikkan kedua sisi, dan
+  // kembalikan id kanonis agar subscription/href tidak menyimpan
+  // ejaan kotor. Id custom tetap peka huruf.
+  const canonicalOf = (value: unknown): string => {
+    if (typeof value !== 'string') return '';
+    const c = stripInvisibleChars(value).trim();
+    const l = c.toLowerCase();
+    return ['free_trial', 'monthly', 'semi_annual', 'annual'].includes(l) ? l : c;
+  };
+  const found = SUBSCRIPTION_PLANS.find((p) => canonicalOf(p.id) === canonical);
+  return found && found.id !== canonical ? { ...found, id: canonical } : found;
 };
 
 export const calculateSubscriptionExpiration = (
@@ -262,21 +652,52 @@ export const calculateSubscriptionExpiration = (
   fromDate: Date = new Date(),
   extendFromExisting?: string // ISO string if extending currently active subscription
 ): { expiresAt: Date; expiresAtISO: string } => {
-  const plan = SUBSCRIPTION_PLANS.find(p => p.id === planId) || SUBSCRIPTION_PLANS[0];
-  
-  let baseTime = fromDate.getTime();
+  // Daftar paket bisa kosong eksplisit (admin menghapus semua paket
+  // realtime) atau paket terurut admin bukan trial di indeks 0:
+  // fallback lama crash di plan.id / diam-diam memakai durasi paket
+  // pertama. Tanpa paket dikenal, jatuh ke 24 jam saja.
+  const plan = findPlanById(planId)
+    || findPlanById('free_trial')
+    || { id: 'free_trial', durationDays: 1, durationHours: 24 } as SubscriptionPlan;
+
+  // Tanggal mulai rusak (Invalid Date dari pemanggil) sebelumnya
+  // membuat expiresAt invalid dan toISOString() melempar RangeError
+  // di tengah aktivasi: jatuh ke sekarang.
+  let baseTime = fromDate instanceof Date && Number.isFinite(fromDate.getTime())
+    ? fromDate.getTime() : Date.now();
+  // Basis tahun 9999 dari pemanggil rusak overflow saat ditambah
+  // durasi dan toISOString() melempar di tengah aktivasi.
+  baseTime = Math.min(baseTime, Date.now() + 8000 * 24 * 60 * 60 * 1000);
   if (extendFromExisting) {
-    const existingTime = new Date(extendFromExisting).getTime();
-    if (existingTime > baseTime) {
-      baseTime = existingTime; // Akumulasi sisa hari aktif yang belum habis
+    const rawExtend = String(extendFromExisting).trim();
+    const existingTime = /^\d+(?:\.\d+)?$/.test(rawExtend)
+      ? (Number(rawExtend) < 1e11 ? Number(rawExtend) * 1000 : Number(rawExtend))
+      : new Date(rawExtend).getTime();
+    // Expiry lama tahun 9999/rusak tidak boleh overflow Date saat
+    // ditambah durasi (toISOString melempar di tengah aktivasi).
+    if (Number.isFinite(existingTime) && existingTime > baseTime) {
+      baseTime = Math.min(existingTime, baseTime + 8000 * 24 * 60 * 60 * 1000);
     }
   }
 
   let endTime: number;
-  if (plan.id === 'free_trial' || plan.durationHours) {
-    endTime = baseTime + (plan.durationHours || 24) * 60 * 60 * 1000;
+  // Pertahanan kedua sesudah normalisasi sync: durationHours basi yang
+  // tidak setara durationDays pada paket multi-hari tidak boleh
+  // memotong/memanjangkan masa aktif dari yang dijanjikan kartu.
+  // Cap selaras normalisasi sync (3650 hari): durasi fallback/paket
+  // lokal raksasa sebelumnya overflow Date dan toISOString() melempar.
+  const planDays = typeof plan.durationDays === 'number' && Number.isFinite(plan.durationDays) && plan.durationDays > 0
+    ? Math.min(3650, plan.durationDays) : 1;
+  const planHours = typeof plan.durationHours === 'number' && Number.isFinite(plan.durationHours) && plan.durationHours > 0
+    ? Math.min(3650 * 24, plan.durationHours) : null;
+  const hoursUsable = planHours !== null && (plan.id === 'free_trial'
+    || (planDays <= 2 ? planHours <= Math.max(48, planDays * 24) : planHours === planDays * 24));
+  if (hoursUsable) {
+    endTime = baseTime + (planHours as number) * 60 * 60 * 1000;
+  } else if (plan.id === 'free_trial') {
+    endTime = baseTime + 24 * 60 * 60 * 1000;
   } else {
-    endTime = baseTime + plan.durationDays * 24 * 60 * 60 * 1000;
+    endTime = baseTime + planDays * 24 * 60 * 60 * 1000;
   }
 
   const expiresAt = new Date(endTime);
@@ -452,14 +873,14 @@ export const hasUserUsedTrial = (email?: string): boolean => {
     const rawProfile = localStorage.getItem('auraledger_user_profile');
     const prof: UserProfile | null = rawProfile ? JSON.parse(rawProfile) : null;
     const profileIsTarget = !!prof && canonicalEmailKey(prof.email) === targetEmail;
-    if (profileIsTarget && prof!.subscription?.planId === 'free_trial') {
+    if (profileIsTarget && stripInvisibleChars(String(prof!.subscription?.planId || '')).trim().toLowerCase() === 'free_trial') {
       return true;
     }
     if (profileIsTarget) {
       const rawSub = localStorage.getItem('auraledger_subscription');
       if (rawSub) {
         const sub: UserSubscription = JSON.parse(rawSub);
-        if (sub.planId === 'free_trial' && subscriptionBelongsTo(sub, targetEmail, legacySubscriptionProof(sub, targetEmail))) return true;
+        if (stripInvisibleChars(String(sub.planId || '')).trim().toLowerCase() === 'free_trial' && subscriptionBelongsTo(sub, targetEmail, legacySubscriptionProof(sub, targetEmail))) return true;
       }
     }
   } catch (e) {
@@ -486,35 +907,91 @@ export const markTrialAsUsed = (email: string): void => {
 };
 
 // Available plans for renewal/upgrade (strictly paid plans, no trial)
-export const RENEWAL_PLANS: SubscriptionPlan[] = SUBSCRIPTION_PLANS.filter(p => p.id !== 'free_trial');
+export const RENEWAL_PLANS: SubscriptionPlan[] = SUBSCRIPTION_PLANS.filter(p => stripInvisibleChars(String(p.id || '')).trim().toLowerCase() !== 'free_trial');
 
 // Terapkan langganan versi server ke salinan lokal. Server yang
 // menentukan plan, harga, dan masa berlaku; client hanya menampilkan.
 export const applyServerSubscription = (serverSub: any): UserSubscription | null => {
-  if (!serverSub || !SUBSCRIPTION_PLANS.some(p => p.id === serverSub.planId)) return null;
-  const subscription: UserSubscription = {
-    planId: serverSub.planId,
-    planName: serverSub.planName || SUBSCRIPTION_PLANS.find(p => p.id === serverSub.planId)!.name,
-    price: Number(serverSub.price || 0),
-    durationDays: Number(serverSub.durationDays || 0),
-    durationHours: serverSub.durationHours,
-    startDate: serverSub.startDate,
-    expiresAt: serverSub.expiresAt,
-    status: new Date(serverSub.expiresAt).getTime() > Date.now() ? 'active' : 'expired',
-    paymentMethod: serverSub.paymentMethod,
-    invoiceId: serverSub.invoiceId,
+  const plan = findPlanById(serverSub?.planId);
+  if (!serverSub || typeof serverSub !== 'object' || !plan) return null;
+  // Expiry rusak/jauh masa depan bukan masa aktif yang bisa dipercaya
+  // (selaras validasi syncUserSubscriptionFromServer): sebelumnya
+  // baris korup tetap ditulis lokal dan tampil kedaluwarsa/aktif palsu.
+  const parseInstant = (v: any): number => {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v < 1e11 ? v * 1000 : v;
+    if (typeof v !== 'string' || !stripInvisibleChars(v).trim()) return NaN;
+    const raw = stripInvisibleChars(v).trim();
+    return /^\d+(?:\.\d+)?$/.test(raw)
+      ? (Number(raw) < 1e11 ? Number(raw) * 1000 : Number(raw))
+      : new Date(raw).getTime();
   };
-  localStorage.setItem('auraledger_subscription', JSON.stringify(subscription));
+  const expiryMs = parseInstant(serverSub.expiresAt);
+  if (!Number.isFinite(expiryMs) || expiryMs <= 0
+    || expiryMs > Date.now() + 8000 * 24 * 60 * 60 * 1000) return null;
+  const startMs = parseInstant(serverSub.startDate);
+  // Harga/durasi string format Indonesia ("49.000") sebelumnya
+  // Number() jadi 49, boolean jadi 1, teks rusak jadi NaN tersimpan.
+  const plainNum = (v: any): number | null => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    let s = stripInvisibleChars(v).trim().replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)$/i, '').replace(/,-$/, '');
+    if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(s)) s = s.replace(/[.\s]/g, '').replace(',', '.');
+    else if (/^[+-]?\d+,\d+$/.test(s)) s = s.replace(',', '.');
+    return /^[+-]?\d+(?:\.\d+)?$/.test(s) ? Number(s) : null;
+  };
+  const priceRaw = plainNum(serverSub.price);
+  const daysRaw = plainNum(serverSub.durationDays);
+  const hoursRaw = plainNum(serverSub.durationHours);
+  const identity = currentIdentity();
+  const subscription: UserSubscription = {
+    planId: plan.id,
+    planName: typeof serverSub.planName === 'string' && stripInvisibleChars(serverSub.planName).trim()
+      ? [...stripInvisibleChars(serverSub.planName).trim()].slice(0, 80).join('') : plan.name,
+    // Harga positif di bawah Rp0,5 tidak membulat jadi gratis.
+    price: priceRaw !== null && priceRaw >= 0
+      ? (priceRaw > 0 ? Math.min(999999999999, Math.max(1, Math.round(priceRaw))) : 0) : plan.price,
+    durationDays: daysRaw !== null && daysRaw > 0
+      ? Math.min(3650, Math.round(daysRaw)) : plan.durationDays,
+    // durationHours basi pada paket multi-hari (monthly + 24 jam)
+    // tidak boleh ikut tersimpan lalu memotong masa aktif di
+    // permukaan yang membacanya mentah; selaras normalisasi sync.
+    durationHours: (() => {
+      const days = daysRaw !== null && daysRaw > 0 ? Math.min(3650, Math.round(daysRaw)) : plan.durationDays;
+      const hours = hoursRaw !== null && hoursRaw > 0
+        ? Math.min(3650 * 24, Math.round(hoursRaw)) : plan.durationHours;
+      if (typeof hours !== 'number') return undefined;
+      return plan.id === 'free_trial' || (days <= 2 ? hours <= Math.max(48, days * 24) : hours === days * 24)
+        ? hours : undefined;
+    })(),
+    startDate: Number.isFinite(startMs) && startMs > 0
+      ? new Date(startMs).toISOString() : new Date().toISOString(),
+    expiresAt: new Date(expiryMs).toISOString(),
+    status: expiryMs > Date.now() ? 'active' : 'expired',
+    paymentMethod: typeof serverSub.paymentMethod === 'string' && stripInvisibleChars(serverSub.paymentMethod).trim()
+      ? [...stripInvisibleChars(serverSub.paymentMethod).trim()].slice(0, 80).join('') : undefined,
+    invoiceId: typeof serverSub.invoiceId === 'string' && stripInvisibleChars(serverSub.invoiceId).trim()
+      ? [...stripInvisibleChars(serverSub.invoiceId).trim()].slice(0, 120).join('') : undefined,
+    // Tanpa ownerEmail baris global ini bisa dianggap milik akun lain
+    // (atau tidak milik siapa pun) di browser bersama.
+    ownerEmail: identity.email || undefined,
+  };
+  try { localStorage.setItem('auraledger_subscription', JSON.stringify(subscription)); } catch { /* mode privat */ }
   try {
     const raw = localStorage.getItem('auraledger_user_profile');
     if (raw) {
       const profile = JSON.parse(raw);
-      profile.subscription = subscription;
-      localStorage.setItem('auraledger_user_profile', JSON.stringify(profile));
+      // Profil akun lain di browser bersama tidak ditimpa langganan ini.
+      if (profile && typeof profile === 'object' && !Array.isArray(profile)
+        && (!identity.key || canonicalEmailKey(profile.email) === identity.key)) {
+        profile.subscription = subscription;
+        localStorage.setItem('auraledger_user_profile', JSON.stringify(profile));
+      }
     }
   } catch { /* profil lokal belum ada */ }
   if (subscription.planId === 'free_trial') {
-    const email = localStorage.getItem('auraledger_user_id') || '';
+    let email = identity.email;
+    if (!email) { try { email = localStorage.getItem('auraledger_user_id') || ''; } catch { email = ''; } }
     if (email) markTrialAsUsed(email);
   }
   return subscription;
@@ -526,18 +1003,40 @@ export const claimTrialFromServer = async (
   name?: string,
   city?: string
 ): Promise<{ ok: boolean; subscription: UserSubscription | null; error?: string; code?: string }> => {
+  const cleanEmail = typeof email === 'string' ? stripInvisibleChars(email).trim().toLowerCase() : '';
+  if (!cleanEmail) return { ok: false, subscription: null, error: 'Email belum terisi untuk mengaktifkan uji coba gratis.' };
+  // Fetch macet tanpa timeout membuat tombol klaim loading selamanya.
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
   try {
     const res = await fetch('/api/user/trial/claim', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...userAuthHeaders() },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), name, city }),
+      body: JSON.stringify({
+        email: cleanEmail,
+        name: typeof name === 'string' ? name : undefined,
+        city: typeof city === 'string' ? city : undefined,
+      }),
+      signal: controller?.signal,
     });
     const data = await safeParseJson(res);
-    const subscription = applyServerSubscription(data?.subscription);
-    if (res.ok && data?.success && subscription) return { ok: true, subscription };
-    return { ok: false, subscription, error: data?.error || 'Uji coba gratis belum bisa diaktifkan.', code: data?.code };
+    // Hanya respons sukses persis yang boleh menerapkan langganan:
+    // sebelumnya payload gagal yang membawa subscription tetap ditulis
+    // lokal, dan success string "false" (truthy) dianggap berhasil.
+    const subscription = res.ok && data?.success === true
+      ? applyServerSubscription(data?.subscription) : null;
+    if (subscription) return { ok: true, subscription };
+    return {
+      ok: false,
+      subscription: null,
+      error: typeof data?.error === 'string' && data.error.trim()
+        ? data.error : 'Uji coba gratis belum bisa diaktifkan.',
+      code: typeof data?.code === 'string' ? data.code : undefined,
+    };
   } catch {
     return { ok: false, subscription: null, error: 'Gagal terhubung ke server untuk mengaktifkan uji coba gratis.' };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 };
 
@@ -548,12 +1047,16 @@ export const saveUserRegistration = (
   city?: string,
   serverSubscription?: UserSubscription | null
 ): UserProfile => {
-  const plan = SUBSCRIPTION_PLANS.find(p => p.id === planId) || SUBSCRIPTION_PLANS[0];
+  // Daftar paket bisa kosong eksplisit (admin menghapus semua paket
+  // realtime): fallback [0] sebelumnya crash di plan.id.
+  const plan = findPlanById(planId) || findPlanById('free_trial')
+    || { id: 'free_trial', name: 'Uji Coba Gratis', durationLabel: '', durationShort: '',
+      durationDays: 1, durationHours: 24, price: 0, tagline: '', features: [] } as SubscriptionPlan;
   const now = new Date();
   const cleanEmail = stripInvisibleChars(String(email || '')).trim().toLowerCase().replace(/\.+$/, '');
 
   // Pendaftaran tidak pernah mengaktifkan paket sendiri: trial aktif
-  // hanya dari klaim server, paket berbayar hanya callback Duitku
+  // hanya dari klaim server, paket berbayar hanya callback pembayaran
   // terverifikasi. Tanpa langganan server, statusnya kedaluwarsa
   // sampai checkout/klaim selesai.
   const subscription: UserSubscription = serverSubscription || {
@@ -599,7 +1102,11 @@ export const activateUserPlan = (
   invoiceId?: string,
   options?: { expiresAt?: string; bonusDays?: number; planDurationDays?: number }
 ): { profile: UserProfile; subscription: UserSubscription; paymentRecord: PaymentRecord } => {
-  const plan = SUBSCRIPTION_PLANS.find(p => p.id === planId) || SUBSCRIPTION_PLANS[0];
+  // Daftar paket bisa kosong eksplisit (admin menghapus semua paket
+  // realtime): fallback [0] sebelumnya crash di plan.id.
+  const plan = findPlanById(planId) || findPlanById('free_trial')
+    || { id: 'free_trial', name: 'Uji Coba Gratis', durationLabel: '', durationShort: '',
+      durationDays: 1, durationHours: 24, price: 0, tagline: '', features: [] } as SubscriptionPlan;
   const now = new Date();
   const currentProfile = getUserProfile();
   const rawCurrentSub = getUserSubscription();
@@ -714,7 +1221,7 @@ export const activateUserPlan = (
   // Nominal korup (NaN/negatif/string dari transaksi) tidak masuk
   // subscription/riwayat; jatuh ke harga paket tersync.
   const actualAmount = typeof customAmount === 'number' && Number.isFinite(customAmount) && customAmount >= 0
-    ? Math.round(customAmount)
+    ? (customAmount > 0 ? Math.min(999999999999, Math.max(1, Math.round(customAmount))) : 0)
     : plan.price;
 
   if (plan.id === 'free_trial') {
@@ -750,7 +1257,7 @@ export const activateUserPlan = (
     }
   } catch { /* registry gagal tulis: riwayat tetap jadi bukti */ }
 
-  const originalAmount = Math.max(plan.originalPrice || plan.price, actualAmount);
+  const originalAmount = Math.min(999999999999, Math.max(plan.originalPrice || plan.price, actualAmount));
   const paymentRecord: PaymentRecord = {
     id: 'pay_' + invId,
     invoiceId: invId,
@@ -897,8 +1404,22 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
   formattedExpiry: string;
 } => {
   const now = Date.now();
-  const expireDate = new Date(expiresAtISO);
-  const expireTime = expireDate.getTime();
+  // Tanggal rusak/kosong/null dari baris lokal/server parsial
+  // sebelumnya membuat Intl.format melempar RangeError dan crash
+  // Navbar/Profil; null/false/0 terparse epoch 1970 yang menyesatkan.
+  const rawExpiry = typeof expiresAtISO === 'string' ? stripInvisibleChars(expiresAtISO).trim() : '';
+  const expireTime = /^\d+(?:\.\d+)?$/.test(rawExpiry)
+    ? (Number(rawExpiry) < 1e11 ? Number(rawExpiry) * 1000 : Number(rawExpiry))
+    : rawExpiry ? new Date(rawExpiry).getTime() : NaN;
+  if (!Number.isFinite(expireTime) || expireTime <= 0 || expireTime > 8.64e15) {
+    return {
+      text: 'Masa aktif telah berakhir',
+      isExpired: true,
+      isUrgent: true,
+      formattedExpiry: '—'
+    };
+  }
+  const expireDate = new Date(expireTime);
   const diffMs = expireTime - now;
 
   const formattedExpiry = new Intl.DateTimeFormat('id-ID', {
@@ -906,7 +1427,10 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
     month: 'long',
     year: 'numeric',
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    // Zona perangkat pengguna di luar WIB sebelumnya menggeser jam
+    // kedaluwarsa tampil dari jam server/Asia/Jakarta.
+    timeZone: 'Asia/Jakarta'
   }).format(expireDate);
 
   if (diffMs <= 0) {
@@ -927,6 +1451,13 @@ export const getRemainingTimeDisplay = (expiresAtISO: string): {
       text: `${diffDays} hari lagi`,
       isExpired: false,
       isUrgent: diffDays <= 2,
+      formattedExpiry
+    };
+  } else if (diffMs < 60 * 1000) {
+    return {
+      text: 'Kurang dari 1 menit lagi',
+      isExpired: false,
+      isUrgent: true,
       formattedExpiry
     };
   } else {
@@ -962,9 +1493,20 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
     // akun itu ke browser bersama atau menimpa akun saat ini.
     if (!targetKey || !identity.key || identity.key !== targetKey) return null;
 
-    const res = await fetch(`/api/user/subscription-status?email=${encodeURIComponent(targetEmail)}`, { headers: userAuthHeaders() });
+    // Fetch macet tanpa timeout membuat sync masa aktif menggantung
+    // selamanya (pemanggil menunggu, status tampil basi).
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+    let res: Response;
+    try {
+      res = await fetch(`/api/user/subscription-status?email=${encodeURIComponent(targetEmail)}`, { headers: userAuthHeaders(), signal: controller?.signal });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
     const data = await safeParseJson(res);
-    if (!data?.success) return null;
+    // success string "false" truthy: payload gagal parsial tidak
+    // boleh menulis subscription/riwayat lokal.
+    if (!res.ok || data?.success !== true) return null;
     // Akun bisa berganti selama fetch berjalan: hasil sync akun lama
     // tidak boleh menimpa profil/subscription/riwayat akun baru.
     const profileAfter = getUserProfile();
@@ -977,17 +1519,67 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
     // (refund/cancel/pending) bukan masa aktif dan bukan bukti
     // aktivasi. Expiry lampau yang sah tetap ditulis sebagai expired.
     const rawServerSub = data.subscription;
-    const serverExpiryMs = rawServerSub ? new Date(rawServerSub.expiresAt).getTime() : NaN;
-    const serverSubValid = !!rawServerSub &&
-      SUBSCRIPTION_PLANS.some((pl) => pl.id === rawServerSub.planId) &&
+    const serverPlan = findPlanById(rawServerSub?.planId);
+    // Expiry epoch angka/string angka dari server sebelumnya ditolak
+    // di sini padahal applyServerSubscription menerimanya: masa aktif
+    // sah tampil kedaluwarsa sampai sync berikutnya berbentuk ISO.
+    const parseServerInstant = (v: any): number => {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v < 1e11 ? v * 1000 : v;
+      if (typeof v !== 'string' || !stripInvisibleChars(v).trim()) return NaN;
+      const raw = stripInvisibleChars(v).trim();
+      return /^\d+(?:\.\d+)?$/.test(raw)
+        ? (Number(raw) < 1e11 ? Number(raw) * 1000 : Number(raw))
+        : new Date(raw).getTime();
+    };
+    const serverExpiryMs = rawServerSub ? parseServerInstant(rawServerSub.expiresAt) : NaN;
+    const serverStartMs = rawServerSub ? parseServerInstant(rawServerSub.startDate) : NaN;
+    const serverNum = (v: any): number | null => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      if (typeof v !== 'string' || !stripInvisibleChars(v).trim()) return null;
+      let t = stripInvisibleChars(v).trim().replace(/^(?:rp|idr)\.?\s*/i, '').replace(/\s*(?:idr|rupiah)$/i, '').replace(/,-$/, '');
+      if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+      else if (/^[+-]?\d{1,3}([.\s]\d{3})+(,\d+)?$/.test(t)) t = t.replace(/[.\s]/g, '').replace(',', '.');
+      else if (/^[+-]?\d+,\d+$/.test(t)) t = t.replace(',', '.');
+      return /^[+-]?\d+(?:\.\d+)?$/.test(t) ? Number(t) : null;
+    };
+    const serverPriceRaw = rawServerSub ? serverNum(rawServerSub.price) : null;
+    const serverDaysRaw = rawServerSub ? serverNum(rawServerSub.durationDays) : null;
+    const serverHoursRaw = rawServerSub ? serverNum(rawServerSub.durationHours) : null;
+    const serverDays = serverDaysRaw !== null && serverDaysRaw > 0
+      ? Math.min(3650, Math.round(serverDaysRaw)) : serverPlan?.durationDays;
+    const serverText = (v: any, cap: number): string | undefined =>
+      typeof v === 'string' && stripInvisibleChars(v).trim()
+        ? [...stripInvisibleChars(v).trim()].slice(0, cap).join('') : undefined;
+    const serverSubValid = !!rawServerSub && !!serverPlan &&
       Number.isFinite(serverExpiryMs) && serverExpiryMs > 0 &&
       serverExpiryMs <= Date.now() + 8000 * 24 * 60 * 60 * 1000 &&
       statusProvesActivation(rawServerSub.status);
     const validServerSub: UserSubscription | null = serverSubValid ? {
       ...rawServerSub,
-      price: typeof rawServerSub.price === 'number' && Number.isFinite(rawServerSub.price) && rawServerSub.price >= 0
-        ? rawServerSub.price
-        : (SUBSCRIPTION_PLANS.find((pl) => pl.id === rawServerSub.planId)?.price ?? 0),
+      // planId kanonis ("Monthly" dari server) agar lookup berikutnya ketemu.
+      planId: serverPlan!.id,
+      planName: serverText(rawServerSub.planName, 80) || serverPlan!.name,
+      // Harga string tergrup/pecahan dari server sebelumnya jatuh ke
+      // harga paket sekarang atau tersimpan berdesimal; samakan
+      // tampil=tagih bilangan bulat, positif minimum Rp1.
+      price: serverPriceRaw !== null && serverPriceRaw >= 0
+        ? (serverPriceRaw > 0 ? Math.min(999999999999, Math.max(1, Math.round(serverPriceRaw))) : 0)
+        : serverPlan!.price,
+      durationDays: serverDays ?? serverPlan!.durationDays,
+      // durationHours basi paket multi-hari tidak ikut tersimpan.
+      durationHours: (() => {
+        const hours = serverHoursRaw !== null && serverHoursRaw > 0
+          ? Math.min(3650 * 24, Math.round(serverHoursRaw)) : serverPlan!.durationHours;
+        if (typeof hours !== 'number' || typeof serverDays !== 'number') return undefined;
+        return serverPlan!.id === 'free_trial'
+          || (serverDays <= 2 ? hours <= Math.max(48, serverDays * 24) : hours === serverDays * 24)
+          ? hours : undefined;
+      })(),
+      startDate: Number.isFinite(serverStartMs) && serverStartMs > 0
+        ? new Date(serverStartMs).toISOString() : new Date().toISOString(),
+      expiresAt: new Date(serverExpiryMs).toISOString(),
+      paymentMethod: serverText(rawServerSub.paymentMethod, 80),
+      invoiceId: serverText(rawServerSub.invoiceId, 120),
       ownerEmail: profileAfter.email || targetEmail,
       status: serverExpiryMs < Date.now() ? 'expired' : 'active',
     } : null;
@@ -1072,7 +1664,12 @@ export const syncUserSubscriptionFromServer = async (email?: string): Promise<Se
       subscription: validServerSub,
       invoices: serverInvoicesRaw.filter((inv: any) =>
         !inv?.userEmail || canonicalEmailKey(inv.userEmail) === targetKey),
-      compensationNotice: data.compensationNotice || null,
+      compensationNotice: data.compensationNotice && typeof data.compensationNotice === 'object'
+        && !Array.isArray(data.compensationNotice)
+        && typeof data.compensationNotice.id === 'string'
+        && typeof data.compensationNotice.bonusDays === 'number'
+        && Number.isFinite(data.compensationNotice.bonusDays)
+        ? data.compensationNotice : null,
     };
   } catch (err) {
     console.error('Failed to sync subscription from server', err);

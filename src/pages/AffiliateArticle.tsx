@@ -116,11 +116,11 @@ export default function AffiliateArticle() {
             <ul className="space-y-2 text-sm text-slate-700 leading-relaxed list-disc pl-5">
               <li>Komisi <strong>30% satu tingkat saja</strong> dari pembayaran pertama dan setiap perpanjangan orang yang <strong>langsung</strong> kamu ajak.</li>
               <li>Jika orang yang kamu ajak mengajak orang lain, komisi dari orang lain itu milik mereka, bukan milikmu.</li>
-              <li>ID afiliator <strong>PUxxxx</strong> (afiliator pertama PU0001) adalah kode referralmu dan hanya tampil di dashboard afiliator, bukan di dashboard user Portal Uang. Tautan dan QR referral memakai kode yang sama.</li>
+              <li>Kode referralmu adalah <strong>ID afiliator PUxxxx</strong> dari sistem (afiliator pertama PU0001) dan hanya tampil di dashboard afiliator, bukan di dashboard user Portal Uang. Tautan dan QR referral memakai kode yang sama.</li>
               <li>Uji coba gratis tidak menghasilkan komisi. Komisi hanya dari pembayaran berbayar yang benar-benar masuk.</li>
               <li>Setiap akun hanya terhubung dengan satu afiliator, yaitu afiliator pertama yang mengajaknya, sehingga tidak ada perebutan pengguna.</li>
               <li>Komisi ditahan selama 14 hari untuk mengantisipasi pengembalian dana, kemudian tersedia untuk dicairkan.</li>
-              <li>Minimal pencairan {rp(20000)}. WD hanya boleh ke akun JargonPayment berawalan J yang sudah diverifikasi sejak awal daftar dan disetujui admin, tidak bisa diganti ke tujuan lain. Komisi ditransfer manual sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai untuk kebutuhan PPOB lain di JargonPayment.</li>
+              <li>Minimal pencairan {rp(20000)}. WD hanya boleh ke akun JargonPayment berawalan J yang sudah diverifikasi sejak awal daftar dan disetujui admin, tidak bisa diganti ke tujuan lain. Komisi ditransfer manual sebagai saldo JargonPayment, yang bisa ditarik tunai ke e-wallet atau dipakai membayar tagihan (PPOB, misalnya listrik dan pulsa).</li>
               <li>Saldo afiliator adalah uang sungguhan yang bisa dicairkan. Saldo dashboard Portal Uang hanya catatan keuanganmu sendiri, uangnya tidak disimpan Portal Uang dan tidak bisa dicairkan dari Portal Uang.</li>
             </ul>
             <div className="overflow-x-auto">
@@ -166,7 +166,7 @@ export default function AffiliateArticle() {
               <li><strong>Wajib upload bukti screenshot</strong> profil JargonPayment yang menampilkan nomor J tersebut dan email yang sama dengan email member Portal Uang. Tanpa bukti, pendaftaran tidak bisa lanjut.</li>
               <li>Status awal Pending. Admin memeriksa bukti dan menyetujui atau menolak secara manual. Komisi dan WD belum aktif sebelum disetujui.</li>
               <li>Sesudah disetujui, status menjadi Aktif dan nomor J terkunci sebagai satu-satunya tujuan WD.</li>
-              <li>Bagikan tautan atau QR referral PUxxxx. Pengguna yang kamu ajak juga dapat memasukkan kode referralmu secara manual saat mendaftar, tetapi kolom tersebut tidak wajib diisi.</li>
+              <li>Bagikan tautan atau QR referral PUxxxx serta materi promosi siap salin. Pengguna yang kamu ajak juga dapat memasukkan kode referralmu secara manual saat mendaftar, tetapi kolom tersebut tidak wajib diisi.</li>
             </ol>
             <Link to="/affiliate" className="min-h-[48px] inline-flex items-center px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold">
               Dapatkan tautan dan QR referral saya

@@ -266,14 +266,14 @@ export default function Contact() {
         <div className="space-y-6">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
-              Dukungan Pelanggan
+              {en ? "Customer Support" : "Dukungan Pelanggan"}
             </div>
             <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-3">
-              Hubungi Kami
+              {en ? "Contact Us" : "Hubungi Kami"}
             </h1>
             <p className="text-base font-semibold text-[#2563EB]">{site.tagline}</p>
             <p className="text-slate-600 text-base leading-relaxed">
-              Punya pertanyaan, kendala teknis, atau saran pengembangan untuk {settings.appName}? Tim kami siap membantu kamu.
+              {en ? `Questions, technical issues, or product suggestions for ${settings.appName}? Our team is ready to help.` : `Punya pertanyaan, kendala teknis, atau saran pengembangan untuk ${settings.appName}? Tim kami siap membantu kamu.`}
             </p>
           </div>
 
@@ -283,7 +283,7 @@ export default function Contact() {
                 <Mail className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Email Bantuan</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{en ? "Email Support" : "Email Bantuan"}</div>
                 <a href={`mailto:${site.contactEmail}`} className="text-sm font-bold text-slate-900 hover:text-[#2563EB]">{site.contactEmail}</a>
               </div>
             </div>
@@ -293,7 +293,7 @@ export default function Contact() {
                 <MessageSquare className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Kanal Resmi</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{en ? "Official Channel" : "Kanal Resmi"}</div>
                 <div className="text-sm font-bold text-slate-900">@{settings.appName.replace(/\s+/g, "")}</div>
               </div>
             </div>
@@ -303,14 +303,14 @@ export default function Contact() {
                 <MapPin className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Alamat</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{en ? "Address" : "Alamat"}</div>
                 <div className="text-sm font-bold text-slate-900">{site.address}</div>
               </div>
             </div>
 
             {site.socials.length > 0 && (
               <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Media Sosial</div>
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">{en ? "Social Media" : "Media Sosial"}</div>
                 <SocialIcons socials={site.socials} />
               </div>
             )}
@@ -351,7 +351,7 @@ export default function Contact() {
                 </button>
               </form>
               {checkError && (
-                <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                <div role="alert" className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{checkError}</span>
                 </div>
@@ -407,31 +407,31 @@ export default function Contact() {
               <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
-              <h2 className="text-xl font-extrabold text-slate-900">Pesan Terkirim</h2>
+              <h2 className="text-xl font-extrabold text-slate-900">{en ? "Message Sent" : "Pesan Terkirim"}</h2>
               <div className="max-w-sm mx-auto rounded-2xl border border-blue-200 bg-blue-50 px-4 py-4 space-y-2">
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1.5">
-                  <Ticket className="w-4 h-4 text-[#2563EB]" /> Nomor Tiket Kamu
+                  <Ticket className="w-4 h-4 text-[#2563EB]" /> {en ? "Your Ticket Number" : "Nomor Tiket Kamu"}
                 </div>
                 <div className="flex items-center justify-center gap-2">
                   <span className="font-mono text-2xl font-extrabold tracking-wide text-slate-900">{ticketNumber}</span>
                   <button
                     type="button"
                     onClick={copyTicket}
-                    aria-label="Salin nomor tiket"
+                    aria-label={en ? "Copy ticket number" : "Salin nomor tiket"}
                     className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl bg-white border border-blue-200 text-[#2563EB] hover:bg-blue-100 transition-colors"
                   >
                     {copied ? <Check className="w-5 h-5 text-emerald-600" /> : <Copy className="w-5 h-5" />}
                   </button>
                 </div>
                 <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold px-3 py-1">
-                  Status: Pending (Menunggu)
+                  {en ? "Status: Pending" : "Status: Pending (Menunggu)"}
                 </span>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Simpan nomor tiket ini. Sebutkan nomornya saat menghubungi kami lagi agar pesanmu cepat ditemukan.
+                  {en ? "Keep this ticket number and mention it when contacting us again so we can find your message quickly." : "Simpan nomor tiket ini. Sebutkan nomornya saat menghubungi kami lagi agar pesanmu cepat ditemukan."}
                 </p>
               </div>
               <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
-                Terima kasih telah menghubungi {settings.appName}. Tim bantuan kami akan meninjau pesanmu dan membalasnya melalui email sesegera mungkin.
+                {en ? `Thank you for contacting ${settings.appName}. Our support team will review your message and reply by email as soon as possible.` : `Terima kasih telah menghubungi ${settings.appName}. Tim bantuan kami akan meninjau pesanmu dan membalasnya melalui email sesegera mungkin.`}
               </p>
               {userEmailNotice === "sent" && (
                 <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 max-w-sm mx-auto">
@@ -448,16 +448,16 @@ export default function Contact() {
                 onClick={() => { setTicketNumber(""); setUserEmailNotice(""); reserveTicketNumber(true); }}
                 className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
               >
-                Kirim Pesan Lainnya
+                {en ? "Send Another Message" : "Kirim Pesan Lainnya"}
               </button>
             </div>
           ) : (
             <form className="space-y-4" onSubmit={handleSubmit}>
-              <h2 className="text-lg font-extrabold text-slate-900 mb-1">Kirim Pesan Langsung</h2>
+              <h2 className="text-lg font-extrabold text-slate-900 mb-1">{en ? "Send a Message" : "Kirim Pesan Langsung"}</h2>
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Nomor Tiket (otomatis &amp; terkunci)
+                  {en ? "Ticket Number (automatic & locked)" : "Nomor Tiket (otomatis & terkunci)"}
                 </label>
                 <div className="relative">
                   <Ticket className="w-5 h-5 text-[#2563EB] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -465,13 +465,13 @@ export default function Contact() {
                     type="text"
                     readOnly
                     aria-readonly="true"
-                    value={reserving ? "Menerbitkan nomor tiket…" : reservation?.ticketNumber || "Belum terbit"}
+                    value={reserving ? (en ? "Issuing ticket number…" : "Menerbitkan nomor tiket…") : reservation?.ticketNumber || (en ? "Not issued yet" : "Belum terbit")}
                     className="w-full min-h-[48px] bg-blue-50 border border-blue-200 rounded-xl pl-11 pr-11 py-2.5 text-slate-900 font-mono text-base font-extrabold tracking-wide outline-none cursor-not-allowed select-all"
                   />
                   <Lock className="w-4 h-4 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
                 <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                  Nomor ini dibuat otomatis saat kamu membuka halaman kontak dan tidak bisa diubah. Nomor yang sama dipakai saat pesan terkirim.
+                  {en ? "This number is created automatically when you open the contact page and cannot be changed. The same number is used when your message is sent." : "Nomor ini dibuat otomatis saat kamu membuka halaman kontak dan tidak bisa diubah. Nomor yang sama dipakai saat pesan terkirim."}
                 </p>
                 {reserveError && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -479,16 +479,16 @@ export default function Contact() {
                     <button
                       type="button"
                       onClick={() => reserveTicketNumber(true)}
-                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                      className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" /> Terbitkan Nomor Tiket
+                      <RefreshCw className="w-3.5 h-3.5" /> {en ? "Issue Ticket Number" : "Terbitkan Nomor Tiket"}
                     </button>
                   </div>
                 )}
               </div>
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
@@ -496,14 +496,14 @@ export default function Contact() {
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Nama
+                  {en ? "Name" : "Nama"}
                 </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Nama lengkap kamu"
+                  placeholder={en ? "Your full name" : "Nama lengkap kamu"}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
                 />
               </div>
@@ -517,14 +517,14 @@ export default function Contact() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nama@gmail.com"
+                  placeholder={en ? "name@gmail.com" : "nama@gmail.com"}
                   className="w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Subjek
+                  {en ? "Subject" : "Subjek"}
                 </label>
                 <select
                   required
@@ -545,8 +545,8 @@ export default function Contact() {
                     maxLength={80}
                     value={customSubject}
                     onChange={(e) => setCustomSubject(e.target.value)}
-                    placeholder="Tulis subjek lainnya…"
-                    aria-label="Subjek lainnya"
+                    placeholder={en ? "Write your subject…" : "Tulis subjek lainnya…"}
+                    aria-label={en ? "Other subject" : "Subjek lainnya"}
                     className="mt-2 w-full min-h-[44px] bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-2.5 text-slate-900 text-sm outline-none transition-all"
                   />
                 )}
@@ -554,7 +554,7 @@ export default function Contact() {
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Pesan
+                  {en ? "Message" : "Pesan"}
                 </label>
                 <textarea
                   rows={4}
@@ -562,7 +562,7 @@ export default function Contact() {
                   maxLength={2000}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Tuliskan pertanyaan atau masukan kamu di sini..."
+                  placeholder={en ? "Write your question or feedback here..." : "Tuliskan pertanyaan atau masukan kamu di sini..."}
                   className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 rounded-xl px-4 py-3 text-slate-900 text-sm outline-none transition-all"
                 />
               </div>
@@ -585,10 +585,10 @@ export default function Contact() {
                 className="w-full min-h-[46px] py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 text-sm shadow-sm shadow-blue-600/20"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                <span>{sending ? "Mengirim…" : "Kirim Pesan"}</span>
+                <span>{sending ? (en ? "Sending…" : "Mengirim…") : (en ? "Send Message" : "Kirim Pesan")}</span>
               </button>
               <p className="text-xs text-slate-500 text-center leading-relaxed">
-                Nomor tiket terkunci di atas menjadi bukti pesanmu saat terkirim.
+                {en ? "The locked ticket number above is proof of your message once sent." : "Nomor tiket terkunci di atas menjadi bukti pesanmu saat terkirim."}
               </p>
             </form>
           )}

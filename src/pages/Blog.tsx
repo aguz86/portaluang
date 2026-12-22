@@ -50,8 +50,9 @@ const DEFAULT_POSTS: BlogPost[] = [
 
 export default function Blog() {
   const { lang } = useLanguage();
+  const en = lang === "en";
   const pick = (idText?: string, enText?: string) =>
-    lang === "en" && enText?.trim() ? enText : idText || "";
+    en && enText?.trim() ? enText : idText || "";
   const [posts, setPosts] = useState<BlogPost[]>(DEFAULT_POSTS);
   const [loading, setLoading] = useState(false);
   const [postsLoaded, setPostsLoaded] = useState(false);
@@ -149,28 +150,22 @@ export default function Blog() {
       <div className="py-12 sm:py-16 max-w-6xl mx-auto px-4 w-full">
         {!activePost ? (
           <>
-            {loadError && postsLoaded && (
-              <div className="mb-8 flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-900" role="alert">
-                <span>Artikel terbaru gagal dimuat; menampilkan artikel terakhir yang diketahui.</span>
-                <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">Coba Lagi</button>
-              </div>
-            )}
             {activeSlug && postsLoaded && (
               <div className="mb-8 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="alert">
-                Artikel yang kamu buka tidak ditemukan. Tautannya mungkin rusak atau artikelnya sudah dipindah.{' '}
-                <button type="button" onClick={closePost} className="font-bold underline underline-offset-2">Lihat semua artikel</button>
+                {en ? "The article you opened was not found. The link may be broken or the article has moved." : "Artikel yang kamu buka tidak ditemukan. Tautannya mungkin rusak atau artikelnya sudah dipindah."}{' '}
+                <button type="button" onClick={closePost} className="inline-flex min-h-[44px] items-center font-bold underline underline-offset-2">{en ? "View all articles" : "Lihat semua artikel"}</button>
               </div>
             )}
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#2563EB] mb-2">
-                  Edukasi Finansial
+                  {en ? "Financial Education" : "Edukasi Finansial"}
                 </div>
                 <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-2">
-                  Blog &amp; Artikel
+                  {en ? "Blog & Articles" : "Blog & Artikel"}
                 </h1>
                 <p className="text-base text-slate-600">
-                  Panduan mendalam, tips pengelolaan kas, dan inspirasi perjalanan finansial kamu.
+                  {en ? "In-depth guides, cash management tips, and inspiration for your financial journey." : "Panduan mendalam, tips pengelolaan kas, dan inspirasi perjalanan finansial kamu."}
                 </p>
               </div>
               <div className="relative w-full md:w-72">
@@ -180,19 +175,25 @@ export default function Blog() {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Escape") setSearchTerm(""); }}
-                  placeholder="Cari artikel atau topik..."
-                  aria-label="Cari artikel"
+                  placeholder={en ? "Search articles or topics..." : "Cari artikel atau topik..."}
+                  aria-label={en ? "Search articles" : "Cari artikel"}
                   className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-blue-500/15 shadow-sm"
                 />
                 {searchTerm && (
-                  <button type="button" aria-label="Hapus pencarian" onClick={() => setSearchTerm("")} className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
+                  <button type="button" aria-label={en ? "Clear search" : "Hapus pencarian"} onClick={() => setSearchTerm("")} className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">
                     <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
             </div>
 
-            <p className="sr-only" role="status" aria-live="polite">{filteredPosts.length} artikel ditampilkan</p>
+            <p className="sr-only" role="status" aria-live="polite">{filteredPosts.length} {en ? "articles shown" : "artikel ditampilkan"}</p>
+            {loadError && (
+              <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800" role="alert">
+                <span>{en ? "Articles could not be refreshed. Showing the last available articles." : "Artikel belum bisa diperbarui. Menampilkan artikel terakhir yang tersedia."}</span>
+                <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="min-h-[44px] rounded-xl bg-[#2563EB] px-4 font-bold text-white hover:bg-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">{en ? "Try again" : "Coba Lagi"}</button>
+              </div>
+            )}
             {categories.length > 1 && (
               <div className="flex flex-wrap gap-2 mb-8">
                 {categories.map((cat) => (
@@ -207,25 +208,25 @@ export default function Blog() {
                         : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900"
                     }`}
                   >
-                    {cat}
+                    {cat === "Semua" && en ? "All" : cat}
                   </button>
                 ))}
               </div>
             )}
 
             {loading ? (
-              <div className="flex justify-center items-center h-64">
+              <div className="flex justify-center items-center h-64" role="status" aria-label={en ? "Loading articles" : "Memuat artikel"}>
                 <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
               </div>
             ) : filteredPosts.length === 0 ? (
               <div className="text-center py-16 bg-white rounded-3xl border border-slate-200/90 shadow-sm">
-                <h3 className="text-xl font-bold text-slate-800 mb-2">{searchTerm || selectedCategory !== "Semua" ? "Artikel tidak ditemukan" : "Belum ada artikel"}</h3>
+                <h3 className="text-xl font-bold text-slate-800 mb-2">{searchTerm || selectedCategory !== "Semua" ? (en ? "No matching articles" : "Tidak ada artikel yang cocok") : (en ? "No articles yet" : "Belum ada artikel")}</h3>
                 <p className="text-slate-500 text-sm">
-                  {searchTerm || selectedCategory !== "Semua" ? "Coba kata kunci atau kategori lain." : "Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti."}
+                  {searchTerm || selectedCategory !== "Semua" ? (en ? "Try another keyword or category." : "Coba kata kunci atau kategori lain.") : (en ? "We are preparing helpful educational content for you. Please come back later." : "Kami sedang menyiapkan konten edukasi menarik untuk kamu. Kembali lagi nanti.")}
                 </p>
                 {(searchTerm || selectedCategory !== "Semua") && (
                   <button type="button" onClick={() => { setSearchTerm(""); setSelectedCategory("Semua"); }} className="mt-5 min-h-[44px] px-5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">
-                    Tampilkan semua artikel
+                    {en ? "Show all articles" : "Tampilkan semua artikel"}
                   </button>
                 )}
               </div>
@@ -235,7 +236,7 @@ export default function Blog() {
                   <Link
                     key={post.id}
                     to={`/blog?slug=${encodeURIComponent(post.slug || post.id)}`}
-                    aria-label={`Baca artikel: ${pick(post.title, post.titleEn)}`}
+                    aria-label={`${en ? "Read article" : "Baca artikel"}: ${pick(post.title, post.titleEn)}`}
                     onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
                     className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:border-blue-300 hover:shadow-[0_8px_24px_rgba(37,99,235,0.08)] shadow-[0_2px_10px_rgba(15,23,42,0.03)] transition-all flex flex-col group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
@@ -259,7 +260,7 @@ export default function Blog() {
                         </span>
                         {post.readingTime && (
                           <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
-                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} menit baca
+                            <Clock className="w-3.5 h-3.5" /> {post.readingTime} {en ? "min read" : "menit baca"}
                           </span>
                         )}
                       </div>
@@ -276,7 +277,7 @@ export default function Blog() {
                       </p>
 
                       <div className="text-[#2563EB] font-bold text-sm mt-auto">
-                        Baca selengkapnya &rarr;
+                        {en ? "Read more" : "Baca selengkapnya"} &rarr;
                       </div>
                     </div>
                   </Link>
@@ -293,7 +294,7 @@ export default function Blog() {
                 className="inline-flex items-center gap-2 text-slate-500 hover:text-[#2563EB] transition-colors mb-7 font-semibold text-sm min-h-[44px]"
               >
                 <ArrowLeft className="w-4 h-4" />
-                Kembali ke Semua Artikel
+                {en ? "Back to All Articles" : "Kembali ke Semua Artikel"}
               </button>
 
               {activePost.coverImage && isSafeUrl(activePost.coverImage) && (
@@ -326,7 +327,7 @@ export default function Blog() {
                   )}
                   {activePost.readingTime && (
                     <span className="inline-flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-slate-400" /> {activePost.readingTime} menit baca
+                      <Clock className="w-4 h-4 text-slate-400" /> {activePost.readingTime} {en ? "minutes read" : "menit baca"}
                     </span>
                   )}
                 </div>
@@ -345,7 +346,7 @@ export default function Blog() {
                 <div className="sticky top-24 bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2563EB] border-b border-slate-100 pb-2.5">
                     <BookOpen className="w-4 h-4" />
-                    Daftar Isi Artikel
+                    {en ? "Table of Contents" : "Daftar Isi Artikel"}
                   </div>
                   <nav className="space-y-1.5 text-xs">
                     {tocHeadings.map((h, i) => (

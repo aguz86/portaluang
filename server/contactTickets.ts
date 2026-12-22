@@ -97,7 +97,9 @@ type TicketStore = { seq: number; tickets: ContactTicket[]; reservations: Ticket
 const formatTicketNumber = (seq: number) => `PU-${String(seq).padStart(6, '0')}`;
 
 const cleanText = (value: unknown, max: number) =>
-  String(value ?? '').replace(/<[^>]*>/g, '').trim().slice(0, max);
+  [...String(value ?? '').replace(/<[^>]*>/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')].slice(0, max).join('').trim();
+const STRICT_EMAIL_RE = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]{2,})$/;
+const isStrictEmail = (email: string) => email.length <= 254 && STRICT_EMAIL_RE.test(email);
 
 const cleanOneLine = (value: unknown, max: number) =>
   cleanText(value, max).replace(/\s+/g, ' ');
@@ -110,12 +112,21 @@ function parseStore(data: unknown): TicketStore {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tickets)) {
     return { seq: 0, tickets: [], reservations: [] };
   }
-  const tickets = parsed.tickets.filter((t: any) => t && typeof t === 'object' && t.id && t.ticketNumber);
+  const seenIds = new Set<string>();
+  const tickets = parsed.tickets.filter((t: any) => {
+    if (!t || typeof t !== 'object' || Array.isArray(t) || typeof t.id !== 'string' || typeof t.ticketNumber !== 'string') return false;
+    if (seenIds.has(t.id)) return false;
+    seenIds.add(t.id);
+    const st = String(t.status || '').trim().toLowerCase();
+    t.status = (CONTACT_TICKET_STATUSES as readonly string[]).includes(st) ? st : 'pending';
+    t.seq = Number.isFinite(Number(t.seq)) ? Math.max(0, Math.floor(Number(t.seq))) : 0;
+    return true;
+  });
   const reservations = (Array.isArray(parsed.reservations) ? parsed.reservations : [])
-    .filter((r: any) => r && typeof r === 'object' && r.id && r.ticketNumber && r.tokenHash);
-  const seq = Number.isFinite(Number(parsed.seq))
-    ? Number(parsed.seq)
-    : [...tickets, ...reservations].reduce((max: number, t: any) => Math.max(max, Number(t.seq) || 0), 0);
+    .filter((r: any) => r && typeof r === 'object' && !Array.isArray(r) && typeof r.id === 'string' && typeof r.ticketNumber === 'string' && typeof r.tokenHash === 'string');
+  const maxRowSeq = [...tickets, ...reservations].reduce((max: number, t: any) => Math.max(max, Number(t.seq) || 0), 0);
+  const storedSeq = Number.isFinite(Number(parsed.seq)) ? Math.floor(Number(parsed.seq)) : 0;
+  const seq = Math.min(999_999_999, Math.max(0, storedSeq, maxRowSeq));
   return { seq, tickets, reservations };
 }
 
@@ -211,19 +222,19 @@ async function reserveTicket(pool: any) {
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
        ON CONFLICT (id) DO UPDATE SET
          data = jsonb_build_object(
-           'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
+           'seq', COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1,
            'tickets', COALESCE(app_state.data->'tickets', '[]'::jsonb),
            'reservations', (
-             SELECT COALESCE(jsonb_agg(x ORDER BY (x->>'seq')::int), '[]'::jsonb)
+             SELECT COALESCE(jsonb_agg(x ORDER BY (CASE WHEN x->>'seq' ~ '^[0-9]{1,9}$' THEN (x->>'seq')::int ELSE 0 END)), '[]'::jsonb)
              FROM (
                SELECT x FROM (
                  SELECT value AS x FROM jsonb_array_elements(COALESCE(app_state.data->'reservations', '[]'::jsonb))
                  WHERE COALESCE(value->>'expiresAt', '') > $4
                  UNION ALL
                  SELECT $3::jsonb || jsonb_build_object(
-                   'seq', COALESCE((app_state.data->>'seq')::int, 0) + 1,
-                   'ticketNumber', 'PU-' || lpad((COALESCE((app_state.data->>'seq')::int, 0) + 1)::text, 6, '0'))
-               ) merged ORDER BY (x->>'seq')::int DESC LIMIT ${MAX_RESERVATIONS_KEPT}
+                   'seq', COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1,
+                   'ticketNumber', 'PU-' || lpad((COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1)::text, 6, '0'))
+               ) merged ORDER BY (CASE WHEN x->>'seq' ~ '^[0-9]{1,9}$' THEN (x->>'seq')::int ELSE 0 END) DESC LIMIT ${MAX_RESERVATIONS_KEPT}
              ) kept
            )
          ), updated_at = NOW()
@@ -285,15 +296,15 @@ async function createTicket(
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
        ON CONFLICT (id) DO UPDATE SET
          data = jsonb_build_object(
-           'seq', CASE WHEN $4::int > 0 THEN GREATEST(COALESCE((app_state.data->>'seq')::int, 0), $4::int)
-                       ELSE COALESCE((app_state.data->>'seq')::int, 0) + 1 END,
+           'seq', CASE WHEN $4::int > 0 THEN GREATEST(COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0), $4::int)
+                       ELSE COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1 END,
            'reservations', (
-             SELECT COALESCE(jsonb_agg(x ORDER BY (x->>'seq')::int), '[]'::jsonb)
+             SELECT COALESCE(jsonb_agg(x ORDER BY (CASE WHEN x->>'seq' ~ '^[0-9]{1,9}$' THEN (x->>'seq')::int ELSE 0 END)), '[]'::jsonb)
              FROM jsonb_array_elements(COALESCE(app_state.data->'reservations', '[]'::jsonb)) AS y(x)
              WHERE x->>'id' <> $5 AND COALESCE(x->>'expiresAt', '') > $6
            ),
            'tickets', (
-             SELECT COALESCE(jsonb_agg(t ORDER BY (t->>'seq')::int), '[]'::jsonb)
+             SELECT COALESCE(jsonb_agg(t ORDER BY (CASE WHEN t->>'seq' ~ '^[0-9]{1,9}$' THEN (t->>'seq')::int ELSE 0 END)), '[]'::jsonb)
              FROM (
                SELECT t FROM (
                  SELECT value AS t
@@ -301,12 +312,12 @@ async function createTicket(
                  WHERE value->>'id' <> $5
                  UNION ALL
                  SELECT $3::jsonb || jsonb_build_object(
-                   'seq', CASE WHEN $4::int > 0 THEN $4::int ELSE COALESCE((app_state.data->>'seq')::int, 0) + 1 END,
+                   'seq', CASE WHEN $4::int > 0 THEN $4::int ELSE COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1 END,
                    'ticketNumber', CASE WHEN $4::int > 0 THEN $7::text
-                     ELSE 'PU-' || lpad((COALESCE((app_state.data->>'seq')::int, 0) + 1)::text, 6, '0') END
+                     ELSE 'PU-' || lpad((COALESCE(CASE WHEN app_state.data->>'seq' ~ '^[0-9]{1,9}$' THEN (app_state.data->>'seq')::int END, 0) + 1)::text, 6, '0') END
                  )
                ) merged
-               ORDER BY (t->>'seq')::int DESC
+               ORDER BY (CASE WHEN t->>'seq' ~ '^[0-9]{1,9}$' THEN (t->>'seq')::int ELSE 0 END) DESC
                LIMIT ${MAX_TICKETS_KEPT}
              ) kept
            )
@@ -356,7 +367,7 @@ async function updateTicketStatus(
                THEN t || $3::jsonb || jsonb_build_object(
                  'history', COALESCE(t->'history', '[]'::jsonb) || $4::jsonb)
                ELSE t END
-             ORDER BY (t->>'seq')::int), '[]'::jsonb)
+             ORDER BY (CASE WHEN t->>'seq' ~ '^[0-9]{1,9}$' THEN (t->>'seq')::int ELSE 0 END)), '[]'::jsonb)
            FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
          )),
          updated_at = NOW()
@@ -382,7 +393,7 @@ async function updateTicketStatus(
       status,
       adminNote: adminNote !== undefined ? adminNote : prev.adminNote || '',
       updatedAt: now,
-      history: [...(Array.isArray(prev.history) ? prev.history : []), { status, at: now }],
+      history: [...(Array.isArray(prev.history) ? prev.history : []), { status, at: now }].slice(-100),
     };
     store.tickets[idx] = updated;
     await saveStore(pool, store);
@@ -422,12 +433,13 @@ async function appendTicketReply(
       `UPDATE app_state SET
          data = jsonb_set(data, '{tickets}', (
            SELECT COALESCE(jsonb_agg(
-             CASE WHEN t->>'id' = $2 OR t->>'ticketNumber' = $2
+             CASE WHEN (t->>'id' = $2 OR t->>'ticketNumber' = $2)
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(t->'replies', '[]'::jsonb)) AS r(x) WHERE x->>'id' = ($4::jsonb->0->>'id'))
                THEN t || $3::jsonb || jsonb_build_object(
                  'replies', COALESCE(t->'replies', '[]'::jsonb) || $4::jsonb,
                  'history', COALESCE(t->'history', '[]'::jsonb) || $5::jsonb)
                ELSE t END
-             ORDER BY (t->>'seq')::int), '[]'::jsonb)
+             ORDER BY (CASE WHEN t->>'seq' ~ '^[0-9]{1,9}$' THEN (t->>'seq')::int ELSE 0 END)), '[]'::jsonb)
            FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
          )),
          updated_at = NOW()
@@ -505,7 +517,7 @@ async function appendNotificationLogs(
                  ) kept
                ))
                ELSE t END
-             ORDER BY (t->>'seq')::int), '[]'::jsonb)
+             ORDER BY (CASE WHEN t->>'seq' ~ '^[0-9]{1,9}$' THEN (t->>'seq')::int ELSE 0 END)), '[]'::jsonb)
            FROM jsonb_array_elements(COALESCE(data->'tickets', '[]'::jsonb)) AS x(t)
          )),
          updated_at = NOW()
@@ -578,8 +590,8 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
   app.post('/api/contact/tickets/status', statusLimiter, async (req, res) => {
     try {
       const ticketNumber = cleanOneLine(req.body?.ticketNumber, 20).toUpperCase();
-      const email = cleanOneLine(req.body?.email, 120).toLowerCase();
-      if (!/^PU-\d{6}$/.test(ticketNumber) || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      const email = cleanOneLine(req.body?.email, 254).toLowerCase();
+      if (!/^PU-\d{6,}$/.test(ticketNumber) || !isStrictEmail(email)) {
         return res.status(400).json({
           success: false,
           error: 'Masukkan nomor tiket format PU-000001 dan email yang dipakai saat mengirim pesan.',
@@ -587,7 +599,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       }
       const store = await loadStore(pool);
       const ticket = store.tickets.find(
-        (t) => t.ticketNumber.toUpperCase() === ticketNumber && String(t.email || '').toLowerCase() === email,
+        (t) => String(t.ticketNumber || '').toUpperCase() === ticketNumber && String(t.email || '').trim().toLowerCase() === email,
       );
       if (!ticket) {
         return res.status(404).json({
@@ -646,15 +658,15 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
         return res.status(400).json({ success: false, error: 'Pesan ditolak. Coba kirim ulang.' });
       }
       const name = cleanOneLine(req.body?.name, 80);
-      const email = cleanOneLine(req.body?.email, 120).toLowerCase();
+      const email = cleanOneLine(req.body?.email, 254).toLowerCase();
       const subjectOptionRaw = cleanOneLine(req.body?.subject, 80);
       const customSubject = cleanOneLine(req.body?.customSubject, 80);
       const message = cleanText(req.body?.message, 2000);
 
-      if (name.length < 2) {
+      if (name.length < 2 || !/[\p{L}\p{N}]/u.test(name)) {
         return res.status(400).json({ success: false, error: 'Masukkan nama lengkap minimal 2 karakter.' });
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      if (!isStrictEmail(email)) {
         return res.status(400).json({ success: false, error: 'Format alamat email tidak valid.' });
       }
       const { subjects } = await loadSubjects(pool);
@@ -674,7 +686,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       const subjectOptionEn = isOther ? OTHER_SUBJECT_EN : (matched as ContactSubjectOption).labelEn;
       const subject = isOther ? `${OTHER_SUBJECT}: ${customSubject}` : subjectOption;
       const subjectEn = isOther ? `${OTHER_SUBJECT_EN}: ${customSubject}` : subjectOptionEn;
-      if (message.length < 10) {
+      if (message.length < 10 || !/[\p{L}\p{N}]/u.test(message)) {
         return res.status(400).json({
           success: false,
           error: 'Pesan minimal 10 karakter agar tim kami dapat memahami kebutuhan Anda.',
@@ -687,7 +699,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       const reservationToken = String(req.body?.reservationToken || '');
       if (reservationId || reservationToken) {
         const store = await loadStore(pool);
-        const existing = store.tickets.find((t) => t.id === reservationId);
+        const existing = reservationToken ? store.tickets.find((t) => t.id === reservationId) : undefined;
         if (existing) {
           return res.status(201).json({
             success: true,
@@ -749,7 +761,7 @@ export function registerContactTicketRoutes(app: express.Express, pool: any) {
       const tickets = [...store.tickets].sort((a, b) => (b.seq || 0) - (a.seq || 0));
       const counts = { total: tickets.length, pending: 0, approved: 0, done: 0, rejected: 0 };
       for (const t of tickets) {
-        if (t.status in counts) (counts as any)[t.status] += 1;
+        if ((CONTACT_TICKET_STATUSES as readonly string[]).includes(t.status)) (counts as any)[t.status] += 1;
       }
       res.setHeader('Cache-Control', 'no-store');
       const subjectInfo = await loadSubjects(pool);

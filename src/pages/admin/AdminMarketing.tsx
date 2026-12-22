@@ -21,7 +21,6 @@ export const AdminMarketing: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
 
   const fetchSettings = async () => {
@@ -36,6 +35,7 @@ export const AdminMarketing: React.FC = () => {
         if (!res.ok || !data?.success || !data.data) {
           setLoadError('Pengaturan marketing gagal dimuat. Jangan simpan dulu agar data asli tidak tertimpa nilai bawaan.');
         } else {
+          setLoadError('');
           const d = data.data;
           if (d.headline) setHeadline(d.headline);
           if (d.subHeadline) setSubHeadline(d.subHeadline);
@@ -59,7 +59,6 @@ export const AdminMarketing: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loadError || saving) return;
-    setMessage('');
 
     // Security check against malicious / gambling / phishing text injection
     const fieldsToCheck = [headline, subHeadline, scarcityText, bumpTitle, bumpDescription];
@@ -68,7 +67,6 @@ export const AdminMarketing: React.FC = () => {
         const check = checkMaliciousContent(val);
         if (check.isMalicious) {
           adminToast(`Peringatan keamanan: ${check.reason}`, 'warning');
-          setMessage(`Peringatan Keamanan: ${check.reason}`);
           return;
         }
       }
@@ -99,14 +97,11 @@ export const AdminMarketing: React.FC = () => {
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success !== false) {
         adminToast('Pengaturan marketing berhasil disimpan dan diverifikasi aman.', 'success');
-        setMessage('Pengaturan marketing berhasil disimpan dan diverifikasi aman!');
       } else {
-        adminToast('Gagal menyimpan pengaturan.', 'error');
-        setMessage('Gagal menyimpan pengaturan. Data di server tidak berubah.');
+        adminToast('Gagal menyimpan pengaturan. Data di server tidak berubah.', 'error');
       }
     } catch (err) {
-      adminToast('Terjadi kesalahan saat menyimpan pengaturan.', 'error');
-      setMessage('Error menyimpan pengaturan. Data di server tidak berubah.');
+      adminToast('Terjadi kesalahan saat menyimpan pengaturan. Data di server tidak berubah.', 'error');
     } finally {
       setSaving(false);
     }
@@ -123,10 +118,9 @@ export const AdminMarketing: React.FC = () => {
       {loadError && (
         <div role="alert" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm flex flex-wrap items-center gap-3">
           <span>{loadError}</span>
-          <button type="button" onClick={() => window.location.reload()} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold">Coba Lagi</button>
+          <button type="button" onClick={() => { setLoading(true); fetchSettings(); }} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold">Coba Lagi</button>
         </div>
       )}
-      {message && <div role="status" className="p-4 rounded-xl bg-[#2563EB]/10 border border-[#2563EB]/30 text-stone-100 text-sm">{message}</div>}
 
       <form onSubmit={handleSave} className="space-y-6">
         
@@ -204,7 +198,7 @@ export const AdminMarketing: React.FC = () => {
         </div>
 
         <div className="flex justify-end">
-          <button type="submit" disabled={loading || saving || !!loadError} aria-busy={saving} className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-bold rounded-xl flex items-center gap-2 transition-colors">
+          <button type="submit" disabled={loading || saving || !!loadError} aria-busy={saving} className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-bold rounded-xl flex items-center gap-2 transition-colors disabled:opacity-50">
             <Save className="w-5 h-5" /> Save Changes
           </button>
         </div>

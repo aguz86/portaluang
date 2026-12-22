@@ -166,8 +166,8 @@ export const AdminContactTickets: React.FC = () => {
           ...(replyStatus ? { status: replyStatus } : {}),
         }),
       });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Gagal mengirim balasan.');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data.ticket) throw new Error(data?.error || 'Gagal mengirim balasan.');
       setTickets((prev) => prev.map((t) => (t.id === ticket.id ? data.ticket : t)));
       if (replyStatus && replyStatus !== ticket.status) {
         setCounts((prev) => ({
@@ -533,7 +533,7 @@ export const AdminContactTickets: React.FC = () => {
                       rows={2}
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Contoh: sudah dibalas lewat email, menunggu balasan pengguna…"
+                      placeholder="Contoh: menunggu balasan pengguna…"
                       className="mt-1.5 w-full rounded-xl border border-stone-800 bg-stone-900 px-3 py-2.5 text-base sm:text-sm text-stone-100 outline-none focus:border-[#2563EB]"
                     />
                   </label>

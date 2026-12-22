@@ -28,13 +28,14 @@ export const AdminFAQs: React.FC = () => {
     try {
       const res = await fetch('/api/faqs');
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         setFaqs((data.data || []).sort((a: FAQItem, b: FAQItem) => a.order - b.order));
-      } else {
+      } else if (!silent) {
         setMessage({ type: 'error', text: data.error || 'FAQ gagal dimuat. Coba lagi.' });
       }
     } catch (err) {
-      setMessage({ type: 'error', text: 'FAQ gagal dimuat. Periksa koneksi lalu coba lagi.' });
+      console.error(err);
+      if (!silent) setMessage({ type: 'error', text: 'FAQ gagal dimuat. Periksa koneksi lalu coba lagi.' });
     } finally {
       setLoading(false);
     }
@@ -200,12 +201,12 @@ export const AdminFAQs: React.FC = () => {
           <div>
             <label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Pertanyaan EN (kosong = tampil Indonesia)</label>
             <input type="text" value={currentFaq.questionEn || ''} onChange={e => setCurrentFaq({...currentFaq, questionEn: e.target.value})}
-              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-rose-500 focus:outline-none" placeholder="English question" />
+              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-2.5 text-stone-200 focus:border-[#2563EB] focus:outline-none" placeholder="English question" />
           </div>
           <div>
             <label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Jawaban EN (Markdown)</label>
             <textarea value={currentFaq.answerEn || ''} onChange={e => setCurrentFaq({...currentFaq, answerEn: e.target.value})}
-              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-rose-500 focus:outline-none font-mono text-sm resize-y h-32" placeholder="English answer" />
+              className="w-full bg-stone-950 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-[#2563EB] focus:outline-none font-mono text-sm resize-y h-32" placeholder="English answer" />
           </div>
 
           <div className="flex justify-end">

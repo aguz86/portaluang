@@ -116,6 +116,7 @@ export const AdminMaintenance: React.FC = () => {
       setLoaded(true);
       setLoadError(null);
     } catch (err: any) {
+      console.error('Failed to load maintenance overview', err);
       setLoaded(false);
       setLoadError(err?.message || 'Gagal memuat pengaturan perawatan. Simpan dan proses kompensasi diblokir sampai muat ulang berhasil.');
     } finally {
@@ -313,7 +314,7 @@ export const AdminMaintenance: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={fetchOverview}
+          onClick={() => fetchOverview()}
           disabled={loading}
           className="inline-flex min-h-[44px] items-center gap-2 px-4 py-2 bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-sm font-semibold rounded-xl transition-colors self-start"
         >
@@ -328,7 +329,7 @@ export const AdminMaintenance: React.FC = () => {
       {loadError && (
         <div role="alert" className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-sm text-rose-300 flex flex-wrap items-center gap-3">
           <span className="flex-1 min-w-[200px]">{loadError} Simpan, aktif/nonaktif maintenance, dan proses kompensasi diblokir sampai muat ulang berhasil.</span>
-          <button type="button" onClick={fetchOverview} disabled={loading} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">Coba Lagi</button>
+          <button type="button" onClick={() => fetchOverview()} disabled={loading} className="min-h-[44px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]">Coba Lagi</button>
         </div>
       )}
 

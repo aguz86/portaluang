@@ -12,7 +12,8 @@ const LANG_KEY = 'portaluang_language';
 const LANG_EVENT = 'portaluang-language-change';
 
 export function normalizeLanguage(raw?: string | null): Language {
-  return raw === 'en' ? 'en' : 'id';
+  /* Nilai server lama bisa berbentuk locale penuh ("en-US"/"en_GB"). */
+  return typeof raw === 'string' && /^en($|[-_])/.test(raw.trim().toLowerCase()) ? 'en' : 'id';
 }
 
 function currentUserEmail(): string | null {
@@ -90,6 +91,7 @@ const id = {
   'common.note': 'Catatan', 'common.name': 'Nama', 'common.empty': 'Belum ada data',
   'dash.netCashFlow': 'Arus Uang Bersih', 'dash.savingsRatio': 'Rasio Tabungan',
   'dash.totalAssets': 'Total Aset', 'dash.upgrade': 'Naik Paket', 'dash.trialLeft': 'Sisa waktu uji coba',
+  'dash.notifications': 'Notifikasi', 'dash.unread': 'belum dibaca', 'dash.unreadOne': 'Belum dibaca',
   'settings.language': 'Bahasa', 'settings.languageDesc': 'Pilih bahasa tampilan. Pilihan ini hanya untuk akun kamu.',
   'settings.indonesian': 'Bahasa Indonesia', 'settings.english': 'English',
   'settings.dangerZone': 'Zona Berbahaya', 'settings.dangerZoneDesc': 'Reset Data menghapus semua data keuanganmu dan mengembalikan aplikasi ke kondisi awal yang kosong. Tindakan ini tidak dapat dibatalkan. Cadangkan data dulu bila masih dibutuhkan.', 'settings.resetData': 'Reset Data',
@@ -149,6 +151,7 @@ const en: Record<TranslationKey, string> = {
   'common.note': 'Note', 'common.name': 'Name', 'common.empty': 'No data yet',
   'dash.netCashFlow': 'Net Cash Flow', 'dash.savingsRatio': 'Savings Ratio',
   'dash.totalAssets': 'Total Assets', 'dash.upgrade': 'Upgrade Plan', 'dash.trialLeft': 'Trial time left',
+  'dash.notifications': 'Notifications', 'dash.unread': 'unread', 'dash.unreadOne': 'Unread',
   'settings.language': 'Language', 'settings.languageDesc': 'Choose the display language. This choice applies only to your account.',
   'settings.indonesian': 'Bahasa Indonesia', 'settings.english': 'English',
   'settings.dangerZone': 'Danger Zone', 'settings.dangerZoneDesc': 'Reset Data deletes all your financial data and returns the app to its empty starting state. This cannot be undone. Back up your data first if you still need it.', 'settings.resetData': 'Reset Data',
@@ -177,11 +180,27 @@ interface LanguageContextValue {
   formatDate: (value: Date | string, options?: Intl.DateTimeFormatOptions) => string;
 }
 
+function safeFormatNumber(value: number, locale: string): string {
+  return (typeof value === 'number' && Number.isFinite(value) ? value : 0).toLocaleString(locale);
+}
+function safeFormatDate(value: Date | string, locale: string, options?: Intl.DateTimeFormatOptions): string {
+  /* Runtime bisa menerima epoch angka; opsi rusak (timeZone tidak sah)
+     sebelumnya melempar RangeError dan menjatuhkan halaman pemanggil. */
+  const raw: unknown = value;
+  const date = raw instanceof Date ? raw
+    : typeof raw === 'number' && Number.isFinite(raw) ? new Date(raw)
+    : typeof raw === 'string' && raw.trim() ? new Date(raw)
+    : new Date(Number.NaN);
+  if (Number.isNaN(date.getTime())) return '';
+  try { return date.toLocaleDateString(locale, options); }
+  catch { try { return date.toLocaleDateString(locale); } catch { return ''; } }
+}
+
 const LanguageContext = createContext<LanguageContextValue>({
   lang: 'id', scope: 'landing', setLanguage: () => {},
   t: (key) => id[key], locale: 'id-ID',
-  formatNumber: (v) => v.toLocaleString('id-ID'),
-  formatDate: (v, o) => new Date(v).toLocaleDateString('id-ID', o),
+  formatNumber: (v) => safeFormatNumber(v, 'id-ID'),
+  formatDate: (v, o) => safeFormatDate(v, 'id-ID', o),
 });
 
 
@@ -368,9 +387,17 @@ export function translateTextToEnglish(raw: string): string {
   const trailing = raw.match(/\s*$/)?.[0] || '';
   let core = raw.trim();
   if (!core) return raw;
-  const exact = phraseDict[core];
-  if (exact) return leading + localizeAmounts(exact) + trailing;
-  core = core.replace(/Portal Uang/g, '\uE000').replace(/JargonPayment/g, '\uE001');
+  /* Hanya kunci milik sendiri: teks persis "toString"/"constructor"/
+     "__proto__" sebelumnya mengambil fungsi Object.prototype lalu crash. */
+  const exact = Object.prototype.hasOwnProperty.call(phraseDict, core) ? phraseDict[core] : undefined;
+  if (typeof exact === 'string' && exact) return leading + localizeAmounts(exact) + trailing;
+  /* Penanda brand dipilih yang belum ada di teks, agar karakter private-use
+     milik pengguna tidak berubah menjadi nama brand. */
+  let mark = 0xE000;
+  while (core.includes(String.fromCharCode(mark)) || core.includes(String.fromCharCode(mark + 1))) mark += 2;
+  const brandMark = String.fromCharCode(mark);
+  const payMark = String.fromCharCode(mark + 1);
+  core = core.replace(/Portal Uang/g, brandMark).replace(/JargonPayment/g, payMark);
   const words = new Set(core.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
   const candidates: Array<[string, string]> = [];
   for (const word of words) {
@@ -381,17 +408,28 @@ export function translateTextToEnglish(raw: string): string {
   for (const [idPhrase, enPhrase] of candidates) {
     if (idPhrase.length < 3) continue;
     const spaced = idPhrase !== idPhrase.trim();
-    const re = spaced
-      ? new RegExp(escapeRegExp(idPhrase), 'g')
-      : new RegExp(`(?<![A-Za-z])${escapeRegExp(idPhrase)}(?![A-Za-z])`, 'g');
-    core = core.replace(re, enPhrase);
-    const capId = idPhrase.charAt(0).toUpperCase() + idPhrase.slice(1);
-    if (!spaced && capId !== idPhrase) {
-      const capEn = enPhrase.charAt(0).toUpperCase() + enPhrase.slice(1);
-      core = core.replace(new RegExp(`(?<![A-Za-z])${escapeRegExp(capId)}(?![A-Za-z])`, 'g'), capEn);
+    /* Fungsi pengganti: pola "$&"/"$'" di nilai kamus harus tampil apa
+       adanya, bukan ditafsirkan String.replace. */
+    const swap = (text: string, from: string, to: string) => text.replace(
+      spaced ? new RegExp(escapeRegExp(from), 'g')
+        : new RegExp(`(?<![A-Za-z])${escapeRegExp(from)}(?![A-Za-z])`, 'g'),
+      () => to,
+    );
+    core = swap(core, idPhrase, enPhrase);
+    if (!spaced) {
+      const capId = idPhrase.charAt(0).toUpperCase() + idPhrase.slice(1);
+      if (capId !== idPhrase) {
+        core = swap(core, capId, enPhrase.charAt(0).toUpperCase() + enPhrase.slice(1));
+      }
+      /* Label status huruf besar semua dari server ("LUNAS", "SIMPAN")
+         sebelumnya tidak pernah terjemah. */
+      const upperId = idPhrase.toUpperCase();
+      if (idPhrase.length >= 4 && upperId !== idPhrase && /[a-z]/.test(idPhrase)) {
+        core = swap(core, upperId, enPhrase.toUpperCase());
+      }
     }
   }
-  core = core.replace(/\uE000/g, 'Portal Uang').replace(/\uE001/g, 'JargonPayment');
+  core = core.split(brandMark).join('Portal Uang').split(payMark).join('JargonPayment');
   return leading + localizeAmounts(core) + trailing;
 }
 
@@ -502,13 +540,23 @@ function startAutoTranslate(): () => void {
   /* Antrean mutasi diakumulasi, tidak dibuang: banner/slider yang dimuat
      async bersamaan mutasi lain dalam frame yang sama tetap diterjemahkan. */
   const pending: MutationRecord[] = [];
+  let needsFullScan = false;
+  let stopped = false;
+  let frameId = 0;
   const observer = new MutationObserver((mutations) => {
-    pending.push(...mutations);
-    if (scheduled) return;
+    /* Tab latar: rAF tertahan, antrean jangan tumbuh tanpa batas —
+       mutasi berlebih diganti satu pemindaian penuh saat frame jalan. */
+    if (pending.length > 5000) { pending.splice(0, pending.length); needsFullScan = true; }
+    else pending.push(...mutations);
+    if (scheduled || stopped) return;
     scheduled = true;
-    requestAnimationFrame(() => {
+    frameId = requestAnimationFrame(() => {
       scheduled = false;
+      /* Frame bisa jalan sesudah cleanup (toggle kembali ke ID):
+         jangan terjemahkan lagi teks yang sudah dipulihkan. */
+      if (stopped) return;
       const batch = pending.splice(0, pending.length);
+      if (needsFullScan) { needsFullScan = false; translateTree(document.body); }
       for (const m of batch) {
         if (m.type === 'characterData') translateTextNode(m.target as Text);
         else if (m.type === 'attributes') translateElementAttrs(m.target as Element);
@@ -521,7 +569,12 @@ function startAutoTranslate(): () => void {
     childList: true, subtree: true, characterData: true,
     attributes: true, attributeFilter: ATTRS,
   });
-  return () => { observer.disconnect(); restoreOriginals(); };
+  return () => {
+    stopped = true;
+    if (frameId) cancelAnimationFrame(frameId);
+    observer.disconnect();
+    restoreOriginals();
+  };
 }
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -544,7 +597,16 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (detail?.scope === scope) setLang(normalizeLanguage(detail.lang));
     };
     window.addEventListener(LANG_EVENT, onEvent);
-    return () => window.removeEventListener(LANG_EVENT, onEvent);
+    /* Tab lain mengubah bahasa scope yang sama: ikut berubah tanpa reload.
+       Scope user lain/landing tidak ikut, jadi bahasa tidak bocor. */
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === `${LANG_KEY}:${scope}`) setLang(normalizeLanguage(e.newValue));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(LANG_EVENT, onEvent);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [scope]);
 
   const setLanguage = useCallback((next: Language) => {
@@ -558,8 +620,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       lang, scope, setLanguage, locale,
       t: (key) => dictionaries[lang][key] || id[key] || key,
       /* Rupiah tetap IDR, hanya pemisah angka mengikuti bahasa. */
-      formatNumber: (v) => v.toLocaleString(locale),
-      formatDate: (v, o) => new Date(v).toLocaleDateString(locale, o || { day: 'numeric', month: 'long', year: 'numeric' }),
+      formatNumber: (v) => safeFormatNumber(v, locale),
+      formatDate: (v, o) => safeFormatDate(v, locale, o || { day: 'numeric', month: 'long', year: 'numeric' }),
     };
   }, [lang, scope, setLanguage]);
 
@@ -832,7 +894,7 @@ export const LanguageToggle: React.FC<{ className?: string }> = ({ className = '
           lang={code}
           tabIndex={lang === code ? 0 : -1}
           onKeyDown={handleLanguageRadioKeyDown} onCompositionStart={handleRadioCompositionStart} onCompositionEnd={handleRadioCompositionEnd} onBlur={handleRadioBlur} onPointerDown={handleRadioPointerDown} onKeyUp={handleLanguageRadioKeyUp}
-          className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${lang === code ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+          className={`min-h-[44px] min-w-[44px] rounded-full px-1.5 sm:px-2.5 transition motion-reduce:transition-none outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${lang === code ? 'bg-[#2563EB] text-white' : 'text-slate-600 hover:text-[#1D4ED8]'}`}
         >
           {code.toUpperCase()}
         </button>

@@ -1974,6 +1974,17 @@ html[data-short-landscape="true"] #main-app-container {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Menu akun rata kanan chip, bukan viewport: hamburger + gap +
+   padding di kanan chip membuat max-width umum 100vw-2rem di atas
+   melewati tepi kiri layar <=~290px. Utilitas Tailwind
+   max-w-[calc(100vw-4.25rem)] di LandingLayout kalah cascade dari
+   aturan .pu-dropdown ini (spesifisitas sama, CSS kustom sesudah
+   @tailwind utilities), jadi batas sempitnya ditegaskan di sini
+   dengan spesifisitas lebih tinggi. Panel pu-dropdown lain
+   (tema/notifikasi dashboard) tidak berubah. */
+nav.pu-topnav .pu-account-menu {
+  max-width: calc(100vw - 4.25rem);
+}
 /* Modal/sheet: tinggi selalu di dalam viewport di semua ukuran
    (aturan max-height global di atas); lebar dibatasi padding overlay
    + max-w tiap modal, tidak ditimpa di sini agar modal kecil tidak

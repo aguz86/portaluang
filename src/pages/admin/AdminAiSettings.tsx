@@ -31,6 +31,7 @@ export const AdminAiSettings: React.FC = () => {
         const res = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.success || !data.data) throw new Error('load');
+        setLoadError(false);
         if (data.success && data.data) {
           if (data.data.aiName) setAiName(data.data.aiName);
           if (data.data.aiRoleTitle) setAiRoleTitle(data.data.aiRoleTitle);
@@ -38,6 +39,7 @@ export const AdminAiSettings: React.FC = () => {
           if (data.data.aiSystemPrompt) setAiSystemPrompt(data.data.aiSystemPrompt);
         }
       } catch (err) {
+        console.error('Failed to load AI settings', err);
         setLoadError(true);
       } finally {
         setLoading(false);
@@ -47,6 +49,7 @@ export const AdminAiSettings: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loadError || saving || loading) return;
     setSaving(true);
     setMessage(null);
 
@@ -57,7 +60,7 @@ export const AdminAiSettings: React.FC = () => {
       // 1. Fetch current settings to preserve them
       const getRes = await fetch('/api/admin/settings', { headers: adminAuthHeaders() });
       const curData = await getRes.json().catch(() => null);
-      if (!getRes.ok || !curData?.success || !curData.data) throw new Error('existing');
+      if (!getRes.ok || !curData?.success || !curData.data) throw new Error('Pengaturan existing gagal diambil, simpan dibatalkan agar pengaturan situs lain tidak tertimpa.');
       const existingSettings = curData.data;
 
       const payload = {
@@ -136,7 +139,7 @@ export const AdminAiSettings: React.FC = () => {
       {loadError && (
         <div role="alert" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex flex-wrap items-center gap-3">
           <p className="text-sm font-medium flex-1">Pengaturan AI gagal dimuat. Simpan diblokir agar data asli tidak tertimpa.</p>
-          <button type="button" onClick={() => window.location.reload()} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] text-white text-sm font-bold">Coba Lagi</button>
+          <button type="button" onClick={() => { setLoading(true); fetchAiSettings(); }} className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold">Coba Lagi</button>
         </div>
       )}
       {loading && <p role="status" className="text-sm text-stone-400">Memuat pengaturan AI…</p>}

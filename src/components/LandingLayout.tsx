@@ -691,14 +691,37 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     ? cleanedTagline
     : undefined;
   const socials = Array.isArray(site.socials) ? site.socials : [];
-  const whatsappRaw = socials.find((s) => s?.platform === 'whatsapp' && s.active && typeof s.url === 'string')?.url?.trim();
+  // Float "Hubungi Admin" wajib menuju nomor/chat admin: wa.me tanpa
+  // nomor, whatsapp.com polos/download, channel, katalog, dan undangan
+  // grup hanya membuka halaman depan/channel (bukan chat) sehingga
+  // ditolak di float (ikon footer SocialIcons boleh menampilkannya).
+  // Entri tidak sah dilewati agar entri sah berikutnya tetap tampil.
   let whatsapp: string | undefined;
-  try {
-    const waUrl = whatsappRaw ? new URL(whatsappRaw) : null;
-    if (waUrl && waUrl.protocol === 'https:' && !waUrl.username && !waUrl.password && (!waUrl.port || waUrl.port === '443') && (waUrl.hostname === 'wa.me' || waUrl.hostname === 'whatsapp.com' || waUrl.hostname.endsWith('.whatsapp.com'))) {
-      whatsapp = waUrl.toString();
-    }
-  } catch { whatsapp = undefined; }
+  for (const s of socials) {
+    const rawActive = (s as any)?.active;
+    const isActive = rawActive === true
+      || (typeof rawActive === 'string' && rawActive.trim().toLowerCase() === 'true');
+    if (s?.platform !== 'whatsapp' || !isActive || typeof s.url !== 'string') continue;
+    if (s.url.trim().length > 2048) continue;
+    try {
+      const waUrl = new URL(s.url.trim());
+      const waHost = waUrl.hostname.replace(/\.$/, '');
+      const waPhoneRaw = (waUrl.searchParams.get('phone') || '').trim();
+      const waPhone = waPhoneRaw.replace(/\D/g, '');
+      const waPhoneOk = /^\+?[\d\s()-]+$/.test(waPhoneRaw)
+        && waPhone.length >= 5 && waPhone.length <= 15 && !waPhone.startsWith('0');
+      const waIsMe = waHost === 'wa.me' || waHost.endsWith('.wa.me');
+      const waHasNumber = waIsMe
+        ? /^\/[1-9]\d{4,14}\/?$/.test(waUrl.pathname)
+          || /^\/message\/[A-Za-z0-9_-]{5,64}\/?$/.test(waUrl.pathname)
+          || /^\/qr\/[A-Za-z0-9_-]{5,64}\/?$/.test(waUrl.pathname)
+        : /^\/send\/?$/.test(waUrl.pathname) && waPhoneOk;
+      if (waUrl.protocol === 'https:' && !waUrl.username && !waUrl.password && (!waUrl.port || waUrl.port === '443') && waHasNumber && (waIsMe || waHost === 'whatsapp.com' || waHost.endsWith('.whatsapp.com'))) {
+        whatsapp = waUrl.toString();
+        break;
+      }
+    } catch { /* entri rusak dilewati */ }
+  }
   const siteAddress = Array.from((typeof site.address === 'string' ? site.address : '')
     .normalize('NFKC')
     .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, ' ')
@@ -708,14 +731,37 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
   const [userProfile, setUserProfile] = useState(() => (checkIsAuthenticated() ? getUserProfile() : null));
   const [showDropdown, setShowDropdown] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now);
+  const authRef = useRef(isAuth);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLElement>(null);
+  // Link drawer/dropdown unmount saat menu ditutup untuk navigasi:
+  // fokus dipindah ke main tujuan agar tidak jatuh ke body; coba lagi
+  // sebentar bila rute lazy belum memasang main, tanpa mencuri fokus
+  // yang sudah dipindahkan pengguna.
+  const focusMainAfterNavigation = () => {
+    let attempts = 0;
+    const tryFocus = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      const main = document.querySelector<HTMLElement>('#main-content, #pu-main, main, [role="main"]');
+      if (main) {
+        if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+        main.focus({ preventScroll: true });
+        return;
+      }
+      attempts += 1;
+      if (attempts < 9) window.setTimeout(tryFocus, Math.min(400, attempts * 75));
+    };
+    requestAnimationFrame(tryFocus);
+  };
 
 
   useEffect(() => {
     const authStatus = checkIsAuthenticated();
+    authRef.current = authStatus;
     setIsAuth(authStatus);
     setUserProfile(authStatus ? getUserProfile() : null);
     setMobileMenuOpen(false);
@@ -724,19 +770,55 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
 
   useEffect(() => {
     const syncAuth = () => {
+      setNowMs(Date.now());
       const authStatus = checkIsAuthenticated();
+      const authChanged = authRef.current !== authStatus;
+      authRef.current = authStatus;
+      const active = document.activeElement as HTMLElement | null;
+      const drawer = document.getElementById('pu-nav-drawer');
+      const focusWillUnmount = !!active && ((authChanged && !!drawer?.contains(active))
+        || (authStatus
+          ? active.classList.contains('pu-login-link')
+            || active.classList.contains('pu-trial-link')
+          : !!dropdownRef.current?.contains(active)));
       setIsAuth(authStatus);
       setUserProfile(authStatus ? getUserProfile() : null);
-      if (!authStatus) { setShowDropdown(false); }
+      // Perubahan auth nyata menutup drawer+dropdown; sync fokus tanpa
+      // perubahan auth tidak menutup menu yang sedang dipakai.
+      if (authChanged) { setShowDropdown(false); setMobileMenuOpen(false); }
+      if (focusWillUnmount) {
+        requestAnimationFrame(() => {
+          if (authStatus) accountButtonRef.current?.focus();
+          else document.querySelector<HTMLElement>('.pu-trial-link')?.focus();
+        });
+      }
     };
+    const onVisible = () => { if (document.visibilityState === 'visible') syncAuth(); };
     window.addEventListener('storage', syncAuth);
     window.addEventListener('focus', syncAuth);
-    return () => { window.removeEventListener('storage', syncAuth); window.removeEventListener('focus', syncAuth); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('storage', syncAuth);
+      window.removeEventListener('focus', syncAuth);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
-    const onChange = (e: MediaQueryListEvent) => { if (e.matches) { const drawer = document.getElementById('pu-nav-drawer'); const focusInDrawer = !!drawer && drawer.contains(document.activeElement); const focusOnToggle = document.activeElement === mobileToggleRef.current; setMobileMenuOpen(false); if (focusInDrawer || focusOnToggle) requestAnimationFrame(() => document.querySelector<HTMLElement>('.pu-nav-links a')?.focus()); } };
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        const drawer = document.getElementById('pu-nav-drawer');
+        const focusInDrawer = !!drawer && drawer.contains(document.activeElement);
+        const focusOnToggle = document.activeElement === mobileToggleRef.current;
+        setMobileMenuOpen(false);
+        if (focusInDrawer || focusOnToggle) requestAnimationFrame(() => document.querySelector<HTMLElement>('.pu-nav-links a')?.focus());
+      } else if (document.querySelector('.pu-nav-links')?.contains(document.activeElement)) {
+        // Menyempit ke <1024px: link nav tengah tersembunyi, fokus
+        // pindah ke hamburger, pintu masuk nav yang sama di mobile.
+        requestAnimationFrame(() => mobileToggleRef.current?.focus());
+      }
+    };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
@@ -763,11 +845,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       const drawer = document.getElementById('pu-nav-drawer');
       const focusInDropdown = !!dropdownRef.current && !!active && dropdownRef.current.contains(active);
       const focusInDrawer = !!drawer && !!active && drawer.contains(active);
-      if (!focusInDropdown && !focusInDrawer && active !== mobileToggleRef.current) return;
+      const focusInNav = !!navRef.current && !!active && navRef.current.contains(active);
+      if (!focusInDropdown && !focusInDrawer && !focusInNav) return;
       // Kembalikan fokus ke tombol pembuka agar pengguna keyboard
       // tidak kehilangan posisi sesudah menu ditutup.
       if (showDropdown && focusInDropdown) accountButtonRef.current?.focus();
       else if (mobileMenuOpen) mobileToggleRef.current?.focus();
+      else if (showDropdown) accountButtonRef.current?.focus();
       setShowDropdown(false);
       setMobileMenuOpen(false);
     };
@@ -778,11 +862,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
 
   const handleLogout = () => {
     clearUserAuthSession();
+    authRef.current = false;
     setIsAuth(false);
     setUserProfile(null);
     setShowDropdown(false);
     setMobileMenuOpen(false);
     navigate('/login');
+    focusMainAfterNavigation();
   };
 
   // Chip akun tidak boleh kosong/rusak: email hanya tampil utuh bila
@@ -1169,9 +1255,36 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
   const localIsPlaceholder = placeholderWords.has(placeholderKey(emailLocal));
   const accountShort = ((emailValid && !localIsPlaceholder) ? emailLocal : shortToken || (localIsPlaceholder ? '' : emailLocal.split(' ')[0])) || t('nav.user');
   const rawSub = userProfile?.subscription;
-  const subExpiresAt = rawSub ? new Date(rawSub.expiresAt).getTime() : NaN;
+  // expiresAt null/false/0/true bukan kedaluwarsa palsu; epoch string/
+  // detik dibaca benar (detik <1e11, milidetik selebihnya); nilai di
+  // luar rentang Date dianggap tidak terbukti.
+  const rawExpiresAt: unknown = rawSub?.expiresAt;
+  const rawExpiresText = typeof rawExpiresAt === 'string' ? rawExpiresAt.trim() : '';
+  const numericExpiresAt = typeof rawExpiresAt === 'number'
+    ? rawExpiresAt
+    : /^\d+(?:\.\d+)?$/.test(rawExpiresText) ? Number(rawExpiresText) : NaN;
+  const parsedExpiresAt = Number.isFinite(numericExpiresAt) && numericExpiresAt > 0
+    ? (numericExpiresAt < 1e11 ? numericExpiresAt * 1000 : numericExpiresAt)
+    : rawExpiresText ? new Date(rawExpiresText).getTime() : NaN;
+  const subExpiresAt = parsedExpiresAt <= 8.64e15 ? parsedExpiresAt : NaN;
   const subscription = rawSub && Number.isFinite(subExpiresAt) ? rawSub : null;
-  const subExpired = !!subscription && (Date.now() > subExpiresAt || subscription.status !== 'active');
+  const subStatus = typeof rawSub?.status === 'string' ? rawSub.status.trim().toLowerCase() : '';
+  const subPlanId = typeof rawSub?.planId === 'string' ? rawSub.planId.trim().toLowerCase() : '';
+  const subExpired = !!subscription && (nowMs > subExpiresAt || (subStatus !== '' && subStatus !== 'active'));
+  // Chip berubah saat masa aktif habis di tab yang sama: bangun tepat
+  // pada kedaluwarsa / hitungan hari PRO berkurang, bukan tiap menit.
+  useEffect(() => {
+    if (!subscription || subExpired) return;
+    const remainingMs = subExpiresAt - nowMs;
+    const dayMs = 1000 * 60 * 60 * 24;
+    const remainingDays = Math.ceil(remainingMs / dayMs);
+    const nextDayChangeMs = subPlanId !== 'free_trial' && remainingDays > 1
+      ? remainingMs - (remainingDays - 1) * dayMs
+      : remainingMs;
+    const delay = Math.min(2_147_000_000, Math.max(250, Math.min(remainingMs, nextDayChangeMs) + 250));
+    const timer = window.setTimeout(() => setNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [subscription, subExpired, subExpiresAt, subPlanId, nowMs]);
 
   // appName spasi/kosong dari admin tidak boleh membuat brand kosong.
   // appName admin tidak boleh membuat brand kosong/rusak: bukan
@@ -1185,7 +1298,10 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\u{E0001}|[\u{E0020}-\u{E007F}]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim(),
-  ).slice(0, 80).join('').trim();
+  ).slice(0, 80).join('')
+    .replace(/^[\p{M}\u200D]+/u, '')
+    .replace(/[\p{M}\u200D]+$/u, '')
+    .trim();
   const brandName = /[\p{L}\p{N}]/u.test(cleanedBrand) ? cleanedBrand : 'Portal Uang';
   const navLinks = [
     { to: '/features', label: t('nav.features') },
@@ -1204,6 +1320,20 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     && /^[^\s@?#]+@[^\s@?#]+\.[^\s@?#]+$/.test(contactEmail)
     && contactEmail.split('@')[0].length <= 64;
 
+  const closeMenusOnLink = (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if ((e.target as Element).closest('a[href]')) {
+      setShowDropdown(false);
+      setMobileMenuOpen(false);
+    }
+  };
+  const closeMenuAndFocusMain = (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    setShowDropdown(false);
+    setMobileMenuOpen(false);
+    focusMainAfterNavigation();
+  };
+
   return (
     <div
       data-user-theme="clean"
@@ -1211,11 +1341,11 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       data-accent="blue"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
-      <a href="#main-content" onClick={(e) => { e.preventDefault(); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView(); }} className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[60] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:ring-offset-2">
+      <a href="#main-content" onClick={(e) => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); setShowDropdown(false); setMobileMenuOpen(false); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView(); }} className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[60] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-[#2563EB] focus:px-4 focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] focus:ring-offset-2">
         {lang === 'en' ? 'Skip to main content' : 'Lewati ke konten utama'}
       </a>
       {/* Unified Top Navigation (Strict 3 Zones) */}
-      <nav ref={navRef} aria-label={lang === 'en' ? 'Primary' : 'Utama'} className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
+      <nav ref={navRef} onClickCapture={closeMenusOnLink} aria-label={lang === 'en' ? 'Primary' : 'Utama'} className="pu-topnav pu-topbar border-b border-slate-200/80 bg-white/90 backdrop-blur-md sticky top-0 z-50">
         <div className="pu-topbar-inner max-w-7xl mx-auto px-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 lg:px-8">
           <div className="pu-topbar-row flex flex-nowrap justify-between h-16 items-center gap-1.5 sm:gap-3 min-w-0">
             {/* Brand Zone: logo + nama + jargon, ketuk ke halaman utama */}
@@ -1270,7 +1400,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                           const expiresAt = subExpiresAt;
                           const isExpired = subExpired;
                           const isTrial = sub.planId === 'free_trial';
-                          const remainingDays = Math.max(0, Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24)));
+                          const remainingDays = Math.max(0, Math.ceil((expiresAt - nowMs) / (1000 * 60 * 60 * 24)));
                           const subText = isExpired
                             ? (lang === 'en' ? 'Expired' : 'Kedaluwarsa')
                             : isTrial
@@ -1315,13 +1445,13 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                           : (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
                         items[next]?.focus();
                       }}
-                      className="pu-dropdown absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
+                      className="pu-dropdown pu-account-menu absolute right-0 mt-2 w-56 max-w-[calc(100vw-4.25rem)] bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 z-50">
                       <div className="px-4 py-2 border-b border-slate-100 mb-1">
                         <div className="text-sm font-semibold text-slate-900 truncate">{accountLabel}</div>
-                        <div className={`text-[11px] font-bold uppercase tracking-wide ${subExpired ? 'text-rose-600' : 'text-[#2563EB]'}`}>{subscription ? (subExpired ? (lang === 'en' ? 'Expired' : 'Kedaluwarsa') : subscription.planId === 'free_trial' ? t('nav.freeTrial') : 'PRO') : (lang === 'en' ? 'Free account' : 'Akun gratis')}</div>
+                        <div className={`text-[11px] font-bold uppercase tracking-wide ${subExpired ? 'text-rose-600' : 'text-[#2563EB]'}`}>{subscription ? (subExpired ? (lang === 'en' ? 'Expired' : 'Kedaluwarsa') : subPlanId === 'free_trial' ? t('nav.freeTrial') : 'PRO') : (lang === 'en' ? 'Free account' : 'Akun gratis')}</div>
                       </div>
                       <Link
-                        onClick={() => setShowDropdown(false)}
+                        onClick={closeMenuAndFocusMain}
                         to="/app/dashboard"
                         role="menuitem"
                         className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-blue-50 focus-visible:text-[#2563EB] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] transition-colors"
@@ -1329,7 +1459,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                         <LayoutDashboard aria-hidden="true" className="w-4 h-4" /> Dashboard
                       </Link>
                       <Link
-                        onClick={() => setShowDropdown(false)}
+                        onClick={closeMenuAndFocusMain}
                         to="/app/profile"
                         role="menuitem"
                         className="flex items-center gap-2.5 px-4 min-h-[44px] text-sm font-medium text-slate-700 hover:text-[#2563EB] hover:bg-slate-50 focus-visible:outline-none focus-visible:bg-blue-50 focus-visible:text-[#2563EB] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] transition-colors"
@@ -1390,7 +1520,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                     key={item.to}
                     to={item.to}
                     aria-current={active ? 'page' : undefined}
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={closeMenuAndFocusMain}
                     onMouseEnter={() => preloadRoute(item.to)}
                     onFocus={() => preloadRoute(item.to)}
                     className={`flex items-center min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
@@ -1405,7 +1535,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
               })}
               <Link
                 to="/contact"
-                onClick={() => setMobileMenuOpen(false)}
+                onClick={closeMenuAndFocusMain}
                 onMouseEnter={() => preloadRoute('/contact')}
                 onFocus={() => preloadRoute('/contact')}
                 aria-current={isNavActive('/contact') ? 'page' : undefined}
@@ -1419,7 +1549,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
                 <div className="pt-2 flex items-center gap-2">
                   <Link
                     to="/login"
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={closeMenuAndFocusMain}
                     className="flex-1 inline-flex min-h-[44px] items-center justify-center py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
                   >
                     {t('nav.login')}
@@ -1443,7 +1573,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
       {/* Unified Light Footer — omitted entirely on payment/checkout so the
           page stays focused (no Produk/Perusahaan/Legal columns). */}
       {!hideFooter && (
-      <footer className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:pt-8 sm:pb-24">
+      <footer onClickCapture={closeMenusOnLink} className="border-t border-slate-200/80 bg-white pt-6 pb-20 sm:pt-8 sm:pb-24">
         <div className="pu-footer-inner max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-4 md:gap-y-6">
           <div className="col-span-2 md:col-span-1">
             <div className="pu-brand-footer mb-3 min-w-0 [&_a]:rounded-xl [&_a]:focus-visible:outline-none [&_a]:focus-visible:ring-2 [&_a]:focus-visible:ring-[#2563EB] [&_a]:focus-visible:ring-offset-2">

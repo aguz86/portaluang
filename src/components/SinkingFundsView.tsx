@@ -342,7 +342,9 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
       {/* Goal Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {sinkingFunds.map((fund) => {
-          const percent = Math.min(Math.round((fund.currentAmount / fund.targetAmount) * 100), 100);
+          const percent = fund.targetAmount > 0
+            ? Math.max(0, Math.min(Math.round((fund.currentAmount / fund.targetAmount) * 100), 100))
+            : 0;
 
           return (
             <div
@@ -371,9 +373,9 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onDeleteSinkingFund(fund.id)}
-                  className="w-11 h-11 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
-                  aria-label={`Hapus target tabungan ${fund.name}`}
+                  className="w-11 h-11 min-w-11 min-h-11 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors flex items-center justify-center shrink-0"
                   title="Hapus Pos Target"
+                  aria-label={`Hapus pos target ${fund.name}`}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -388,7 +390,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
                 <div className="text-[#2563EB] font-bold text-base shrink-0">{percent}%</div>
               </div>
 
-              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label={`Kemajuan ${fund.name} ${percent}%`}>
                 <div
                   className="h-full bg-[#2563EB] rounded-full transition-all duration-500"
                   style={{ width: `${percent}%` }}

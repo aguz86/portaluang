@@ -7,19 +7,29 @@ const cleanRpDigits = (value: string): string =>
 
 export const formatRpInput = (value: string | number): string => {
   if (value === undefined || value === null) return '';
-  if (typeof value === 'number' && !Number.isFinite(value)) return '';
-  const strVal = value.toString().trim();
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return '';
+    // Saldo minus yang ditampilkan tanda minusnya dipertahankan;
+    // sebelumnya saldo -5.000 tampil 5.000 seolah positif.
+    const digits = cleanRpDigits(String(Math.trunc(Math.abs(value))));
+    if (!digits) return '';
+    const formatted = parseInt(digits, 10).toLocaleString('id-ID');
+    return value < 0 && digits !== '0' ? `-${formatted}` : formatted;
+  }
+  // Ketikan string: tanda minus dipertahankan agar edit saldo minus
+  // tidak berubah positif; digit tetap dibatasi 15.
+  const strVal = String(value).trim();
   const negative = strVal.startsWith('-');
   const digits = cleanRpDigits(strVal);
   if (!digits) return negative ? '-' : '';
   const formatted = parseInt(digits, 10).toLocaleString('id-ID');
-  return negative && formatted !== '0' ? `-${formatted}` : formatted;
+  return negative && digits !== '0' ? `-${formatted}` : formatted;
 };
 
 export const parseRpInput = (value: string): number => {
   if (!value) return 0;
-  const negative = value.trim().startsWith('-');
-  const digits = cleanRpDigits(value);
+  const negative = String(value).trim().startsWith('-');
+  const digits = cleanRpDigits(String(value));
   const parsed = digits ? parseInt(digits, 10) : 0;
   return negative ? -parsed : parsed;
 };

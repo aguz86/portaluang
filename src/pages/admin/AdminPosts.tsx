@@ -80,9 +80,10 @@ export const AdminPosts: React.FC = () => {
       const res = await fetch('/api/posts');
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) throw new Error(data?.error || 'Gagal memuat artikel');
-      setPosts(data.data || []);
+      setPosts(Array.isArray(data.data) ? data.data : []);
       setLoadError(null);
     } catch (err) {
+      console.error(err);
       // Jangan kosongkan daftar: simpan/hapus dibangun dari daftar ini,
       // daftar kosong palsu bisa menimpa semua artikel lokal di database.
       setLoadError('Daftar artikel gagal dimuat. Jangan simpan atau hapus sebelum Coba Lagi berhasil, agar artikel lain tidak tertimpa.');
@@ -414,7 +415,7 @@ export const AdminPosts: React.FC = () => {
                     setCurrentPost(recoverableDraft);
                     setRecoverableDraft(null);
                   }}
-                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-cyan-500 text-stone-950 font-bold inline-flex items-center gap-1"
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Pulihkan Draft
                 </button>
@@ -565,14 +566,14 @@ export const AdminPosts: React.FC = () => {
             <div className="text-xs font-black uppercase tracking-wide text-amber-400">Versi Inggris (EN) — kosong = tampil versi Indonesia</div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Judul EN</label>
-                <input type="text" value={currentPost.titleEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, titleEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none" placeholder="English title" /></div>
+                <input type="text" value={currentPost.titleEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, titleEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none" placeholder="English title" /></div>
               <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Kategori EN</label>
-                <input type="text" value={currentPost.categoryEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, categoryEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none" placeholder="English category" /></div>
+                <input type="text" value={currentPost.categoryEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, categoryEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none" placeholder="English category" /></div>
             </div>
             <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Ringkasan EN</label>
-              <textarea value={currentPost.excerptEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, excerptEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-rose-500 focus:outline-none resize-none h-20" placeholder="English excerpt" /></div>
+              <textarea value={currentPost.excerptEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, excerptEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-2 text-sm text-stone-200 focus:border-[#2563EB] focus:outline-none resize-none h-20" placeholder="English excerpt" /></div>
             <div><label className="block text-xs font-medium text-stone-400 mb-1.5 uppercase tracking-wider">Konten EN (Markdown)</label>
-              <textarea value={currentPost.contentEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, contentEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-rose-500 focus:outline-none font-mono text-sm resize-y h-48" placeholder="English content" /></div>
+              <textarea value={currentPost.contentEn || ''} onChange={(e) => setCurrentPost({ ...currentPost, contentEn: e.target.value })} className="w-full bg-stone-900 border border-stone-800 rounded-lg px-4 py-3 text-stone-200 focus:border-[#2563EB] focus:outline-none font-mono text-sm resize-y h-48" placeholder="English content" /></div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-stone-800">
@@ -602,7 +603,7 @@ export const AdminPosts: React.FC = () => {
               <button
                 onClick={handleSave}
                 disabled={saving || currentPost.source === 'payload'}
-                className="flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white disabled:opacity-50 font-bold px-6 py-2.5 min-h-[44px] rounded-xl transition-all disabled:opacity-50 text-sm"
+                className="flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold px-6 py-2.5 min-h-[44px] rounded-xl transition-all disabled:opacity-50 text-sm"
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Simpan Artikel
@@ -619,7 +620,7 @@ export const AdminPosts: React.FC = () => {
           ) : loadError ? (
             <div role="alert" className="p-12 text-center space-y-4">
               <p className="text-rose-400 text-sm font-medium">{loadError}</p>
-              <button type="button" onClick={fetchPosts} className="min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold">Coba Lagi</button>
+              <button type="button" onClick={() => fetchPosts()} className="min-h-[44px] px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold">Coba Lagi</button>
             </div>
           ) : posts.length === 0 ? (
             <div className="p-12 text-center text-stone-400">Belum ada artikel. Tambahkan sekarang atau hubungkan Payload CMS!</div>
@@ -675,7 +676,7 @@ export const AdminPosts: React.FC = () => {
                         <div className="flex justify-end gap-2">
                           <button
                             onClick={() => startEditingPost(post)}
-                            className="p-2 text-stone-400 hover:text-blue-400 hover:bg-amber-400/10 rounded-lg transition-colors"
+                            aria-label={`Edit artikel ${post.title}`} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-stone-400 hover:text-blue-400 hover:bg-blue-400/10 rounded-lg transition-colors"
                             title="Edit / Lihat"
                           >
                             <Edit className="w-4 h-4" />

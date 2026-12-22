@@ -1730,7 +1730,7 @@ export const AdminPayloadCMS: React.FC = () => {
                 <button type="button" disabled={busy !== ''} onClick={saveDraft} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border border-stone-700 text-stone-100 text-sm font-bold hover:bg-stone-800 disabled:opacity-50">
                   {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Simpan Draf
                 </button>
-                <button type="button" disabled={busy !== ''} onClick={publish} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 text-sm font-black disabled:opacity-50">
+                <button type="button" disabled={busy !== ''} onClick={publish} className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-black disabled:opacity-50">
                   {busy === 'publish' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Terbitkan
                 </button>
                 {selected.id && selected.publishedSnapshot && (

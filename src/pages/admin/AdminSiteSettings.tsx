@@ -152,7 +152,7 @@ export const AdminSiteSettings: React.FC = () => {
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">
           <span>{error}</span>
           {loadError && (
-            <button type="button" onClick={load} disabled={loading}
+            <button type="button" onClick={() => load()} disabled={loading}
               className="inline-flex min-h-[44px] items-center rounded-xl bg-[#2563EB] px-3 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-40">
               Coba Lagi
             </button>

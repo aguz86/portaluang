@@ -54,18 +54,62 @@ const escapeHtml = (value: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const oneLine = (value: string, max = 120) =>
-  String(value || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (value: unknown, max = 120) =>
+  Array.from(
+    (typeof value === 'string' ? value : '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  ).slice(0, max).join('');
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const text = (value: unknown, fallback = '') =>
+  typeof value === 'string' && value.trim() ? value : fallback;
+
+// Setegas email akun: .a@b.co, a..b@c.co, a@-domain-.com, a@c..com ditolak,
+// TLD punycode xn--... sah. Alamat kepanjangan ditolak utuh, tidak dipotong
+// menjadi alamat orang lain (email admin berisi isi pesan user).
+const isValidEmail = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const email = value.trim().toLowerCase();
+  if (!email || email.length > 254) return false;
+  const parts = email.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  if (labels.some((l) => !l || l.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l))) return false;
+  const tld = labels[labels.length - 1];
+  return /^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(tld);
+};
+
+const statusLabelOf = (ticket: ContactTicket, en: boolean) =>
+  (STATUS_LABEL[ticket.status] || STATUS_LABEL.pending)[en ? 'en' : 'id'];
+
+// appUrl dari config/env rusak (skema javascript:, kredensial tertanam,
+// query/fragment) sebelumnya masuk href email apa adanya.
+const safeAppUrl = (raw: unknown): string => {
+  try {
+    const url = new URL(typeof raw === 'string' && raw.trim() ? raw.trim() : 'https://portaluang.id');
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'https://portaluang.id';
+    if (url.username || url.password) return 'https://portaluang.id';
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return 'https://portaluang.id';
+  }
+};
+
+const safeAppName = (raw: unknown): string => oneLine(raw, 60) || 'Portal Uang';
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
-    new Promise<T>((_resolve, reject) =>
-      setTimeout(() => reject(new Error('Kirim email melebihi batas waktu.')), ms),
-    ),
-  ]);
+    new Promise<T>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Kirim email melebihi batas waktu.')), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 async function sendSafe(
@@ -74,23 +118,23 @@ async function sendSafe(
   payload: { to: string; subject: string; html: string; text: string },
   status?: ContactTicketStatus,
 ): Promise<TicketNotificationLog> {
-  const at = new Date().toISOString();
   try {
-    const result = await withTimeout(
+    const result: any = await withTimeout(
       sendEmail(pool, { ...payload, skipErrorMonitor: true }),
       10_000,
     );
     return {
       kind,
       channel: 'email',
-      success: Boolean(result.success),
-      ...(result.notConfigured ? { notConfigured: true } : {}),
+      // success:"false" string truthy sebelumnya dicatat terkirim palsu.
+      success: result?.success === true,
+      ...(result?.notConfigured === true ? { notConfigured: true } : {}),
       ...(status ? { status } : {}),
-      at,
+      at: new Date().toISOString(),
     };
   } catch (err) {
     console.error(`[ContactTicket] Notifikasi ${kind} gagal:`, err);
-    return { kind, channel: 'email', success: false, ...(status ? { status } : {}), at };
+    return { kind, channel: 'email', success: false, ...(status ? { status } : {}), at: new Date().toISOString() };
   }
 }
 
@@ -111,12 +155,15 @@ async function adminRecipients(pool: any): Promise<string[]> {
     const r = await pool.query('SELECT data FROM app_state WHERE id = $1', ['site_settings']);
     let data: any = r.rows[0]?.data;
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
-    const contactEmail = oneLine(String(data?.contactEmail || ''), 120).toLowerCase();
-    if (EMAIL_RE.test(contactEmail)) out.add(contactEmail);
+    const contactEmail = typeof data?.contactEmail === 'string' ? data.contactEmail.trim().toLowerCase() : '';
+    if (isValidEmail(contactEmail)) out.add(contactEmail);
   } catch { /* abaikan, lanjut sumber lain */ }
   try {
     const cfg = await getErrorMonitorConfig(pool);
-    for (const email of parseDeveloperEmails(cfg.developerEmail || '')) out.add(email);
+    for (const email of parseDeveloperEmails(cfg.developerEmail || '')) {
+      const clean = String(email || '').trim().toLowerCase();
+      if (isValidEmail(clean)) out.add(clean);
+    }
   } catch { /* abaikan */ }
   return [...out].slice(0, 5);
 }
@@ -128,34 +175,36 @@ function userTicketEmail(
   mode: 'created' | 'status',
 ) {
   const en = ticket.lang === 'en';
-  const statusLabel = STATUS_LABEL[ticket.status][en ? 'en' : 'id'];
-  const subjectText = en ? (ticket.subjectEn || ticket.subject) : ticket.subject;
+  const statusLabel = statusLabelOf(ticket, en);
+  const subjectText = oneLine(en ? text(ticket.subjectEn, text(ticket.subject)) : text(ticket.subject), 120) || '-';
+  const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
+  const name = oneLine(ticket.name, 80) || (en ? 'there' : 'kak');
   const checkUrl = `${appUrl}/contact`;
   const subject = mode === 'created'
     ? (en
-      ? `[${ticket.ticketNumber}] We received your message - ${appName}`
-      : `[${ticket.ticketNumber}] Pesan kamu kami terima - ${appName}`)
+      ? `[${ticketNumber}] We received your message - ${appName}`
+      : `[${ticketNumber}] Pesan kamu kami terima - ${appName}`)
     : (en
-      ? `[${ticket.ticketNumber}] Ticket status: ${statusLabel} - ${appName}`
-      : `[${ticket.ticketNumber}] Status tiket: ${statusLabel} - ${appName}`);
+      ? `[${ticketNumber}] Ticket status: ${statusLabel} - ${appName}`
+      : `[${ticketNumber}] Status tiket: ${statusLabel} - ${appName}`);
   const title = mode === 'created'
     ? (en ? 'Your message has been received' : 'Pesan kamu sudah kami terima')
     : (en ? 'Your ticket status has changed' : 'Status tiket kamu berubah');
   const intro = mode === 'created'
     ? (en
-      ? `Hi ${ticket.name}, thank you for contacting ${appName}. Our team will review your message and reply by email.`
-      : `Halo ${ticket.name}, terima kasih sudah menghubungi ${appName}. Tim kami akan meninjau pesanmu dan membalas melalui email.`)
+      ? `Hi ${name}, thank you for contacting ${appName}. Our team will review your message and reply by email.`
+      : `Halo ${name}, terima kasih sudah menghubungi ${appName}. Tim kami akan meninjau pesanmu dan membalas melalui email.`)
     : (en
-      ? `Hi ${ticket.name}, the status of your support ticket is now ${statusLabel}.`
-      : `Halo ${ticket.name}, status tiket bantuan kamu sekarang ${statusLabel}.`);
+      ? `Hi ${name}, the status of your support ticket is now ${statusLabel}.`
+      : `Halo ${name}, status tiket bantuan kamu sekarang ${statusLabel}.`);
   const rows: [string, string][] = en
     ? [
-      ['Ticket number', ticket.ticketNumber],
+      ['Ticket number', ticketNumber],
       ['Subject', subjectText],
       ['Status', statusLabel],
     ]
     : [
-      ['Nomor tiket', ticket.ticketNumber],
+      ['Nomor tiket', ticketNumber],
       ['Subjek', subjectText],
       ['Status', statusLabel],
     ];
@@ -184,15 +233,21 @@ function userTicketEmail(
 }
 
 function adminTicketEmail(ticket: ContactTicket, appName: string, appUrl: string) {
-  const subject = `[${ticket.ticketNumber}] Tiket kontak baru: ${oneLine(ticket.subject, 80)} - ${appName}`;
+  const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
+  const created = new Date(ticket.createdAt);
+  const createdLabel = Number.isNaN(created.getTime())
+    ? '-'
+    : created.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }) + ' WIB';
+  const message = Array.from(text(ticket.message)).slice(0, 20_000).join('');
+  const subject = `[${ticketNumber}] Tiket kontak baru: ${oneLine(ticket.subject, 80)} - ${appName}`;
   const title = 'Tiket Kontak Baru';
   const rows: [string, string][] = [
-    ['Nomor tiket', ticket.ticketNumber],
-    ['Nama', ticket.name],
-    ['Email pengirim', ticket.email],
-    ['Subjek', ticket.subject],
-    ['Status', STATUS_LABEL[ticket.status].id],
-    ['Waktu', new Date(ticket.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }) + ' WIB'],
+    ['Nomor tiket', ticketNumber],
+    ['Nama', oneLine(ticket.name, 80) || '-'],
+    ['Email pengirim', oneLine(ticket.email, 254) || '-'],
+    ['Subjek', oneLine(ticket.subject, 120) || '-'],
+    ['Status', statusLabelOf(ticket, false)],
+    ['Waktu', createdLabel],
   ];
   const tableHtml = rows
     .map(([k, v]) => `<tr><td style="padding:8px 12px;border:1px solid #292524;color:#a8a29e;">${escapeHtml(k)}</td><td style="padding:8px 12px;border:1px solid #292524;color:#ffffff;font-weight:700;">${escapeHtml(v)}</td></tr>`)
@@ -201,7 +256,7 @@ function adminTicketEmail(ticket: ContactTicket, appName: string, appUrl: string
     <p>Ada tiket kontak baru masuk. Balas pengirim lewat email, lalu ubah statusnya di dashboard admin.</p>
     <table style="border-collapse:collapse;width:100%;margin:16px 0;font-size:14px;">${tableHtml}</table>
     <p style="color:#a8a29e;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">Isi pesan</p>
-    <div style="white-space:pre-wrap;background-color:#0c0a09;border:1px solid #292524;border-radius:12px;padding:16px;color:#e7e5e4;">${escapeHtml(ticket.message)}</div>
+    <div style="white-space:pre-wrap;background-color:#0c0a09;border:1px solid #292524;border-radius:12px;padding:16px;color:#e7e5e4;">${escapeHtml(message)}</div>
     <p style="margin-top:20px;"><a href="${escapeHtml(appUrl)}/admin/contact-tickets" style="display:inline-block;padding:12px 24px;background-color:#2563eb;color:#ffffff;font-weight:800;text-decoration:none;border-radius:10px;">Buka Tiket Kontak Admin</a></p>
   `;
   const text = [
@@ -210,7 +265,7 @@ function adminTicketEmail(ticket: ContactTicket, appName: string, appUrl: string
     ...rows.map(([k, v]) => `${k}: ${v}`),
     '',
     'Isi pesan:',
-    ticket.message,
+    message,
     '',
     `Admin: ${appUrl}/admin/contact-tickets`,
   ].join('\n');
@@ -223,8 +278,8 @@ export async function notifyTicketCreated(
   ticket: ContactTicket,
 ): Promise<{ logs: TicketNotificationLog[]; summary: TicketNotificationSummary }> {
   const cfg = await getEmailConfig(pool).catch(() => null);
-  const appName = cfg?.appName || 'Portal Uang';
-  const appUrl = (cfg?.appUrl || process.env.APP_URL || 'https://portaluang.id').replace(/\/+$/, '');
+  const appName = safeAppName(cfg?.appName);
+  const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
   const jobs: Promise<TicketNotificationLog>[] = [
     sendSafe(pool, 'created_user', { to: ticket.email, ...userTicketEmail(ticket, appName, appUrl, 'created') }, ticket.status),
   ];
@@ -250,8 +305,8 @@ export async function notifyTicketStatusChanged(
   ticket: ContactTicket,
 ): Promise<{ logs: TicketNotificationLog[]; summary: TicketNotificationSummary }> {
   const cfg = await getEmailConfig(pool).catch(() => null);
-  const appName = cfg?.appName || 'Portal Uang';
-  const appUrl = (cfg?.appUrl || process.env.APP_URL || 'https://portaluang.id').replace(/\/+$/, '');
+  const appName = safeAppName(cfg?.appName);
+  const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
   const log = await sendSafe(
     pool,
     'status_user',
@@ -272,23 +327,26 @@ export async function notifyTicketReply(
   reply: ContactTicketReply,
 ): Promise<{ logs: TicketNotificationLog[]; summary: TicketNotificationSummary }> {
   const cfg = await getEmailConfig(pool).catch(() => null);
-  const appName = cfg?.appName || 'Portal Uang';
-  const appUrl = (cfg?.appUrl || process.env.APP_URL || 'https://portaluang.id').replace(/\/+$/, '');
+  const appName = safeAppName(cfg?.appName);
+  const appUrl = safeAppUrl(cfg?.appUrl || process.env.APP_URL);
   const en = ticket.lang === 'en';
-  const statusLabel = STATUS_LABEL[ticket.status][en ? 'en' : 'id'];
-  const subjectText = en ? (ticket.subjectEn || ticket.subject) : ticket.subject;
+  const statusLabel = statusLabelOf(ticket, en);
+  const subjectText = oneLine(en ? text(ticket.subjectEn, text(ticket.subject)) : text(ticket.subject), 120) || '-';
+  const ticketNumber = oneLine(ticket.ticketNumber, 40) || '-';
+  const name = oneLine(ticket.name, 80) || (en ? 'there' : 'kak');
+  const replyMessage = Array.from(text(reply?.message)).slice(0, 20_000).join('');
   const checkUrl = `${appUrl}/contact`;
   const subject = en
-    ? `[${ticket.ticketNumber}] Reply from our team - ${appName}`
-    : `[${ticket.ticketNumber}] Balasan dari tim kami - ${appName}`;
+    ? `[${ticketNumber}] Reply from our team - ${appName}`
+    : `[${ticketNumber}] Balasan dari tim kami - ${appName}`;
   const title = en ? 'Our team replied to your ticket' : 'Tim kami membalas tiket kamu';
   const intro = en
-    ? `Hi ${ticket.name}, our team replied to your support ticket ${ticket.ticketNumber} (${subjectText}). Current status: ${statusLabel}.`
-    : `Halo ${ticket.name}, tim kami membalas tiket bantuan kamu ${ticket.ticketNumber} (${subjectText}). Status saat ini: ${statusLabel}.`;
+    ? `Hi ${name}, our team replied to your support ticket ${ticketNumber} (${subjectText}). Current status: ${statusLabel}.`
+    : `Halo ${name}, tim kami membalas tiket bantuan kamu ${ticketNumber} (${subjectText}). Status saat ini: ${statusLabel}.`;
   const bodyHtml = `
     <p>${escapeHtml(intro)}</p>
     <p style="color:#a8a29e;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">${en ? 'Reply from our team' : 'Balasan tim kami'}</p>
-    <div style="white-space:pre-wrap;background-color:#0c0a09;border:1px solid #292524;border-radius:12px;padding:16px;color:#e7e5e4;">${escapeHtml(reply.message)}</div>
+    <div style="white-space:pre-wrap;background-color:#0c0a09;border:1px solid #292524;border-radius:12px;padding:16px;color:#e7e5e4;">${escapeHtml(replyMessage)}</div>
     <p>${en
       ? 'You can also read this reply on the contact page using your ticket number and this email address.'
       : 'Balasan ini juga bisa kamu baca di halaman kontak memakai nomor tiket dan alamat email ini.'}</p>
@@ -301,7 +359,7 @@ export async function notifyTicketReply(
     intro,
     '',
     en ? 'Reply from our team:' : 'Balasan tim kami:',
-    reply.message,
+    replyMessage,
     '',
     en ? `View ticket: ${checkUrl}` : `Lihat tiket: ${checkUrl}`,
   ].join('\n');

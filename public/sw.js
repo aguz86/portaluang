@@ -1,10 +1,12 @@
 // Portal Uang Progressive Web App Service Worker
-const CACHE_NAME = 'portaluang-pwa-v14-admin-pricing-coupon-qc';
+// Koordinator: sesuaikan nomor versi bila head repo sudah lebih tinggi
+// dari v14 live; nama cache wajib berubah agar cache lama dibersihkan.
+const CACHE_NAME = 'portaluang-pwa-v16-public-sw-qc';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg?v=11',
+  '/icon.svg?v=12',
   '/favicon.ico',
   '/icon-192.png',
   '/icon-512.png',
@@ -15,9 +17,12 @@ const STATIC_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_ASSETS).catch((err) => {
-        console.warn('PWA Precache failed for some assets:', err);
-      });
+      // cache.addAll atomik: satu aset 404 (favicon/robots hilang)
+      // menggagalkan seluruh precache sehingga shell offline kosong.
+      // Tambah per aset; yang gagal dilewati, sisanya tetap tersimpan.
+      return Promise.allSettled(
+        STATIC_ASSETS.map((asset) => cache.add(asset))
+      );
     })
   );
   self.skipWaiting();
@@ -29,7 +34,9 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          // Hanya cache Portal Uang sendiri; cache aplikasi lain di
+          // origin yang sama tidak boleh ikut terhapus.
+          if (key !== CACHE_NAME && key.startsWith('portaluang-pwa-')) {
             return caches.delete(key);
           }
         })
@@ -37,6 +44,15 @@ self.addEventListener('activate', (event) => {
     }).then(() => self.clients.claim())
   );
 });
+
+// Respons offline jujur bila cache kosong: respondWith yang resolve
+// undefined membuat browser menampilkan error jaringan mentah.
+function offlineResponse() {
+  return new Response(
+    'Portal Uang sedang offline. Periksa koneksi lalu coba lagi.',
+    { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+  );
+}
 
 // Fetch Event: Network-First for API, Stale-While-Revalidate for Static Assets
 self.addEventListener('fetch', (event) => {
@@ -59,8 +75,19 @@ self.addEventListener('fetch', (event) => {
   // HTML navigation fallback for SPA
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).catch(() => {
-        return caches.match('/index.html');
+      fetch(event.request).then((networkResponse) => {
+        // Segarkan shell tersimpan dari navigasi sukses agar mode
+        // offline sesudah deploy tidak membuka index.html lama.
+        const ct = networkResponse?.headers?.get('content-type') || '';
+        if (networkResponse && networkResponse.status === 200 && ct.includes('text/html')) {
+          const copy = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+        }
+        return networkResponse;
+      }).catch(async () => {
+        return (await caches.match('/index.html'))
+          || (await caches.match('/'))
+          || offlineResponse();
       })
     );
     return;
@@ -78,7 +105,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
         return networkResponse;
-      }).catch(() => caches.match(event.request))
+      }).catch(async () => (await caches.match(event.request)) || offlineResponse())
     );
     return;
   }
@@ -95,7 +122,7 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return networkResponse;
-      }).catch(() => cachedResponse);
+      }).catch(() => cachedResponse || offlineResponse());
 
       return cachedResponse || fetchPromise;
     })
@@ -107,35 +134,71 @@ self.addEventListener('push', (event) => {
   let data = { title: 'Portal Uang Notifikasi', body: 'Pengingat tagihan keuangan Anda' };
   if (event.data) {
     try {
-      data = event.data.json();
+      const parsed = event.data.json();
+      // Payload rusak (null/array/skalar) tidak boleh menimpa bawaan
+      // lalu crash di data.title.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        data = { ...data, ...parsed };
+      }
     } catch (e) {
       data.body = event.data.text();
     }
   }
 
+  // Judul/isi non-string tampil [object Object]; paksa string wajar.
+  const title = typeof data.title === 'string' && data.title.trim()
+    ? data.title.slice(0, 120) : 'Portal Uang Notifikasi';
+  const body = typeof data.body === 'string' && data.body.trim()
+    ? data.body.slice(0, 300) : 'Pengingat tagihan keuangan Anda';
+  // URL tujuan hanya rute internal: payload push tidak boleh membuka
+  // situs luar menyamar notifikasi Portal Uang.
+  let targetUrl = '/app/dashboard';
+  if (typeof data.url === 'string') {
+    try {
+      const parsedUrl = new URL(data.url, self.location.origin);
+      if (parsedUrl.origin === self.location.origin) {
+        targetUrl = parsedUrl.pathname + parsedUrl.search + parsedUrl.hash;
+      }
+    } catch (e) { /* URL rusak: pakai bawaan */ }
+  }
+
   const options = {
-    body: data.body,
+    body,
     icon: '/icon-192.png',
     badge: '/icon-192.png',
     vibrate: [100, 50, 100],
     data: {
-      url: data.url || '/app/dashboard'
+      url: targetUrl
     }
   };
 
   event.waitUntil(
-    self.registration.showNotification(data.title, options)
+    self.registration.showNotification(title, options)
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.url || '/app/dashboard';
+  // Validasi ulang saat klik: notifikasi lama bisa menyimpan URL luar.
+  let urlToOpen = '/app/dashboard';
+  const storedUrl = event.notification.data?.url;
+  if (typeof storedUrl === 'string') {
+    try {
+      const parsedUrl = new URL(storedUrl, self.location.origin);
+      if (parsedUrl.origin === self.location.origin) {
+        urlToOpen = parsedUrl.pathname + parsedUrl.search + parsedUrl.hash;
+      }
+    } catch (e) { /* URL rusak: pakai bawaan */ }
+  }
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (let client of windowClients) {
-        if (client.url.includes(urlToOpen) && 'focus' in client) {
+        // Cocokkan pathname persis, bukan substring: '/app' lama cocok
+        // ke URL mana pun yang mengandung teks itu.
+        let clientPath = '';
+        try { clientPath = new URL(client.url).pathname; } catch (e) { /* abaikan */ }
+        if (clientPath === urlToOpen.split(/[?#]/)[0] && 'focus' in client) {
           return client.focus();
         }
       }

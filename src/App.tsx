@@ -72,8 +72,8 @@ const RouteFallback = () => {
       data-theme-dark={theme.isDark ? 'true' : 'false'}
       className="min-h-screen user-theme-scope bg-[#F4F7FC] flex items-center justify-center p-6"
     >
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-9 h-9 rounded-full border-2 border-slate-200 border-t-[#2563EB] animate-spin" />
+      <div className="flex flex-col items-center gap-3" role="status" aria-busy="true">
+        <div aria-hidden="true" className="w-9 h-9 rounded-full border-2 border-slate-200 border-t-[#2563EB] animate-spin" />
         <span className="text-xs font-medium text-slate-500">{t('common.loading')}</span>
       </div>
     </div>
@@ -86,17 +86,30 @@ const NotFound = () => {
   const { lang } = useLanguage();
   const en = lang === 'en';
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
-      <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 text-center shadow-sm">
-        <div className="text-5xl font-bold text-[#2563EB]">404</div>
-        <h1 className="mt-3 text-xl font-bold text-slate-900">{en ? 'Page not found' : 'Halaman tidak ditemukan'}</h1>
-        <p className="mt-2 text-sm text-slate-600">{en ? 'The link may be broken or the page has moved.' : 'Tautan ini mungkin rusak atau halamannya sudah pindah.'}</p>
-        <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-          <Link to="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#2563EB] px-5 text-sm font-bold text-white hover:bg-[#1D4ED8]">{en ? 'Back to home' : 'Kembali ke Beranda'}</Link>
-          <Link to="/contact" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-700 hover:bg-slate-50">{en ? 'Contact us' : 'Hubungi Kami'}</Link>
-        </div>
+    <main className="min-h-screen bg-[#F4F7FC] flex items-center justify-center p-6">
+      <div className="max-w-md w-full text-center bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+        <div className="text-5xl font-extrabold text-[#2563EB] tabular-nums" aria-hidden="true">404</div>
+        <h1 className="mt-3 text-xl sm:text-2xl font-extrabold text-slate-900">
+          {en ? 'Page not found' : 'Halaman tidak ditemukan'}
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          {en
+            ? 'This link may be mistyped or the page has moved. Pick a page below to continue.'
+            : 'Tautan ini mungkin salah ketik atau halamannya sudah pindah. Pilih halaman di bawah untuk lanjut.'}
+        </p>
+        <nav aria-label={en ? 'Helpful links' : 'Tautan bantuan'} className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <Link to="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] px-4 text-sm font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">
+            {en ? 'Home' : 'Beranda'}
+          </Link>
+          <Link to="/pricing" className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-white border border-slate-300 hover:border-[#2563EB] px-4 text-sm font-bold text-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">
+            {en ? 'Pricing' : 'Harga'}
+          </Link>
+          <Link to="/contact" className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-white border border-slate-300 hover:border-[#2563EB] px-4 text-sm font-bold text-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2">
+            {en ? 'Contact' : 'Kontak'}
+          </Link>
+        </nav>
       </div>
-    </div>
+    </main>
   );
 };
 
@@ -152,8 +165,6 @@ function AppRoutes() {
             <Route path="/faq" element={<FAQ />} />
             <Route path="/blog" element={<Blog />} />
             <Route path="/contact" element={<Contact />} />
-            <Route path="/kontak" element={<Navigate to="/contact" replace />} />
-            <Route path="/tentang" element={<Navigate to="/about" replace />} />
             
             {/* Auth & Checkout Pages */}
             <Route path="/login" element={<Login />} />
@@ -165,6 +176,12 @@ function AppRoutes() {
             {/* Legal Pages */}
             <Route path="/legal/privacy" element={<Privacy />} />
             <Route path="/legal/terms" element={<Terms />} />
+            {/* Alias bahasa Indonesia -> route resmi (di atas route *) */}
+            <Route path="/fitur" element={<Navigate to="/features" replace />} />
+            <Route path="/tentang" element={<Navigate to="/about" replace />} />
+            <Route path="/kontak" element={<Navigate to="/contact" replace />} />
+            <Route path="/harga" element={<Navigate to="/pricing" replace />} />
+            <Route path="/afiliasi" element={<Navigate to="/affiliate" replace />} />
 
             {/* Dashboard Application */}
             <Route path="/app/*" element={<ProtectedRoute />}>

@@ -46,8 +46,14 @@ export const AdminSubscriptions: React.FC = () => {
   const fetchPlans = async () => {
     try {
       const res = await fetch('/api/subscriptions', { cache: 'no-store' });
-      const data = await res.json();
-      if (data.success && data.data && data.data.length > 0) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        // Muat gagal: pertahankan daftar terakhir, jangan tampilkan paket bawaan
+        // yang bisa tersimpan menimpa paket asli.
+        console.error('Gagal memuat paket langganan');
+        return;
+      }
+      if (data.data && data.data.length > 0) {
         setPlans(data.data);
         setSummary(data.summary || null);
         setUpdatedAt(data.updatedAt || new Date().toISOString());
@@ -88,7 +94,7 @@ export const AdminSubscriptions: React.FC = () => {
       body: JSON.stringify({ plan }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!data.success) { adminToast(data.error || 'Gagal menyimpan ke server.', 'error'); return false; }
+    if (!res.ok || !data.success) { adminToast(data.error || 'Gagal menyimpan ke server.', 'error'); return false; }
     await syncSubscriptionPlans();
     await fetchPlans();
     return true;
@@ -120,7 +126,7 @@ export const AdminSubscriptions: React.FC = () => {
     const res = await fetch(`/api/admin/subscriptions/${encodeURIComponent(id)}`, {
       method: 'DELETE', headers: { 'Authorization': `Bearer ${token()}` } });
     const data = await res.json().catch(() => ({}));
-    if (!data.success) adminToast(data.error || 'Gagal menghapus paket.', 'error');
+    if (!res.ok || !data.success) adminToast(data.error || 'Gagal menghapus paket.', 'error');
     await syncSubscriptionPlans();
     await fetchPlans();
   };
@@ -170,14 +176,14 @@ export const AdminSubscriptions: React.FC = () => {
           <p className="text-sm text-stone-400 mt-1">Harga, kuota, dan status paket dari Supabase, diperbarui realtime.</p>
         </div>
         {!isEditing && (
-          <button onClick={handleAdd} className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
+          <button onClick={handleAdd} className="px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
             <Plus className="w-4 h-4" /> Tambah Paket
           </button>
         )}
       </div>
 
       <p className="text-xs text-stone-400" aria-live="polite">
-        Realtime Supabase{updatedAt ? ` · terakhir diperbarui ${new Date(updatedAt).toLocaleTimeString('id-ID')}` : ''}
+        Realtime Supabase{updatedAt ? ` · terakhir diperbarui ${new Date(updatedAt).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' })}` : ''}
         {summary ? ` · ${summary.activePlanCount} paket aktif · terjual ${summary.totalSold} · reservasi ${summary.totalPlanReserved} · ${summary.activeCouponCount} kupon aktif` : ''}
       </p>
 
@@ -198,7 +204,7 @@ export const AdminSubscriptions: React.FC = () => {
                   type="text" 
                   value={editForm.name}
                   onChange={e => setEditForm({...editForm, name: e.target.value})}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-[#2563EB]"
                   required
                 />
               </div>
@@ -208,7 +214,7 @@ export const AdminSubscriptions: React.FC = () => {
                   type="number" 
                   value={editForm.price}
                   onChange={e => setEditForm({...editForm, price: Number(e.target.value)})}
-                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-3 text-sm text-stone-200 focus:outline-none focus:border-[#2563EB]"
                   required
                 />
               </div>
@@ -252,7 +258,7 @@ export const AdminSubscriptions: React.FC = () => {
                       type="text"
                       value={feature}
                       onChange={e => updateFeature(idx, e.target.value)}
-                      className="flex-1 bg-stone-950 border border-stone-800 rounded-xl px-4 py-2 text-sm text-stone-200 focus:outline-none focus:border-amber-500"
+                      className="flex-1 bg-stone-950 border border-stone-800 rounded-xl px-4 py-2 text-sm text-stone-200 focus:outline-none focus:border-[#2563EB]"
                       placeholder="Deskripsi fitur"
                     />
                     <button type="button" onClick={() => removeFeatureRow(idx)} className="p-2 text-stone-500 hover:text-rose-500 bg-stone-950 border border-stone-800 rounded-xl">
@@ -261,7 +267,7 @@ export const AdminSubscriptions: React.FC = () => {
                   </div>
                 ))}
               </div>
-              <button type="button" onClick={addFeatureRow} className="mt-3 text-sm text-amber-500 hover:text-amber-400 font-medium flex items-center gap-1">
+              <button type="button" onClick={addFeatureRow} className="mt-3 text-sm text-[#2563EB] hover:text-[#1D4ED8] min-h-[44px] font-medium flex items-center gap-1">
                 <Plus className="w-4 h-4"/> Tambah Fitur
               </button>
             </div>
@@ -270,7 +276,7 @@ export const AdminSubscriptions: React.FC = () => {
               <button type="button" onClick={() => setIsEditing(false)} className="px-6 py-2.5 rounded-xl border border-stone-700 text-stone-300 text-sm font-medium hover:bg-stone-800 transition-colors">
                 Batal
               </button>
-              <button type="submit" className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl flex items-center gap-2 transition-colors">
+              <button type="submit" className="px-6 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-bold rounded-xl flex items-center gap-2 transition-colors">
                 <Save className="w-4 h-4"/> Simpan Paket
               </button>
             </div>
@@ -281,11 +287,11 @@ export const AdminSubscriptions: React.FC = () => {
           {plans.map((plan) => (
             <div key={plan.id} className="bg-stone-900 border border-stone-800 rounded-2xl p-6 relative group overflow-hidden">
                <div className="absolute top-0 right-0 p-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                 <button onClick={() => handleEdit(plan)} className="p-1.5 bg-stone-800 hover:bg-stone-700 text-amber-500 rounded-lg"><Edit2 className="w-4 h-4" /></button>
-                 <button onClick={() => handleDelete(plan.id)} className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 rounded-lg"><Trash2 className="w-4 h-4" /></button>
+                 <button onClick={() => handleEdit(plan)} aria-label={`Ubah paket ${plan.name}`} className="flex min-h-[44px] min-w-[44px] items-center justify-center bg-stone-800 hover:bg-stone-700 text-[#93C5FD] rounded-lg"><Edit2 className="w-4 h-4" /></button>
+                 <button onClick={() => handleDelete(plan.id)} aria-label={`Hapus paket ${plan.name}`} className="flex min-h-[44px] min-w-[44px] items-center justify-center bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 rounded-lg"><Trash2 className="w-4 h-4" /></button>
                </div>
                
-               <div className="w-12 h-12 rounded-xl bg-stone-800 flex items-center justify-center text-amber-500 mb-4">
+               <div className="w-12 h-12 rounded-xl bg-stone-800 flex items-center justify-center text-[#93C5FD] mb-4">
                  <Package className="w-6 h-6" />
                </div>
                
@@ -306,7 +312,7 @@ export const AdminSubscriptions: React.FC = () => {
                <ul className="mt-6 space-y-2">
                  {plan.features.map((feature, idx) => (
                    <li key={idx} className="text-sm text-stone-400 flex items-center gap-2">
-                     <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                     <div className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
                      {feature}
                    </li>
                  ))}

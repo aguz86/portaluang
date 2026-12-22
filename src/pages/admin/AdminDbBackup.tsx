@@ -335,7 +335,7 @@ export const AdminDbBackup: React.FC = () => {
         <button
           onClick={saveSchedule}
           disabled={savingSettings || loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-[#2563EB]/60 px-4 min-h-[44px] font-semibold text-emerald-300 hover:bg-[#1D4ED8]/10 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg border border-[#2563EB]/60 px-4 min-h-[44px] font-semibold text-blue-300 hover:bg-[#2563EB]/10 disabled:opacity-50"
         >
           {savingSettings ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           Simpan Jadwal

@@ -347,7 +347,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                           type="button"
                           onClick={() => onDeleteTransaction(tx.id)}
                           className="w-11 h-11 min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
-                          title="Hapus Transaksi"
+                          title={`Hapus transaksi ${tx.category}`}
                           aria-label={`Hapus transaksi ${tx.notes || tx.category || ""}`.trim()}
                         >
                           <Trash2 className="w-4 h-4" />

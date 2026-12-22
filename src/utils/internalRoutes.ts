@@ -7,6 +7,8 @@ export const PUBLIC_ROUTES = new Set([
   '/features', '/about', '/visi-misi', '/faq', '/blog', '/contact',
   '/login', '/register', '/checkout', '/forgot-password',
   '/legal/privacy', '/legal/terms',
+  // Alias Indonesia (redirect di App.tsx) + menu Log admin:
+  '/kontak', '/tentang', '/fitur', '/harga', '/afiliasi',
 ]);
 export const APP_ROUTES = new Set([
   'dashboard', 'budget', 'transactions', 'transactions/new', 'bills',
@@ -19,13 +21,15 @@ export const ADMIN_ROUTES = new Set([
   'affiliate', 'banners', 'site-settings', 'contact-tickets', 'db-backup',
   'security', 'transactions', 'subscriptions', 'payments', 'telegram',
   'email', 'error-monitor', 'maintenance', 'marketing', 'settings',
-  'install', 'content', 'posts', 'faqs', 'coupons', 'cms',
+  'install', 'content', 'posts', 'faqs', 'coupons', 'cms', 'log',
 ]);
 
 export function isValidInternalRoute(raw: unknown): boolean {
   const link = String(raw ?? '').trim();
-  if (!link.startsWith('/') || link.startsWith('//')) return false;
-  const path = link.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  // Backslash/kontrol: browser bisa membacanya protocol-relative ke host lain.
+  if (!link.startsWith('/') || link.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(link)) return false;
+  // React Router tidak peka huruf besar/kecil; tautan CMS /Pricing sah.
+  const path = link.split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase() || '/';
   if (PUBLIC_ROUTES.has(path)) return true;
   if (path.startsWith('/verify-email/')) return path.length > '/verify-email/'.length;
   if (path === '/app') return true;

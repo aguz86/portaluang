@@ -62,12 +62,12 @@ export interface ErrorReportHistoryItem {
 
 export const INTEGRATION_META: Record<IntegrationKey, { label: string; category: string }> = {
   database: { label: 'Database (Supabase)', category: 'Core Storage' },
-  email: { label: 'Email (SMTP VPS / FreeResend)', category: 'Messaging' },
-  duitku: { label: 'Duitku Payment Gateway', category: 'Billing' },
+  email: { label: 'Email', category: 'Messaging' },
+  duitku: { label: 'Pembayaran', category: 'Billing' },
   telegram: { label: 'Telegram Bot API', category: 'Bot & Alert' },
-  ai: { label: 'AI Advisor (OpenRouter / Gemini)', category: 'AI Engine' },
-  market_data: { label: 'Market Data (Yahoo Finance)', category: 'Market Feed' },
-  meta_capi: { label: 'Meta Conversions API', category: 'Analytics' },
+  ai: { label: 'Penasihat AI', category: 'AI Engine' },
+  market_data: { label: 'Data Pasar', category: 'Market Feed' },
+  meta_capi: { label: 'Analitik Iklan', category: 'Analytics' },
   auth: { label: 'Auth, 2FA & OTP', category: 'Security' },
   cron: { label: 'Scheduled Cron Jobs', category: 'Automation' },
   server: { label: 'Express API & Runtime', category: 'Server' },
@@ -115,7 +115,20 @@ export function sanitizeErrorText(text: unknown, maxLen = 900): string {
   // Redact database URLs, Bearer tokens, and inline secrets
   str = str.replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, 'postgresql://[REDACTED]');
   str = str.replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [REDACTED]');
-  str = str.replace(/(apiKey|api_key|smtpPass|password|secret|token)\s*[:=]\s*["']?([^\s"',;]+)["']?/gi, '$1=[REDACTED]');
+  str = str.replace(/(api[-_]?key|smtpPass|password|passwd|secret|token|authorization|cookie|x-api-key|database_url|private[-_]?key|otp|pin)\s*[:=]\s*["']?([^\s"',;]+)["']?/gi, '$1=[REDACTED]');
+  str = str.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
+  str = str.replace(/\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g, '[REDACTED]');
+  str = str.replace(/\b(?:sk|rk)-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED]');
+  str = str.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[REDACTED]@');
+  // Nama gateway/provider tidak tampil di UI/log/email: ganti label generik.
+  str = str
+    .replace(/meta conversions api/gi, 'Analitik Iklan')
+    .replace(/yahoo finance/gi, 'Data Pasar')
+    .replace(/freeresend/gi, 'Email')
+    .replace(/openrouter/gi, 'Penasihat AI')
+    .replace(/gemini/gi, 'Penasihat AI')
+    .replace(/duitku/gi, 'Pembayaran')
+    .replace(/merchant[ _-]?code/gi, 'kode pembayaran');
   str = str.trim();
   if (str.length > maxLen) {
     return `${str.slice(0, maxLen)}... [dipotong]`;
@@ -125,8 +138,10 @@ export function sanitizeErrorText(text: unknown, maxLen = 900): string {
 
 function formatWibTime(iso?: string): string {
   if (!iso) return '-';
+  const parsedDate = new Date(iso);
+  if (!Number.isFinite(parsedDate.getTime())) return '-';
   try {
-    return new Date(iso).toLocaleString('id-ID', {
+    return parsedDate.toLocaleString('id-ID', {
       timeZone: 'Asia/Jakarta',
       day: '2-digit',
       month: 'short',
@@ -140,11 +155,77 @@ function formatWibTime(iso?: string): string {
   }
 }
 
+const STRICT_EMAIL_RE = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]{2,})$/;
 export function parseDeveloperEmails(raw: string): string[] {
+  const seen = new Set<string>();
   return String(raw || '')
     .split(/[,;\n]+/)
     .map((e) => e.trim().toLowerCase())
-    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+    .filter((e) => e.length <= 254 && STRICT_EMAIL_RE.test(e) && !seen.has(e) && seen.add(e));
+}
+function cfgBool(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (['true', '1', 'yes', 'on', 'aktif'].includes(v)) return true;
+    if (['false', '0', 'no', 'off', 'nonaktif'].includes(v)) return false;
+  }
+  if (value === 1) return true;
+  if (value === 0) return false;
+  return fallback;
+}
+function cfgMinutes(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+}
+function normalizeMonitorConfig(saved: any): ErrorMonitorConfig {
+  const src = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  return {
+    enabled: cfgBool(src.enabled, DEFAULT_CONFIG.enabled),
+    developerEmail: typeof src.developerEmail === 'string' ? src.developerEmail.trim().slice(0, 1000) : DEFAULT_CONFIG.developerEmail,
+    realtimeEnabled: cfgBool(src.realtimeEnabled, DEFAULT_CONFIG.realtimeEnabled),
+    realtimeCooldownMinutes: cfgMinutes(src.realtimeCooldownMinutes, DEFAULT_CONFIG.realtimeCooldownMinutes, 0, 10080),
+    scheduledEnabled: cfgBool(src.scheduledEnabled, DEFAULT_CONFIG.scheduledEnabled),
+    scheduledIntervalMinutes: cfgMinutes(src.scheduledIntervalMinutes, DEFAULT_CONFIG.scheduledIntervalMinutes, 5, 10080),
+    autoResolveOnRecovery: cfgBool(src.autoResolveOnRecovery, DEFAULT_CONFIG.autoResolveOnRecovery),
+    lastDigestSentAt: typeof src.lastDigestSentAt === 'string' && Number.isFinite(Date.parse(src.lastDigestSentAt)) ? src.lastDigestSentAt : undefined,
+    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : undefined,
+  };
+}
+function normalizeErrorLogs(raw: unknown): SystemErrorLog[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SystemErrorLog[] = [];
+  const seenFp = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const it: any = item;
+    const integration = (Object.keys(INTEGRATION_META) as IntegrationKey[]).includes(it.integration) ? it.integration : 'server';
+    const fingerprint = typeof it.fingerprint === 'string' && it.fingerprint ? it.fingerprint.slice(0, 64) : '';
+    if (!fingerprint || seenFp.has(fingerprint)) continue;
+    seenFp.add(fingerprint);
+    const occ = Number(it.occurrences);
+    const notify = Number(it.notifyCount);
+    const validIso = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : undefined;
+    const nowIso = new Date().toISOString();
+    out.push({
+      id: typeof it.id === 'string' && it.id ? it.id.slice(0, 80) : `err_${fingerprint}`,
+      fingerprint, integration,
+      severity: ['critical', 'error', 'warning'].includes(String(it.severity).toLowerCase()) ? String(it.severity).toLowerCase() as ErrorSeverity : 'error',
+      action: sanitizeErrorText(it.action || 'unknown_action', 160),
+      message: sanitizeErrorText(it.message || 'Unknown error', 500),
+      details: it.details ? sanitizeErrorText(it.details, 500) : undefined,
+      stack: it.stack ? sanitizeErrorText(it.stack, 1200) : undefined,
+      status: String(it.status).trim().toLowerCase() === 'resolved' ? 'resolved' : 'open',
+      occurrences: Number.isFinite(occ) ? Math.min(1_000_000, Math.max(1, Math.floor(occ))) : 1,
+      firstSeenAt: validIso(it.firstSeenAt) || nowIso,
+      lastSeenAt: validIso(it.lastSeenAt) || nowIso,
+      resolvedAt: validIso(it.resolvedAt),
+      lastRealtimeNotifiedAt: validIso(it.lastRealtimeNotifiedAt),
+      notifyCount: Number.isFinite(notify) ? Math.min(1_000_000, Math.max(0, Math.floor(notify))) : 0,
+    });
+    if (out.length >= 150) break;
+  }
+  return out;
 }
 
 export interface RealtimeErrorEvent {
@@ -185,15 +266,7 @@ export async function getErrorMonitorConfig(pool: any): Promise<ErrorMonitorConf
       const saved = typeof res.rows[0].data === 'string'
         ? JSON.parse(res.rows[0].data)
         : res.rows[0].data;
-      cachedMonitorConfig = {
-        ...DEFAULT_CONFIG,
-        ...saved,
-        developerEmail: typeof saved.developerEmail === 'string'
-          ? saved.developerEmail.trim()
-          : DEFAULT_CONFIG.developerEmail,
-        realtimeCooldownMinutes: Math.max(0, Number(saved.realtimeCooldownMinutes ?? DEFAULT_CONFIG.realtimeCooldownMinutes)),
-        scheduledIntervalMinutes: Math.max(5, Number(saved.scheduledIntervalMinutes ?? DEFAULT_CONFIG.scheduledIntervalMinutes)),
-      };
+      cachedMonitorConfig = normalizeMonitorConfig(saved);
       return { ...cachedMonitorConfig };
     }
   } catch (err) {
@@ -206,17 +279,12 @@ export async function getErrorMonitorConfig(pool: any): Promise<ErrorMonitorConf
 export async function saveErrorMonitorConfig(pool: any, nextPartial: Partial<ErrorMonitorConfig>): Promise<ErrorMonitorConfig> {
   const current = await getErrorMonitorConfig(pool);
   const merged: ErrorMonitorConfig = {
-    ...current,
-    ...nextPartial,
-    developerEmail: typeof (nextPartial.developerEmail ?? current.developerEmail) === 'string'
-      ? String(nextPartial.developerEmail ?? current.developerEmail).trim()
-      : '',
-    realtimeCooldownMinutes: Math.max(0, Number(nextPartial.realtimeCooldownMinutes ?? current.realtimeCooldownMinutes)),
-    scheduledIntervalMinutes: Math.max(5, Number(nextPartial.scheduledIntervalMinutes ?? current.scheduledIntervalMinutes)),
+    ...normalizeMonitorConfig({ ...current, ...(nextPartial && typeof nextPartial === 'object' ? nextPartial : {}) }),
     updatedAt: new Date().toISOString(),
   };
 
   cachedMonitorConfig = merged;
+  if (!pool) return merged;
   await pool.query(
     `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()`,
     ['error_monitor_config', JSON.stringify(merged)]
@@ -229,12 +297,12 @@ export async function getSystemErrorLogs(pool: any): Promise<SystemErrorLog[]> {
   try {
     const res = await pool.query('SELECT data FROM app_state WHERE id = $1', ['system_error_logs']);
     if (res.rows.length > 0 && Array.isArray(res.rows[0].data)) {
-      cachedSystemLogs = res.rows[0].data;
+      cachedSystemLogs = normalizeErrorLogs(res.rows[0].data);
       return [...cachedSystemLogs];
     }
     if (res.rows.length > 0 && typeof res.rows[0].data === 'string') {
       const parsed = JSON.parse(res.rows[0].data);
-      cachedSystemLogs = Array.isArray(parsed) ? parsed : [];
+      cachedSystemLogs = normalizeErrorLogs(parsed);
       return [...cachedSystemLogs];
     }
   } catch (err) {
@@ -262,8 +330,10 @@ export async function getErrorReportHistory(pool: any): Promise<ErrorReportHisto
   if (!pool) return [];
   try {
     const res = await pool.query('SELECT data FROM app_state WHERE id = $1', ['error_report_history']);
-    if (res.rows.length > 0 && Array.isArray(res.rows[0].data)) {
-      return res.rows[0].data;
+    let data: any = res.rows[0]?.data;
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = null; } }
+    if (Array.isArray(data)) {
+      return data.filter((x: any) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 40);
     }
   } catch {}
   return [];
@@ -604,7 +674,7 @@ function buildScheduledDigestEmail(
   const textLines = [
     `[${modeLabel}] ${appName} - ${nowStr}`,
     `Total Error Aktif: ${openErrors.length} (${totalHits} kejadian)`,
-    ...openErrors.slice(0, 20).map((e, i) => `${i + 1}. [${e.integration.toUpperCase()}] ${e.action}: ${e.message} (${e.occurrences}x)`),
+    ...openErrors.slice(0, 20).map((e, i) => `${i + 1}. [${INTEGRATION_META[e.integration]?.label || 'Sistem'}] ${e.action}: ${e.message} (${e.occurrences}x)`),
     `Monitor lengkap: ${appUrl}/admin/error-monitor`,
   ];
 
@@ -655,6 +725,10 @@ export async function recordIntegrationError(
     const found = existingLogs.find((l) => l.fingerprint === fingerprint);
     if (found) return { log: found, realtimeDispatched: false };
   }
+  if (lastKnownIntegrationErrors.size > 500) {
+    for (const [k, v] of lastKnownIntegrationErrors) if (nowMs - v > 60_000) lastKnownIntegrationErrors.delete(k);
+    if (lastKnownIntegrationErrors.size > 500) lastKnownIntegrationErrors.clear();
+  }
   lastKnownIntegrationErrors.set(fingerprint, nowMs);
 
   const nowIso = new Date(nowMs).toISOString();
@@ -702,7 +776,7 @@ export async function recordIntegrationError(
     const devEmails = parseDeveloperEmails(monCfg.developerEmail);
     const cooldownMs = Math.max(0, monCfg.realtimeCooldownMinutes) * 60 * 1000;
     const lastNotifiedMs = targetLog.lastRealtimeNotifiedAt ? new Date(targetLog.lastRealtimeNotifiedAt).getTime() : 0;
-    const cooldownPassed = input.bypassCooldown || !lastNotifiedMs || nowMs - lastNotifiedMs >= cooldownMs;
+    const cooldownPassed = input.bypassCooldown || !Number.isFinite(lastNotifiedMs) || lastNotifiedMs > nowMs || nowMs - lastNotifiedMs >= cooldownMs;
 
     if (monCfg.enabled && monCfg.realtimeEnabled && devEmails.length > 0 && cooldownPassed) {
       const emailCfg = await getEmailConfig(pool);
@@ -759,17 +833,37 @@ export async function recordIntegrationError(
   return { log: targetLog, realtimeDispatched, dispatchError };
 }
 
-export async function markIntegrationRecovered(pool: any, integration: IntegrationKey): Promise<number> {
+export async function markIntegrationRecovered(
+  pool: any,
+  integration: IntegrationKey,
+  // Pembatas opsional: hanya baris yang action-nya berawalan prefix ini
+  // dan/atau termasuk daftar action persis yang ikut di-resolve. Tanpa
+  // pembatas, perilaku lama dipertahankan (semua baris integrasi itu).
+  // Dipakai crawler halaman: crawl sehat tidak boleh me-resolve error
+  // server lain (mis. unhandled API error kritis) yang bukan baris CRAWL.
+  scope?: { actionPrefix?: string; actions?: string[] },
+): Promise<number> {
   if (!pool || integration === 'test') return 0;
   try {
     const monCfg = await getErrorMonitorConfig(pool);
     if (!monCfg.autoResolveOnRecovery) return 0;
 
+    const prefix = typeof scope?.actionPrefix === 'string' && scope.actionPrefix ? scope.actionPrefix : null;
+    const rawActionSet = Array.isArray(scope?.actions)
+      ? new Set(scope.actions.filter((a) => typeof a === 'string' && a))
+      : null;
+    if (rawActionSet && rawActionSet.size === 0 && !prefix) return 0;
+    const actionSet = rawActionSet && rawActionSet.size > 0 ? rawActionSet : null;
+
     const logs = await getSystemErrorLogs(pool);
     let resolvedCount = 0;
     const nowIso = new Date().toISOString();
     const nextLogs = logs.map((item) => {
-      if (item.integration === integration && item.status === 'open') {
+      const action = typeof item.action === 'string' ? item.action : '';
+      const inScope = (!prefix && !actionSet)
+        || (prefix !== null && action.startsWith(prefix) && (!actionSet || actionSet.has(action)))
+        || (prefix === null && actionSet !== null && actionSet.has(action));
+      if (item.integration === integration && item.status === 'open' && inScope) {
         resolvedCount++;
         return { ...item, status: 'resolved' as ErrorStatus, resolvedAt: nowIso };
       }
@@ -828,7 +922,7 @@ export async function runScheduledDigestCheck(
     }
     const lastSentMs = monCfg.lastDigestSentAt ? new Date(monCfg.lastDigestSentAt).getTime() : 0;
     const intervalMs = Math.max(5, monCfg.scheduledIntervalMinutes) * 60 * 1000;
-    if (lastSentMs && Date.now() - lastSentMs < intervalMs) {
+    if (Number.isFinite(lastSentMs) && lastSentMs <= Date.now() && Date.now() - lastSentMs < intervalMs) {
       return { sent: false, reason: 'interval_not_elapsed', errorCount: openErrors.length };
     }
   }
@@ -900,44 +994,44 @@ export async function runAllIntegrationHealthChecks(pool: any): Promise<{
   const emailHealth = await verifyEmailTransport(pool);
   if (emailHealth.ok) {
     await markIntegrationRecovered(pool, 'email');
-    results.push({ integration: 'email', label: INTEGRATION_META.email.label, ok: true, detail: `Transport ${emailHealth.provider?.toUpperCase()} terhubung` });
+    results.push({ integration: 'email', label: INTEGRATION_META.email.label, ok: true, detail: 'Transport email terhubung' });
   } else {
     const emailCfg = await getEmailConfig(pool);
     if (isEmailConfigured(emailCfg)) {
       await recordIntegrationError(pool, {
         integration: 'email',
         action: `healthcheck:${emailHealth.provider || 'email'}`,
-        message: emailHealth.error || 'Verifikasi SMTP/FreeResend gagal',
+        message: emailHealth.error || 'Verifikasi email gagal',
         severity: 'error',
         skipEmailDispatch: true,
       });
     }
-    results.push({ integration: 'email', label: INTEGRATION_META.email.label, ok: false, detail: emailHealth.error || 'Belum dikonfigurasi' });
+    results.push({ integration: 'email', label: INTEGRATION_META.email.label, ok: false, detail: sanitizeErrorText(emailHealth.error || 'Belum dikonfigurasi', 300) });
   }
 
-  // 3. Duitku check
+  // 3. Payment check
   try {
     const duitkuCfg = await getDuitkuConfig(pool);
     if (duitkuCfg.merchantCode && duitkuCfg.apiKey) {
       await markIntegrationRecovered(pool, 'duitku');
-      results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: true, detail: `Mode ${duitkuCfg.env} siap (${duitkuCfg.merchantCode})` });
+      results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: true, detail: `Mode ${duitkuCfg.env === 'production' ? 'production' : 'sandbox'} siap` });
     } else {
       await recordIntegrationError(pool, {
         integration: 'duitku',
         action: 'healthcheck:duitku_config',
-        message: 'Merchant Code atau API Key Duitku belum lengkap.',
+        message: 'Konfigurasi pembayaran belum lengkap.',
         severity: 'warning',
       });
-      results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: false, detail: 'Merchant Code / API Key belum lengkap' });
+      results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: false, detail: 'Konfigurasi pembayaran belum lengkap' });
     }
   } catch (err: any) {
     await recordIntegrationError(pool, {
       integration: 'duitku',
       action: 'healthcheck:duitku_config',
-      message: err?.message || 'Gagal membaca konfigurasi Duitku',
+      message: sanitizeErrorText(err?.message || 'Gagal membaca konfigurasi pembayaran', 300),
       severity: 'error',
     });
-    results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: false, detail: err?.message || 'Error konfigurasi Duitku' });
+    results.push({ integration: 'duitku', label: INTEGRATION_META.duitku.label, ok: false, detail: sanitizeErrorText(err?.message || 'Error konfigurasi pembayaran', 300) });
   }
 
   // 4. Telegram Bot check (token strictly from ENV)
@@ -1029,7 +1123,7 @@ export function installGlobalErrorHooks(pool: any): void {
     isInsideErrorMonitor = true;
     try {
       const joined = args
-        .map((a) => (a instanceof Error ? `${a.message}` : typeof a === 'object' ? JSON.stringify(a) : String(a)))
+        .map((a) => (a instanceof Error ? `${a.message}` : typeof a === 'object' ? (() => { try { return JSON.stringify(a); } catch { return '[objek tidak bisa dibaca]'; } })() : String(a)))
         .join(' ');
       if (!joined.includes('[ErrorMonitor]')) {
         const isEmailLog = joined.includes('[Email Error]');

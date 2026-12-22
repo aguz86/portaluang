@@ -1140,11 +1140,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-controls="notifications-panel" 
                 className="relative min-w-[44px] min-h-[44px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 flex items-center justify-center transition-colors"
                 title="Notifikasi"
-                aria-label={unreadCount > 0 ? `Notifikasi, ${unreadCount} belum dibaca` : 'Notifikasi'}
+                aria-label={unreadCount > 0 ? `${t('dash.notifications')}, ${unreadCount} ${t('dash.unread')}` : t('dash.notifications')}
               >
                 <Bell className="w-[18px] h-[18px]" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white" aria-label={`${unreadCount} notifikasi belum dibaca`}>{unreadCount > 9 ? '9+' : unreadCount}</span>
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white" aria-label={`${unreadCount} ${t('dash.notifications')} ${t('dash.unread')}`}>{unreadCount > 9 ? '9+' : unreadCount}</span>
                 )}
               </button>
 
@@ -1155,7 +1155,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="fixed inset-0 bg-slate-900/20 backdrop-blur-[1px] z-40 sm:hidden"
                     onClick={() => { setIsNotificationsOpen(false); dropdownOpenRef.current = isThemeMenuOpen; }}
                   />
-                  <div id="notifications-panel" role="region" aria-label="Notifikasi" className="pu-dropdown fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70dvh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
+                  <div id="notifications-panel" role="region" aria-label={t('dash.notifications')} className="pu-dropdown fixed sm:absolute top-16 sm:top-full left-4 right-4 sm:left-auto sm:right-0 sm:mt-2 sm:w-80 max-h-[70dvh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 z-50 animate-fadeIn custom-scrollbar">
                     <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-slate-100 px-4 py-3 flex items-center justify-between">
                       <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                         <Bell className="w-4 h-4 text-[#2563EB]" />
@@ -1163,7 +1163,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </h3>
                       <div className="flex items-center gap-2">
                         {unreadCount > 0 && (
-                          <span className="text-[11px] font-semibold text-rose-600">{unreadCount} belum dibaca</span>
+                          <span className="text-[11px] font-semibold text-rose-600">{unreadCount} {t('dash.unread')}</span>
                         )}
                         {unreadCount > 0 && (
                           <button type="button" onClick={() => markNotifsRead(notifications.map((n) => n.id))}
@@ -1203,7 +1203,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               {notif.icon}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">{!readNotifIds.includes(notif.id) && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" aria-label="Belum dibaca" />}{notif.title}</div>
+                              <div className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">{!readNotifIds.includes(notif.id) && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" aria-label={t('dash.unreadOne')} />}{notif.title}</div>
                               <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">{notif.desc}</p>
                               <div className="text-[10px] font-semibold text-slate-400 mt-1">{notif.time}</div>
                             </div>

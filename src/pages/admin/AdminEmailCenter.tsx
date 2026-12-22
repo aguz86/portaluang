@@ -175,6 +175,7 @@ export const AdminEmailCenter: React.FC = () => {
         if (logsRes.ok && logsData.success && Array.isArray(logsData.data)) setLogs(logsData.data.filter((l:any)=>l&&typeof l==='object'));
         else setLogsError('Gagal memuat riwayat pengiriman.');
       } catch (err) {
+        console.error('Error loading Email Center data:', err);
         setLoadError('Gagal terhubung ke server saat memuat Pusat Email.');
       } finally {
         setLoadingUsers(false);
@@ -780,7 +781,7 @@ export const AdminEmailCenter: React.FC = () => {
                 type="button"
                 disabled={sendingBroadcast || selectedEmails.size === 0}
                 onClick={handleSendBroadcast}
-                className="px-6 py-3 bg-blue-600 hover:bg-[#1D4ED8] disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 transition-colors shrink-0"
+                className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 disabled:cursor-not-allowed text-white min-h-[44px] font-black rounded-xl text-sm flex items-center gap-2 transition-colors shrink-0"
               >
                 {sendingBroadcast ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 <span>Kirim ke {selectedEmails.size} Akun</span>
@@ -815,7 +816,7 @@ export const AdminEmailCenter: React.FC = () => {
             {(Object.keys(TEMPLATE_META) as TemplateKey[]).map((key) => {
               const meta = TEMPLATE_META[key];
               const item = templates[key];
-              if (!item) return (<div key={key} role="alert" className="bg-stone-900 border border-rose-500/30 rounded-2xl p-6 text-sm text-rose-300">Template {meta.label} tidak lengkap dari server. Muat ulang halaman.</div>);
+              if (!item || typeof item.subject !== 'string' || typeof item.title !== 'string' || typeof item.body !== 'string') return (<div key={key} role="alert" className="bg-stone-900 border border-rose-500/30 rounded-2xl p-6 text-sm text-rose-300">Template {meta.label} tidak lengkap dari server. Muat ulang halaman.</div>);
               return (
                 <div key={key} className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-800 pb-4">
@@ -926,7 +927,7 @@ export const AdminEmailCenter: React.FC = () => {
               type="button"
               disabled={savingTemplates}
               onClick={handleSaveTemplates}
-              className="px-6 py-3 bg-blue-600 hover:bg-[#1D4ED8] text-stone-950 font-black rounded-xl text-sm flex items-center gap-2 shadow-xl"
+              className="px-6 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] text-white min-h-[44px] font-black rounded-xl text-sm flex items-center gap-2 shadow-xl"
             >
               {savingTemplates ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>Simpan Semua Contoh Teks Otomatis</span>
@@ -974,7 +975,7 @@ export const AdminEmailCenter: React.FC = () => {
                         {(()=>{const d=new Date(log.sentAt);return Number.isNaN(d.getTime())?'-':d.toLocaleString('id-ID',{timeZone:'Asia/Jakarta'});})()}
                       </td>
                       <td className="px-5 py-3.5 text-xs">
-                        <span className="px-2 min-h-[44px] rounded bg-stone-800 text-stone-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded bg-stone-800 text-stone-300 font-semibold">
                           {log.category}
                         </span>
                       </td>

@@ -109,7 +109,22 @@ const conflictError = (entry?: CmsEntry) => new CmsHttpError(
 );
 const PAGE_IDS = ['about', 'features', 'blog', 'faq', 'privacy', 'terms', 'visi-misi', 'contact'];
 
-const clean = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
+// Hanya string (dan angka finite) yang jadi teks: objek/array/boolean dari
+// data rusak sebelumnya tampil "[object Object]"/"true" ke publik.
+const clean = (value: unknown, max: number) =>
+  (typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '')
+    .trim().slice(0, max);
+const parseOrder = (value: unknown, fallback = 1) => {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && /^\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isInteger(n) ? Math.max(1, Math.min(9999, n)) : fallback;
+};
+const normChoice = (value: unknown, allowed: string[], fallback: string) => {
+  const v = clean(value, 30).toLowerCase();
+  return allowed.includes(v) ? v : fallback;
+};
+const isPublishedStatus = (value: unknown) =>
+  value === undefined || value === null || clean(value, 30).toLowerCase() === 'published';
 const slugify = (value: unknown) =>
   clean(value, 120)
     .toLowerCase()
@@ -151,9 +166,67 @@ function emptyFields(partial: Partial<CmsFields> = {}): CmsFields {
   };
 }
 
+function sanitizeFields(raw: any): CmsFields {
+  return emptyFields({
+    title: clean(raw?.title, 300), slug: slugify(raw?.slug || raw?.title),
+    excerpt: clean(raw?.excerpt, 600), content: clean(raw?.content, 100000),
+    category: clean(raw?.category, 80), order: parseOrder(raw?.order),
+    link: clean(raw?.link, 500), ctaLabel: clean(raw?.ctaLabel, 60),
+    color: normChoice(raw?.color, ['biru', 'zamrud', 'ungu', 'kuning', 'merah-muda', 'toska', 'slate'], 'biru'),
+    placement: normChoice(raw?.placement, ['both', 'landing', 'dashboard'], 'both'),
+    mediaUrl: clean(raw?.mediaUrl, 1000), altText: clean(raw?.altText, 300),
+    seoTitle: clean(raw?.seoTitle, 180), seoDescription: clean(raw?.seoDescription, 400),
+    titleEn: clean(raw?.titleEn, 300), excerptEn: clean(raw?.excerptEn, 600),
+    contentEn: clean(raw?.contentEn, 100000), categoryEn: clean(raw?.categoryEn, 80),
+    ctaLabelEn: clean(raw?.ctaLabelEn, 60), altTextEn: clean(raw?.altTextEn, 300),
+    seoTitleEn: clean(raw?.seoTitleEn, 180), seoDescriptionEn: clean(raw?.seoDescriptionEn, 400),
+  });
+}
+
+// Store tersimpan bisa rusak sebagian (edit manual DB/backup lama): entri
+// null/koleksi tak dikenal/id hilang sebelumnya meng-crash daftar admin dan
+// sync publik. Normalisasi per entri, entri sah dipertahankan.
+function normalizeStore(data: any): CmsStore | null {
+  if (!data || !Array.isArray(data.entries)) return null;
+  const seenIds = new Set<string>();
+  const entries: CmsEntry[] = [];
+  for (const raw of data.entries.slice(0, MAX_ENTRIES)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const collection = clean(raw.collection, 20) as CmsCollection;
+    const id = clean(raw.id, 100);
+    if (!CMS_COLLECTIONS.includes(collection) || !id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const fields = sanitizeFields(raw);
+    const snap = raw.publishedSnapshot && typeof raw.publishedSnapshot === 'object' && !Array.isArray(raw.publishedSnapshot)
+      ? sanitizeFields(raw.publishedSnapshot) : null;
+    const history = (Array.isArray(raw.history) ? raw.history : [])
+      .filter((v: any) => v && typeof v === 'object' && clean(v.id, 100))
+      .slice(0, MAX_HISTORY)
+      .map((v: any) => ({
+        id: clean(v.id, 100),
+        savedAt: clean(v.savedAt, 40) || new Date(0).toISOString(),
+        action: (['draft', 'publish', 'unpublish', 'restore', 'seed'].includes(v.action) ? v.action : 'draft') as CmsVersion['action'],
+        fields: sanitizeFields(v.fields),
+      }));
+    const version = Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1;
+    entries.push({
+      ...fields, id, collection,
+      status: snap ? 'published' : 'draft',
+      hasUnpublishedChanges: snap ? JSON.stringify(fields) !== JSON.stringify(snap) : false,
+      publishedSnapshot: snap,
+      createdAt: clean(raw.createdAt, 40) || new Date(0).toISOString(),
+      updatedAt: clean(raw.updatedAt, 40) || clean(raw.createdAt, 40) || new Date(0).toISOString(),
+      publishedAt: snap ? (clean(raw.publishedAt, 40) || null) : null,
+      version, history,
+    });
+  }
+  const revision = Number.isInteger(data.revision) && data.revision >= 0 ? data.revision
+    : typeof data.revision === 'string' && /^\d{1,15}$/.test(data.revision) ? Number(data.revision) : 0;
+  return { entries, seededAt: clean(data.seededAt, 40), revision };
+}
+
 function fieldsOf(entry: CmsEntry): CmsFields {
-  const { id, collection, status, hasUnpublishedChanges, publishedSnapshot, createdAt, updatedAt, publishedAt, version, history, ...fields } = entry as any;
-  return emptyFields(fields);
+  return sanitizeFields(entry);
 }
 
 function makeEntry(collection: CmsCollection, id: string, fields: Partial<CmsFields>, published: boolean): CmsEntry {
@@ -185,7 +258,7 @@ async function seedStore(pool: any): Promise<CmsStore> {
   if (Array.isArray(posts)) {
     for (const p of posts.slice(0, 200)) {
       if (!p?.title) continue;
-      entries.push(makeEntry('article', String(p.id || `article-${crypto.randomUUID()}`), {
+      entries.push(makeEntry('article', clean(p.id, 100) || `article-${crypto.randomUUID()}`, {
         title: clean(p.title, 180), slug: slugify(p.slug || p.title),
         excerpt: clean(p.excerpt, 600), content: clean(p.content, 100000),
         category: clean(p.category || 'Edukasi Finansial', 80),
@@ -194,31 +267,31 @@ async function seedStore(pool: any): Promise<CmsStore> {
         titleEn: clean(p.titleEn, 300), excerptEn: clean(p.excerptEn, 600),
         contentEn: clean(p.contentEn, 100000), categoryEn: clean(p.categoryEn, 80),
         seoTitleEn: clean(p.seoTitleEn, 180), seoDescriptionEn: clean(p.seoDescriptionEn, 400),
-      }, p.status !== 'draft'));
+      }, isPublishedStatus(p.status)));
     }
   }
 
   if (Array.isArray(faqs)) {
     for (const f of faqs.slice(0, 200)) {
       if (!f?.question) continue;
-      entries.push(makeEntry('faq', String(f.id || `faq-${crypto.randomUUID()}`), {
+      entries.push(makeEntry('faq', clean(f.id, 100) || `faq-${crypto.randomUUID()}`, {
         title: clean(f.question, 300), slug: slugify(f.question),
-        content: clean(f.answer, 20000), order: Number(f.order) || entries.length + 1,
+        content: clean(f.answer, 20000), order: parseOrder(f.order, entries.length + 1),
         titleEn: clean(f.questionEn, 300), contentEn: clean(f.answerEn, 20000),
-      }, true));
+      }, isPublishedStatus(f.status)));
     }
   }
 
   const bannerList = Array.isArray(banners) ? banners : DEFAULT_BANNERS;
   for (const b of bannerList.slice(0, 12)) {
     if (!b?.title) continue;
-    entries.push(makeEntry('banner', String(b.id || `banner-${crypto.randomUUID()}`), {
+    entries.push(makeEntry('banner', clean(b.id, 100) || `banner-${crypto.randomUUID()}`, {
       title: clean(b.title, 120), slug: slugify(b.title), content: clean(b.text, 400),
       link: clean(b.link, 500), ctaLabel: clean(b.ctaLabel, 60),
       titleEn: clean(b.titleEn, 120), contentEn: clean(b.textEn, 400), ctaLabelEn: clean(b.ctaLabelEn, 60),
       color: clean(b.color || 'biru', 30), placement: clean(b.placement || 'both', 30),
-      order: Number(b.order) || 1,
-    }, b.active !== false));
+      order: parseOrder(b.order),
+    }, b.active === true || b.active === undefined || b.active === 'true'));
   }
 
   for (const pageId of PAGE_IDS) {
@@ -235,25 +308,20 @@ async function seedStore(pool: any): Promise<CmsStore> {
     }
   }
 
-  const store: CmsStore = { entries, seededAt: new Date().toISOString(), revision: 0 };
+  const store: CmsStore = normalizeStore({ entries, seededAt: new Date().toISOString(), revision: 0 })!;
   await writeKey(pool, STORE_KEY, store);
   return store;
 }
 
 async function loadStore(pool: any): Promise<CmsStore> {
-  const data = await readKey(pool, STORE_KEY);
-  if (data && Array.isArray(data.entries)) {
-    if (typeof data.revision !== 'number') data.revision = 0;
-    return data as CmsStore;
-  }
+  const store = normalizeStore(await readKey(pool, STORE_KEY));
+  if (store) return store;
   return seedStore(pool);
 }
 
 // Baca saja tanpa seed: rute publik tidak boleh menulis.
 async function loadStoreReadOnly(pool: any): Promise<CmsStore | null> {
-  const data = await readKey(pool, STORE_KEY);
-  if (data && Array.isArray(data.entries)) return data as CmsStore;
-  return null;
+  return normalizeStore(await readKey(pool, STORE_KEY));
 }
 
 // Simpan compare-and-swap pada revisi. Di bawah kunci CMS ini hampir selalu
@@ -264,7 +332,7 @@ async function saveStore(pool: any, store: CmsStore) {
   store.revision = expected + 1;
   const r = await pool.query(
     `UPDATE app_state SET data = $2, updated_at = NOW()
-     WHERE id = $1 AND COALESCE((data->>'revision')::bigint, 0) = $3
+     WHERE id = $1 AND (CASE WHEN data->>'revision' ~ '^\d{1,15}$' THEN (data->>'revision')::bigint ELSE 0 END) = $3
      RETURNING id`,
     [STORE_KEY, JSON.stringify(store), expected],
   );
@@ -285,7 +353,7 @@ async function acquireCmsLock(pool: any): Promise<string> {
     const r = await pool.query(
       `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2::jsonb, NOW())
        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
-       WHERE COALESCE((app_state.data->>'expiresAt')::bigint, 0) < $3
+       WHERE (CASE WHEN app_state.data->>'expiresAt' ~ '^\d{1,15}$' THEN (app_state.data->>'expiresAt')::bigint ELSE 0 END) < $3
        RETURNING id`,
       [LOCK_KEY, JSON.stringify({ owner, expiresAt: now + LOCK_LEASE_MS }), now],
     );
@@ -311,7 +379,7 @@ async function withCmsLock<T>(pool: any, fn: (assertLock: () => Promise<void>) =
   const assertLock = async () => {
     const r = await pool.query(
       `SELECT id FROM app_state WHERE id = $1 AND data->>'owner' = $2
-       AND COALESCE((data->>'expiresAt')::bigint, 0) > $3`,
+       AND (CASE WHEN data->>'expiresAt' ~ '^\d{1,15}$' THEN (data->>'expiresAt')::bigint ELSE 0 END) > $3`,
       [LOCK_KEY, owner, Date.now()],
     );
     if (!r.rows?.length) throw conflictError();
@@ -328,7 +396,8 @@ function assertExpectedVersion(entry: CmsEntry, raw: unknown, required = false) 
     if (required) throw conflictError(entry);
     return;
   }
-  const expected = Number(raw);
+  const expected = typeof raw === 'number' ? raw
+    : typeof raw === 'string' && /^\d{1,9}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
   if (!Number.isInteger(expected) || expected !== (entry.version || 0)) {
     throw conflictError(entry);
   }
@@ -381,7 +450,7 @@ async function cleanupOrphanBlobs(pool: any, store: CmsStore, candidates: Array<
 async function mediaUsage(pool: any): Promise<{ count: number; totalBytes: number }> {
   const r = await pool.query(
     `SELECT COUNT(*)::int AS n,
-            COALESCE(SUM(COALESCE((data->>'size')::bigint, 0)), 0)::bigint AS total
+            COALESCE(SUM(CASE WHEN data->>'size' ~ '^\d{1,15}$' THEN (data->>'size')::bigint ELSE 0 END), 0)::bigint AS total
      FROM app_state WHERE id LIKE $1`,
     [MEDIA_BLOB_PREFIX + '%'],
   );
@@ -532,11 +601,11 @@ function validateFields(collection: CmsCollection, raw: any): { fields: CmsField
     excerpt: clean(raw?.excerpt, 600),
     content: clean(raw?.content, 100000),
     category: clean(raw?.category, 80),
-    order: Math.max(1, Math.min(9999, Number(raw?.order) || 1)),
+    order: parseOrder(raw?.order),
     link: clean(raw?.link, 500),
     ctaLabel: clean(raw?.ctaLabel, 60),
-    color: ['biru', 'zamrud', 'ungu', 'kuning', 'merah-muda', 'toska', 'slate'].includes(raw?.color) ? raw.color : 'biru',
-    placement: ['both', 'landing', 'dashboard'].includes(raw?.placement) ? raw.placement : 'both',
+    color: normChoice(raw?.color, ['biru', 'zamrud', 'ungu', 'kuning', 'merah-muda', 'toska', 'slate'], 'biru'),
+    placement: normChoice(raw?.placement, ['both', 'landing', 'dashboard'], 'both'),
     mediaUrl: clean(raw?.mediaUrl, 1000),
     altText: clean(raw?.altText, 300),
     seoTitle: clean(raw?.seoTitle, 180),
@@ -556,8 +625,16 @@ function validateFields(collection: CmsCollection, raw: any): { fields: CmsField
   if (collection === 'media' && !fields.mediaUrl && !fields.content) {
     return { error: 'Media wajib memiliki unggahan gambar, URL media, atau teks keterangan.' };
   }
+  if (collection === 'banner' && fields.link && !fields.ctaLabel) {
+    return { error: 'Teks tombol banner wajib diisi bila ada tautan.' };
+  }
   for (const url of [fields.link, fields.mediaUrl]) {
     if (!url) continue;
+    // Backslash/kontrol/spasi: "/\\host-lain" dibaca browser sebagai host
+    // lain, dan spasi di tengah URL membuat tautan publik rusak.
+    if (/[\\\s\u0000-\u001f\u007f]/.test(url)) {
+      return { error: 'Tautan harus diawali / atau https:// yang sah tanpa spasi.' };
+    }
     if (url.startsWith('/') && !url.startsWith('//')) continue;
     try {
       const parsed = new URL(url);
@@ -587,7 +664,7 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
 
   const existingPosts = await readKey(pool, 'blog_posts');
   const keptPosts = Array.isArray(existingPosts)
-    ? existingPosts.filter((p: any) => !managedIds.has(String(p.id)))
+    ? existingPosts.filter((p: any) => p && typeof p === 'object' && !managedIds.has(clean(p.id, 100)))
     : [];
   const cmsPosts = published
     .filter((e) => e.collection === 'article')
@@ -606,7 +683,7 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
 
   const existingFaqs = await readKey(pool, 'faqs');
   const keptFaqs = Array.isArray(existingFaqs)
-    ? existingFaqs.filter((f: any) => !managedIds.has(String(f.id)))
+    ? existingFaqs.filter((f: any) => f && typeof f === 'object' && !managedIds.has(clean(f.id, 100)))
     : [];
   const cmsFaqs = published
     .filter((e) => e.collection === 'faq')
@@ -628,7 +705,7 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
 
   const existingBanners = await readKey(pool, 'home_banners');
   const keptBanners = Array.isArray(existingBanners)
-    ? existingBanners.filter((b: any) => !managedIds.has(String(b.id)))
+    ? existingBanners.filter((b: any) => b && typeof b === 'object' && !managedIds.has(clean(b.id, 100)))
     : [];
   const cmsBanners = published
     .filter((e) => e.collection === 'banner')
@@ -640,7 +717,10 @@ async function syncPublished(pool: any, store: CmsStore, assertLock?: () => Prom
         color: f.color, placement: f.placement, active: true, order: f.order,
       };
     });
-  const cleanBanners = sanitizeBanners([...cmsBanners, ...keptBanners].slice(0, 12));
+  // Satu banner lama rusak tidak boleh menggagalkan seluruh sync (banner
+  // yang baru di-unpublish akan tetap tampil publik): saring per item.
+  const validKeptBanners = keptBanners.filter((b: any) => 'banners' in sanitizeBanners([b]));
+  const cleanBanners = sanitizeBanners([...cmsBanners, ...validKeptBanners].slice(0, 12));
   if ('banners' in cleanBanners) await writeKey(pool, 'home_banners', cleanBanners.banners);
 
   if (assertLock) await assertLock();
@@ -692,14 +772,18 @@ export function registerCmsStudioRoutes(
       if (!published) return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
     }
     const blob = await readKey(pool, MEDIA_BLOB_PREFIX + id);
-    if (!blob?.dataBase64 || !blob?.mime) {
+    const mimeExt: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+    if (!blob?.dataBase64 || !mimeExt[clean(blob.mime, 80).toLowerCase()]
+        || typeof blob.dataBase64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(blob.dataBase64)
+        || blob.dataBase64.length % 4 === 1) {
       return res.status(404).json({ success: false, error: 'Media tidak ditemukan.' });
     }
-    const etag = `"${clean(blob.sha256, 80)}"`;
-    res.setHeader('Content-Type', clean(blob.mime, 80));
+    const sha = /^[0-9a-f]{64}$/i.test(clean(blob.sha256, 80)) ? clean(blob.sha256, 80).toLowerCase() : id;
+    const etag = `"${sha}"`;
+    res.setHeader('Content-Type', clean(blob.mime, 80).toLowerCase());
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Content-Disposition', `inline; filename="portal-uang-media.${clean(blob.ext, 10) || 'img'}"`);
+    res.setHeader('Content-Disposition', `inline; filename="portal-uang-media.${mimeExt[clean(blob.mime, 80).toLowerCase()]}"`);
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', publicOnly ? 'public, max-age=31536000, immutable' : 'private, no-store');
     if (req.headers['if-none-match'] === etag) return res.status(304).end();
@@ -759,10 +843,11 @@ export function registerCmsStudioRoutes(
       if (!rawBase64 || rawBase64.length > Math.ceil(CMS_MEDIA_MAX_FILE_BYTES * 1.4)) {
         throw new CmsHttpError(413, `Gambar maksimal ${CMS_MEDIA_MAX_FILE_BYTES / 1024 / 1024} MB agar kuota Supabase gratis aman. Kecilkan/kompres gambar lalu unggah lagi.`);
       }
-      if (!/^[A-Za-z0-9+/=\s]+$/.test(rawBase64)) {
+      const compactBase64 = rawBase64.replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compactBase64) || compactBase64.length % 4 === 1) {
         throw new CmsHttpError(400, 'Data gambar tidak sah. Unggah ulang berkas gambarnya.');
       }
-      const info = validateCmsImage(Buffer.from(rawBase64, 'base64'), req.body?.mime);
+      const info = validateCmsImage(Buffer.from(compactBase64, 'base64'), req.body?.mime);
       const sha256 = crypto.createHash('sha256').update(info.buffer).digest('hex');
       const fileName = clean(req.body?.fileName, 160).replace(/[^\w.\- ]+/g, '').trim() || `media.${info.ext}`;
       const result = await withCmsLock(pool, async () => {
@@ -771,7 +856,7 @@ export function registerCmsStudioRoutes(
           [MEDIA_BLOB_PREFIX + '%', sha256],
         );
         let id = existing.rows?.[0] ? String(existing.rows[0].id).slice(MEDIA_BLOB_PREFIX.length) : '';
-        if (req.body?.createEntry) {
+        if (req.body?.createEntry === true) {
           // Cek kuota entri + slug duplikat SEBELUM blob ditulis agar
           // unggahan yang ditolak tidak meninggalkan blob yatim pemakan kuota.
           const store = await loadStore(pool);
@@ -804,7 +889,7 @@ export function registerCmsStudioRoutes(
           width: info.width, height: info.height, sha256, fileName,
         };
         let entry: CmsEntry | undefined;
-        if (req.body?.createEntry) {
+        if (req.body?.createEntry === true) {
           const store = await loadStore(pool);
           if (store.entries.length >= MAX_ENTRIES) {
             throw new CmsHttpError(400, `Maksimal ${MAX_ENTRIES} entri CMS.`);
@@ -852,7 +937,11 @@ export function registerCmsStudioRoutes(
 
       const entry = await withCmsLock(pool, async () => {
         const store = await loadStore(pool);
-        const id = clean(req.body?.id, 100) || `${collection}-${crypto.randomUUID()}`;
+        const suppliedId = clean(req.body?.id, 100);
+        if (suppliedId && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(suppliedId)) {
+          throw new CmsHttpError(400, 'ID entri CMS tidak sah.');
+        }
+        const id = suppliedId || `${collection}-${crypto.randomUUID()}`;
         const duplicate = store.entries.find(
           (e) => e.id !== id && e.collection === collection && e.slug === validated.fields.slug,
         );
@@ -903,6 +992,9 @@ export function registerCmsStudioRoutes(
         const oldPublishedSlug = current.publishedSnapshot?.slug;
         const validated = validateFields(current.collection, fieldsOf(current));
         if ('error' in validated) throw new CmsHttpError(400, validated.error);
+        if (store.entries.some((e) => e.id !== current.id && e.collection === current.collection && e.slug === validated.fields.slug)) {
+          throw new CmsHttpError(400, `Slug "${validated.fields.slug}" sudah dipakai di koleksi ini.`);
+        }
         const blocked = guard(validated.fields);
         if (blocked) throw new CmsHttpError(400, blocked);
         Object.assign(current, validated.fields);

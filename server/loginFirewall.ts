@@ -57,15 +57,35 @@ async function loadState(force = false): Promise<void> {
     const r = await auditPool.query('SELECT data FROM app_state WHERE id = $1', [STATE_KEY]);
     let d = r.rows[0]?.data;
     if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
-    const saved = d?.entries && typeof d.entries === 'object' ? d.entries : {};
+    const saved = d?.entries && typeof d.entries === 'object' && !Array.isArray(d.entries) ? d.entries : {};
     const now = Date.now();
+    // Data tersimpan rusak tidak boleh mengunci permanen / meng-crash:
+    // lockedUntil Infinity/NaN/boolean sebelumnya lolos Number() (kunci
+    // selamanya, melanggar aturan kunci selalu sementara), lockCount NaN
+    // membuat durasi kunci berikutnya NaN, dan waktu gagal masa depan
+    // ikut terhitung. Ambang/jendela/durasi kunci sah tidak berubah.
+    const finiteMs = (v: unknown): number =>
+      typeof v === 'number' && Number.isFinite(v) ? v
+      : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim())
+      : 0;
+    let loaded = 0;
     for (const [key, raw] of Object.entries<any>(saved)) {
-      const lockedUntil = Number(raw?.lockedUntil || 0);
-      const fails = Array.isArray(raw?.fails) ? raw.fails.map(Number).filter((t: number) => now - t < 60 * 60e3) : [];
+      if (loaded >= 5000) break;
+      if (typeof key !== 'string' || key.length > 320) continue;
+      if (!/^(admin|user|affiliate_pin):/.test(key)) continue;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      // Kunci sah terpanjang 60 menit (admin); lebih dari itu data rusak.
+      const lockedUntil = raw.lockedUntil === Infinity
+        ? now + 60 * 60e3
+        : Math.min(finiteMs(raw.lockedUntil), now + 60 * 60e3);
+      const fails = Array.isArray(raw.fails)
+        ? raw.fails.map(finiteMs).filter((t: number) => t > 0 && t <= now && now - t < 60 * 60e3)
+        : [];
       if (lockedUntil <= now && !fails.length) continue;
+      loaded++;
       const cur = get(key);
       cur.lockedUntil = Math.max(cur.lockedUntil, lockedUntil);
-      cur.lockCount = Math.max(cur.lockCount, Number(raw?.lockCount || 0));
+      cur.lockCount = Math.max(cur.lockCount, Math.min(20, Math.floor(finiteMs(raw.lockCount))));
       cur.fails = [...new Set([...cur.fails, ...fails])].sort((a, b) => a - b).slice(-50);
     }
   } catch { /* DB sesaat gagal: kunci memori tetap berlaku */ }
@@ -245,7 +265,10 @@ export function unlockLogin(scope: LoginScope, email: string, ip?: string) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   let removed = 0;
   for (const key of [...entries.keys()]) {
-    if (key.startsWith(`${scope}:`) && key.endsWith(`:${cleanEmail}`)) { entries.delete(key); removed++; }
+    // Hanya kunci pasangan IP+email; tanpa "@" isian bukan email dan tidak
+    // boleh ikut menghapus kunci IP yang kebetulan berakhiran sama.
+    if (cleanEmail.includes('@') && key.startsWith(`${scope}:`)
+      && !key.startsWith(`${scope}:ip:`) && key.endsWith(`:${cleanEmail}`)) { entries.delete(key); removed++; }
     if (ip && key === `${scope}:ip:${ip}`) { entries.delete(key); removed++; }
   }
   if (removed) saveState();
@@ -257,7 +280,21 @@ export function loginFirewallStatus() {
   const locked: any[] = [];
   for (const [key, e] of entries) {
     if (e.lockedUntil > now) {
-      const [scope, ip, email] = key.split(':');
+      // Kunci berbentuk scope:ip:email atau scope:ip:<ip>; IP IPv6 mengandung
+      // ":" sehingga split polos memotong IP/email jadi salah tampil di admin.
+      const scope = key.slice(0, key.indexOf(':'));
+      const rest = key.slice(scope.length + 1);
+      let ip = rest;
+      let email = '';
+      if (rest.startsWith('ip:')) {
+        ip = rest.slice(3);
+      } else {
+        const cut = rest.lastIndexOf(':');
+        if (cut > 0 && rest.slice(cut + 1).includes('@')) {
+          ip = rest.slice(0, cut);
+          email = rest.slice(cut + 1);
+        }
+      }
       locked.push({
         scope, ip, email: email ? maskEmail(email) : '(semua email dari IP ini)',
         retryAfterSec: Math.ceil((e.lockedUntil - now) / 1000),
@@ -267,4 +304,7 @@ export function loginFirewallStatus() {
   return { locked, rules: RULES };
 }
 
-export const sleep = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+export const sleep = (ms: number) =>
+  Number.isFinite(ms) && ms > 0
+    ? new Promise((r) => setTimeout(r, Math.min(ms, 10_000)))
+    : Promise.resolve();

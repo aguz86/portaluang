@@ -43,7 +43,7 @@ const pathToLoader: Record<string, () => Promise<unknown>> = {
 const started = new Set<string>();
 
 export function preloadRoute(path: string) {
-  const clean = path.split('?')[0];
+  const clean = path.split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase() || '/';
   const loader = pathToLoader[clean];
   if (!loader || started.has(clean)) return;
   started.add(clean);
@@ -52,7 +52,14 @@ export function preloadRoute(path: string) {
 
 // Warm the main public pages once the browser is idle so the first menu
 // click is instant even without a hover (touch devices).
+let idleWarmScheduled = false;
 export function preloadMainRoutesWhenIdle() {
+  if (idleWarmScheduled) return;
+  // Hormati hemat data / jaringan sangat lambat: preload idle bukan kebutuhan,
+  // klik menu tetap memuat chunk-nya sendiri. Hover/fokus eksplisit tetap jalan.
+  const conn = (navigator as any).connection as { saveData?: boolean; effectiveType?: string } | undefined;
+  if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') return;
+  idleWarmScheduled = true;
   const run = () => {
     ['/features', '/blog', '/about', '/visi-misi', '/faq', '/contact'].forEach(preloadRoute);
   };
