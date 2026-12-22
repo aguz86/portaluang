@@ -345,7 +345,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Palette className="w-3.5 h-3.5 text-[#2563EB]" />
               <span>{t('menu.themeMode')}</span>
             </span>
-            <div className="flex items-center justify-between gap-1 w-full">
+            <div className="grid grid-cols-3 gap-1.5 w-full justify-items-center">
               {CURATED_THEMES.map((theme) => {
                 const selected = normalizedTheme === theme.id;
                 return (
@@ -356,14 +356,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                     title={`${theme.name} — ${theme.description}`}
                     aria-label={`${t('menu.themeMode')}: ${theme.name}`}
                     aria-pressed={selected}
-                    className={`w-8 h-8 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+                    className={`w-11 h-11 shrink-0 rounded-full border transition-transform flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                       selected ? 'scale-110 ring-2 ring-[#2563EB] ring-offset-1' : 'hover:scale-105 border-slate-300'
                     }`}
                     style={{
                       background: `linear-gradient(135deg, ${theme.swatches.canvas} 50%, ${theme.swatches.accent} 50%)`,
                     }}
                   >
-                    {selected && <span className="w-1.5 h-1.5 rounded-full bg-white shadow" />}
+                    {selected && <span className="w-2 h-2 rounded-full bg-white border border-slate-900/50 shadow" />}
                   </button>
                 );
               })}
@@ -485,7 +485,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsThemeMenuOpen(false)}
-                        className="sm:hidden p-1 text-slate-400 hover:text-slate-700"
+                        className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-slate-700"
                         aria-label="Tutup"
                       >
                         <X className="w-4 h-4" />
@@ -498,6 +498,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <button
                             key={theme.id}
                             type="button"
+                            aria-pressed={selected}
+                            aria-label={`${t('menu.themeMode')}: ${theme.name}`}
                             onClick={() => {
                               setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);

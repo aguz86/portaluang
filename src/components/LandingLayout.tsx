@@ -66,6 +66,7 @@ export const LandingLayout: React.FC<{ children: React.ReactNode; hideFooter?: b
     <div
       data-user-theme="clean"
       data-theme-dark="false"
+      data-accent="blue"
       className="min-h-screen landing-shell user-theme-scope bg-[#F4F7FC] text-slate-900 font-sans selection:bg-[#2563EB] selection:text-white flex flex-col antialiased transition-colors duration-200"
     >
       {/* Unified Top Navigation (Strict 3 Zones) */}

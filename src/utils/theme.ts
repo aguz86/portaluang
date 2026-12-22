@@ -109,10 +109,12 @@ export function normalizeThemeMode(raw?: string | null): CuratedThemeId {
     case 'clean':
       return 'clean';
     case 'fintech_light':
+      return 'fintech_light';
     case 'wordpress_blue':
     case 'retro_pixel':
     default:
-      return 'fintech_light';
+      // Default Sam: Clean. Nilai lama/tidak dikenal tidak jatuh ke Slate.
+      return 'clean';
   }
 }
 
@@ -129,6 +131,9 @@ export function themeStorageKey(userId?: string | null): string {
   return userId ? `${THEME_STORAGE_KEY}:${userId}` : `${THEME_STORAGE_KEY}:landing`;
 }
 export function getStoredThemeMode(userId?: string | null): CuratedThemeId {
+  // Landing/publik selalu Clean + aksen biru bawaan; tema dashboard
+  // per user tidak bocor ke halaman depan (Sam, 2026-12-22).
+  if (!userId) return 'clean';
   if (typeof window === 'undefined') return 'clean';
   try {
     const direct = localStorage.getItem(themeStorageKey(userId));
@@ -140,6 +145,7 @@ export function getStoredThemeMode(userId?: string | null): CuratedThemeId {
 }
 
 export function persistThemeMode(mode: ThemeMode | string, userId?: string | null): CuratedThemeId {
+  if (!userId) return 'clean';
   const normalized = normalizeThemeMode(mode);
   if (typeof window !== 'undefined') {
     try {
@@ -172,18 +178,23 @@ const ACCENT_CHANGE_EVENT = 'auraledger-accent-change';
 export function normalizeAccent(raw?: string | null): AccentColor {
   return ACCENT_COLORS.find((a) => a.id === raw) || ACCENT_COLORS[0];
 }
+export function accentStorageKey(userId?: string | null): string {
+  return userId ? `${ACCENT_STORAGE_KEY}:${userId}` : `${ACCENT_STORAGE_KEY}:landing`;
+}
 export function getStoredAccent(userId?: string | null): AccentColor {
+  // Aksen landing dikunci biru Clean; aksen user lain tidak terbaca.
+  if (!userId) return ACCENT_COLORS[0];
   if (typeof window === 'undefined') return ACCENT_COLORS[0];
   try {
-    const key = userId ? `${ACCENT_STORAGE_KEY}:${userId}` : ACCENT_STORAGE_KEY;
-    return normalizeAccent(localStorage.getItem(key));
+    return normalizeAccent(localStorage.getItem(accentStorageKey(userId)));
   } catch { return ACCENT_COLORS[0]; }
 }
 export function persistAccent(id: string, userId?: string | null): AccentColor {
+  if (!userId) return ACCENT_COLORS[0];
   const accent = normalizeAccent(id);
   if (typeof window !== 'undefined') {
     try {
-      localStorage.setItem(userId ? `${ACCENT_STORAGE_KEY}:${userId}` : `${ACCENT_STORAGE_KEY}:landing`, accent.id);
+      localStorage.setItem(accentStorageKey(userId), accent.id);
       window.dispatchEvent(new CustomEvent(ACCENT_CHANGE_EVENT, { detail: accent.id }));
     } catch { /* ignore */ }
   }
@@ -199,7 +210,7 @@ export function accentCssVars(accent: AccentColor): React.CSSProperties {
 }
 
 export function useUserTheme() {
-  const [themeMode, setThemeModeState] = useState<CuratedThemeId>(() => getStoredThemeMode());
+  const [themeMode, setThemeModeState] = useState<CuratedThemeId>('clean');
 
   const setThemeMode = useCallback((next: ThemeMode | string) => {
     const normalized = persistThemeMode(next);

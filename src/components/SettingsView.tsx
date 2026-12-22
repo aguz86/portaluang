@@ -241,11 +241,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   key={theme.id}
                   type="button"
+                  aria-pressed={selected}
+                  aria-label={`Tema ${theme.name}`}
                   onClick={() => {
                     setThemeMode(theme.id);
                     showToast(`Tema diubah ke ${theme.name}`);
                   }}
-                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
+                  className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                     selected
                       ? 'bg-[#EFF6FF] border-blue-300 ring-2 ring-[#2563EB]/25'
                       : 'bg-slate-50 border-slate-200/80 hover:border-blue-300'
@@ -258,7 +260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <div className="flex items-center justify-between">
                       <span className="w-6 h-1.5 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: theme.swatches.ink, opacity: 0.4 }} />
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: theme.swatches.ink, opacity: 0.65 }} />
                     </div>
                     <div
                       className="w-full h-7 rounded-lg px-2 flex items-center justify-between"

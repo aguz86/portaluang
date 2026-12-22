@@ -1200,3 +1200,61 @@ body { background-color: #F7F8FA; color: #0F172A; }
 .landing-shell[data-theme-dark="true"] select option { color: #0F172A; background-color: #FFFFFF; }
 /* Tombol nonaktif tetap terbaca, bukan pudar hilang */
 .landing-shell button:disabled { cursor: not-allowed; }
+
+/* ============================================================
+   theme-qc refill (paket push besar): aksen landing default
+   Clean, teks kecil di luar shell, gap + tabel mobile, kontras.
+   Landing selalu Clean/biru; tema+aksen dashboard per user
+   tidak bocor ke publik. Fungsi+estetika+kenyamanan = kunci.
+   ============================================================ */
+/* Teks 9-11px di luar shell (modal/toast/PWA/admin login/dll)
+   diangkat ke 13px; member shell tetap 14px (spesifisitas lebih
+   tinggi), landing/admin tetap 13px. */
+body .text-\[9px\], body .text-\[10px\], body .text-\[11px\],
+body .sm\:text-\[10px\], body .sm\:text-\[11px\] {
+  font-size: 0.8125rem; line-height: 1.4;
+}
+/* Landing dikunci Clean walau scope anak membawa data-theme-dark
+   dari tema user (mis. halaman afiliasi): teks redup tetap gelap
+   terbaca di kartu putih, bukan pucat khas tema gelap. */
+.landing-shell, .landing-shell[data-theme-dark="true"] {
+  --ut-accent: #2563EB; --ut-accent-hover: #1D4ED8;
+  --ut-accent-ink: #1D4ED8; --ut-accent-soft: rgba(37, 99, 235, 0.11);
+  --ut-ink: #0F172A; --ut-ink-2: #334155; --ut-ink-muted: #475569;
+  color: #0F172A; background-color: #F7F8FA;
+}
+.landing-shell[data-theme-dark="true"] .text-slate-400 { color: #5B6B80 !important; }
+.landing-shell[data-theme-dark="true"] .text-slate-500,
+.landing-shell[data-theme-dark="true"] .text-slate-600 { color: #475569 !important; }
+.landing-shell[data-theme-dark="true"] .text-slate-700,
+.landing-shell[data-theme-dark="true"] .text-slate-800,
+.landing-shell[data-theme-dark="true"] .text-slate-900 { color: #0F172A !important; }
+.landing-shell[data-theme-dark="true"] input::placeholder,
+.landing-shell[data-theme-dark="true"] textarea::placeholder { color: #64748B; opacity: 1; }
+/* Gap box mobile dirapatkan tanpa mengecilkan target sentuh. */
+@media (max-width: 640px) {
+  .landing-shell :where(div, section, article, form).p-5 { padding: 1rem !important; }
+  .landing-shell .gap-5 { gap: 0.875rem !important; }
+  .landing-shell .space-y-5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.875rem !important; }
+}
+/* Tabel mobile: padding rapat, teks 13-14px terbaca, kata panjang
+   membungkus, geser horizontal hanya bila memang perlu dan
+   halus. Tabel perbandingan 600px -> 480px di HP. */
+.landing-shell table, .member-portal-shell table, .admin-shell table {
+  font-size: 0.875rem; line-height: 1.45;
+}
+.landing-shell .overflow-x-auto, .member-portal-shell .overflow-x-auto,
+.admin-shell .overflow-x-auto {
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+@media (max-width: 640px) {
+  .landing-shell table th, .landing-shell table td,
+  .member-portal-shell table th, .member-portal-shell table td,
+  .admin-shell table th, .admin-shell table td {
+    padding: 0.625rem 0.75rem !important;
+    overflow-wrap: break-word;
+  }
+  .landing-shell table.min-w-\[600px\] { min-width: 30rem !important; }
+  .landing-shell table .text-slate-400 { color: #5B6B80 !important; }
+}
