@@ -1738,6 +1738,7 @@ legacyOwnerProven(legacy, identityKey)) {
             setThemeMode={setThemeMode}
             accentColor={accentColor}
             setAccentColor={setAccentColor}
+            onResetData={handleResetData}
           />
         } />
 
@@ -1745,7 +1746,7 @@ legacyOwnerProven(legacy, identityKey)) {
           <GuideView setActiveTab={handleSetActiveTab} />
         } />
       
-        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} accentColor={accentColor} setAccentColor={setAccentColor} />} />
+        <Route path="settings/telegram" element={<SettingsView settings={notificationSettings} setSettings={setNotificationSettings} showToast={showToast} userId={userId} onOpenInstallModal={() => pwa.promptInstall()} isStandalone={pwa.isStandalone} themeMode={themeMode} setThemeMode={setThemeMode} accentColor={accentColor} setAccentColor={setAccentColor} onResetData={handleResetData} />} />
         <Route path="billing/checkout" element={<Navigate to="/checkout?plan=monthly" replace />} />
         <Route path="billing/success" element={<Navigate to="/app/dashboard" replace />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />

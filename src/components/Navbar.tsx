@@ -20,7 +20,6 @@ import {
   Plus,
   Sparkles,
   Download,
-  RotateCcw,
   Settings,
   User,
   Bell,
@@ -311,7 +310,7 @@ interface NavbarProps {
   onOpenQuickAdd: () => void;
   onOpenAiAdvisor: () => void;
   onOpenBackupModal: () => void;
-  onResetData: () => void;
+  onResetData?: () => void; // legacy: reset kini di Pengaturan
   unassignedCash: number;
   hasDueBills?: boolean;
   isCloudSyncing?: boolean;
@@ -1217,30 +1216,24 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </div>
 
-            {/* Backup & Reset (Desktop quick tools) */}
+            {/* Cadangan (desktop): label terlihat di layar lebar.
+                Reset Data dipindah ke Pengaturan > Zona Berbahaya agar
+                tombol destruktif tidak berdampingan tombol harian. */}
             <button
               onClick={onOpenBackupModal}
-              className="hidden sm:flex min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center transition-colors"
+              className="hidden sm:flex min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
               title="Cadangkan & Pulihkan Data"
               aria-label="Cadangkan Data"
             >
               <Download className="w-[18px] h-[18px]" />
-            </button>
-
-            <button
-              onClick={onResetData}
-              className="hidden md:flex min-w-[40px] min-h-[40px] rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-600 items-center justify-center transition-colors"
-              title="Reset Data"
-              aria-label="Reset Data"
-            >
-              <RotateCcw className="w-[17px] h-[17px]" />
+              <span className="hidden xl:inline text-xs font-semibold text-slate-700">Cadangkan</span>
             </button>
 
             {/* Install PWA */}
             {onOpenInstallModal && !isStandalone && (
               <button
                 onClick={onOpenInstallModal}
-                className="hidden xl:inline-flex min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-white text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="hidden xl:inline-flex min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-white text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap"
                 title="Pasang Portal Uang di Perangkat (PWA)"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1252,7 +1245,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Link
               to="/app/profile"
               aria-label="Buka Profil"
-              className="hidden lg:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition-colors"
+              className="hidden lg:flex min-h-[44px] items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition-colors"
               title="Profil & Langganan"
             >
               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white font-display font-bold text-xs flex items-center justify-center">

@@ -641,22 +641,22 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
             <div className="flex items-center gap-2.5 flex-wrap">
               <div className="bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl text-center">
-                <div className="text-[10px] text-slate-500 font-semibold uppercase">Pemasukan</div>
+                <div className="text-[11px] text-slate-700 font-semibold uppercase">Pemasukan</div>
                 <div className="text-base font-extrabold font-mono text-emerald-600 tabular-nums">
                   {formatRupiah(totalPlannedIncome)}
                 </div>
               </div>
 
-              <span className="text-slate-400 font-bold">-</span>
+              <span className="text-slate-600 font-bold">-</span>
 
               <div className="bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl text-center">
-                <div className="text-[10px] text-slate-500 font-semibold uppercase">Dialokasikan</div>
+                <div className="text-[11px] text-slate-700 font-semibold uppercase">Dialokasikan</div>
                 <div className="text-base font-extrabold font-mono text-[#2563EB] tabular-nums">
                   {formatRupiah(totalPlannedAllocations)}
                 </div>
               </div>
 
-              <span className="text-slate-400 font-bold">=</span>
+              <span className="text-slate-600 font-bold">=</span>
 
               <div
                 className={`px-4 py-2.5 rounded-2xl text-center border font-mono font-bold tabular-nums ${
@@ -735,7 +735,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAdding(false)}
-                  className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                  className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -810,7 +810,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditingCat(null)}
-                  className="w-8 h-8 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center"
+                  className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -843,8 +843,8 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                 <div>
                   <label htmlFor="zb-field-6" className="text-xs font-semibold text-slate-600 block mb-1.5">Nominal Anggaran (Rp)</label>
                   <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus-within:bg-white focus-within:border-[#2563EB]">
-                    <span className="text-slate-400 mr-2 text-sm font-mono">Rp</span>
-                    <input id="zb-field-6"
+                    <span className="text-slate-600 mr-2 text-sm font-mono">Rp</span>
+                    <input
                       type="text"
                       inputMode="numeric"
                       value={formatRpInput(parseRpInput(editCatPlanned))}
@@ -904,11 +904,11 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
                   <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
                     <div>
-                      <span className="text-slate-500 mr-1.5">Rencana:</span>
+                      <span className="text-slate-700 mr-1.5">Rencana:</span>
                       <span className="font-bold text-[#2563EB]">{formatRupiah(groupTotalPlanned)}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 mr-1.5">Realisasi:</span>
+                      <span className="text-slate-700 mr-1.5">Realisasi:</span>
                       <span className={`font-bold ${isIncomeGroup ? 'text-emerald-600' : 'text-slate-900'}`}>
                         {formatRupiah(groupTotalActual)}
                       </span>
@@ -935,7 +935,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                               <CategoryIcon category={cat.name} group={cat.group} size="sm" />
                               <span className="font-semibold text-slate-900 text-sm truncate">{cat.name}</span>
                             </span>
-                            <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+                            <span className="text-xs font-mono text-slate-700 tabular-nums shrink-0">
                               {formatRupiah(actual)} / {formatRupiah(cat.planned)} ({percent}%)
                             </span>
                           </div>
@@ -954,7 +954,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
 
                         <div className="flex items-center gap-2 shrink-0">
                           <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 focus-within:border-[#2563EB] focus-within:bg-white rounded-xl px-3 py-1.5">
-                            <span className="text-slate-400 text-xs font-mono">Rp</span>
+                            <span className="text-slate-600 text-xs font-mono">Rp</span>
                             <input
                               type="text"
                               inputMode="numeric"
@@ -968,7 +968,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openEditModal(cat)}
-                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
+                            className="w-11 h-11 inline-flex items-center justify-center text-slate-600 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
                             title="Edit Jenis Anggaran"
                             aria-label={`Ubah pos ${cat.name}`}
                           >
@@ -977,7 +977,7 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteCategory(cat.id)}
-                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                            className="w-11 h-11 inline-flex items-center justify-center text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors"
                             title="Hapus Jenis Anggaran"
                             aria-label={`Hapus pos ${cat.name}`}
                           >
