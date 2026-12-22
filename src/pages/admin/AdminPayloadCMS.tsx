@@ -1,450 +1,435 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Layers,
-  RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
-  Copy,
-  Check,
-  Save,
-  Database,
-  Webhook,
-  Code2,
-  BookOpen,
-  FileText,
-  FileEdit,
-  KeyRound,
-  ArrowUpRight,
+  Layers, Plus, Save, Send, Eye, EyeOff, Trash2, History, RotateCcw,
+  Search, CheckCircle2, AlertTriangle, Loader2, Database, FileText,
+  HelpCircle, LayoutTemplate, GalleryHorizontal, Image as ImageIcon,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { PluConnectedBadge } from '../../components/PluConnectedBadge';
+import { SafeMarkdown } from '../../components/SafeMarkdown';
 
-interface CmsOverview {
-  settings: {
-    syncMode: 'hybrid' | 'payload_priority' | 'local';
-    autoSyncOnWebhook: boolean;
-    postsCollection: string;
-    pagesCollection: string;
-    guidesCollection: string;
-  };
-  payloadStatus: {
-    configured: boolean;
-    connected: boolean;
-    urlMasked: string;
-    detail: string;
-    collectionsDetected: string[];
-    hasApiKey: boolean;
-    hasWebhookSecret: boolean;
-  };
-  cache: {
-    lastSyncedAt: string;
-    stats: {
-      postsCount: number;
-      pagesCount: number;
-      guidesCount: number;
-    };
-  } | null;
-  blueprint: string;
+// CMS self-hosted terintegrasi di dashboard admin Portal Uang.
+// Payload CMS asli membutuhkan aplikasi Next.js dan runtime tersendiri,
+// sehingga tidak ditempel sebagai proses kedua di Altare. Menu ini adalah
+// pengganti yang benar-benar berfungsi di domain yang sama: artikel, FAQ,
+// halaman, banner, dan media teks dengan draf, terbit, pratinjau, dan versi.
+
+type Collection = 'article' | 'faq' | 'page' | 'banner' | 'media';
+
+interface CmsVersion {
+  id: string;
+  savedAt: string;
+  action: string;
+  fields: Record<string, any>;
 }
 
+interface CmsEntry {
+  id: string;
+  collection: Collection;
+  title: string;
+  slug: string;
+  excerpt: string;
+  content: string;
+  category: string;
+  order: number;
+  link: string;
+  ctaLabel: string;
+  color: string;
+  placement: string;
+  mediaUrl: string;
+  altText: string;
+  seoTitle: string;
+  seoDescription: string;
+  status: 'draft' | 'published';
+  hasUnpublishedChanges: boolean;
+  publishedSnapshot: Record<string, any> | null;
+  updatedAt: string;
+  publishedAt: string | null;
+  version: number;
+  history: CmsVersion[];
+}
+
+const COLLECTIONS: Array<{ id: Collection; label: string; hint: string; icon: React.ReactNode }> = [
+  { id: 'article', label: 'Artikel', hint: 'Tampil di blog Portal Uang', icon: <FileText className="w-4 h-4" /> },
+  { id: 'faq', label: 'FAQ', hint: 'Tampil di halaman tanya jawab', icon: <HelpCircle className="w-4 h-4" /> },
+  { id: 'page', label: 'Halaman', hint: 'Tentang, fitur, privasi, syarat, dan lainnya', icon: <LayoutTemplate className="w-4 h-4" /> },
+  { id: 'banner', label: 'Banner', hint: 'Banner geser beranda dan dashboard', icon: <GalleryHorizontal className="w-4 h-4" /> },
+  { id: 'media', label: 'Media Teks', hint: 'Judul, tautan media, teks alternatif, dan keterangan', icon: <ImageIcon className="w-4 h-4" /> },
+];
+
+const blankEntry = (collection: Collection): CmsEntry => ({
+  id: '', collection, title: '', slug: '', excerpt: '', content: '',
+  category: collection === 'article' ? 'Edukasi Finansial' : '', order: 1,
+  link: '', ctaLabel: '', color: 'biru', placement: 'both', mediaUrl: '',
+  altText: '', seoTitle: '', seoDescription: '', status: 'draft',
+  hasUnpublishedChanges: false, publishedSnapshot: null,
+  updatedAt: new Date().toISOString(), publishedAt: null, version: 0, history: [],
+});
+
+const inputCls = 'w-full bg-stone-950 border border-stone-800 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500';
+const labelCls = 'block text-xs font-bold uppercase tracking-wide text-stone-400 mb-1.5';
+
 export const AdminPayloadCMS: React.FC = () => {
-  const [overview, setOverview] = useState<CmsOverview | null>(null);
+  const [entries, setEntries] = useState<CmsEntry[]>([]);
+  const [collection, setCollection] = useState<Collection>('article');
+  const [selected, setSelected] = useState<CmsEntry | null>(null);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState('');
+  const [showPreview, setShowPreview] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [syncMode, setSyncMode] = useState<'hybrid' | 'payload_priority' | 'local'>('hybrid');
-  const [autoSyncOnWebhook, setAutoSyncOnWebhook] = useState(true);
-  const [postsCollection, setPostsCollection] = useState('posts');
-  const [pagesCollection, setPagesCollection] = useState('pages');
-  const [guidesCollection, setGuidesCollection] = useState('guides');
+  const token = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
+  const headers = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` });
 
-  const getToken = () => localStorage.getItem('admin_token') || localStorage.getItem('adminToken') || '';
-
-  const fetchOverview = useCallback(async () => {
+  const load = useCallback(async (keepId?: string) => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/cms/overview', {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
+      const res = await fetch('/api/admin/cms/studio', { headers: headers() });
       const data = await res.json();
-      if (data.success) {
-        setOverview(data);
-        if (data.settings) {
-          setSyncMode(data.settings.syncMode || 'hybrid');
-          setAutoSyncOnWebhook(Boolean(data.settings.autoSyncOnWebhook));
-          setPostsCollection(data.settings.postsCollection || 'posts');
-          setPagesCollection(data.settings.pagesCollection || 'pages');
-          setGuidesCollection(data.settings.guidesCollection || 'guides');
-        }
+      if (!data.success) throw new Error(data.error || 'Gagal memuat CMS.');
+      const list: CmsEntry[] = data.entries || [];
+      setEntries(list);
+      if (keepId) {
+        const found = list.find((e) => e.id === keepId);
+        if (found) setSelected(found);
       }
-    } catch (err) {
-      console.error('Failed to fetch CMS overview:', err);
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Gagal memuat CMS terintegrasi.' });
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    fetchOverview();
-  }, [fetchOverview]);
+  useEffect(() => { load(); }, [load]);
 
-  const handleSaveSettings = async () => {
-    setSaving(true);
+  const visible = useMemo(() => entries
+    .filter((e) => e.collection === collection)
+    .filter((e) => !search || `${e.title} ${e.slug} ${e.category}`.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => (a.order - b.order) || a.title.localeCompare(b.title)), [entries, collection, search]);
+
+  const counts = useMemo(() => Object.fromEntries(COLLECTIONS.map((c) => [
+    c.id,
+    {
+      total: entries.filter((e) => e.collection === c.id).length,
+      published: entries.filter((e) => e.collection === c.id && e.publishedSnapshot).length,
+    },
+  ])), [entries]);
+
+  const call = async (action: string, url: string, init: RequestInit, keepId?: string) => {
+    setBusy(action);
     setMessage(null);
     try {
-      const res = await fetch('/api/admin/cms/settings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({
-          syncMode,
-          autoSyncOnWebhook,
-          postsCollection,
-          pagesCollection,
-          guidesCollection,
-        }),
-      });
+      const res = await fetch(url, { ...init, headers: headers() });
       const data = await res.json();
-      if (data.success) {
-        setMessage({ type: 'success', text: 'Pengaturan integrasi Payload CMS berhasil disimpan.' });
-        fetchOverview();
-      } else {
-        setMessage({ type: 'error', text: data.error || 'Gagal menyimpan pengaturan CMS.' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Terjadi kesalahan jaringan saat menyimpan pengaturan.' });
+      if (!data.success) throw new Error(data.error || 'Tindakan CMS gagal.');
+      setMessage({ type: 'success', text: data.message || 'Berhasil.' });
+      if (data.entry) setSelected(data.entry);
+      await load(data.entry?.id || keepId);
+      return data;
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Terjadi kesalahan jaringan.' });
+      return null;
     } finally {
-      setSaving(false);
+      setBusy('');
     }
   };
 
-  const handleSyncNow = async () => {
-    setSyncing(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/cms/sync', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage({
-          type: 'success',
-          text: `Sinkronisasi Payload CMS sukses! Tersinkron: ${data.stats?.postsCount || 0} Artikel, ${data.stats?.pagesCount || 0} Halaman, ${data.stats?.guidesCount || 0} Panduan Panjang.`,
-        });
-        fetchOverview();
-      } else {
-        setMessage({ type: 'error', text: data.error || 'Gagal melakukan sinkronisasi Payload CMS.' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Gagal menghubungi server saat sinkronisasi.' });
-    } finally {
-      setSyncing(false);
-    }
+  const saveDraft = async () => {
+    if (!selected) return null;
+    return call('save', '/api/admin/cms/studio/entry', {
+      method: 'POST',
+      body: JSON.stringify(selected),
+    });
   };
 
-  const handleCopy = (key: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
+  const publish = async () => {
+    if (!selected) return;
+    const saved = await saveDraft();
+    const id = saved?.entry?.id || selected.id;
+    if (!id) return;
+    await call('publish', `/api/admin/cms/studio/entry/${encodeURIComponent(id)}/publish`, { method: 'POST' }, id);
   };
 
-  const webhookUrl = `${window.location.origin}/api/webhooks/payload`;
-  const ps = overview?.payloadStatus;
+  const update = (patch: Partial<CmsEntry>) => setSelected((prev) => (prev ? { ...prev, ...patch } : prev));
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-100 flex items-center gap-2.5">
-            <Layers className="w-6 h-6 text-amber-400" />
-            Payload CMS Integration & Studio
+            <Layers className="w-6 h-6 text-amber-400" /> CMS Terintegrasi
           </h1>
-          <p className="text-sm text-stone-400 mt-1">
-            Hubungkan Headless Payload CMS untuk penulisan artikel & panduan panjang yang stabil, lengkap dengan penyimpanan otomatis ke Supabase.
+          <p className="text-sm text-stone-400 mt-1 max-w-3xl leading-relaxed">
+            Kelola artikel, FAQ, halaman, banner, dan media teks langsung dari dashboard admin.
+            Semua tersimpan di Supabase dan tampil di domain Portal Uang yang sama, tanpa domain tambahan.
           </p>
         </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={fetchOverview}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-stone-900 border border-stone-800 hover:bg-stone-800 text-stone-200 text-xs font-bold rounded-xl transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Cek Status
-          </button>
-          <button
-            type="button"
-            onClick={handleSyncNow}
-            disabled={syncing || !ps?.configured}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 text-xs font-black rounded-xl transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Menyinkronkan...' : 'Sync dari Payload CMS'}
-          </button>
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200 flex items-start gap-2.5 max-w-md">
+          <Database className="w-5 h-5 shrink-0 mt-0.5" />
+          <span><strong>Aktif dan self-hosted.</strong> Payload asli butuh runtime Next.js terpisah, jadi CMS ini dibangun menyatu agar ringan, Rp0, dan tidak merusak aplikasi.</span>
         </div>
       </div>
 
       {message && (
-        <div
-          className={`p-4 rounded-xl flex items-center gap-3 text-sm ${
-            message.type === 'success'
-              ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
-              : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'
-          }`}
-        >
-          {message.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 shrink-0" />
-          )}
+        <div className={`p-4 rounded-xl flex items-center gap-3 text-sm ${message.type === 'success'
+          ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
+          : 'bg-rose-500/10 border border-rose-500/20 text-rose-300'}`}>
+          {message.type === 'success' ? <CheckCircle2 className="w-5 h-5 shrink-0" /> : <AlertTriangle className="w-5 h-5 shrink-0" />}
           <span>{message.text}</span>
         </div>
       )}
 
-      {/* Connection Status Card */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-stone-950 border border-stone-800 text-amber-400">
-                <Layers className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-stone-100">Status Koneksi Payload CMS (ENV)</h2>
-                <p className="text-xs text-stone-400">
-                  {ps?.urlMasked ? `Endpoint: ${ps.urlMasked}` : 'Menggunakan CMS Internal Supabase sampai PAYLOAD_CMS_URL diset'}
-                </p>
-              </div>
-            </div>
-            <PluConnectedBadge
-              connected={Boolean(ps?.connected)}
-              configured={Boolean(ps?.configured)}
-              labelConnected="CONNECTED"
-              labelDisconnected="DISCONNECTED"
-              labelUnconfigured="MODE LOKAL"
-            />
-          </div>
-
-          <p className="text-xs text-stone-300 bg-stone-950 border border-stone-800/80 rounded-xl px-4 py-3">
-            {ps?.detail || 'Memeriksa status koneksi Payload CMS...'}
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="bg-stone-950 border border-stone-800 rounded-xl p-3">
-              <div className="text-stone-500 font-semibold flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5" /> PAYLOAD_CMS_URL
-              </div>
-              <div className={`mt-1 font-bold ${ps?.configured ? 'text-emerald-400' : 'text-stone-400'}`}>
-                {ps?.configured ? 'Terkonfigurasi' : 'Belum Diset'}
-              </div>
-            </div>
-            <div className="bg-stone-950 border border-stone-800 rounded-xl p-3">
-              <div className="text-stone-500 font-semibold flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5" /> PAYLOAD_CMS_API_KEY
-              </div>
-              <div className={`mt-1 font-bold ${ps?.hasApiKey ? 'text-emerald-400' : 'text-stone-400'}`}>
-                {ps?.hasApiKey ? 'Aktif (Private ENV)' : 'Opsional (Public Read)'}
-              </div>
-            </div>
-            <div className="bg-stone-950 border border-stone-800 rounded-xl p-3">
-              <div className="text-stone-500 font-semibold flex items-center gap-1.5">
-                <Webhook className="w-3.5 h-3.5" /> PAYLOAD_WEBHOOK_SECRET
-              </div>
-              <div className={`mt-1 font-bold ${ps?.hasWebhookSecret ? 'text-emerald-400' : 'text-stone-400'}`}>
-                {ps?.hasWebhookSecret ? 'Terproteksi' : 'Belum Diset'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Sync Cache Stats + Quick Studio Links */}
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 flex flex-col justify-between space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-stone-100 flex items-center gap-2">
-              <Database className="w-4 h-4 text-emerald-400" /> Cache Supabase Sync
-            </h3>
-            <p className="text-[11px] text-stone-400 mt-1">
-              {overview?.cache?.lastSyncedAt
-                ? `Sinkron terakhir: ${new Date(overview.cache.lastSyncedAt).toLocaleString('id-ID')}`
-                : 'Belum pernah sinkronisasi dari Payload CMS eksternal.'}
-            </p>
-            <div className="grid grid-cols-3 gap-2 mt-3 text-center">
-              <div className="bg-stone-950 border border-stone-800 rounded-xl p-2.5">
-                <div className="text-lg font-black text-white">{overview?.cache?.stats?.postsCount ?? 0}</div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold">Artikel</div>
-              </div>
-              <div className="bg-stone-950 border border-stone-800 rounded-xl p-2.5">
-                <div className="text-lg font-black text-white">{overview?.cache?.stats?.pagesCount ?? 0}</div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold">Halaman</div>
-              </div>
-              <div className="bg-stone-950 border border-stone-800 rounded-xl p-2.5">
-                <div className="text-lg font-black text-white">{overview?.cache?.stats?.guidesCount ?? 0}</div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold">Panduan</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-stone-800 space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Editor Studio Internal</div>
-            <div className="grid grid-cols-2 gap-2">
-              <Link
-                to="/admin/posts"
-                className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-950 hover:bg-stone-800 border border-stone-800 text-xs font-semibold text-stone-200"
-              >
-                <span className="flex items-center gap-1.5"><FileText className="w-3.5 h-3.5 text-amber-400" /> Blog</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-stone-500" />
-              </Link>
-              <Link
-                to="/admin/content"
-                className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-950 hover:bg-stone-800 border border-stone-800 text-xs font-semibold text-stone-200"
-              >
-                <span className="flex items-center gap-1.5"><FileEdit className="w-3.5 h-3.5 text-rose-400" /> Halaman & Panduan</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-stone-500" />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Sync Mode & Collections Configuration */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
-          <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-amber-400" /> Mode Sumber Konten & Koleksi Payload
-          </h3>
-
-          <div className="space-y-2">
-            <label className="block text-xs font-bold uppercase tracking-wider text-stone-400">Prioritas Sumber Konten</label>
-            <select
-              value={syncMode}
-              onChange={(e) => setSyncMode(e.target.value as any)}
-              className="w-full bg-stone-950 border border-stone-800 rounded-xl px-4 py-2.5 text-sm text-stone-100 focus:outline-none focus:border-amber-500"
-            >
-              <option value="hybrid">Hybrid (Payload CMS + Fallback Studio Internal Supabase)</option>
-              <option value="payload_priority">Prioritas Payload CMS (Jika cache Payload tersedia)</option>
-              <option value="local">Studio Internal Supabase Saja (Tanpa Payload Eksternal)</option>
-            </select>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold text-stone-400 uppercase mb-1">Slug Posts</label>
-              <input
-                type="text"
-                value={postsCollection}
-                onChange={(e) => setPostsCollection(e.target.value)}
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-stone-400 uppercase mb-1">Slug Pages</label>
-              <input
-                type="text"
-                value={pagesCollection}
-                onChange={(e) => setPagesCollection(e.target.value)}
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-stone-400 uppercase mb-1">Slug Guides</label>
-              <input
-                type="text"
-                value={guidesCollection}
-                onChange={(e) => setGuidesCollection(e.target.value)}
-                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs text-stone-100 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-          </div>
-
-          <label className="flex items-center gap-2.5 text-xs text-stone-300 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={autoSyncOnWebhook}
-              onChange={(e) => setAutoSyncOnWebhook(e.target.checked)}
-              className="w-4 h-4 accent-amber-500"
-            />
-            <span>Tersimpan otomatis ke Supabase saat Payload CMS mengirim pemberitahuan otomatis Publish/Update</span>
-          </label>
-
-          <div className="flex justify-end pt-2 border-t border-stone-800">
-            <button
-              type="button"
-              onClick={handleSaveSettings}
-              disabled={saving}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-stone-950 font-bold text-xs rounded-xl transition-colors"
-            >
-              <Save className="w-4 h-4" />
-              {saving ? 'Menyimpan...' : 'Simpan Pengaturan CMS'}
-            </button>
-          </div>
-        </div>
-
-        {/* Webhook & Environment Setup */}
-        <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-4">
-          <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-            <Webhook className="w-4 h-4 text-cyan-400" /> Endpoint Pemberitahuan Otomatis & Panduan ENV
-          </h3>
-          <p className="text-xs text-stone-400">
-            Semua kredensial Payload CMS disimpan di Environment Variables server agar aman. Tambahkan hook `afterChange` di Payload CMS menuju URL berikut:
-          </p>
-
-          <div className="bg-stone-950 border border-stone-800 rounded-xl p-3 flex items-center justify-between gap-2">
-            <code className="text-xs font-mono text-amber-300 truncate">{webhookUrl}</code>
-            <button
-              type="button"
-              onClick={() => handleCopy('webhook', webhookUrl)}
-              className="px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-stone-700 text-xs text-stone-200 inline-flex items-center gap-1 shrink-0"
-            >
-              {copiedKey === 'webhook' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              Salin
-            </button>
-          </div>
-
-          <div className="bg-stone-950 border border-stone-800 rounded-xl p-4 text-xs font-mono text-stone-300 space-y-1">
-            <div className="text-stone-500"># Tambahkan di ENV Server Portal Uang (Altare / VPS):</div>
-            <div>PAYLOAD_CMS_URL=&quot;https://cms.portaluang.id&quot;</div>
-            <div>PAYLOAD_CMS_API_KEY=&quot;api-key-dari-payload-admin&quot;</div>
-            <div>PAYLOAD_WEBHOOK_SECRET=&quot;random-secret-32-karakter&quot;</div>
-          </div>
-
-          <div className="text-xs text-emerald-300/90 bg-emerald-950/30 border border-emerald-500/20 rounded-xl p-3">
-            <strong>Tips Hemat Biaya:</strong> Payload CMS dapat memakai database PostgreSQL Supabase yang sama dengan Portal Uang cukup dengan mengatur <code className="text-white">schemaName: &apos;payload&apos;</code> sehingga Rp 0 biaya database tambahan.
-          </div>
-        </div>
-      </div>
-
-      {/* Copyable Payload CMS v3 Collection Blueprint */}
-      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-6 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-stone-100 flex items-center gap-2">
-              <Code2 className="w-4 h-4 text-amber-400" /> Blueprint Konfigurasi `payload.config.ts` (Siap Pakai)
-            </h3>
-            <p className="text-xs text-stone-400 mt-0.5">
-              Sudah mendukung Lexical Rich Text Editor, Koleksi Posts (Blog), Pages (Tentang Kami, Privasi, S&K), Guides (Panduan Panjang), dan Webhook Auto-Sync.
-            </p>
-          </div>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {COLLECTIONS.map((c) => (
           <button
+            key={c.id}
             type="button"
-            onClick={() => handleCopy('blueprint', overview?.blueprint || '')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-950 hover:bg-stone-800 border border-stone-700 text-xs font-bold text-stone-200 self-start"
+            onClick={() => { setCollection(c.id); setSelected(null); setShowHistory(false); }}
+            className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-bold transition-colors ${collection === c.id
+              ? 'bg-amber-500 text-stone-950 border-amber-500'
+              : 'bg-stone-900 text-stone-300 border-stone-800 hover:bg-stone-800'}`}
           >
-            {copiedKey === 'blueprint' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            Salin Blueprint
+            {c.icon} {c.label}
+            <span className="text-xs opacity-80">{counts[c.id]?.published || 0}/{counts[c.id]?.total || 0} terbit</span>
           </button>
-        </div>
+        ))}
+      </div>
 
-        <pre className="bg-stone-950 border border-stone-800 rounded-xl p-4 overflow-x-auto text-xs font-mono text-stone-300 max-h-96 custom-scrollbar">
-          {overview?.blueprint || '// Memuat blueprint...'}
-        </pre>
+      <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-5 items-start">
+        <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-stone-100">{COLLECTIONS.find((c) => c.id === collection)?.label}</h2>
+              <p className="text-xs text-stone-500">{COLLECTIONS.find((c) => c.id === collection)?.hint}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setSelected(blankEntry(collection)); setShowHistory(false); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black"
+            >
+              <Plus className="w-4 h-4" /> Baru
+            </button>
+          </div>
+          <label className="relative block">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-500" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari judul atau slug" className={`${inputCls} pl-9`} />
+          </label>
+          {loading ? (
+            <div className="py-10 text-center text-stone-400 text-sm"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />Memuat CMS...</div>
+          ) : visible.length === 0 ? (
+            <div className="py-10 text-center text-stone-500 text-sm">Belum ada konten. Klik Baru untuk membuat draf.</div>
+          ) : (
+            <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1">
+              {visible.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => { setSelected(entry); setShowHistory(false); }}
+                  className={`w-full text-left rounded-xl border p-3.5 transition-colors ${selected?.id === entry.id
+                    ? 'border-amber-500 bg-amber-500/10'
+                    : 'border-stone-800 bg-stone-950 hover:bg-stone-800/70'}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-bold text-sm text-stone-100 leading-snug">{entry.title || '(Tanpa judul)'}</span>
+                    <span className={`shrink-0 text-[11px] font-black px-2 py-1 rounded-full ${entry.publishedSnapshot
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-yellow-500/15 text-yellow-300'}`}>
+                      {entry.publishedSnapshot ? 'TERBIT' : 'DRAF'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-stone-500 mt-1 truncate">/{entry.slug} · versi {entry.version}</div>
+                  {entry.hasUnpublishedChanges && <div className="text-xs text-amber-300 mt-1">Ada perubahan draf belum diterbitkan</div>}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-stone-900 border border-stone-800 rounded-2xl p-5">
+          {!selected ? (
+            <div className="py-20 text-center text-stone-500">
+              <Layers className="w-10 h-10 mx-auto mb-3 text-stone-700" />
+              <p className="font-bold text-stone-300">Pilih konten atau buat baru</p>
+              <p className="text-sm mt-1">Draf tidak tampil ke publik sampai kamu klik Terbitkan.</p>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-stone-100">{selected.id ? 'Edit Konten' : 'Konten Baru'}</h2>
+                  <p className="text-xs text-stone-500">
+                    Status: {selected.publishedSnapshot ? 'Terbit' : 'Draf'}
+                    {selected.hasUnpublishedChanges ? ' · perubahan belum diterbitkan' : ''}
+                    {' · '}Versi {selected.version}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setShowPreview((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
+                    <Eye className="w-4 h-4" /> {showPreview ? 'Sembunyikan Pratinjau' : 'Pratinjau'}
+                  </button>
+                  <button type="button" onClick={() => setShowHistory((v) => !v)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800">
+                    <History className="w-4 h-4" /> Versi ({selected.history?.length || 0})
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="md:col-span-2">
+                  <label className={labelCls}>{collection === 'faq' ? 'Pertanyaan' : 'Judul'}</label>
+                  <input value={selected.title} onChange={(e) => update({ title: e.target.value })} className={inputCls} placeholder="Judul konten" />
+                </div>
+                <div>
+                  <label className={labelCls}>Slug</label>
+                  <input value={selected.slug} onChange={(e) => update({ slug: e.target.value })} className={inputCls} placeholder="contoh-judul-konten" />
+                  {collection === 'page' && <p className="text-xs text-stone-500 mt-1">Halaman yang dikenal situs: about, features, blog, faq, privacy, terms.</p>}
+                </div>
+                <div>
+                  <label className={labelCls}>Urutan</label>
+                  <input type="number" min={1} value={selected.order} onChange={(e) => update({ order: Number(e.target.value) || 1 })} className={inputCls} />
+                </div>
+                {collection === 'article' && (
+                  <div>
+                    <label className={labelCls}>Kategori</label>
+                    <input value={selected.category} onChange={(e) => update({ category: e.target.value })} className={inputCls} />
+                  </div>
+                )}
+                {(collection === 'article' || collection === 'page' || collection === 'media') && (
+                  <div>
+                    <label className={labelCls}>{collection === 'media' ? 'URL Media' : 'URL Gambar Sampul'}</label>
+                    <input value={selected.mediaUrl} onChange={(e) => update({ mediaUrl: e.target.value })} className={inputCls} placeholder="/assets/... atau https://..." />
+                  </div>
+                )}
+                {collection === 'media' && (
+                  <div>
+                    <label className={labelCls}>Teks Alternatif</label>
+                    <input value={selected.altText} onChange={(e) => update({ altText: e.target.value })} className={inputCls} placeholder="Deskripsi singkat media" />
+                  </div>
+                )}
+                {collection === 'banner' && (
+                  <>
+                    <div>
+                      <label className={labelCls}>Teks Tombol</label>
+                      <input value={selected.ctaLabel} onChange={(e) => update({ ctaLabel: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Tautan Tombol</label>
+                      <input value={selected.link} onChange={(e) => update({ link: e.target.value })} className={inputCls} placeholder="/pricing" />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Warna</label>
+                      <select value={selected.color} onChange={(e) => update({ color: e.target.value })} className={inputCls}>
+                        {['biru', 'zamrud', 'ungu', 'kuning', 'merah-muda', 'toska', 'slate'].map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={labelCls}>Penempatan</label>
+                      <select value={selected.placement} onChange={(e) => update({ placement: e.target.value })} className={inputCls}>
+                        <option value="both">Halaman depan dan dashboard</option>
+                        <option value="landing">Halaman depan saja</option>
+                        <option value="dashboard">Dashboard saja</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+                <div className="md:col-span-2">
+                  <label className={labelCls}>Ringkasan</label>
+                  <textarea value={selected.excerpt} onChange={(e) => update({ excerpt: e.target.value })} rows={2} className={inputCls} placeholder="Ringkasan singkat untuk daftar dan SEO" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className={labelCls}>{collection === 'faq' ? 'Jawaban' : collection === 'banner' ? 'Teks Banner' : collection === 'media' ? 'Keterangan Media' : 'Isi Konten (Markdown)'}</label>
+                  <textarea value={selected.content} onChange={(e) => update({ content: e.target.value })} rows={14} className={`${inputCls} leading-relaxed`} placeholder="Tulis konten di sini..." />
+                </div>
+                {(collection === 'article' || collection === 'page') && (
+                  <>
+                    <div>
+                      <label className={labelCls}>Judul SEO</label>
+                      <input value={selected.seoTitle} onChange={(e) => update({ seoTitle: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Deskripsi SEO</label>
+                      <input value={selected.seoDescription} onChange={(e) => update({ seoDescription: e.target.value })} className={inputCls} />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {showPreview && (
+                <div className="rounded-2xl border border-stone-800 bg-stone-950 p-5">
+                  <div className="text-xs font-black uppercase tracking-wide text-amber-400 mb-3">Pratinjau</div>
+                  <h3 className="text-xl font-bold text-stone-100">{selected.title || '(Tanpa judul)'}</h3>
+                  {selected.excerpt && <p className="text-sm text-stone-400 mt-2">{selected.excerpt}</p>}
+                  {selected.mediaUrl && <p className="text-xs text-stone-500 mt-2 break-all">Media: {selected.mediaUrl}{selected.altText ? ` · ${selected.altText}` : ''}</p>}
+                  <SafeMarkdown className="prose prose-invert max-w-none mt-4 text-sm leading-relaxed">{selected.content || '_Belum ada isi._'}</SafeMarkdown>
+                  {collection === 'banner' && selected.ctaLabel && (
+                    <span className="inline-block mt-4 px-4 py-2 rounded-xl bg-amber-500 text-stone-950 text-sm font-black">{selected.ctaLabel}</span>
+                  )}
+                </div>
+              )}
+
+              {showHistory && (
+                <div className="rounded-2xl border border-stone-800 bg-stone-950 p-4 space-y-2">
+                  <h3 className="font-bold text-stone-100">Riwayat Versi</h3>
+                  {(selected.history || []).length === 0 && <p className="text-sm text-stone-500">Belum ada versi tersimpan.</p>}
+                  {(selected.history || []).map((v) => (
+                    <div key={v.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-stone-800 p-3">
+                      <div className="text-sm text-stone-300">
+                        <strong>{v.action}</strong> · {new Date(v.savedAt).toLocaleString('id-ID')}
+                        <div className="text-xs text-stone-500 truncate">{v.fields?.title || ''}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!selected.id || busy !== ''}
+                        onClick={() => call('restore', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/restore`, {
+                          method: 'POST', body: JSON.stringify({ versionId: v.id }),
+                        }, selected.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-700 text-stone-200 text-xs font-bold hover:bg-stone-800 disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-4 h-4" /> Pulihkan
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button type="button" disabled={busy !== ''} onClick={saveDraft} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-700 text-stone-100 text-sm font-bold hover:bg-stone-800 disabled:opacity-50">
+                  {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Simpan Draf
+                </button>
+                <button type="button" disabled={busy !== ''} onClick={publish} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 text-sm font-black disabled:opacity-50">
+                  {busy === 'publish' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Terbitkan
+                </button>
+                {selected.id && selected.publishedSnapshot && (
+                  <button type="button" disabled={busy !== ''} onClick={() => call('unpublish', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST' }, selected.id)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-yellow-500/15 border border-yellow-500/30 text-yellow-200 text-sm font-bold disabled:opacity-50">
+                    <EyeOff className="w-4 h-4" /> Tarik dari Publik
+                  </button>
+                )}
+                {selected.id && (
+                  <button
+                    type="button"
+                    disabled={busy !== ''}
+                    onClick={() => {
+                      if (!confirm(`Hapus "${selected.title}" dari CMS? Konten terbit juga ditarik dari situs.`)) return;
+                      call('delete', `/api/admin/cms/studio/entry/${encodeURIComponent(selected.id)}`, { method: 'DELETE' })
+                        .then(() => setSelected(null));
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm font-bold disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" /> Hapus
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="rounded-2xl border border-stone-800 bg-stone-900 p-5 text-sm text-stone-400 leading-relaxed">
+        <strong className="text-stone-200">Kenapa bukan Payload asli?</strong>{' '}
+        Payload CMS adalah aplikasi Next.js tersendiri dengan runtime, login admin, skema database, dan media sendiri.
+        Portal Uang berjalan sebagai satu aplikasi Express di Altare, jadi memasang Payload asli berarti proses kedua,
+        reverse proxy, atau pindah framework. CMS terintegrasi ini memberi fungsi yang dibutuhkan Portal Uang di domain
+        yang sama, tetap self-hosted di Supabase, dan tidak menambah biaya. Batasnya: media berupa URL dan teks
+        keterangan, belum unggah berkas biner dan belum editor blok visual seperti Payload.
       </div>
     </div>
   );

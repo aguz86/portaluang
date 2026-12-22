@@ -57,7 +57,7 @@ const ADMIN_NAV = [
   { path: '/admin/posts', label: 'Artikel Blog', icon: <FileText className="w-5 h-5" /> },
   { path: '/admin/faqs', label: 'Manajemen FAQ', icon: <HelpCircle className="w-5 h-5" /> },
   { path: '/admin/content', label: 'Halaman & Panduan', icon: <FileEdit className="w-5 h-5" /> },
-  { path: '/admin/cms', label: 'Payload CMS', icon: <Layers className="w-5 h-5" /> },
+  { path: '/admin/cms', label: 'CMS Terintegrasi', icon: <Layers className="w-5 h-5" /> },
   { path: '/admin/settings', label: 'Pengaturan Sistem', icon: <Settings className="w-5 h-5" /> },
   { path: '/admin/install', label: 'Installer', icon: <Download className="w-5 h-5" /> },
 ];
