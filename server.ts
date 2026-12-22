@@ -84,7 +84,7 @@ import {
 } from './server/adminSecurity';
 import { countRegisteredUsers, registeredUserEmails } from './server/userCount';
 import { parsePagination, paginate } from './server/pagination';
-import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, verifyClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, UserAuthRecord } from './server/userAuth';
+import { normalizeEmail, isValidEmail, getUserAuth, createUserAuth, getLegacyProfile, legacyAccountExists, hashPassword, verifyPassword, issueUserToken, issueClaimToken, parseClaimToken, patchUserAuth, casUserAuth, issueEmailVerifyToken, verifyEmailVerifyToken, checkUserAccess, publicUser, authCanonKey, otpIdentityEmail, UserAuthRecord } from './server/userAuth';
 import { loadSessionSettings, saveSessionSettings } from './server/sessionSettings';
 import { claimTrialOnce, canonicalClaimEmail, getAuthoritativeSubscription, enforceSyncSubscription, claimCouponOnce, couponAlreadyClaimed, releaseCouponClaim, PAID_PLAN_IDS } from './server/subscriptionEnforcement';
 import { initLoginFirewall, checkLoginAttempt, recordLoginFailure, recordLoginSuccess, readLoginAudit, unlockLogin, loginFirewallStatus, sleep as firewallSleep } from './server/loginFirewall';
@@ -1648,8 +1648,11 @@ async function startServer() {
   app.post('/api/admin/track-user', async (req, res) => {
     try {
       const raw = req.body && typeof req.body === 'object' ? req.body : {};
-      const email = String(raw.email || '').trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      // Normalisasi penuh (NFKC/zero-width/titik akhir/IDNA), bukan
+      // trim+lowercase saja: ejaan fullwidth/titik-akhir dulu menulis
+      // baris profil terpisah yang tidak ditemukan pindai legacy.
+      const email = normalizeEmail(raw.email);
+      if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
       // Allowlist: endpoint ini tanpa token admin (dipanggil user login),
@@ -1672,11 +1675,28 @@ async function startServer() {
       }
       const key = 'user_profile_' + email;
       const existingRes = await pool.query('SELECT data FROM app_state WHERE id = $1', [key]);
-      // Profil yang sudah ada hanya boleh diubah pemilik bertoken sah;
-      // tanpa token hanya boleh membuat profil baru (registrasi awal).
+      // Profil yang sudah ada hanya boleh diubah pemilik bertoken sah.
+      let authorized = false;
       if (existingRes.rows.length > 0) {
         const access = await checkUserAccess(pool, req, email);
         if (!access.ok) return res.status(access.status).json({ success: false, code: access.code, error: access.error });
+        authorized = true;
+      } else {
+        const access = await checkUserAccess(pool, req, email);
+        authorized = access.ok;
+        // Tanpa token + belum ada akun kanonis: membuat profil di sini
+        // meracuni legacy korban (profil alias/persis buatan penyerang
+        // membuat register pemilik 409 dan ejaan akun mengikuti
+        // penyerang). Diam-diam sukses tanpa menulis; profil sah
+        // dibuat sesudah register (akun ada) / lewat endpoint bertoken.
+        if (!authorized && !(await canonicalAuthExists(email))) {
+          return res.json({ success: true });
+        }
+      }
+      if (!authorized) {
+        // Frontend pasca-register memanggil tanpa token: hanya data
+        // tampilan dasar; plan/tanggal tidak boleh diklaim penyerang.
+        delete profile.planId; delete profile.createdAt; delete profile.lastLoginAt;
       }
       const existingProfile: any = existingRes.rows.length > 0
         ? (typeof existingRes.rows[0].data === 'string' ? JSON.parse(existingRes.rows[0].data) : existingRes.rows[0].data)
@@ -1699,9 +1719,9 @@ async function startServer() {
 
   app.post('/api/admin/track-login', async (req, res) => {
     try {
-      const email = String(req.body?.email || '').trim().toLowerCase();
+      const email = normalizeEmail(req.body?.email);
       const lastLoginAt = req.body?.lastLoginAt;
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (!isValidEmail(email)) {
         return res.status(400).json({ success: false, error: 'Email tidak valid.' });
       }
       const access = await checkUserAccess(pool, req, email);
@@ -3608,12 +3628,10 @@ async function startServer() {
   // paralel tidak bisa mengevaluasi >5 tebakan sebelum attempts naik.
   // Semua kegagalan (tidak ada/kedaluwarsa/terpakai/salah/limit) sama.
   const OTP_GENERIC_ERROR = 'Kode OTP tidak valid atau sudah kadaluarsa. Silakan minta kode baru.';
-  // Reservasi terikat email+purpose PERSIS record: tebakan lintas
-  // purpose (verify-otp register ke OTP reset korban) atau ejaan alias
-  // dulu ikut menaikkan attempts record bersama, jadi 5 panggilan bisa
-  // membakar OTP sah korban tanpa tahu kodenya. Tebakan ejaan/purpose
-  // lain memang tidak akan pernah cocok digest, jadi tidak mengurangi
-  // jatah tebakan yang sah.
+  // Reservasi terikat identitas OTP+purpose record (Gmail: kanonis,
+  // domain lain: ejaan persis): tebakan lintas purpose atau ejaan
+  // alias non-Gmail dulu ikut menaikkan attempts record bersama, jadi
+  // 5 panggilan bisa membakar OTP sah korban tanpa tahu kodenya.
   const reserveOtpAttempt = async (otpKey: string, email: string, purpose: string): Promise<any | null> => {
     const r = await pool.query(
       `UPDATE app_state SET data = jsonb_set(data, '{attempts}',
@@ -3634,29 +3652,78 @@ async function startServer() {
   // Gmail) dan lintas purpose: kunci lama per email-persis+purpose
   // memberi cooldown/attempts terpisah untuk tiap alias dan untuk
   // register vs reset (akun legacy memenuhi syarat keduanya), jadi
-  // tebakan ke satu inbox berlipat. Digest tetap email persis+purpose,
-  // jadi kode hanya bisa diverifikasi dengan ejaan email+purpose yang
-  // sama seperti saat dikirim; record bersama hanya menyatukan
-  // cooldown, attempts, dan masa berlaku. Kunci lama yatim kedaluwarsa
-  // sendiri <=10 menit.
+  // tebakan ke satu inbox berlipat. Digest memakai identitas OTP
+  // (otpIdentityEmail): ejaan Gmail alias satu identitas, domain lain
+  // ejaan persis. Kunci lama yatim kedaluwarsa sendiri <=10 menit.
   const otpRecordKey = (email: string) => `otp_active_${canonicalClaimEmail(email)}`;
   // Akun alias (+tag/titik Gmail/googlemail) dari akun yang sudah ada
   // tidak boleh daftar lagi / menerima OTP register: cek persis saja
   // dulu meloloskan duplikat alias (trial/kupon memang kanonis, tetapi
   // akun + OTP register ke inbox korban tetap jalan). Pindai id auth
   // sedomain saja (auth sudah kena limiter+firewall), banding kanonis.
+  // Perbaiki indeks kanonis yang menunjuk ejaan yatim/rusak ke ejaan
+  // akun yang terbukti ada. Hanya indeks basi >15 menit yang digeser
+  // (CAS email+createdAt lama): indeks segar bisa jadi reservasi
+  // create yang sedang jalan dan menggesernya membuka duplikat.
+  const repairCanonIndex = async (email: string, spelling: string) => {
+    const row = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]).catch(() => null);
+    const data = typeof row?.rows?.[0]?.data === 'string'
+      ? JSON.parse(row.rows[0].data) : row?.rows?.[0]?.data;
+    if (!data) {
+      // Baris ada tetapi data rusak (parse gagal): INSERT DO NOTHING
+      // tidak memperbaikinya dan resolve alias gagal selamanya walau
+      // akun terbukti ada. CAS baris tanpa email ke ejaan terbukti;
+      // bila baris memang belum ada, INSERT di bawah yang menang.
+      const fixed = await pool.query(
+        `UPDATE app_state SET data = $2, updated_at = NOW()
+         WHERE id = $1 AND COALESCE(data->>'email', '') = '' RETURNING id`,
+        [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true })],
+      ).catch(() => null);
+      if (fixed?.rows?.length) return;
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
+        [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true })],
+      ).catch(() => {});
+      return;
+    }
+    if (data.email && normalizeEmail(data.email) === spelling) return;
+    // Indeks tanpa email / menunjuk inbox kanonis LAIN tidak pernah
+    // reservasi sah untuk kunci ini (reservasi selalu menulis ejaan
+    // yang kanonisnya = kunci): repair langsung via CAS, jangan
+    // tunggu basi dan jangan anggap akun orang lain sebagai bukti.
+    const mismatch = !data.email
+      || canonicalClaimEmail(normalizeEmail(data.email)) !== canonicalClaimEmail(email);
+    if (!mismatch && await getUserAuth(pool, normalizeEmail(data.email))) return;
+    const createdMs = Date.parse(String(data.createdAt || ''));
+    // createdAt masa depan jauh = rusak (reservasi server selalu
+    // sekarang): tanpa ini yatim tidak pernah basi dan alias terkunci
+    // selamanya. Basi normal tetap >15 menit.
+    const stale = !Number.isFinite(createdMs)
+      || Date.now() - createdMs >= 15 * 60_000
+      || createdMs - Date.now() > 15 * 60_000;
+    if (!mismatch && !stale) return;
+    await pool.query(
+      `UPDATE app_state SET data = $2, updated_at = NOW()
+       WHERE id = $1 AND COALESCE(data->>'email', '') = $3
+         AND COALESCE(data->>'createdAt', '') = $4`,
+      [authCanonKey(email), JSON.stringify({ email: spelling, createdAt: new Date().toISOString(), backfill: true }),
+        String(data.email || ''), String(data.createdAt || '')],
+    ).catch(() => {});
+  };
   const canonicalAuthExists = async (email: string): Promise<boolean> => {
     // Indeks kanonis O(1) untuk akun sejak v6 / yang sudah ter-backfill.
     const canonRow = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]);
     const canonData = typeof canonRow.rows?.[0]?.data === 'string'
       ? JSON.parse(canonRow.rows[0].data) : canonRow.rows?.[0]?.data;
-    if (canonData?.email) return true;
+    // Indeks menunjuk ejaan tanpa akun = yatim/rusak, bukan bukti akun
+    // ada: dulu register/OTP alias tertahan selamanya sesudah satu
+    // create gagal DB. Jatuh ke cek persis+pindai; gerbang akhir
+    // tetap createUserAuth (adopsi yatim basi atomik di sana).
+    if (canonData?.email
+      && canonicalClaimEmail(normalizeEmail(canonData.email)) === canonicalClaimEmail(email)
+      && await getUserAuth(pool, normalizeEmail(canonData.email))) return true;
     if (await getUserAuth(pool, email)) {
-      // Backfill indeks akun lama ejaan persis ini.
-      await pool.query(
-        `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
-        [authCanonKey(email), JSON.stringify({ email, createdAt: new Date().toISOString(), backfill: true })],
-      ).catch(() => {});
+      await repairCanonIndex(email, email);
       return true;
     }
     const canon = canonicalClaimEmail(email);
@@ -3665,25 +3732,149 @@ async function startServer() {
     const domain = canon.slice(canon.lastIndexOf('@') + 1);
     const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
     for (const d of domains) {
-      const like = `user_auth_%@${d.replace(/[%_\\]/g, '\\$&')}`;
+      // Underscore prefix wajib di-escape: tanpa escape, baris indeks
+      // user_auth_canon_<kanonis> ikut cocok pola dan menghabiskan
+      // jatah LIMIT 5000 pindai akun pra-v6 (2 baris per akun).
+      const like = `user\\_auth\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
       // Tanpa catch fail-open: error pindai dulu diam-diam meloloskan
       // duplikat alias. LIMIT 5000 tetap batas akun pra-v6 yang belum
       // ter-backfill; indeks kanonis + backfill login menutupnya bertahap.
+      // ILIKE + varian titik akhir domain: baris lama berkunci huruf
+      // besar / user@gmail.com. dulu tidak cocok LIKE peka huruf dan
+      // lolos sebagai duplikat/legacy tak terdeteksi.
       const r = await pool.query(
-        `SELECT id FROM app_state WHERE id LIKE $1 ESCAPE '\\' LIMIT 5000`, [like],
+        `SELECT id FROM app_state WHERE (id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\')
+           AND id NOT ILIKE 'user\\_auth\\_canon\\_%' ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
       );
       for (const row of r.rows || []) {
         const other = String(row.id || '').slice('user_auth_'.length);
         if (other && canonicalClaimEmail(other) === canon) {
-          await pool.query(
-            `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
-            [authCanonKey(email), JSON.stringify({ email: other, createdAt: new Date().toISOString(), backfill: true })],
-          ).catch(() => {});
+          await repairCanonIndex(email, other);
           return true;
         }
       }
     }
     return false;
+  };
+  // Profil legacy ejaan alias: register ejaan lain saat email belum
+  // aktif dulu lolos cek legacy persis, membuat akun alias dan indeks
+  // kanonisnya lalu memblokir pemilik legacy mendaftar ejaan aslinya.
+
+  // Legacy hanya-sync: baris sync berkunci ejaan email itu sendiri
+  // tanpa profil. Pindai profil saja dulu meloloskannya: register
+  // alias membuat akun terpisah dari data sync ejaan lama, reset OTP
+  // benar gagal generik. Kunci lain yang berakhiran domain sama
+  // (user_auth_/otp_/trial_...) kanonisnya tidak pernah sama dengan
+  // email polosnya, jadi saringan kanonis+valid di JS cukup.
+  const legacySyncSpelling = async (email: string): Promise<string | null> => {
+    if (await pool.query(`SELECT id FROM app_state WHERE id = $1`, [email]).then((r: any) => r.rows?.length).catch(() => 0)) return email;
+    const canon = canonicalClaimEmail(email);
+    const domain = canon.slice(canon.lastIndexOf('@') + 1);
+    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
+    for (const d of domains) {
+      const like = `%@${d.replace(/[%_\\]/g, '\\$&')}`;
+      const r = await pool.query(
+        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
+      );
+      for (const row of r.rows || []) {
+        const rawOther = String(row.id || '');
+        const other = normalizeEmail(rawOther);
+        // Kembalikan ejaan mentah baris: pemanggil memigrasikan baris
+        // profil/sync mentah itu ke kunci ternormalisasi.
+        if (other && isValidEmail(other) && canonicalClaimEmail(other) === canon) return rawOther;
+      }
+    }
+    return null;
+  };
+  const canonicalLegacyExists = async (email: string): Promise<boolean> => {
+    if (await legacyAccountExists(pool, email)) return true;
+    const canon = canonicalClaimEmail(email);
+    const domain = canon.slice(canon.lastIndexOf('@') + 1);
+    const domains = domain === 'gmail.com' ? ['gmail.com', 'googlemail.com'] : [domain];
+    for (const d of domains) {
+      const like = `user\\_profile\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
+      const r = await pool.query(
+        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
+      );
+      for (const row of r.rows || []) {
+        const other = String(row.id || '').slice('user_profile_'.length);
+        if (other && canonicalClaimEmail(other) === canon) return true;
+      }
+    }
+    return Boolean(await legacySyncSpelling(email));
+  };
+  // Ejaan akun terdaftar untuk inbox Gmail yang sama (reset/login
+  // ejaan alias): hanya Gmail/googlemail, domain lain ejaan persis
+  // karena +tag bisa mailbox orang lain. Indeks kanonis yang menunjuk.
+  const gmailAccountEmail = async (email: string): Promise<string | null> => {
+    const clean = normalizeEmail(email);
+    const domain = clean.slice(clean.lastIndexOf('@') + 1);
+    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
+    const r = await pool.query(`SELECT data FROM app_state WHERE id = $1`, [authCanonKey(email)]);
+    const data = typeof r.rows?.[0]?.data === 'string'
+      ? JSON.parse(r.rows[0].data) : r.rows?.[0]?.data;
+    const spelling = data?.email ? normalizeEmail(data.email) : '';
+    return spelling && otpIdentityEmail(spelling) === otpIdentityEmail(email) ? spelling : null;
+  };
+  // Resolusi akun Gmail alias termasuk akun pra-v6 yang belum punya
+  // indeks kanonis: indeks saja dulu membuat login/reset ejaan alias
+  // gagal walau kata sandi/OTP benar sampai pemilik login ejaan
+  // persis. canonicalAuthExists memindai + backfill/repair indeks,
+  // lalu indeks dibaca ulang dan ejaannya wajib benar-benar berakun
+  // (indeks yatim tidak lagi dianggap akun).
+  const resolveGmailAccountEmail = async (email: string): Promise<string | null> => {
+    const clean = normalizeEmail(email);
+    const domain = clean.slice(clean.lastIndexOf('@') + 1);
+    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
+    const spelling = await gmailAccountEmail(clean);
+    if (spelling && await getUserAuth(pool, spelling)) return spelling;
+    if (!(await canonicalAuthExists(clean))) return null;
+    const resolved = await gmailAccountEmail(clean);
+    return resolved && await getUserAuth(pool, resolved) ? resolved : null;
+  };
+  // Ejaan profil legacy Gmail yang sama inboxnya: reset/login/register
+  // ejaan lain dulu tidak menemukan profil alias (reset generik gagal
+  // sesudah OTP benar, migrasi login tidak jalan, register membuat
+  // akun ejaan baru dan data sync ejaan lama terpisah). Hanya Gmail:
+  // +tag domain lain bisa mailbox orang lain.
+  const gmailLegacyEmail = async (email: string): Promise<string | null> => {
+    const clean = normalizeEmail(email);
+    const domain = clean.slice(clean.lastIndexOf('@') + 1);
+    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return null;
+    if (await getLegacyProfile(pool, clean)) return clean;
+    const canon = canonicalClaimEmail(clean);
+    for (const d of ['gmail.com', 'googlemail.com']) {
+      const like = `user\\_profile\\_%@${d.replace(/[%_\\]/g, '\\$&')}`;
+      const r = await pool.query(
+        `SELECT id FROM app_state WHERE id ILIKE $1 ESCAPE '\\' OR id ILIKE $2 ESCAPE '\\' LIMIT 5000`, [like, `${like}.`],
+      );
+      for (const row of r.rows || []) {
+        const other = String(row.id || '').slice('user_profile_'.length);
+        if (other && canonicalClaimEmail(other) === canon) return other;
+      }
+    }
+    // Profil tidak ada: ejaan baris sync legacy inbox yang sama.
+    return legacySyncSpelling(clean);
+  };
+  // Akun hasil klaim legacy selalu atas ejaan ternormalisasi, tetapi
+  // baris profil/sync lama bisa berkunci ejaan mentah (huruf besar,
+  // titik akhir domain, fullwidth): salin ke kunci ternormalisasi
+  // bila belum ada agar sync bertoken (kunci ternormalisasi) tidak
+  // terpisah dari data lama. Baris mentah dibiarkan (tidak dihapus:
+  // bila kunci tujuan sudah punya data sendiri, tidak ada yang hilang).
+  const migrateLegacyRowKeys = async (rawEmail: string | null, normalizedEmail: string) => {
+    if (!rawEmail || rawEmail === normalizedEmail) return;
+    for (const [from, to] of [
+      [`user_profile_${rawEmail}`, `user_profile_${normalizedEmail}`],
+      [rawEmail, normalizedEmail],
+    ]) {
+      await pool.query(
+        `INSERT INTO app_state (id, data, updated_at)
+         SELECT $2, data, NOW() FROM app_state WHERE id = $1
+         ON CONFLICT (id) DO NOTHING`,
+        [from, to],
+      ).catch(() => {});
+    }
   };
 
   // API Routes: Auth OTP & Account Verification (FreeResend / SMTP Integrated)
@@ -3723,6 +3914,8 @@ async function startServer() {
       const hasAuth = Boolean(await getUserAuth(pool, cleanEmail));
       const eligible = validPurpose === 'reset_password'
         ? hasAuth || await legacyAccountExists(pool, cleanEmail)
+          || Boolean(await resolveGmailAccountEmail(cleanEmail))
+          || Boolean(await gmailLegacyEmail(cleanEmail))
         : !(await canonicalAuthExists(cleanEmail));
       const genericOtpOk = () => res.json({
         success: true,
@@ -3746,15 +3939,16 @@ async function startServer() {
       if (peekCount >= 5) return genericOtpOk();
       const otpKey = otpRecordKey(cleanEmail);
       const otp = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-      const otpHash = otpDigest(cleanEmail, validPurpose, otp);
+      const otpHash = otpDigest(otpIdentityEmail(cleanEmail), validPurpose, otp);
       const now = Date.now();
       // Cooldown atomik: upsert hanya menang bila lastSentAt sudah lewat
       // 30 detik; request bersamaan tidak bisa bypass / saling menimpa.
-      // Ejaan alias lain tidak boleh menimpa kode yang masih hidup
-      // (belum terpakai/kedaluwarsa/attempts habis): dulu siapa pun bisa
-      // membunuh OTP korban tiap 30 detik dengan minta kode ke ejaan
-      // +tag/titik Gmail inbox yang sama. Ejaan persis sama (termasuk
-      // ganti purpose register<->reset) tetap boleh kirim ulang 30 detik.
+      // Ejaan alias non-Gmail lain tidak boleh menimpa kode yang masih
+      // hidup (belum terpakai/kedaluwarsa/attempts habis). Ejaan Gmail
+      // alias berbagi identitas OTP yang sama (inbox sama terbukti),
+      // jadi kirim ulang ejaan Gmail mana pun sesudah cooldown 30
+      // detik menimpa dan kode barunya sah di ejaan Gmail mana pun;
+      // minta kode ke alias Gmail duluan tidak lagi mengunci korban.
       const reserved = await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
          ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = NOW()
@@ -3765,9 +3959,9 @@ async function startServer() {
              OR COALESCE((app_state.data->>'attempts')::int, 0) >= 5)
          RETURNING id`,
         [otpKey, JSON.stringify({
-          hash: otpHash, email: cleanEmail, purpose: validPurpose,
+          hash: otpHash, email: otpIdentityEmail(cleanEmail), purpose: validPurpose,
           expiresAt: now + 10 * 60 * 1000, lastSentAt: now, attempts: 0, used: false,
-        }), now - 30 * 1000, cleanEmail, now],
+        }), now - 30 * 1000, otpIdentityEmail(cleanEmail), now],
       );
       if (!reserved.rows?.length) {
         // Cooldown = respons generik sama seperti email tak memenuhi
@@ -3846,7 +4040,7 @@ async function startServer() {
       }
 
       const otpKey = otpRecordKey(cleanEmail);
-      const record = await reserveOtpAttempt(otpKey, cleanEmail, validPurpose);
+      const record = await reserveOtpAttempt(otpKey, otpIdentityEmail(cleanEmail), validPurpose);
       if (!record || record.purpose !== validPurpose) {
         // Tebakan tidak terevaluasi (ejaan alias/purpose lain/tidak ada
         // kode/kedaluwarsa/attempts habis) tidak membakar firewall
@@ -3855,7 +4049,7 @@ async function startServer() {
         // otpLimiter IP+kanonis tetap membatasi probing ini.
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
-      const candidateHash = otpDigest(cleanEmail, validPurpose, cleanOtp);
+      const candidateHash = otpDigest(otpIdentityEmail(cleanEmail), validPurpose, cleanOtp);
       const storedHash = String(record.hash || '');
       const isMatch = storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
@@ -3870,7 +4064,10 @@ async function startServer() {
       }
       await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
 
-      return res.json({ success: true, verified: true, claimToken: issueClaimToken(cleanEmail, validPurpose) });
+      // Claim terikat identitas OTP (Gmail: kanonis): verifikasi pakai
+      // ejaan alias lalu daftar pakai ejaan dasar (atau sebaliknya)
+      // dulu ditolak 403 walau OTP benar masuk inbox yang sama.
+      return res.json({ success: true, verified: true, claimToken: issueClaimToken(otpIdentityEmail(cleanEmail), validPurpose) });
     } catch (err: any) {
       console.error('Verify OTP Error:', err);
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan di server.' });
@@ -3896,8 +4093,8 @@ async function startServer() {
         return res.status(fwReset.status).json({ success: false, error: fwReset.error, retryAfterSec: fwReset.retryAfterSec });
       }
       const otpKey = otpRecordKey(cleanEmail);
-      const record = await reserveOtpAttempt(otpKey, cleanEmail, 'reset_password');
-      const candidateHash = otpDigest(cleanEmail, 'reset_password', cleanOtp);
+      const record = await reserveOtpAttempt(otpKey, otpIdentityEmail(cleanEmail), 'reset_password');
+      const candidateHash = otpDigest(otpIdentityEmail(cleanEmail), 'reset_password', cleanOtp);
       const storedHash = String(record?.hash || '');
       const isMatch = Boolean(record) && record.purpose === 'reset_password' && storedHash.length === candidateHash.length
         && crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(storedHash));
@@ -3911,15 +4108,21 @@ async function startServer() {
         }
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
-      const userProfile = await getLegacyProfile(pool, cleanEmail);
-      const existingAuth = await getUserAuth(pool, cleanEmail);
-      if (!existingAuth && !userProfile) {
+      // Reset ejaan alias Gmail: akun/profil dicari di ejaan terdaftar
+      // inbox yang sama; domain lain tetap persis (lihat otpIdentityEmail).
+      const accountEmail = (await getUserAuth(pool, cleanEmail))
+        ? cleanEmail
+        : (await resolveGmailAccountEmail(cleanEmail))
+          || (await gmailLegacyEmail(cleanEmail)) || cleanEmail;
+      const userProfile = await getLegacyProfile(pool, accountEmail);
+      const existingAuth = await getUserAuth(pool, accountEmail);
+      if (!existingAuth && !userProfile && !(await legacyAccountExists(pool, accountEmail))) {
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
       // Profil legacy ejaan alias + akun ejaan dasar sudah ada: reset
       // alias dulu membuat akun kedua. Tolak generik SEBELUM konsumsi
       // agar OTP tidak terbakar untuk jalur yang tidak akan pernah bisa.
-      if (!existingAuth && await canonicalAuthExists(cleanEmail)) {
+      if (!existingAuth && await canonicalAuthExists(accountEmail)) {
         return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
       }
       if (!(await consumeOtp(otpKey, storedHash))) {
@@ -3932,10 +4135,13 @@ async function startServer() {
         [otpKey, storedHash],
       ).catch(() => {});
       await recordLoginSuccess('user', req, canonicalClaimEmail(cleanEmail));
-      const profileOrEmpty = userProfile || { email: cleanEmail };
+      const profileOrEmpty = userProfile || { email: accountEmail };
       const nowIso = new Date().toISOString();
+      // Akun baru atas ejaan ternormalisasi; akun lama tetap ejaan
+      // terdaftarnya (kunci auth mentah tidak digeser diam-diam).
+      const targetEmail = existingAuth ? accountEmail : normalizeEmail(accountEmail);
       const authRecord: UserAuthRecord = existingAuth || {
-        email: cleanEmail,
+        email: targetEmail,
         name: profileOrEmpty.name || '',
         city: profileOrEmpty.city || '',
         passwordHash: '',
@@ -3947,7 +4153,7 @@ async function startServer() {
       };
       if (existingAuth) {
         // CAS: reset bersamaan ganti kata sandi tidak saling menimpa.
-        const nextTv = await casUserAuth(pool, cleanEmail, existingAuth.tokenVersion || 1, {
+        const nextTv = await casUserAuth(pool, accountEmail, existingAuth.tokenVersion || 1, {
           passwordHash: hashPassword(password),
           emailVerified: true,
         });
@@ -3960,20 +4166,27 @@ async function startServer() {
           await unconsumeOtp();
           return res.status(400).json({ success: false, error: OTP_GENERIC_ERROR });
         }
+        await migrateLegacyRowKeys(accountEmail, targetEmail);
       }
       if (userProfile?.passwordHash) {
         // Hapus kunci atomik, bukan upsert seluruh profil basi yang
         // bisa menimpa sync bersamaan (lost-update).
         await pool.query(
           `UPDATE app_state SET data = (data - 'passwordHash') || jsonb_build_object('passwordUpdatedAt', $2::text), updated_at = NOW() WHERE id = $1`,
-          [`user_profile_${cleanEmail}`, nowIso]
+          [`user_profile_${targetEmail}`, nowIso]
         ).catch(() => {});
+        if (targetEmail !== accountEmail) {
+          await pool.query(
+            `UPDATE app_state SET data = (data - 'passwordHash') || jsonb_build_object('passwordUpdatedAt', $2::text), updated_at = NOW() WHERE id = $1`,
+            [`user_profile_${accountEmail}`, nowIso]
+          ).catch(() => {});
+        }
       }
       // Kata sandi baru membatalkan OTP reset/register yang masih pending.
       await pool.query(`DELETE FROM app_state WHERE id IN ($1, $2, $3)`,
-        [otpRecordKey(cleanEmail), `otp_reset_password_${cleanEmail}`, `otp_register_${cleanEmail}`]).catch(() => {});
+        [otpRecordKey(cleanEmail), `otp_reset_password_${accountEmail}`, `otp_register_${accountEmail}`]).catch(() => {});
 
-      sendNotificationEmail('change_pin', cleanEmail, { name: profileOrEmpty.name }, pool).catch(() => {});
+      sendNotificationEmail('change_pin', accountEmail, { name: profileOrEmpty.name }, pool).catch(() => {});
 
       return res.json({ success: true, message: 'Kata sandi berhasil diperbarui.' });
     } catch (err: any) {
@@ -4015,7 +4228,15 @@ async function startServer() {
         return res.status(fw.status).json({ success: false, error: fw.error, retryAfterSec: fw.retryAfterSec });
       }
       const claimToken = String(req.body?.claimToken || '');
-      const claimed = Boolean(claimToken && verifyClaimToken(claimToken, email, 'register'));
+      // Claim sah untuk ejaan persis atau identitas OTP-nya (Gmail
+      // kanonis): OTP/tautan diverifikasi satu ejaan Gmail, daftar
+      // ejaan Gmail lain inbox sama tidak boleh ditolak.
+      const parsedClaim = claimToken
+        ? parseClaimToken(claimToken, email, 'register')
+          || (otpIdentityEmail(email) !== email
+            ? parseClaimToken(claimToken, otpIdentityEmail(email), 'register') : null)
+        : null;
+      const claimed = Boolean(parsedClaim);
       // Bila layanan email aktif, pendaftaran tanpa bukti OTP/tautan
       // verifikasi ditolak SEBELUM cek keberadaan akun: urutan lama
       // (ada akun 409 vs belum ada 403) adalah oracle enumerasi.
@@ -4026,7 +4247,7 @@ async function startServer() {
       if (await canonicalAuthExists(email)) {
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
-      const legacy = await legacyAccountExists(pool, email);
+      const legacy = await canonicalLegacyExists(email);
       if (legacy && !claimed) {
         // Tanpa bukti kepemilikan email, akun lama tidak boleh diambil alih.
         // Selama email/OTP belum jalan, user lama tetap memakai alur lama.
@@ -4039,7 +4260,6 @@ async function startServer() {
       if (claimed) {
         // Claim token sekali pakai: jti dikonsumsi atomik sebelum akun
         // dibuat; replay token yang sama ditolak generik.
-        const parsedClaim = parseClaimToken(claimToken, email, 'register');
         const usedClaim = parsedClaim && await pool.query(
           `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,
           [`claim_used_${parsedClaim.jti}`, JSON.stringify({ email, usedAt: Date.now() })],
@@ -4048,10 +4268,17 @@ async function startServer() {
           return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
         }
       }
-      const profile = legacy ? await getLegacyProfile(pool, email) : null;
+      // Profil legacy ejaan alias Gmail: akun dibuat atas ejaan profil
+      // lama agar data sync berkunci ejaan itu tidak terpisah dari
+      // akun baru; login ejaan lain tetap ter-resolve indeks kanonis.
+      const legacySpelling = legacy
+        ? (await legacyAccountExists(pool, email) ? email : await gmailLegacyEmail(email))
+        : null;
+      const profile = legacySpelling ? await getLegacyProfile(pool, legacySpelling) : null;
+      const accountEmail = normalizeEmail(legacySpelling || email);
       const nowIso = new Date().toISOString();
       const rec: UserAuthRecord = {
-        email,
+        email: accountEmail,
         name: name || profile?.name || '',
         city: city || profile?.city || '',
         passwordHash: hashPassword(password),
@@ -4064,21 +4291,21 @@ async function startServer() {
       };
       if (!(await createUserAuth(pool, rec))) {
         // Kalah race buat akun tidak boleh membakar claim token sah.
-        if (claimed) {
-          const parsedClaim = parseClaimToken(claimToken, email, 'register');
-          if (parsedClaim) await pool.query(`DELETE FROM app_state WHERE id = $1`, [`claim_used_${parsedClaim.jti}`]).catch(() => {});
+        if (claimed && parsedClaim) {
+          await pool.query(`DELETE FROM app_state WHERE id = $1`, [`claim_used_${parsedClaim.jti}`]).catch(() => {});
         }
         return res.status(409).json({ success: false, code: 'registration_unavailable', error: 'Pendaftaran tidak bisa dilanjutkan untuk email ini. Coba masuk atau gunakan lupa kata sandi.' });
       }
+      await migrateLegacyRowKeys(legacySpelling, accountEmail);
       await recordLoginSuccess('user', req, canonicalClaimEmail(email));
-      if (!rec.emailVerified) sendVerifyEmailLink(email, name).catch(() => {});
+      if (!rec.emailVerified) sendVerifyEmailLink(accountEmail, name).catch(() => {});
       const session = await issueSession(rec, true);
       // Trial diklaim di server sekali per email. Paket berbayar TIDAK
       // aktif dari pendaftaran; hanya callback Duitku terverifikasi.
       let subscription: any = null;
       let trialError: string | null = null;
       if (String(req.body?.planId || '') === 'free_trial') {
-        const claim = await claimTrialOnce(pool, email, { name, city });
+        const claim = await claimTrialOnce(pool, accountEmail, { name, city });
         if (claim.ok) subscription = claim.subscription;
         else { subscription = claim.subscription; trialError = 'Uji coba gratis sudah pernah dipakai untuk email ini.'; }
       }
@@ -4104,8 +4331,21 @@ async function startServer() {
       }
       let rec = await getUserAuth(pool, email);
       if (!rec) {
+        // Login ejaan alias Gmail masuk ke akun ejaan terdaftar inbox
+        // yang sama, termasuk akun pra-v6 tanpa indeks kanonis
+        // (resolve memindai + backfill); sesi tetap atas ejaan
+        // terdaftar. Domain lain tidak (lihat otpIdentityEmail).
+        const spelling = await resolveGmailAccountEmail(email);
+        if (spelling) rec = await getUserAuth(pool, spelling);
+      }
+      if (!rec) {
         // Migrasi otomatis hanya bila reset lama pernah menyimpan hash.
-        const profile = await getLegacyProfile(pool, email);
+        // Profil legacy ejaan alias Gmail ikut ditemukan; akun hasil
+        // migrasi atas ejaan profil lama agar data sync tidak pisah.
+        const legacySpelling = (await getLegacyProfile(pool, email))
+          ? email : await gmailLegacyEmail(email);
+        const profile = legacySpelling ? await getLegacyProfile(pool, legacySpelling) : null;
+        const accountEmail = normalizeEmail(legacySpelling || email);
         // Profil legacy ejaan alias tidak boleh migrasi jadi akun kedua
         // bila akun ejaan dasar/alias lain sudah ada (kanonis sama).
         // Cek kanonis sesudah kata sandi terbukti agar pindai DB tidak
@@ -4114,7 +4354,7 @@ async function startServer() {
           && !(await canonicalAuthExists(email))) {
           const nowIso = new Date().toISOString();
           rec = {
-            email,
+            email: accountEmail,
             name: profile.name || '',
             city: profile.city || '',
             passwordHash: hashPassword(password),
@@ -4130,17 +4370,29 @@ async function startServer() {
             // kata sandi terhadapnya di bawah; jangan terbitkan sesi
             // dari record lokal yang tidak tersimpan, jangan hapus
             // hash legacy.
-            rec = await getUserAuth(pool, email);
+            rec = await getUserAuth(pool, accountEmail)
+              || await getUserAuth(pool, email)
+              || await (async () => {
+                const winner = await resolveGmailAccountEmail(email);
+                return winner ? getUserAuth(pool, winner) : null;
+              })();
             if (!rec) {
               const fail = await recordLoginFailure('user', req, canonicalClaimEmail(email), 'unknown_user');
               await firewallSleep(fail.delayMs);
               return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
             }
           } else {
+            await migrateLegacyRowKeys(legacySpelling, accountEmail);
             await pool.query(
               `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
-              [`user_profile_${email}`],
+              [`user_profile_${accountEmail}`],
             ).catch(() => {});
+            if (legacySpelling && legacySpelling !== accountEmail) {
+              await pool.query(
+                `UPDATE app_state SET data = data - 'passwordHash', updated_at = NOW() WHERE id = $1`,
+                [`user_profile_${legacySpelling}`],
+              ).catch(() => {});
+            }
           }
         } else {
           // Samakan respons + waktu scrypt untuk email tak dikenal,
@@ -4160,11 +4412,11 @@ async function startServer() {
         return res.status(401).json({ success: false, error: 'Email atau kata sandi salah.' });
       }
       rec.lastLoginAt = new Date().toISOString();
-      await patchUserAuth(pool, email, { lastLoginAt: rec.lastLoginAt });
+      await patchUserAuth(pool, rec.email, { lastLoginAt: rec.lastLoginAt });
       // Backfill indeks kanonis akun pra-v6 saat login sah.
       await pool.query(
         `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO NOTHING`,
-        [authCanonKey(email), JSON.stringify({ email, createdAt: new Date().toISOString(), backfill: true })],
+        [authCanonKey(rec.email), JSON.stringify({ email: rec.email, createdAt: new Date().toISOString(), backfill: true })],
       ).catch(() => {});
       await recordLoginSuccess('user', req, canonicalClaimEmail(email));
       const session = await issueSession(rec, rememberMe);
@@ -4253,16 +4505,21 @@ async function startServer() {
       );
       if (!used.rows?.length) return generic();
       try {
-        const rec = await getUserAuth(pool, parsed.email);
+        // Akun bisa terdaftar atas ejaan alias Gmail lain dari ejaan
+        // tautan: tandai akun itu, bukan menerbitkan claim seolah
+        // belum ada akun.
+        const spelling = (await getUserAuth(pool, parsed.email))
+          ? parsed.email : await resolveGmailAccountEmail(parsed.email);
+        const rec = spelling ? await getUserAuth(pool, spelling) : null;
         if (rec && !rec.emailVerified) {
-          if (!(await patchUserAuth(pool, parsed.email, { emailVerified: true }))) {
+          if (!(await patchUserAuth(pool, rec.email, { emailVerified: true }))) {
             throw new Error('email_verify_patch_failed');
           }
         }
         return res.json({
           success: true,
           verified: true,
-          email: parsed.email,
+          email: rec?.email || parsed.email,
           // Belum ada akun: bukti kepemilikan email untuk klaim/daftar.
           ...(rec ? {} : { claimToken: issueClaimToken(parsed.email, 'register') }),
         });
@@ -4409,12 +4666,15 @@ async function startServer() {
   });
 
   // API Route: Cloud Sync Fetch
-  const isValidSyncUserId = (id: string) =>
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id) && id.length <= 254;
+  // Kunci baris sync = ejaan ternormalisasi yang sama dengan gerbang
+  // akses: trim+lowercase saja dulu membiarkan user@gmail.com. /
+  // fullwidth lolos gerbang (dinormalisasi di sana) lalu menulis
+  // baris sync terpisah yang tidak ditemukan pindai legacy.
+  const isValidSyncUserId = (id: string) => isValidEmail(id);
 
   app.get('/api/sync/:userId', async (req, res) => {
     try {
-      const userId = String(req.params.userId || '').trim().toLowerCase();
+      const userId = normalizeEmail(req.params.userId);
       if (!isValidSyncUserId(userId)) {
         return res.status(400).json({ success: false, error: 'User ID tidak valid.' });
       }
@@ -4452,7 +4712,7 @@ async function startServer() {
   // API Route: Cloud Sync Save (preserves server-authoritative subscription & compensation records)
   app.post('/api/sync/:userId', async (req, res) => {
     try {
-      const userId = String(req.params.userId || '').trim().toLowerCase();
+      const userId = normalizeEmail(req.params.userId);
       // userId wajib email: mencegah penimpaan baris sistem app_state
       // (global_settings, admin_auth_credentials, coupons, dll).
       if (!isValidSyncUserId(userId)) {
@@ -6075,6 +6335,24 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
         await releaseCreationLock();
         return res.status(reservation.status || 409).json({ success: false, code: reservation.code, error: reservation.error });
       }
+      // The quote above and this reservation are separate reads (pending
+      // check + live channel fetch sit between them): an admin price/
+      // discount/duration edit in between must not issue an invoice at
+      // the stale snapshot while consuming current stock. The locked
+      // reservation re-quote is authoritative; any drift releases the
+      // hold and asks the buyer to reload instead of silently charging
+      // the old (or overcharging the new) amount.
+      if (reservation.plan?.id !== quote.plan.id || reservation.price !== quote.price
+        || reservation.discount !== quote.discount || (reservation.bonusDays || 0) !== (quote.bonusDays || 0)
+        || reservation.plan?.durationDays !== quote.plan.durationDays
+        || (reservation.coupon?.code || '') !== (quote.coupon?.code || '')) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
+        await releaseCreationLock();
+        return res.status(409).json({
+          success: false, code: 'amount_mismatch',
+          error: 'Harga atau kupon baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
+        });
+      }
       reservedOrderId = merchantOrderId;
 
       // Compute MD5 signature for Duitku Inquiry: MD5(merchantCode + merchantOrderId + paymentAmount + apiKey)
@@ -6566,6 +6844,20 @@ Berikan panduan pelunasan langkah demi langkah yang jelas dengan simulasi matema
       // pending invoice) must not burn the buyer's one free-coupon claim.
       const freeReservation: any = await reserveCheckout(pool, { planId, couponCode: cleanVoucher, email: cleanEmail, merchantOrderId });
       if (!freeReservation.ok) return res.status(freeReservation.status || 409).json({ success: false, code: freeReservation.code, error: freeReservation.error });
+      // Same quote->reserve drift guard as paid checkout: if admin cut
+      // the discount below 100% (or raised the price) after the free
+      // quote, this must not still activate at Rp0 from the stale quote.
+      if (freeReservation.plan?.id !== freeQuote.plan.id || freeReservation.price !== freeQuote.price
+        || freeReservation.discount !== freeQuote.discount
+        || (freeReservation.bonusDays || 0) !== (freeQuote.bonusDays || 0)
+        || freeReservation.plan?.durationDays !== freeQuote.plan.durationDays
+        || freeReservation.total !== 0 || freeReservation.discount < freeReservation.price) {
+        await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
+        return res.status(409).json({
+          success: false, code: 'amount_mismatch',
+          error: 'Harga atau kupon baru saja berubah. Muat ulang halaman pembayaran, lalu coba lagi.',
+        });
+      }
       if (!(await claimCouponOnce(pool, cleanEmail, cleanVoucher))) {
         await releaseCheckoutReservation(pool, merchantOrderId).catch(() => {});
         return res.status(409).json({ success: false, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' });

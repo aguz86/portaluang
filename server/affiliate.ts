@@ -122,12 +122,15 @@ const audit = (store: Store, action: string, actor: string, detail: string) =>
 // boleh menentukan komisi hidup lagi.
 const normalizeCancelReason = (reason: any): string => {
   const r = String(reason || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  if (['payment_failed', 'failed', 'failure', 'expired', 'payment_expired'].includes(r)) return 'payment_failed';
+  if (['payment_failed', 'failed', 'failure', 'fail', 'payment_fail', 'declined', 'denied', 'expired', 'payment_expired', '02'].includes(r)) return 'payment_failed';
   if (['charge_back', 'chargeback'].includes(r)) return 'chargeback';
   if (['refund', 'refunded'].includes(r)) return 'refund';
   if (['admin', 'admin_cancel', 'admin_canceled', 'admin_cancelled'].includes(r)) return 'admin_cancelled';
   return r || 'unknown_cancelled';
 };
+const commissionStatus = (c: any) => String(c?.status || '').trim().toLowerCase();
+const cancelReasonStrength = (reason: string) =>
+  reason === 'payment_failed' ? 0 : reason === 'unknown_cancelled' ? 1 : 2;
 const sameOrderId = (a: any, b: any) => String(a || '').trim() === String(b || '').trim() && Boolean(String(a || '').trim());
 const tombstoneOrderId = (entry: any) =>
   (typeof entry === 'string' ? entry : String(entry?.merchantOrderId || '')).trim();
@@ -136,9 +139,6 @@ const tombstoneReason = (entry: any) =>
 const findTombstone = (store: Store, merchantOrderId: string) =>
   (store.cancelledCommissionOrders || []).find((e: any) => sameOrderId(tombstoneOrderId(e), merchantOrderId));
 const hasTombstone = (store: Store, merchantOrderId: string) => Boolean(findTombstone(store, merchantOrderId));
-const hasNonRevivableTombstone = (store: Store, merchantOrderId: string) =>
-  (store.cancelledCommissionOrders || []).some((e: any) =>
-    sameOrderId(tombstoneOrderId(e), merchantOrderId) && tombstoneReason(e) !== 'payment_failed');
 // Satukan duplikat per order dengan alasan terkuat: non-revivable menang
 // atas payment_failed, alasan non-revivable tidak pernah diturunkan.
 const dedupeTombstones = (store: Store): boolean => {
@@ -151,7 +151,7 @@ const dedupeTombstones = (store: Store): boolean => {
     const existing = byId.get(id);
     if (!existing) { byId.set(id, normalized); if (entry !== normalized && (typeof entry === 'string' || entry.merchantOrderId !== id || entry.reason !== normalized.reason)) changed = true; continue; }
     changed = true;
-    if (existing.reason === 'payment_failed' && normalized.reason !== 'payment_failed') byId.set(id, normalized);
+    if (cancelReasonStrength(normalized.reason) > cancelReasonStrength(existing.reason)) byId.set(id, normalized);
   }
   const deduped = [...byId.values()];
   if (deduped.length !== (store.cancelledCommissionOrders || []).length) changed = true;
@@ -183,20 +183,46 @@ const upsertTombstone = (store: Store, merchantOrderId: string, reason: string):
     return true;
   }
   const existingReason = tombstoneReason(store.cancelledCommissionOrders[idx]);
-  // Upgrade alasan: FAILED dulu lalu refund/chargeback/admin sebelum
+  // Upgrade alasan (termasuk unknown_cancelled -> alasan spesifik agar
+  // audit jujur): FAILED dulu lalu refund/chargeback/admin sebelum
   // SUCCESS telat tiba harus mengunci revival. Sebaliknya alasan
   // non-revivable tidak pernah diturunkan jadi payment_failed.
-  if (existingReason === 'payment_failed' && normalizedReason !== 'payment_failed') {
+  if (cancelReasonStrength(normalizedReason) > cancelReasonStrength(existingReason)) {
     store.cancelledCommissionOrders[idx] = { merchantOrderId: id, reason: normalizedReason, at: new Date().toISOString() };
     return true;
   }
   return changed;
 };
+// Tanggal legacy bisa epoch ms/detik (angka atau string numerik):
+// new Date("1735689600000") invalid dan new Date(1735689600) = 1970,
+// keduanya membuat masa tahan fail-closed selamanya / basis epoch.
+const parseDateMs = (v: any): number => {
+  if (typeof v === 'number' || (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()))) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return NaN;
+    return n < 1e11 ? n * 1000 : n; // detik -> ms
+  }
+  return new Date(v).getTime();
+};
+const validPaidMs = (tx: any): number => {
+  const nowMs = Date.now();
+  const paidMs = parseDateMs(tx?.paidAt);
+  const invoiceMs = parseDateMs(tx?.createdAt);
+  // Pembayaran tidak bisa mendahului invoice dibuat: paidAt yang jauh
+  // lebih tua dari createdAt invoice adalah backdating/rusak, masa
+  // tahan dihitung dari yang lebih baru. paidAt epoch/sebelum 2020
+  // atau masa depan jauh tidak dipercaya.
+  let base = Number.isFinite(paidMs) && paidMs >= Date.UTC(2020,0,1) && paidMs <= nowMs + 5*60000 ? paidMs : NaN;
+  if (Number.isFinite(invoiceMs) && invoiceMs >= Date.UTC(2020,0,1) && invoiceMs <= nowMs + 5*60000)
+    base = Number.isFinite(base) ? Math.max(base, invoiceMs) : invoiceMs;
+  return Number.isFinite(base) ? base : nowMs;
+};
+
 // Revival SUCCESS telat: hanya bila SEMUA tombstone order ini
 // payment_failed dan tidak ada baris cancelled beralasan lain/tanpa
 // alasan (batal admin format lama). Mengembalikan true bila tombstone
 // dicabut (pemanggil wajib save:true agar tidak dibuang mutateStore).
-const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
+export const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
   if (String(tx?.status || '').trim().toUpperCase() !== 'SUCCESS') return false;
   const id = String(tx?.merchantOrderId || '').trim();
   if (!id) return false;
@@ -204,18 +230,114 @@ const reviveLateSuccessCommission = (store: Store, tx: any): boolean => {
     .filter((e: any) => sameOrderId(tombstoneOrderId(e), id));
   if (!tombstones.length || tombstones.some((e: any) => tombstoneReason(e) !== 'payment_failed')) return false;
   if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, id)
-      && c.status === 'cancelled' && normalizeCancelReason(c.cancelReason) !== 'payment_failed')) return false;
+      && commissionStatus(c) === 'cancelled' && normalizeCancelReason(c.cancelReason) !== 'payment_failed')) return false;
   store.cancelledCommissionOrders = (store.cancelledCommissionOrders || [])
     .filter((e: any) => !sameOrderId(tombstoneOrderId(e), id));
+  // Masa tahan revival dihitung dari pembayaran terverifikasi yang
+  // menghidupkan komisi ini, bukan createdAt baris lama: baris legacy
+  // createdAt/availableAt lampau (atau backdated) dulu langsung
+  // available begitu revival, melewati 14 hari sejak uang benar-benar
+  // lunas. Basis tidak pernah mundur dari createdAt sah yang ada.
+  const paidBaseMs = validPaidMs(tx);
   for (const c of store.commissions) {
-    if (sameOrderId(c.merchantOrderId, id) && c.status === 'cancelled' && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
-      c.status = c.cancelledFrom === 'flagged' ? 'flagged' : 'pending';
+    if (sameOrderId(c.merchantOrderId, id) && commissionStatus(c) === 'cancelled' && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
+      c.status = String(c.cancelledFrom || '').trim().toLowerCase() === 'flagged' ? 'flagged' : 'pending';
+      c.merchantOrderId = id;
+      const createdMs = parseDateMs(c.createdAt);
+      // createdAt masa depan jauh (korup/backdated ke depan) tidak
+      // dipercaya: dulu baseMs ikut ke tahun 9999, komisi revival
+      // pending selamanya karena commissionCreatedMs menolaknya.
+      const baseMs = Number.isFinite(createdMs) && createdMs >= Date.UTC(2020,0,1)
+          && createdMs <= Date.now() + 5 * 60000
+        ? Math.max(createdMs, paidBaseMs) : paidBaseMs;
+      c.createdAt = new Date(baseMs).toISOString();
+      const availableMs = parseDateMs(c.availableAt);
+      const minAvailableMs = baseMs + AFFILIATE_HOLD_DAYS * 86400000;
+      c.availableAt = new Date(Number.isFinite(availableMs)
+        ? Math.min(Math.max(availableMs, minAvailableMs), baseMs + 365 * 86400000)
+        : minAvailableMs).toISOString();
       delete c.cancelReason; delete c.cancelledFrom;
     }
   }
   audit(store, 'commission_revived_late_success', 'system', id);
   return true;
 };
+
+// Guard release admin lapis 10. Tombstone saja tidak cukup untuk data
+// lama: baris saudara cancelled refund/admin/payment_failed bisa ada
+// tanpa tombstone (tombstone ter-prune/format lama), dan melepas baris
+// pending/flagged duplikatnya membuat komisi pembayaran yang sudah
+// dibatalkan bisa dicairkan. Pengecualian hanya duplicate_commission:
+// baris itu memang dibatalkan karena baris lain order yang sama dipilih.
+// Release juga tidak boleh menghidupkan baris tanpa order, afiliator
+// hilang/ditangguhkan, komisi ke diri sendiri, atau nominal rusak/
+// melebihi 30% pembayaran (baris legacy/korup bisa menggelembungkan
+// saldo atau membuat available NaN).
+// Kanonis untuk deteksi komisi ke diri sendiri: alias Gmail/googlemail
+// (titik +tag) dan +tag domain lain adalah inbox yang sama, jadi
+// buyer u.ser+promo@gmail.com untuk afiliator user@gmail.com tetap self.
+const canonicalMoneyEmail = (v: any) => {
+  const email = String(v || '').trim().toLowerCase().replace(/\.$/, '');
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return email;
+  let local = email.slice(0, at).split('+')[0];
+  let domain = email.slice(at + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (domain === 'gmail.com') local = local.replace(/\./g, '');
+  return `${local}@${domain}`;
+};
+
+export function adminCommissionReleaseBlock(store: Store, c: any): string | null {
+  const orderId = String(c?.merchantOrderId || '').trim();
+  if (!orderId) return 'missing_order';
+  if (hasTombstone(store, orderId)) return 'tombstoned';
+  const affiliateEmail = String(c?.affiliateEmail || '').trim().toLowerCase();
+  const affiliateMatches = Object.values(store.affiliates || {})
+    .filter((a: any) => String(a?.email || '').trim().toLowerCase() === affiliateEmail);
+  if (!affiliateEmail || !affiliateMatches.length) return 'affiliate_missing';
+  // Duplikat record afiliator email sama (status/kode beda) ambigu:
+  // find() pertama bisa memilih record aktif padahal record sahnya
+  // ditangguhkan, atau saldo masuk ke kode JargonPayment yang salah.
+  if (affiliateMatches.length > 1) return 'affiliate_ambiguous';
+  const affiliate: any = affiliateMatches[0];
+  if (String(affiliate.status || '').trim().toLowerCase() !== 'active') return 'affiliate_not_active';
+  const buyerEmail = String(c?.buyerEmail || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)
+      || canonicalMoneyEmail(buyerEmail) === canonicalMoneyEmail(affiliateEmail)) return 'self_or_missing_buyer';
+  // Komisi HANYA level 1 dan hanya paket berbayar: baris legacy level 2
+  // atau trial yang ter-flagged tidak boleh dihidupkan admin.
+  const level = c?.level == null ? 1 : Number(c.level);
+  const planId = String(c?.planId || '').trim().toLowerCase();
+  if (level !== 1 || !planId || ['free_trial', 'trial', 'free'].includes(planId)) return 'invalid_plan_or_level';
+  // Atribusi first-touch adalah sumber kebenaran penerima komisi. Bila
+  // atribusi pembeli ada tetapi menunjuk afiliator lain, baris ini
+  // (legacy/korup) tidak boleh dilepas ke afiliator yang salah.
+  const attribution = Object.entries(store.attributions || {})
+    .find(([buyer]) => canonicalMoneyEmail(buyer) === canonicalMoneyEmail(buyerEmail))?.[1] as any;
+  if (attribution && canonicalMoneyEmail(attribution.affiliateEmail) !== canonicalMoneyEmail(affiliateEmail))
+    return 'attribution_mismatch';
+  const amount = Number(c?.amount);
+  const commission = Number(c?.commission);
+  const rate = Number(c?.rate);
+  const effectiveRate = Number.isFinite(rate) && rate > 0 ? rate : AFFILIATE_COMMISSION_RATE;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000
+      || !Number.isFinite(commission) || commission <= 0
+      || effectiveRate > AFFILIATE_COMMISSION_RATE
+      || commission > Math.floor(amount * effectiveRate)) return 'invalid_amount';
+  const blockedSibling = (store.commissions || []).some((row: any) =>
+    row !== c && sameOrderId(row?.merchantOrderId, orderId)
+    && commissionStatus(row) === 'cancelled'
+    && normalizeCancelReason(row?.cancelReason) !== 'duplicate_commission');
+  if (blockedSibling) return 'cancelled_sibling';
+  // Saudara yang sudah paid/approved/available/transferred (status
+  // legacy di luar pending/flagged/cancelled) berarti order ini sudah
+  // menghasilkan komisi hidup; melepas baris kedua = dobel bayar.
+  const paidSibling = (store.commissions || []).some((row: any) =>
+    row !== c && sameOrderId(row?.merchantOrderId, orderId)
+    && !['pending', 'flagged', 'cancelled'].includes(commissionStatus(row)));
+  if (paidSibling) return 'paid_sibling';
+  return null;
+}
 
 export const maskEmail = (email: string) => {
   const [u, d] = String(email || '').split('@');
@@ -267,16 +389,45 @@ export const isValidJargonPaymentId = (v: string) =>
 const codeTaken = (store: Store, code: string, exceptEmail = '') =>
   Object.values(store.affiliates).some((a: any) =>
     a.email !== exceptEmail && (a.code === code || a.jargonPaymentId === code));
-const commissionState = (c: any) =>
-  c.status === 'pending' && new Date(c.availableAt).getTime() <= Date.now() ? 'available' : c.status;
+// Masa tahan 14 hari wajib dijaga di SEMUA jalur baca saldo, bukan hanya
+// release admin (lapis 11): baris pending legacy dengan availableAt epoch/
+// dimundurkan, atau status tersimpan 'available', dulu langsung terhitung
+// tersedia dan bisa dicairkan sebelum masa tahan. Tanggal tersedia efektif
+// = maksimum(availableAt, createdAt+14 hari). createdAt rusak/epoch/masa
+// depan jauh tidak dipercaya: baris tetap pending (fail-closed) sampai
+// admin me-release-nya, yang menormalkan createdAt/availableAt. availableAt
+// korup jauh di masa depan dibatasi createdAt+365 hari agar komisi sah
+// tidak terkunci selamanya.
+const COMMISSION_EPOCH_FLOOR_MS = Date.UTC(2020, 0, 1);
+export const commissionCreatedMs = (c: any): number | null => {
+  const ms = parseDateMs(c?.createdAt);
+  return Number.isFinite(ms) && ms >= COMMISSION_EPOCH_FLOOR_MS && ms <= Date.now() + 5 * 60000 ? ms : null;
+};
+export const commissionEffectiveAvailableMs = (c: any): number | null => {
+  const createdMs = commissionCreatedMs(c);
+  if (createdMs == null) return null;
+  const minMs = createdMs + AFFILIATE_HOLD_DAYS * 86400000;
+  const availableMs = parseDateMs(c?.availableAt);
+  const effective = Number.isFinite(availableMs) ? Math.max(minMs, availableMs) : minMs;
+  return Math.min(effective, createdMs + 365 * 86400000);
+};
+export const commissionState = (c: any) => {
+  const status = commissionStatus(c);
+  if (status !== 'pending' && status !== 'available') return status;
+  const effectiveMs = commissionEffectiveAvailableMs(c);
+  return effectiveMs != null && effectiveMs <= Date.now() ? 'available' : 'pending';
+};
 
 // Status transfer pencairan: pending (menunggu keputusan admin) ->
 // approved + awaiting_transfer (disetujui, admin belum mentransfer saldo
 // JargonPayment) -> transferred (sudah ditransfer manual) / transfer_failed
 // (gagal, admin bisa tandai ulang setelah mencoba lagi). Data lama yang
 // approved tanpa transferStatus dianggap sudah ditransfer (perilaku lama).
+export const payoutStatus = (p: any) => String(p?.status || '').trim().toLowerCase();
 export const payoutTransferStatus = (p: any) =>
-  p.status === 'approved' ? (p.transferStatus || 'transferred') : p.status;
+  payoutStatus(p) === 'approved'
+    ? (String(p?.transferStatus || '').trim().toLowerCase() || 'transferred')
+    : payoutStatus(p);
 
 // Privasi admin: respons admin hanya field yang perlu untuk approval/transfer.
 // idempotencyKey dan field internal lain tidak pernah ikut terkirim.
@@ -287,25 +438,122 @@ const publicPayout = (p: any) => ({
   transferReference: p.transferReference || '', transferNote: p.transferNote || '',
   transferUpdatedAt: p.transferUpdatedAt, transferredAt: p.transferredAt,
 });
-const publicCommission = (c: any) => ({
-  id: c.id, merchantOrderId: c.merchantOrderId,
-  affiliateEmail: maskEmail(c.affiliateEmail), buyerEmail: maskEmail(c.buyerEmail),
-  planId: c.planId, amount: c.amount, rate: c.rate, commission: c.commission,
-  status: commissionState(c), level: c.level || 1, isRenewal: Boolean(c.isRenewal),
-  createdAt: c.createdAt, availableAt: c.availableAt,
-});
+const publicCommission = (c: any) => {
+  const effectiveMs = commissionEffectiveAvailableMs(c);
+  return {
+    id: c.id, merchantOrderId: c.merchantOrderId,
+    affiliateEmail: maskEmail(c.affiliateEmail), buyerEmail: maskEmail(c.buyerEmail),
+    planId: c.planId, amount: c.amount, rate: c.rate, commission: c.commission,
+    status: commissionState(c), level: c.level || 1, isRenewal: Boolean(c.isRenewal),
+    createdAt: c.createdAt,
+    // Tanggal tampil = tanggal efektif masa tahan, bukan availableAt
+    // legacy epoch/dimundurkan yang menyesatkan admin/afiliator.
+    availableAt: effectiveMs != null ? new Date(effectiveMs).toISOString() : c.availableAt,
+  };
+};
+
+// Baris komisi yang boleh masuk saldo: sama ketatnya dengan guard release
+// admin. Baris pending legacy tidak pernah melewati release, jadi tanpa
+// cek ini komisi level 2/trial/self/nominal menggelembung/NaN/atribusi
+// beda/tombstone tetap terhitung tersedia dan bisa dicairkan. Nominal
+// NaN dulu juga meracuni available jadi NaN sehingga cek
+// `amount > available` selalu false (pencairan lolos tanpa saldo).
+const balanceCommissionValue = (store: Store, c: any, email: string): number | null => {
+  const orderId = String(c?.merchantOrderId || '').trim();
+  if (!orderId || hasTombstone(store, orderId)) return null;
+  const affiliateEmail = String(c?.affiliateEmail || '').trim().toLowerCase();
+  if (!affiliateEmail || affiliateEmail !== String(email || '').trim().toLowerCase()) return null;
+  const buyerEmail = String(c?.buyerEmail || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)
+      || canonicalMoneyEmail(buyerEmail) === canonicalMoneyEmail(affiliateEmail)) return null;
+  const level = c?.level == null ? 1 : Number(c.level);
+  const planId = String(c?.planId || '').trim().toLowerCase();
+  if (level !== 1 || !planId || ['free_trial', 'trial', 'free'].includes(planId)) return null;
+  const attribution = Object.entries(store.attributions || {})
+    .find(([buyer]) => canonicalMoneyEmail(buyer) === canonicalMoneyEmail(buyerEmail))?.[1] as any;
+  if (attribution && canonicalMoneyEmail(attribution.affiliateEmail) !== canonicalMoneyEmail(affiliateEmail)) return null;
+  const amount = Number(c?.amount);
+  const commission = Number(c?.commission);
+  const rate = Number(c?.rate);
+  const effectiveRate = Number.isFinite(rate) && rate > 0 ? rate : AFFILIATE_COMMISSION_RATE;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000
+      || !Number.isFinite(commission) || commission <= 0
+      || effectiveRate > AFFILIATE_COMMISSION_RATE
+      || commission > Math.floor(amount * effectiveRate)) return null;
+  const blockedSibling = (store.commissions || []).some((row: any) =>
+    row !== c && sameOrderId(row?.merchantOrderId, orderId)
+    && ((commissionStatus(row) === 'cancelled'
+      && normalizeCancelReason(row?.cancelReason) !== 'duplicate_commission')
+      || commissionStatus(row) === 'flagged'
+      // Duplikat pending/available order sama milik afiliator LAIN
+      // (mis. dua baris cancelled revival ke afiliator berbeda):
+      // keduanya dulu terhitung tersedia = dobel bayar satu order.
+      // Fail-closed dua-duanya sampai admin membatalkan yang salah.
+      || (['pending', 'available'].includes(commissionStatus(row))
+        && canonicalMoneyEmail(row?.affiliateEmail) !== canonicalMoneyEmail(affiliateEmail))
+      || !['pending', 'flagged', 'cancelled', 'available'].includes(commissionStatus(row))));
+  if (blockedSibling) return null;
+  return Math.floor(commission);
+};
 
 export function affiliateBalances(store: Store, email: string) {
   let pending = 0, available = 0, paid = 0, awaitingTransfer = 0;
-  for (const c of store.commissions.filter((x) => x.affiliateEmail === email)) {
+  // Satu order hanya boleh menyumbang satu komisi ke saldo: duplikat
+  // pending legacy order yang sama dulu terhitung semua (dobel bayar
+  // tanpa release admin). Ambil nominal terkecil dan status paling
+  // konservatif (tersedia hanya bila semua duplikat sudah lewat tahan).
+  const byOrder = new Map<string, { value: number | null; available: boolean }>();
+  for (const c of store.commissions || []) {
     const s = commissionState(c);
-    if (s === 'pending') pending += c.commission;
-    else if (s === 'available') available += c.commission;
+    if (s !== 'pending' && s !== 'available') continue;
+    if (String(c?.affiliateEmail || '').trim().toLowerCase() !== String(email || '').trim().toLowerCase()) continue;
+    const orderId = String(c.merchantOrderId || '').trim();
+    if (!orderId) continue;
+    // Masa tahan order ditentukan SEMUA baris pending/available order
+    // itu, termasuk duplikat yang nominalnya tidak sah: dulu duplikat
+    // invalid dilewati, jadi baris sah langsung available walau
+    // duplikatnya masih dalam masa tahan pembayaran yang sama.
+    const existing = byOrder.get(orderId) || { value: null, available: true };
+    existing.available = existing.available && s === 'available';
+    const value = balanceCommissionValue(store, c, email);
+    if (value != null) existing.value = existing.value == null ? value : Math.min(existing.value, value);
+    byOrder.set(orderId, existing);
   }
-  for (const p of store.payouts.filter((x) => x.affiliateEmail === email)) {
-    if (p.status === 'pending' || p.status === 'approved') available -= p.amount;
-    if (p.status === 'approved' && payoutTransferStatus(p) === 'transferred') paid += p.amount;
-    if (p.status === 'approved' && payoutTransferStatus(p) !== 'transferred') awaitingTransfer += p.amount;
+  for (const entry of byOrder.values()) {
+    if (entry.value == null) continue;
+    if (entry.available) available += entry.value;
+    else pending += entry.value;
+  }
+  const ownerEmail = String(email || '').trim().toLowerCase();
+  // Pencairan duplikat legacy (id sama atau idempotencyKey sama) hanya
+  // mengurangi saldo sekali, nominal terbesar yang konservatif: dulu
+  // retry yang tersimpan dobel mengunci saldo dua kali / defisit palsu.
+  const payoutByKey = new Map<string, { value: number; status: string; transfer: string }>();
+  let payoutSeq = 0;
+  for (const p of store.payouts || []) {
+    if (String(p?.affiliateEmail || '').trim().toLowerCase() !== ownerEmail) continue;
+    const amount = Number(p?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const value = Math.floor(amount);
+    const status = payoutStatus(p);
+    const transfer = payoutTransferStatus(p);
+    const idem = String(p?.idempotencyKey || '').trim();
+    const pid = String(p?.id || '').trim();
+    const key = idem ? `idem:${idem}` : pid ? `id:${pid}` : `row:${payoutSeq++}`;
+    const existing = payoutByKey.get(key);
+    if (!existing) payoutByKey.set(key, { value, status, transfer });
+    else {
+      existing.value = Math.max(existing.value, value);
+      // Status paling mengikat menang: approved > pending > lainnya.
+      const rank = (x: string) => x === 'approved' ? 2 : x === 'pending' ? 1 : 0;
+      if (rank(status) > rank(existing.status)) { existing.status = status; existing.transfer = transfer; }
+      else if (status === 'approved' && transfer === 'transferred') existing.transfer = transfer;
+    }
+  }
+  for (const entry of payoutByKey.values()) {
+    if (entry.status === 'pending' || entry.status === 'approved') available -= entry.value;
+    if (entry.status === 'approved' && entry.transfer === 'transferred') paid += entry.value;
+    if (entry.status === 'approved' && entry.transfer !== 'transferred') awaitingTransfer += entry.value;
   }
   // Defisit = komisi dibatalkan (refund) setelah dipakai pencairan: tercatat
   // sebagai utang saldo, pencairan baru ditahan sampai tertutup komisi baru.
@@ -367,20 +615,32 @@ export function simulateAffiliateLevel1(input: {
 // processAffiliateCommissionOutbox, jadi komisi tidak hilang diam-diam
 // hanya karena error sesaat. Komisi dobel tetap mustahil: cek
 // merchantOrderId di dalam mutasi yang sama dengan pembuatan komisi.
+// Snapshot outbox WAJIB membawa createdAt invoice, bukan hanya paidAt:
+// validPaidMs memakai createdAt sebagai lantai anti-backdating paidAt.
+// Snapshot lama membuangnya, jadi retry outbox (afiliator sempat
+// suspended) menerima paidAt yang mendahului invoice dibuat dan komisi
+// langsung available melewati masa tahan 14 hari.
+const commissionTxSnapshot = (tx: any, buyer: string, code?: string) => ({
+  merchantOrderId: String(tx.merchantOrderId || '').trim(), email: buyer, planId: tx.planId,
+  paidAt: tx.paidAt || undefined, createdAt: tx.createdAt || undefined,
+  amount: Math.round(Number(tx.amount)),
+  affiliateCode: code || tx.affiliateCode || undefined, status: tx.status || undefined,
+});
 async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
   const buyer = String(tx.email || tx.userId || '').toLowerCase().trim();
   await mutateStore(pool, (store) => {
-    const prevEntry = (store.commissionOutbox || []).find((o: any) => o.merchantOrderId === tx.merchantOrderId);
+    const orderId = String(tx.merchantOrderId || '').trim();
+    const prevEntry = (store.commissionOutbox || []).find((o: any) => sameOrderId(o.merchantOrderId, orderId));
     const prevAttempts = Number(prevEntry?.attempts) || 0;
-    store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => o.merchantOrderId !== tx.merchantOrderId);
+    store.commissionOutbox = (store.commissionOutbox || []).filter((o: any) => !sameOrderId(o.merchantOrderId, orderId));
     // SUCCESS telat yang masuk lewat retry outbox (bukan record baru):
     // hidupkan komisi cancelled payment_failed + cabut tombstone di
     // mutasi yang sama. Tombstone refund/chargeback/admin tetap mengunci
     // (helper memeriksa alasan, bukan sekadar keberadaan tombstone).
     reviveLateSuccessCommission(store, tx);
-    if (hasTombstone(store, tx.merchantOrderId))
+    if (hasTombstone(store, orderId))
       return { save: true, value: null }; // pembayaran dibatalkan/gagal: komisi tidak boleh hidup lagi dari retry
-    if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId))
+    if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, orderId)))
       return { save: true, value: null }; // idempotent, antrean dibersihkan (revival di atas ikut tersimpan: save:true)
     const attr = store.attributions[buyer];
     const code = String(attr?.code || tx.affiliateCode || '').toUpperCase(); // first-touch menang, perpanjangan tidak bisa dibajak kode lain
@@ -390,8 +650,8 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
     // tidak berhak komisi pembayaran itu (retry outbox afiliator
     // suspended bisa berhari-hari: jendela backdating). Kode yang
     // memang tersimpan di transaksi saat checkout tetap sah.
-    const paidAtCheck = new Date(tx.paidAt || tx.createdAt || 0).getTime();
-    const attrFirstAt = new Date(attr?.firstAt || 0).getTime();
+    const paidAtCheck = validPaidMs(tx);
+    const attrFirstAt = parseDateMs(attr?.firstAt);
     if (attr && attr.code === code && String(tx.affiliateCode || '').toUpperCase() !== code
         && Number.isFinite(paidAtCheck) && paidAtCheck > 0
         && Number.isFinite(attrFirstAt) && attrFirstAt > paidAtCheck + 5 * 60000) {
@@ -402,8 +662,8 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
       // Afiliator ditangguhkan/belum terdaftar saat callback: jangan buang
       // komisi permanen, kembalikan ke outbox untuk retry berkala.
       store.commissionOutbox = store.commissionOutbox || [];
-      if (!store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId))
-        store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: { merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId, paidAt: tx.paidAt || tx.createdAt || undefined, amount: Math.round(Number(tx.amount)), affiliateCode: code, status: tx.status || undefined }, attempts: prevAttempts + 1, queuedAt: prevEntry?.queuedAt || new Date().toISOString() });
+      if (!store.commissionOutbox.some((o: any) => sameOrderId(o.merchantOrderId, orderId)))
+        store.commissionOutbox.push({ merchantOrderId: orderId, tx: commissionTxSnapshot(tx, buyer, code), attempts: prevAttempts + 1, queuedAt: prevEntry?.queuedAt || new Date().toISOString() });
       return { save: true, value: null };
     }
     if (affiliate.email === buyer) {
@@ -417,8 +677,10 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
     const now = new Date();
     // Masa tahan dihitung dari tanggal pembayaran terverifikasi, bukan dari
     // waktu outbox berhasil diproses (retry tidak memperpanjang masa tahan).
-    const paidAtRaw = new Date(tx.paidAt || tx.createdAt || now);
-    const paidAt = Number.isFinite(paidAtRaw.getTime()) && paidAtRaw.getTime() <= now.getTime() + 5 * 60000 ? paidAtRaw : now;
+    // paidAt epoch/sebelum 2020, masa depan jauh, atau jauh mendahului
+    // invoice dibuat tidak dipercaya: dulu paidAt 2021 membuat komisi
+    // baru langsung available melewati masa tahan 14 hari.
+    const paidAt = new Date(validPaidMs(tx));
     const priorCount = store.commissions.filter((c) => c.buyerEmail === buyer && c.affiliateEmail === affiliate.email && c.status !== 'cancelled').length;
     // Level 1 saja: komisi hanya ke afiliator yang langsung mengajak pembeli.
     store.commissions.push({
@@ -426,7 +688,7 @@ async function processCommissionTx(pool: any, tx: any): Promise<boolean> {
       recurringCount: priorCount + 1,
       isRenewal: priorCount > 0,
       id: 'COM-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
-      merchantOrderId: tx.merchantOrderId,
+      merchantOrderId: orderId,
       affiliateEmail: affiliate.email,
       buyerEmail: buyer,
       planId: tx.planId,
@@ -448,7 +710,11 @@ export async function processAffiliateCommissionOutbox(pool: any): Promise<numbe
   try {
     const store = await loadStore(pool);
     for (const entry of (store.commissionOutbox || []).slice(0, 50)) {
-      try { await processCommissionTx(pool, entry.tx); done++; }
+      // Entri outbox legacy tidak membawa createdAt invoice: queuedAt
+      // (kapan komisi pertama diketahui sistem) jadi lantai masa
+      // tahan, agar paidAt backdated di snapshot lama tidak langsung
+      // available. Entri baru membawa createdAt asli dan tidak berubah.
+      try { await processCommissionTx(pool, { ...entry.tx, createdAt: entry.tx?.createdAt || entry.queuedAt }); done++; }
       catch (e) {
         console.error('[affiliate] outbox retry failed', entry.merchantOrderId, e);
         await mutateStore(pool, (st) => {
@@ -485,12 +751,10 @@ export async function recordAffiliateCommission(pool: any, tx: any) {
       const revived = reviveLateSuccessCommission(store, tx);
       if (hasTombstone(store, tx.merchantOrderId)) return { save: revived, value: null };
       store.commissionOutbox = store.commissionOutbox || [];
-      if (store.commissions.some((c) => c.merchantOrderId === tx.merchantOrderId)) return { save: revived, value: null };
-      if (store.commissionOutbox.some((o: any) => o.merchantOrderId === tx.merchantOrderId)) return { save: revived, value: null };
-      store.commissionOutbox.push({ merchantOrderId: tx.merchantOrderId, tx: {
-        merchantOrderId: tx.merchantOrderId, email: buyer, planId: tx.planId, paidAt: tx.paidAt || tx.createdAt || undefined,
-        amount: Math.round(Number(tx.amount)), affiliateCode: tx.affiliateCode || undefined, status: tx.status || undefined,
-      }, attempts: 0, queuedAt: new Date().toISOString() });
+      if (store.commissions.some((c) => sameOrderId(c.merchantOrderId, tx.merchantOrderId))) return { save: revived, value: null };
+      if (store.commissionOutbox.some((o: any) => sameOrderId(o.merchantOrderId, tx.merchantOrderId))) return { save: revived, value: null };
+      store.commissionOutbox.push({ merchantOrderId: String(tx.merchantOrderId).trim(),
+        tx: commissionTxSnapshot(tx, buyer), attempts: 0, queuedAt: new Date().toISOString() });
       return { save: true, value: null };
     });
     // 2) Proses sekarang; gagal = tetap di outbox untuk retry berkala.
@@ -511,16 +775,16 @@ export async function cancelAffiliateCommission(pool: any, merchantOrderId: stri
       let changed = false;
       for (const c of store.commissions) {
         if (!sameOrderId(c.merchantOrderId, id)) continue;
-        if (['pending', 'flagged'].includes(c.status)) {
-          c.cancelledFrom = c.status; // revival SUCCESS telat mengembalikan flagged, bukan lolos jadi pending
+        if (['pending', 'flagged'].includes(commissionStatus(c))) {
+          c.cancelledFrom = commissionStatus(c); // revival SUCCESS telat mengembalikan flagged, bukan lolos jadi pending
           c.status = 'cancelled'; c.cancelReason = cancelReason; changed = true;
-        } else if (c.status === 'cancelled' && cancelReason !== 'payment_failed'
-            && normalizeCancelReason(c.cancelReason) === 'payment_failed') {
+        } else if (commissionStatus(c) === 'cancelled'
+            && cancelReasonStrength(cancelReason) > cancelReasonStrength(normalizeCancelReason(c.cancelReason))) {
           // FAILED dulu, refund/chargeback menyusul sebelum SUCCESS telat:
           // upgrade alasan agar revival tidak menghidupkan komisi refund.
-          // Alasan non-revivable lama tidak pernah diturunkan. Baris
-          // cancelled tanpa alasan (batal admin lama) tidak ditimpa:
-          // sudah non-revivable dan audit asalnya dipertahankan.
+          // Alasan spesifik lama tidak pernah diturunkan; baris tanpa
+          // alasan (unknown) di-upgrade ke alasan spesifik refund/
+          // chargeback/admin agar audit jujur, tetap non-revivable.
           c.cancelReason = cancelReason; changed = true;
         }
       }
@@ -800,8 +1064,13 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       // Saldo KOMISI afiliator saja, terpisah dari saldo/dompet member.
       balance: affiliateBalances(store, req.affiliateEmail),
       referrals,
-      commissions: store.commissions.filter((c) => c.affiliateEmail === req.affiliateEmail)
-        .map((c) => ({ ...c, buyerEmail: maskEmail(c.buyerEmail), status: commissionState(c) })).reverse(),
+      commissions: store.commissions
+        .filter((c) => String(c?.affiliateEmail || '').trim().toLowerCase() === req.affiliateEmail)
+        .map((c) => {
+          const effectiveMs = commissionEffectiveAvailableMs(c);
+          return { ...c, buyerEmail: maskEmail(c.buyerEmail), status: commissionState(c),
+            availableAt: effectiveMs != null ? new Date(effectiveMs).toISOString() : c.availableAt };
+        }).reverse(),
       payouts: store.payouts.filter((p) => p.affiliateEmail === req.affiliateEmail)
         .map((p) => ({ ...p, transferStatus: payoutTransferStatus(p) })).reverse(),
     });
@@ -936,18 +1205,24 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       referrals: Object.values(store.attributions).filter((v: any) => v.affiliateEmail === a.email).length,
       balance: affiliateBalances(store, a.email),
     }));
-    const awaiting = store.payouts.filter((p) => p.status === 'approved' && payoutTransferStatus(p) !== 'transferred');
+    const awaiting = store.payouts.filter((p) => payoutStatus(p) === 'approved' && payoutTransferStatus(p) !== 'transferred');
     res.json({
       success: true, version: Number(store.version) || 0, serverTime: new Date().toISOString(),
       stats: {
         totalUsers, totalAffiliates: affiliates.length,
         totalReferrals: Object.keys(store.attributions).length,
-        totalCommission: store.commissions.filter((c) => !['cancelled', 'flagged'].includes(c.status)).reduce((s, c) => s + c.commission, 0),
-        flaggedCommission: store.commissions.filter((c) => c.status === 'flagged').reduce((s, c) => s + c.commission, 0),
-        pendingPayouts: store.payouts.filter((p) => p.status === 'pending').length,
-        pendingPayoutAmount: store.payouts.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount, 0),
+        totalCommission: store.commissions
+          .filter((c) => !['cancelled', 'flagged'].includes(commissionStatus(c)))
+          .reduce((s, c) => s + (Number.isFinite(Number(c.commission)) && Number(c.commission) > 0 ? Math.floor(Number(c.commission)) : 0), 0),
+        flaggedCommission: store.commissions
+          .filter((c) => commissionStatus(c) === 'flagged')
+          .reduce((s, c) => s + (Number.isFinite(Number(c.commission)) && Number(c.commission) > 0 ? Math.floor(Number(c.commission)) : 0), 0),
+        pendingPayouts: store.payouts.filter((p) => payoutStatus(p) === 'pending').length,
+        pendingPayoutAmount: store.payouts.filter((p) => payoutStatus(p) === 'pending')
+          .reduce((s, p) => s + (Number.isFinite(Number(p.amount)) && Number(p.amount) > 0 ? Math.floor(Number(p.amount)) : 0), 0),
         awaitingTransferPayouts: awaiting.length,
-        awaitingTransferAmount: awaiting.reduce((s, p) => s + p.amount, 0),
+        awaitingTransferAmount: awaiting
+          .reduce((s, p) => s + (Number.isFinite(Number(p.amount)) && Number(p.amount) > 0 ? Math.floor(Number(p.amount)) : 0), 0),
         commissionOutboxPending: (store.commissionOutbox || []).length,
       },
       affiliates,
@@ -965,10 +1240,22 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       return res.status(400).json({ success: false, error: 'Keputusan tidak valid.' });
     try {
       const payout = await mutateStore(pool, (store) => {
-        const p = store.payouts.find((x) => x.id === req.params.id);
-        if (!p || p.status !== 'pending')
+        const wantedId = String(req.params.id || '').trim();
+        const matches = store.payouts.filter((x) => String(x?.id || '').trim() === wantedId && wantedId);
+        if (matches.length > 1)
+          throw httpError(409, { success: false, error: 'ID pencairan duplikat ditemukan. Keputusan ditahan agar tidak mengenai pencairan yang salah.' });
+        const p = matches[0];
+        // Status legacy kapital/spasi tetap mengurangi saldo (balances
+        // menormalkan), jadi admin harus bisa memutuskannya; dulu 404
+        // dan saldo terkunci selamanya.
+        if (!p || payoutStatus(p) !== 'pending')
           throw httpError(404, { success: false, error: 'Pencairan pending tidak ditemukan.' });
         if (decision === 'approved') {
+          const amount = Math.floor(Number(p.amount));
+          if (!Number.isFinite(amount) || amount < AFFILIATE_MIN_PAYOUT)
+            throw httpError(409, { success: false, error: 'Nominal pencairan tidak sah/di bawah minimum. Tolak pencairan ini.' });
+          p.amount = amount;
+          p.affiliateEmail = String(p.affiliateEmail || '').trim().toLowerCase();
           // Cek ulang saldo saat approval: komisi bisa dibatalkan (refund/admin)
           // setelah pencairan diajukan. Pending sudah mengurangi available,
           // jadi saldo sebelum pencairan ini = available + nominalnya.
@@ -976,7 +1263,9 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           if (!owner || owner.status !== 'active')
             throw httpError(409, { success: false, error: 'Afiliator sedang ditangguhkan/tidak ditemukan. Pencairan tidak bisa disetujui, tolak atau aktifkan dulu.' });
           const bal = affiliateBalances(store, p.affiliateEmail);
-          if (bal.deficit > 0 || p.amount > bal.available + p.amount)
+          // Pending ini sudah mengurangi available; defisit berarti
+          // komisi tersedia tidak lagi menutup pencairan yang diajukan.
+          if (bal.deficit > 0)
             throw httpError(409, { success: false, error: 'Saldo komisi tidak lagi cukup (ada komisi dibatalkan/defisit). Pencairan tidak bisa disetujui, tolak pencairan ini.' });
         }
         p.status = decision;
@@ -1009,9 +1298,17 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
       return res.status(400).json({ success: false, error: 'Isi referensi/bukti transfer saldo JargonPayment dulu sebelum menandai sudah ditransfer.' });
     try {
       const payout = await mutateStore(pool, (store) => {
-        const p = store.payouts.find((x) => x.id === req.params.id);
-        if (!p || p.status !== 'approved')
+        const wantedId = String(req.params.id || '').trim();
+        const matches = store.payouts.filter((x) => String(x?.id || '').trim() === wantedId && wantedId);
+        if (matches.length > 1)
+          throw httpError(409, { success: false, error: 'ID pencairan duplikat ditemukan. Transfer ditahan agar tidak mengenai pencairan yang salah.' });
+        const p = matches[0];
+        if (!p || payoutStatus(p) !== 'approved')
           throw httpError(404, { success: false, error: 'Pencairan yang disetujui tidak ditemukan.' });
+        if (!Number.isFinite(Number(p.amount)) || Math.floor(Number(p.amount)) < AFFILIATE_MIN_PAYOUT)
+          throw httpError(409, { success: false, error: 'Nominal pencairan tidak sah/di bawah minimum. Transfer ditahan.' });
+        p.amount = Math.floor(Number(p.amount));
+        p.status = 'approved';
         if (payoutTransferStatus(p) === 'transferred')
           return { save: false, value: { ...publicPayout(p), duplicate: true } };
         p.transferStatus = decision;
@@ -1030,23 +1327,83 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
   });
 
   app.post('/api/admin/affiliate/commission/:id/decision', async (req, res) => {
-    const decision = String(req.body?.decision || '');
+    const decision = String(req.body?.decision || '').trim().toLowerCase();
     if (!['release', 'cancel'].includes(decision))
       return res.status(400).json({ success: false, error: 'Keputusan tidak valid.' });
     try {
       await mutateStore(pool, (store) => {
-        const c = store.commissions.find((x) => x.id === req.params.id);
-        if (!c || !['flagged', 'pending'].includes(c.status))
+        const wantedId = String(req.params.id || '').trim();
+        const matches = store.commissions.filter((x) => String(x?.id || '').trim() === wantedId && wantedId);
+        // ID duplikat (data lama/korup) membuat keputusan admin ambigu:
+        // find() pertama bisa melepas/membatalkan order yang salah.
+        if (matches.length > 1)
+          throw httpError(409, { success: false, error: 'ID komisi duplikat ditemukan. Keputusan ditahan agar tidak mengenai order yang salah.' });
+        const c = matches[0];
+        if (!c || !['flagged', 'pending'].includes(commissionStatus(c)))
           throw httpError(404, { success: false, error: 'Komisi tidak ditemukan.' });
         if (decision === 'release') {
-          // Baris pending/flagged yang masih ada di order bertombstone
-          // refund/chargeback/admin (duplikat lama/data tidak konsisten)
-          // tidak boleh dilepas jadi bisa dicairkan: uangnya sudah
-          // dikembalikan atau keputusan admin sudah final.
-          if (hasNonRevivableTombstone(store, c.merchantOrderId))
-            throw httpError(409, { success: false, error: 'Komisi order ini sudah dibatalkan final (refund/chargeback/admin) dan tidak bisa dilepas.' });
+          // Baris pending/flagged di order bertombstone APA PUN tidak
+          // boleh dilepas: refund/chargeback/admin = final, sedangkan
+          // payment_failed = pembayaran belum terbukti lunas (SUCCESS
+          // telat yang sah mencabut tombstone itu lebih dulu lewat
+          // revival). Melepasnya membuat komisi pembayaran gagal bisa
+          // dicairkan. Guard lapis 10 juga menolak baris saudara
+          // cancelled tanpa tombstone, order kosong, afiliator
+          // hilang/ditangguhkan, komisi diri sendiri, dan nominal rusak.
+          const block = adminCommissionReleaseBlock(store, c);
+          if (block)
+            throw httpError(409, { success: false, code: block, error: 'Komisi ini tidak bisa dilepas: order/afiliator/nominal tidak sah atau pembayaran order ini sudah dibatalkan.' });
+          const affiliate: any = Object.values(store.affiliates)
+            .find((a: any) => String(a?.email || '').trim().toLowerCase() === String(c.affiliateEmail || '').trim().toLowerCase());
+          c.merchantOrderId = String(c.merchantOrderId).trim();
+          c.affiliateEmail = affiliate.email; // kanonis: saldo filter email persis
+          c.buyerEmail = String(c.buyerEmail).trim().toLowerCase();
+          c.amount = Math.round(Number(c.amount));
+          c.commission = Math.floor(Number(c.commission));
+          // Masa tahan 14 hari tidak boleh dilewati availableAt rusak/
+          // dimundurkan (epoch, sebelum createdAt+14 hari) pada baris
+          // flagged legacy: release dulu langsung available dan bisa
+          // dicairkan sebelum masa tahan. availableAt yang lebih lama
+          // dari minimum (perpanjangan admin) tetap dihormati.
+          // createdAt masa depan jauh juga tidak dipercaya sebagai basis.
+          {
+            // createdAt epoch/sebelum 2020 juga tidak dipercaya (lapis
+            // 12): basis epoch membuat minimum masa tahan ikut lampau
+            // dan release langsung available. availableAt korup jauh
+            // di masa depan dibatasi agar release tidak terkunci abadi.
+            const createdMs = commissionCreatedMs(c);
+            const nowMs = Date.now();
+            const baseMs = createdMs ?? nowMs;
+            const minAvailableMs = baseMs + AFFILIATE_HOLD_DAYS * 86400000;
+            const availableMs = parseDateMs(c.availableAt);
+            if (!Number.isFinite(availableMs) || availableMs < minAvailableMs
+                || availableMs > baseMs + 365 * 86400000)
+              c.availableAt = new Date(minAvailableMs).toISOString();
+            if (createdMs == null)
+              c.createdAt = new Date(nowMs).toISOString();
+          }
+          // Rate legacy kosong/rusak dinormalkan agar tampilan dan
+          // saldo memakai rate yang sama dengan guard release.
+          if (!(Number(c.rate) > 0)) c.rate = AFFILIATE_COMMISSION_RATE;
+          c.level = 1;
+          c.planId = String(c.planId).trim().toLowerCase();
           c.status = 'pending';
+          // Outbox order yang sama wajib dibuang saat release: retry
+          // berkala outbox sesudahnya bisa menciptakan baris komisi
+          // kedua untuk order yang barusan dilepas (dobel bayar).
+          store.commissionOutbox = (store.commissionOutbox || [])
+            .filter((o: any) => !sameOrderId(o.merchantOrderId, c.merchantOrderId));
           delete c.cancelReason; delete c.cancelledFrom;
+          // Duplikat aktif order yang sama tidak boleh ikut dicairkan:
+          // hanya baris yang dipilih admin yang hidup.
+          for (const row of store.commissions) {
+            if (row === c || !sameOrderId(row.merchantOrderId, c.merchantOrderId)) continue;
+            if (['pending', 'flagged'].includes(commissionStatus(row))) {
+              row.merchantOrderId = String(row.merchantOrderId).trim();
+              row.cancelledFrom = commissionStatus(row);
+              row.status = 'cancelled'; row.cancelReason = 'duplicate_commission';
+            }
+          }
         } else {
           // Batal admin bersifat final: catat alasan + tombstone + buang
           // outbox, sama seperti refund. Dulu hanya status cancelled tanpa
@@ -1056,12 +1413,22 @@ export function registerAffiliateRoutes(app: express.Express, pool: any) {
           // Semua duplikat baris order yang sama ikut dibatalkan/di-upgrade:
           // membatalkan satu baris saja menyisakan duplikat pending yang
           // tetap bisa dicairkan untuk order yang sama.
+          // Order kosong/spasi: sameOrderId selalu false, jadi loop di
+          // bawah dulu tidak membatalkan apa pun tetapi endpoint tetap
+          // sukses palsu dan baris flagged tetap hidup. Batalkan baris
+          // pilihan admin langsung; tombstone/outbox memang tidak ada
+          // order untuk dikunci.
+          if (!String(c.merchantOrderId || '').trim()) {
+            c.cancelledFrom = commissionStatus(c);
+            c.status = 'cancelled'; c.cancelReason = 'admin_cancelled';
+          }
           for (const row of store.commissions) {
             if (!sameOrderId(row.merchantOrderId, c.merchantOrderId)) continue;
-            if (['pending', 'flagged'].includes(row.status)) {
-              row.cancelledFrom = row.status;
+            row.merchantOrderId = String(row.merchantOrderId).trim();
+            if (['pending', 'flagged'].includes(commissionStatus(row))) {
+              row.cancelledFrom = commissionStatus(row);
               row.status = 'cancelled'; row.cancelReason = 'admin_cancelled';
-            } else if (row.status === 'cancelled' && normalizeCancelReason(row.cancelReason) === 'payment_failed') {
+            } else if (commissionStatus(row) === 'cancelled' && cancelReasonStrength('admin_cancelled') > cancelReasonStrength(normalizeCancelReason(row.cancelReason))) {
               row.cancelReason = 'admin_cancelled';
             }
           }

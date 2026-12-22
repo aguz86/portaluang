@@ -88,6 +88,22 @@ export function canonicalEmail(email: string): string {
 // sama lolos cek canonicalAuthExists lalu membuat dua akun.
 export const authCanonKey = (email: string) => `user_auth_canon_${canonicalEmail(email)}`;
 
+// Identitas OTP: hanya Gmail/googlemail yang ejaan aliasnya (titik/+tag)
+// TERBUKTI inbox yang sama, jadi kode yang dikirim ke satu ejaan sah
+// diverifikasi dengan ejaan Gmail lain. Domain lain tetap ejaan persis:
+// +tag di provider yang tidak mendukung plus-addressing bisa jadi
+// mailbox orang lain, dan kode ke mailbox itu tidak boleh mengklaim
+// akun ejaan dasar. Tanpa ini, minta OTP ke ejaan alias Gmail duluan
+// mengunci ejaan persis korban sampai 10 menit (record bersama tidak
+// boleh ditimpa ejaan lain) padahal kodenya masuk inbox yang sama.
+export function otpIdentityEmail(email: string): string {
+  const clean = normalizeEmail(email);
+  const domain = clean.slice(clean.lastIndexOf('@') + 1);
+  return domain === 'gmail.com' || domain === 'googlemail.com'
+    ? canonicalEmail(clean)
+    : clean;
+}
+
 function parseData(raw: any): any {
   if (!raw) return null;
   if (typeof raw === 'string') {
@@ -169,6 +185,9 @@ export async function casUserAuth(
 // alias bersamaan hanya satu yang menang, yang kalah dapat false
 // (pemanggil membalas generik + memulihkan claim/OTP-nya).
 export async function createUserAuth(pool: any, rec: UserAuthRecord): Promise<boolean> {
+  // Kunci auth/indeks selalu ejaan ternormalisasi walau pemanggil
+  // membawa ejaan legacy mentah (huruf besar/titik akhir/fullwidth).
+  rec.email = normalizeEmail(rec.email);
   const canonKey = authCanonKey(rec.email);
   const canon = await pool.query(
     `INSERT INTO app_state (id, data, updated_at) VALUES ($1, $2, NOW())
@@ -178,8 +197,60 @@ export async function createUserAuth(pool: any, rec: UserAuthRecord): Promise<bo
   const createdCanon = (Array.isArray(canon.rows) && canon.rows.length > 0) || Number(canon.rowCount || 0) > 0;
   if (!createdCanon) {
     const existing = await readRow(pool, canonKey);
-    // Indeks menunjuk ejaan lain = akun alias sudah ada/baru menang race.
-    if (existing?.email && existing.email !== rec.email) return false;
+    const existingEmail = existing?.email ? normalizeEmail(existing.email) : '';
+    if (existingEmail && existingEmail !== rec.email) {
+      // Indeks menunjuk inbox kanonis LAIN tidak pernah reservasi sah
+      // untuk kunci ini (reservasi menulis ejaan berkanonis = kunci):
+      // baris rusak itu tidak boleh memblokir create selamanya hanya
+      // karena akun orang lain benar ada. Adopsi CAS di bawah.
+      const mismatch = canonicalEmail(existingEmail) !== canonicalEmail(rec.email);
+      if (!mismatch) {
+        // Indeks menunjuk ejaan lain yang akunnya benar ada / profil
+        // legacy-nya ada = akun alias sudah ada/baru menang race.
+        const otherAuth = await readRow(pool, authKey(existingEmail));
+        if (otherAuth?.passwordHash) return false;
+        const otherProfile = await readRow(pool, profileKey(existingEmail));
+        if (otherProfile) return false;
+      }
+      // Indeks yatim (create ejaan lain gagal DB sesudah reservasi,
+      // v7 tidak pernah menghapus indeks): ejaan alias tertahan
+      // selamanya walau tidak ada akun. Adopsi hanya bila yatim sudah
+      // basi >15 menit (create yang sedang jalan tidak diganggu) dan
+      // lewat CAS atas email+createdAt lama, jadi dua adopsi alias
+      // bersamaan hanya satu yang menang; yang kalah dapat false.
+      const createdMs = Date.parse(String(existing?.createdAt || ''));
+      // createdAt masa depan jauh = rusak, bukan reservasi hidup:
+      // tanpa ini yatim tidak pernah basi. Mismatch kanonis juga
+      // langsung diadopsi (bukan reservasi sah kunci ini).
+      const stale = !Number.isFinite(createdMs)
+        || Date.now() - createdMs >= 15 * 60_000
+        || createdMs - Date.now() > 15 * 60_000;
+      if (!mismatch && !stale) return false;
+      const adopted = await pool.query(
+        `UPDATE app_state SET data = $2, updated_at = NOW()
+         WHERE id = $1 AND data->>'email' = $3 AND COALESCE(data->>'createdAt', '') = $4
+         RETURNING id`,
+        [canonKey, JSON.stringify({ email: rec.email, createdAt: new Date().toISOString(), adoptedOrphan: true }),
+          existing.email, String(existing.createdAt || '')],
+      );
+      if (!(Array.isArray(adopted.rows) && adopted.rows.length > 0)) return false;
+    } else if (!existingEmail) {
+      // Baris indeks rusak/tanpa email: create yang sedang jalan
+      // selalu menulis email, jadi baris ini bukan reservasi hidup.
+      // Tanpa adopsi CAS, dua create alias+dasar sama-sama lolos
+      // indeks rusak ini dan membuat dua akun. CAS hanya menang
+      // untuk satu proses; yang kalah membaca email pemenang.
+      const adopted = await pool.query(
+        `UPDATE app_state SET data = $2, updated_at = NOW()
+         WHERE id = $1 AND COALESCE(data->>'email', '') = ''
+         RETURNING id`,
+        [canonKey, JSON.stringify({ email: rec.email, createdAt: new Date().toISOString(), adoptedOrphan: true })],
+      );
+      if (!(Array.isArray(adopted.rows) && adopted.rows.length > 0)) {
+        const winner = await readRow(pool, canonKey);
+        if (!winner?.email || normalizeEmail(winner.email) !== rec.email) return false;
+      }
+    }
     // Ejaan sama: akun persis mungkin sudah ada (insert di bawah yang
     // memutuskan) atau indeks backfill akun lama ini sendiri.
   }
@@ -193,11 +264,12 @@ export async function createUserAuth(pool: any, rec: UserAuthRecord): Promise<bo
     // sudah memastikan belum ada, jadi rowCount cukup di sana.
     return Array.isArray(r.rows) && r.rows.length > 0 ? true : Number(r.rowCount || 0) > 0;
   } catch (err) {
-    // Gagal DB sesudah reservasi: jangan tinggalkan indeks yatim yang
-    // memblokir pendaftaran inbox ini selamanya padahal akun tidak ada.
-    if (createdCanon && !(await getUserAuth(pool, rec.email).catch(() => null))) {
-      await pool.query(`DELETE FROM app_state WHERE id = $1`, [canonKey]).catch(() => {});
-    }
+    // Indeks kanonis TIDAK dihapus saat gagal: menghapusnya membuka
+    // race duplikat (proses ejaan persis yang sedang jalan bisa
+    // membuat akun sesudah indeks hilang, lalu ejaan alias membuat
+    // akun kedua). Indeks yatim tidak memblokir retry ejaan persis
+    // yang sama (canon menunjuk ejaan itu, insert akun tetap jalan);
+    // hanya ejaan alias yang tertahan, dan itu memang harus tertahan.
     throw err;
   }
 }

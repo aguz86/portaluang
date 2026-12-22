@@ -5,30 +5,58 @@
 // locked FOR UPDATE, so stock/quota can never be oversold by parallel
 // checkouts or overwritten by a stale admin screen.
 import crypto from 'crypto';
+import { domainToASCII } from 'url';
 
 export type PricingPlan = any;
 export type PricingCoupon = any;
 
 const nowIso = () => new Date().toISOString();
 const int = (v: any, d = 0) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? n : d; };
-const slug = (v: any) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+// Plain slice(0, 64) made two long plan ids / coupon codes that share a
+// 64-char prefix collide into one row/code: the second plan's quota and
+// the second coupon's stock silently became the first one's. Hash the
+// tail past the cap instead, same rule as long coupon row ids.
+const capWithHash = (clean: string) => clean.length <= 64 ? clean
+  : `${clean.slice(0, 47)}-${crypto.createHash('sha256').update(clean).digest('hex').slice(0, 16)}`;
+const slug = (v: any) => capWithHash(String(v || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''));
 export const normalizePlanId = slug;
-export const normalizeCouponCode = (v: any) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '').slice(0, 64);
+export const normalizeCouponCode = (v: any) => {
+  const clean = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '');
+  return clean.length <= 64 ? clean
+    : `${clean.slice(0, 47)}-${crypto.createHash('sha256').update(clean).digest('hex').slice(0, 16).toUpperCase()}`;
+};
 // Tanggal kupon tanpa jam adalah tanggal Asia/Jakarta: mulai 00:00 WIB,
 // berakhir 23:59:59.999 WIB. Tanpa ini validFrom bergeser ke 07:00 WIB.
+// A datetime-local value (no timezone) is also a Jakarta wall-clock time:
+// Date.parse read it as UTC on the server, so a coupon ending 23:59 WIB
+// stayed live until 06:59 WIB next day. Impossible calendar dates
+// (2026-02-31) must fail closed, not roll over into March.
 export const couponDateMs = (v: any, endOfDay = false) => {
   const t = String(v || '').trim();
   if (!t) return NaN;
-  return new Date(t.length <= 10 ? `${t}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00` : t).getTime();
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i);
+  if (!m) return new Date(t).getTime();
+  const [, y, mo, d, hh = '00', mi = '00', ss = '00', ms = '0', tz] = m;
+  const probe = new Date(Date.UTC(+y, +mo - 1, +d, +hh, +mi, +ss));
+  if (probe.getUTCFullYear() !== +y || probe.getUTCMonth() !== +mo - 1 || probe.getUTCDate() !== +d
+    || +hh > 23 || +mi > 59 || +ss > 59) return NaN;
+  if (!m[4]) return new Date(`${y}-${mo}-${d}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`).getTime();
+  const zone = tz ? (tz.toUpperCase() === 'Z' ? 'Z' : tz.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : '+07:00';
+  return new Date(`${y}-${mo}-${d}T${hh}:${mi}:${ss}.${String(ms).padEnd(3, '0')}${zone}`).getTime();
 };
 // Canonical mailbox for per-email coupon limits: case, +tag and Gmail dots
 // must not mint a fresh allowance (same rule as trial/free-coupon claims).
+// Align with auth canonicalisation: fullwidth/zero-width spellings, a
+// trailing-dot domain and IDNA/punycode domains are the same inbox, so
+// they must share one coupon allowance and one live-hold bucket.
 export const canonicalEmail = (v: any) => {
-  const clean = String(v || '').trim().toLowerCase();
+  const clean = String(v || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim().toLowerCase().normalize('NFC');
   const at = clean.lastIndexOf('@');
   if (at < 1) return clean;
   let local = clean.slice(0, at).split('+')[0];
-  let domain = clean.slice(at + 1);
+  let domain = clean.slice(at + 1).replace(/\.+$/, '');
+  domain = domainToASCII(domain) || domain;
   if (domain === 'gmail.com' || domain === 'googlemail.com') {
     local = local.replace(/\./g, '');
     domain = 'gmail.com';
@@ -82,25 +110,39 @@ function parseData(raw: any): any {
 // A reservation with a missing/broken expiresAt (legacy/orphan row) must
 // still free its stock: fall back to createdAt + 25h, the normal lifetime.
 // No usable date at all = already expired, never a permanent stock lock.
+const dateMs = (v: any) => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? v : v * 1000;
+  const t = String(v || '').trim();
+  if (/^\d{10,13}$/.test(t)) return t.length === 10 ? Number(t) * 1000 : Number(t);
+  return t ? new Date(t).getTime() : NaN;
+};
 const reservationExpiryMs = (r: any) => {
-  const exp = r?.expiresAt ? new Date(r.expiresAt).getTime() : NaN;
+  const exp = dateMs(r?.expiresAt);
   if (Number.isFinite(exp)) return exp;
-  const created = r?.createdAt ? new Date(r.createdAt).getTime() : NaN;
+  const created = dateMs(r?.createdAt);
   return Number.isFinite(created) ? created + 25 * 3600e3 : 0;
 };
-const isActiveReservation = (r: any) => r?.status === 'reserved' && reservationExpiryMs(r) > Date.now();
+const isReservedRow = (r: any) => String(r?.status || '').trim().toLowerCase() === 'reserved';
+const isActiveReservation = (r: any) => isReservedRow(r) && reservationExpiryMs(r) > Date.now();
 // One merchantOrderId holds stock once, however many duplicate rows legacy
-// saves left behind: keep the row with the latest expiry per order.
+// saves left behind. A still-reserved row must beat a released/consumed
+// duplicate even when the dead row carries a later expiry, or the live
+// hold vanishes and its stock sells again while the invoice is payable.
 const dedupeReservations = (rows: any) => {
   const byOrder = new Map<string, any>();
-  const anonymous: any[] = [];
   for (const r of Array.isArray(rows) ? rows : []) {
-    const key = String(r?.merchantOrderId || '');
-    if (!key) { anonymous.push(r); continue; }
+    const key = String(r?.merchantOrderId || '').trim();
+    // A hold without an order id can never be finalized or released, so
+    // counting it locks quota/stock behind a phantom invoice until its
+    // expiry (legacy rows could carry a far-future one). Drop it.
+    if (!key) continue;
+    const row = key === r.merchantOrderId ? r : { ...r, merchantOrderId: key };
     const prev = byOrder.get(key);
-    if (!prev || reservationExpiryMs(r) >= reservationExpiryMs(prev)) byOrder.set(key, r);
+    if (!prev || (isReservedRow(row) && !isReservedRow(prev))
+      || (isReservedRow(row) === isReservedRow(prev) && reservationExpiryMs(row) >= reservationExpiryMs(prev)))
+      byOrder.set(key, row);
   }
-  return [...anonymous, ...byOrder.values()];
+  return [...byOrder.values()];
 };
 // Cap stored history without ever dropping an active hold: expired/released
 // rows go first, and >1000 live holds are all kept (dropping one would
@@ -108,7 +150,11 @@ const dedupeReservations = (rows: any) => {
 const capReservations = (rows: any) => {
   const list = dedupeReservations(rows);
   const active = list.filter(isActiveReservation);
-  const rest = list.filter((r: any) => !active.includes(r));
+  // History cap keeps the NEWEST dead rows: list order is insertion order
+  // of first sighting, so slice(-n) on an unsorted merge could keep
+  // ancient released rows and drop yesterday's.
+  const rest = list.filter((r: any) => !active.includes(r))
+    .sort((a: any, b: any) => reservationExpiryMs(a) - reservationExpiryMs(b));
   // slice(-0) is slice(0): with >1000 active holds the history cap must be
   // an explicit empty slice, not the whole stale history back again.
   const keepRest = Math.max(0, 1000 - active.length);
@@ -120,16 +166,40 @@ const capReservations = (rows: any) => {
 // snapshot instead of resurrecting quota, and repeated finalize polls
 // (check-status) never double-count. Capped: ids older than the cap can
 // only re-finalize via a transaction that old, which retention drops first.
-const capSoldOrderIds = (rows: any) => [...new Set((Array.isArray(rows) ? rows : [])
-  .map((x: any) => String(x || '').trim()).filter(Boolean))].slice(-5000);
+// Keep the LAST occurrence position: a duplicate marker further down the
+// list is fresher evidence of that order, and keep-first dedupe (Set)
+// silently undid the finalize age-refresh whenever rows merged.
+const capSoldOrderIds = (rows: any) => {
+  const list = (Array.isArray(rows) ? rows : []).map((x: any) => String(x || '').trim()).filter(Boolean);
+  const lastAt = new Map<string, number>();
+  list.forEach((x, i) => lastAt.set(x, i));
+  return list.filter((x, i) => lastAt.get(x) === i).slice(-5000);
+};
+// Duplicate redemption rows for one order merge instead of keep-first:
+// the first copy may be the email-less legacy row, and dropping the
+// richer copy erased the per-email limit record. Rows with neither an
+// order id nor email/time are distinct legacy redemptions, never one.
 const dedupeRedemptions = (rows: any) => {
-  const seen = new Set<string>();
-  return (Array.isArray(rows) ? rows : []).filter((r: any) => {
-    const key = String(r?.merchantOrderId || `${canonicalEmail(r?.email)}|${r?.at || ''}`);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
+  const byKey = new Map<string, any>();
+  const order: string[] = [];
+  (Array.isArray(rows) ? rows : []).forEach((r: any, i: number) => {
+    const orderId = String(r?.merchantOrderId || '').trim();
+    const email = canonicalEmail(r?.email);
+    const key = orderId || (email || r?.at ? `${email}|${r?.at || ''}|${slug(r?.planId)}` : `__anon_${i}`);
+    const row = { ...r, ...(orderId ? { merchantOrderId: orderId } : {}),
+      ...(r?.planId ? { planId: slug(r.planId) } : {}) };
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, row); order.push(key); return; }
+    // Merge field-wise preferring non-empty values: a later blank copy
+    // must not erase the richer row's email/plan/time or any other
+    // accounting field it happens to carry as ''/null.
+    const merged: any = { ...prev };
+    for (const [k, val] of Object.entries(row))
+      if (val !== '' && val !== null && val !== undefined) merged[k] = val;
+    byKey.set(key, merged);
+    order.splice(order.indexOf(key), 1); order.push(key);
   });
+  return order.map((k) => byKey.get(k));
 };
 const activeReservations = (item: any) => dedupeReservations(item?.reservations).filter(isActiveReservation);
 
@@ -151,9 +221,13 @@ export function normalizePlan(raw: any, fallback?: any): PricingPlan {
     originalPrice: p.originalPrice ? Math.max(0, int(p.originalPrice)) : undefined,
     tagline: String(p.tagline || base.tagline || '').slice(0, 300),
     features: (Array.isArray(p.features) ? p.features : base.features || []).map((f: any) => String(f).slice(0, 200)).filter(Boolean).slice(0, 30),
-    popular: Boolean(p.popular),
-    isActive: p.isActive !== false,
-    quota: quotaRaw === null || quotaRaw === undefined || Number(quotaRaw) <= 0 ? null : int(quotaRaw),
+    popular: p.popular === true || p.popular === 'true',
+    // Legacy rows can carry string booleans: "false" must not read active,
+    // or a price-0 plan tombstone becomes sellable again.
+    isActive: !(p.isActive === false || p.isActive === 'false' || p.isActive === 0 || p.isActive === '0'),
+    // A fractional quota (0.5) floored to 0 read as sold-out forever;
+    // any positive quota means at least one sellable slot.
+    quota: quotaRaw === null || quotaRaw === undefined || !(Number(quotaRaw) > 0) ? null : Math.max(1, int(quotaRaw)),
     // Stock accounting never goes below proven counted orders: a stale
     // admin save that lost soldCount self-heals from the markers, the
     // same way coupon usedCount heals from redemptions.
@@ -167,23 +241,31 @@ export function normalizePlan(raw: any, fallback?: any): PricingPlan {
 export function normalizeCoupon(raw: any): PricingCoupon {
   const c = raw || {};
   const redemptions = dedupeRedemptions(c.redemptions);
+  const rawId = String(c.id || `coupon-${crypto.randomBytes(4).toString('hex')}`).trim();
+  const discountType = ['percentage', 'fixed', 'duration'].includes(String(c.discountType || '').trim().toLowerCase())
+    ? String(c.discountType).trim().toLowerCase() : 'percentage';
   return {
     ...c,
-    id: String(c.id || `coupon-${crypto.randomBytes(4).toString('hex')}`).slice(0, 80),
+    // Plain slice(0, 80) made two long ids sharing a prefix collide, so
+    // admin save/delete by id hit the wrong coupon: hash the tail instead.
+    id: rawId.length <= 80 ? rawId
+      : `${rawId.slice(0, 63)}-${crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16)}`,
     code: normalizeCouponCode(c.code),
-    discountType: ['percentage', 'fixed', 'duration'].includes(c.discountType) ? c.discountType : 'percentage',
+    discountType,
     discountValue: Math.min(
-      ['percentage', 'fixed', 'duration'].includes(c.discountType)
-        ? (c.discountType === 'percentage' ? 100 : c.discountType === 'duration' ? 3650 : Number.MAX_SAFE_INTEGER)
-        : 100,
+      discountType === 'percentage' ? 100 : discountType === 'duration' ? 3650 : Number.MAX_SAFE_INTEGER,
       Math.max(0, int(c.discountValue))),
     validFrom: c.validFrom ? String(c.validFrom).slice(0, 40) : undefined,
     validUntil: String(c.validUntil || '2099-12-31').slice(0, 40),
-    maxUses: Math.max(0, int(c.maxUses)), // 0 = tanpa batas
-    maxUsesPerEmail: Math.max(0, int(c.maxUsesPerEmail)), // 0 = tanpa batas
+    // Fractional stock (0.5) floored to 0 read as UNLIMITED: any positive
+    // limit means at least one use, never an open stock reset.
+    maxUses: Number(c.maxUses) > 0 ? Math.max(1, int(c.maxUses)) : 0, // 0 = tanpa batas
+    maxUsesPerEmail: Number(c.maxUsesPerEmail) > 0 ? Math.max(1, int(c.maxUsesPerEmail)) : 0, // 0 = tanpa batas
     // Stock accounting never goes below proven unique redemptions.
     usedCount: Math.max(0, int(c.usedCount), redemptions.length),
-    isActive: c.isActive !== false,
+    // String "false" is still inactive: a value-0 coupon tombstone must
+    // never read live (and its shape check in admin save relies on this).
+    isActive: !(c.isActive === false || c.isActive === 'false' || c.isActive === 0 || c.isActive === '0'),
     planIds: (Array.isArray(c.planIds) ? c.planIds : String(c.planIds || '').split(',')).map(slug).filter(Boolean),
     reservations: capReservations(c.reservations),
     // Redemption history is per-email limit accounting: never cap it, or
@@ -281,11 +363,21 @@ export const couponIsLive = (c: any) => {
   return Number.isFinite(until) && until >= t && couponRemaining(c) !== 0;
 };
 export function publicPlan(p: any) {
-  // soldOrderIds is internal accounting (buyer order ids): never ship it
-  // in the public/admin plan payload.
-  const { reservations, soldOrderIds, ...rest } = p;
+  // Whitelist, not blacklist: reservations/soldOrderIds are internal
+  // accounting, and any extra field a legacy/admin row carries (notes,
+  // cost, internal flags) must not ship in the public plan payload.
   const remainingQuota = planRemainingQuota(p);
-  return { ...rest, reservedCount: planReservedCount(p), remainingQuota, available: p.isActive && remainingQuota !== 0 };
+  return {
+    id: p.id, name: p.name, badge: p.badge, discountText: p.discountText,
+    durationLabel: p.durationLabel, durationShort: p.durationShort,
+    durationDays: p.durationDays, durationHours: p.durationHours,
+    price: p.price, originalPrice: p.originalPrice, tagline: p.tagline,
+    features: p.features, popular: p.popular, isActive: p.isActive,
+    quota: p.quota, soldCount: p.soldCount, sortOrder: p.sortOrder,
+    updatedAt: p.updatedAt,
+    reservedCount: planReservedCount(p), remainingQuota,
+    available: p.isActive && remainingQuota !== 0,
+  };
 }
 export function adminCoupon(c: any) {
   return { ...c, reservedCount: couponReservedCount(c), remaining: couponRemaining(c), available: couponIsLive(c),
@@ -311,7 +403,10 @@ export function pricingSummary(plans: any[], coupons: any[]) {
     // null when any live coupon is unlimited
     couponRemainingCount: liveCoupons.some((c) => couponRemaining(c) === null) ? null
       : liveCoupons.reduce((s, c) => s + (couponRemaining(c) || 0), 0),
-    nearestCouponExpiry: liveCoupons.map((c) => c.validUntil).sort()[0] || null,
+    // Sort by real expiry instant, not string: mixed date/datetime/
+    // timezone spellings do not order lexicographically.
+    nearestCouponExpiry: liveCoupons.slice()
+      .sort((a, b) => couponDateMs(a.validUntil, true) - couponDateMs(b.validUntil, true))[0]?.validUntil || null,
   };
 }
 
@@ -322,12 +417,29 @@ async function ensureRows(client: any) {
     [JSON.stringify(DEFAULT_PLANS), JSON.stringify(DEFAULT_COUPONS)],
   );
 }
+// Corrupt pricing data must fail closed, never silently reset: an
+// unparseable/non-array subscriptions or coupons row used to normalize
+// to default plans + zero coupons, and the next locked mutation wrote
+// that reset back over the real prices/stock accounting.
+function parseRowsData(raw: any, label: string) {
+  if (raw === null || raw === undefined) return null;
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return null;
+    try { parsed = JSON.parse(raw); } catch { throw new Error(`Data ${label} rusak dan tidak bisa dibaca.`); }
+  }
+  if (parsed === null || parsed === undefined) return null;
+  if (!Array.isArray(parsed)) throw new Error(`Data ${label} rusak dan tidak bisa dibaca.`);
+  return parsed;
+}
 async function readRows(client: any, lock = false) {
   await ensureRows(client);
   const r = await client.query(
     `SELECT id, data, updated_at FROM app_state WHERE id IN ('subscriptions','coupons') ORDER BY id ${lock ? 'FOR UPDATE' : ''}`,
   );
   const byId = Object.fromEntries(r.rows.map((x: any) => [x.id, x]));
+  parseRowsData(byId.subscriptions?.data, 'paket');
+  parseRowsData(byId.coupons?.data, 'kupon');
   return {
     plans: normalizePlans(byId.subscriptions?.data),
     coupons: sanitizeLegacySeedCoupons(normalizeCoupons(byId.coupons?.data)),
@@ -376,15 +488,22 @@ export async function withPricing<T>(pool: any, fn: (ctx: { plans: any[]; coupon
 export const abortPricing = (value: any) => ({ __abort: true, value });
 
 export function quotePricing(plans: any[], coupons: any[], input: { planId: any; couponCode?: any; email?: any; ignoreReservationOrderId?: string }) {
+  const ignoreOrderId = String(input.ignoreReservationOrderId || '').trim();
   const plan = plans.find((p) => p.id === slug(input.planId));
   if (!plan) return { ok: false, status: 400, error: 'Paket tidak ditemukan.' };
   if (!plan.isActive) return { ok: false, status: 409, error: 'Paket ini sedang tidak tersedia.' };
-  const ownPlanHolds = input.ignoreReservationOrderId
-    ? activeReservations(plan).filter((r: any) => r.merchantOrderId === input.ignoreReservationOrderId).length : 0;
+  const ownPlanHolds = ignoreOrderId
+    ? activeReservations(plan).filter((r: any) => r.merchantOrderId === ignoreOrderId).length : 0;
   const remainingQuota = plan.quota === null ? null
     : Math.max(0, int(plan.quota) - int(plan.soldCount) - planReservedCount(plan) + ownPlanHolds);
   if (remainingQuota === 0) return { ok: false, status: 409, code: 'plan_sold_out', error: 'Kuota paket ini sudah habis.' };
+  const rawCode = String(input.couponCode || '').trim();
   const code = normalizeCouponCode(input.couponCode);
+  // A code made of symbols ("!!!") normalized to '' and was silently
+  // ignored: checkout proceeded at full price instead of rejecting the
+  // coupon, and "HEMAT.20" silently became a different code HEMAT20.
+  if (rawCode && !/^[A-Za-z0-9_-]+$/.test(rawCode))
+    return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
   let coupon: any = null, discount = 0, bonusDays = 0, couponStockLeft: number | null = null;
   if (code && (plan.id === 'free_trial' || !(plan.price > 0)))
     return { ok: false, status: 400, code: 'coupon_trial_not_allowed', error: 'Kupon tidak berlaku untuk Uji Coba Gratis. Kupon hanya untuk paket berbayar.' };
@@ -392,10 +511,14 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
     coupon = coupons.find((c) => c.code === code);
     if (!coupon) return { ok: false, status: 400, code: 'coupon_invalid', error: 'Kode kupon tidak valid. Periksa kembali kodenya, lalu coba lagi.' };
     if (!coupon.isActive) return { ok: false, status: 409, code: 'coupon_inactive', error: 'Kupon ini sedang tidak aktif.' };
+    // A legacy active coupon with value 0 gave no discount/bonus yet
+    // still consumed stock and the per-email allowance on finalize.
+    if (!(int(coupon.discountValue) >= 1))
+      return { ok: false, status: 409, code: 'coupon_inactive', error: 'Kupon ini sedang tidak aktif.' };
     if (coupon.validFrom && !(couponDateMs(coupon.validFrom) <= Date.now()))
       return { ok: false, status: 409, code: 'coupon_not_started', error: 'Kupon ini belum mulai berlaku.' };
-    const ownCouponHolds = input.ignoreReservationOrderId
-      ? activeReservations(coupon).filter((r: any) => r.merchantOrderId === input.ignoreReservationOrderId).length : 0;
+    const ownCouponHolds = ignoreOrderId
+      ? activeReservations(coupon).filter((r: any) => r.merchantOrderId === ignoreOrderId).length : 0;
     couponStockLeft = !int(coupon.maxUses) ? null
       : Math.max(0, int(coupon.maxUses) - int(coupon.usedCount) - couponReservedCount(coupon) + ownCouponHolds);
     if (!(couponDateMs(coupon.validUntil, true) >= Date.now()) || couponStockLeft === 0)
@@ -406,7 +529,7 @@ export function quotePricing(plans: any[], coupons: any[], input: { planId: any;
     if (email && int(coupon.maxUsesPerEmail) > 0) {
       const usedByEmail = dedupeRedemptions(coupon.redemptions).filter((r: any) => canonicalEmail(r.email) === email).length
         + activeReservations(coupon).filter((r: any) => canonicalEmail(r.email) === email
-          && r.merchantOrderId !== input.ignoreReservationOrderId).length;
+          && r.merchantOrderId !== ignoreOrderId).length;
       if (usedByEmail >= int(coupon.maxUsesPerEmail))
         return { ok: false, status: 409, code: 'coupon_already_used', error: 'Kupon ini sudah pernah dipakai untuk email ini.' };
     }
@@ -437,14 +560,50 @@ export async function reserveCheckout(pool: any, input: { planId: any; couponCod
   if (!merchantOrderId || !email.includes('@'))
     return { ok: false, status: 400, code: 'reservation_invalid', error: 'Reservasi pembayaran tidak valid. Muat ulang halaman pembayaran.' };
   return withPricing(pool, ({ plans, coupons }) => {
-    const planHold = plans.map((p) => ({ item: p, hold: activeReservations(p).find((r: any) => r.merchantOrderId === merchantOrderId) })).find((x) => x.hold);
-    const couponHold = coupons.map((c) => ({ item: c, hold: activeReservations(c).find((r: any) => r.merchantOrderId === merchantOrderId) })).find((x) => x.hold);
-    const held = planHold?.hold || couponHold?.hold;
+    // Every live hold carrying this order id, across all rows: a legacy
+    // duplicate can sit on the wrong plan/coupon, and checking only the
+    // first plan/coupon hold left that stray locking stock (and counted
+    // in the retry quote) until expiry.
+    const allHolds = [...plans, ...coupons].flatMap((item) =>
+      activeReservations(item).filter((r: any) => r.merchantOrderId === merchantOrderId)
+        .map((hold: any) => ({ item, hold })));
+    const held = allHolds[0]?.hold;
     if (held) {
-      // Same order id but different buyer/plan/coupon is a collision, not a retry.
-      if (canonicalEmail(held.email) !== email || held.planId !== slug(input.planId)
-        || String(held.couponCode || '') !== normalizeCouponCode(input.couponCode))
+      // Same order id but different buyer/plan/coupon is a collision, not
+      // a retry — check every copy, not just the first one found.
+      const wantPlanId = slug(input.planId);
+      const wantCouponCode = normalizeCouponCode(input.couponCode);
+      if (allHolds.some(({ hold: h }) => canonicalEmail(h.email) !== email
+        || (h.planId && slug(h.planId) !== wantPlanId)
+        || normalizeCouponCode(h.couponCode) !== wantCouponCode))
         return abortPricing({ ok: false, status: 409, code: 'reservation_conflict', error: 'Nomor tagihan bentrok dengan reservasi lain. Buat tagihan baru.' });
+      // Refresh the hold lifetime from the invoice on retry: a reissued/
+      // extended invoice must not outlive its reservation, or the freed
+      // quota/stock sells again while this invoice is still payable.
+      const wantedExpiry = dateMs(input.expiresAt);
+      const refreshedExpiry = Number.isFinite(wantedExpiry) && wantedExpiry > Date.now()
+        ? new Date(Math.min(wantedExpiry, Date.now() + 49 * 3600e3)).toISOString() : null;
+      const targetPlan = plans.find((p) => p.id === wantPlanId);
+      const targetCoupon = wantCouponCode ? coupons.find((c) => c.code === wantCouponCode) : null;
+      // Drop stray copies on non-target rows before quoting, or their
+      // stock/per-email count fails this order's own retry. In-memory
+      // only until the quote passes (abort rolls the transaction back).
+      for (const { item } of allHolds) {
+        if (item === targetPlan || item === targetCoupon) continue;
+        item.reservations = (item.reservations || [])
+          .filter((r: any) => String(r.merchantOrderId || '').trim() !== merchantOrderId);
+        item.updatedAt = nowIso();
+      }
+      const liveHeld = { ...held, email, planId: wantPlanId, couponCode: wantCouponCode,
+        ...(refreshedExpiry ? { expiresAt: refreshedExpiry } : {}) };
+      for (const item of [targetPlan, targetCoupon]) {
+        if (!item) continue;
+        const rows = (item.reservations || [])
+          .filter((r: any) => String(r.merchantOrderId || '').trim() !== merchantOrderId);
+        if (rows.length !== (item.reservations || []).length) {
+          item.reservations = [...rows, liveHeld]; item.updatedAt = nowIso();
+        }
+      }
       // Quote ignoring our own hold, otherwise a plan/coupon sold out BY
       // this reservation (or its per-email limit) fails its own retry.
       const q: any = quotePricing(plans, coupons, { ...input, email, ignoreReservationOrderId: merchantOrderId });
@@ -453,12 +612,12 @@ export async function reserveCheckout(pool: any, input: { planId: any; couponCod
       // quota and the coupon stock stay locked for this order.
       const plan = plans.find((p) => p.id === q.plan.id);
       if (!activeReservations(plan).some((r: any) => r.merchantOrderId === merchantOrderId)) {
-        pruneReservations(plan); plan.reservations.push(held); plan.updatedAt = nowIso();
+        pruneReservations(plan); plan.reservations.push(liveHeld); plan.updatedAt = nowIso();
       }
       if (q.coupon) {
         const coupon = coupons.find((c) => c.code === q.coupon.code);
         if (!activeReservations(coupon).some((r: any) => r.merchantOrderId === merchantOrderId)) {
-          pruneReservations(coupon); coupon.reservations.push(held); coupon.updatedAt = nowIso();
+          pruneReservations(coupon); coupon.reservations.push(liveHeld); coupon.updatedAt = nowIso();
         }
       }
       return { ...q, reserved: true, idempotent: true, reservationId: held.id,
@@ -479,7 +638,7 @@ export async function reserveCheckout(pool: any, input: { planId: any; couponCod
     // 60m + callback grace from the caller); broken/past input falls back
     // to 25h and anything absurd is capped, so stock is never locked
     // forever nor freed while its invoice is still payable.
-    const wantedExpiry = input.expiresAt ? new Date(input.expiresAt).getTime() : NaN;
+    const wantedExpiry = dateMs(input.expiresAt);
     const expiryMs = Number.isFinite(wantedExpiry) && wantedExpiry > Date.now()
       ? Math.min(wantedExpiry, Date.now() + 49 * 3600e3)
       : Date.now() + 25 * 3600e3;
@@ -498,7 +657,10 @@ export async function reserveCheckout(pool: any, input: { planId: any; couponCod
   });
 }
 export type ReservationSnapshot = { planId?: any; couponCode?: any; email?: any; userId?: any };
-async function settleReservation(pool: any, merchantOrderId: string, outcome: 'consumed' | 'released', snapshot?: ReservationSnapshot) {
+async function settleReservation(pool: any, rawOrderId: string, outcome: 'consumed' | 'released', snapshot?: ReservationSnapshot) {
+  // Markers/redemptions store the trimmed id (reserve trims, normalize
+  // trims): an untrimmed finalize id missed its own marker and recounted.
+  const merchantOrderId = String(rawOrderId || '').trim();
   if (!merchantOrderId) return false;
   return withPricing(pool, ({ plans, coupons }) => {
     let changed = false, countedPlan = false, countedCoupon = false, movedRedemption: any = null;
@@ -506,7 +668,7 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
       // Legacy double-settle could count this order on the WRONG plan/coupon
       // row. Snapshot/reservation names the real target: move the accounting
       // there instead of counting a second sale/redemption on top.
-      const resPlan = plans.find((x: any) => (x.reservations || []).some((r: any) => r.merchantOrderId === merchantOrderId && r.status === 'reserved'));
+      const resPlan = plans.find((x: any) => (x.reservations || []).some((r: any) => String(r.merchantOrderId || '').trim() === merchantOrderId && isReservedRow(r)));
       const targetPlanId = slug(snapshot?.planId) || resPlan?.id || '';
       if (targetPlanId) for (const plan of plans) {
         if (plan.id === targetPlanId) continue;
@@ -516,7 +678,22 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
         plan.soldCount = Math.max(plan.soldOrderIds.length, int(plan.soldCount) - 1);
         changed = true;
       }
-      const resCoupon = coupons.find((x: any) => (x.reservations || []).some((r: any) => r.merchantOrderId === merchantOrderId && r.status === 'reserved'));
+      else {
+        // No snapshot and no live reservation, but the marker sits on
+        // several plan rows (legacy double-settle): one paid order is
+        // one sale, so keep the first row's accounting and uncount the
+        // duplicates instead of shrinking every plan's quota forever.
+        let keptMarker = false;
+        for (const plan of plans) {
+          const markers = capSoldOrderIds(plan.soldOrderIds);
+          if (!markers.includes(merchantOrderId)) continue;
+          if (!keptMarker) { keptMarker = true; continue; }
+          plan.soldOrderIds = markers.filter((x: string) => x !== merchantOrderId);
+          plan.soldCount = Math.max(plan.soldOrderIds.length, int(plan.soldCount) - 1);
+          changed = true;
+        }
+      }
+      const resCoupon = coupons.find((x: any) => (x.reservations || []).some((r: any) => String(r.merchantOrderId || '').trim() === merchantOrderId && isReservedRow(r)));
       const targetCouponCode = normalizeCouponCode(snapshot?.couponCode) || resCoupon?.code || '';
       if (targetCouponCode) for (const coupon of coupons) {
         if (coupon.code === targetCouponCode) continue;
@@ -530,6 +707,19 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
         coupon.usedCount = Math.max(coupon.redemptions.length, int(coupon.usedCount) - 1);
         changed = true;
       }
+      else {
+        // Same one-order-one-redemption rule across coupon rows when
+        // nothing names the target: keep the first, uncount duplicates.
+        let keptRedemption = false;
+        for (const coupon of coupons) {
+          const reds = dedupeRedemptions(coupon.redemptions);
+          if (!reds.some((x: any) => x.merchantOrderId === merchantOrderId)) continue;
+          if (!keptRedemption) { keptRedemption = true; continue; }
+          coupon.redemptions = reds.filter((x: any) => x.merchantOrderId !== merchantOrderId);
+          coupon.usedCount = Math.max(coupon.redemptions.length, int(coupon.usedCount) - 1);
+          changed = true;
+        }
+      }
     }
     // A verified-payment snapshot names the plan/coupon that was actually
     // bought: it outranks a stray duplicate reservation row left on a
@@ -538,7 +728,7 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
     const snapshotPlanId = slug(snapshot?.planId);
     const snapshotCouponCode = normalizeCouponCode(snapshot?.couponCode);
     for (const plan of plans) {
-      const r = (plan.reservations || []).find((x: any) => x.merchantOrderId === merchantOrderId && x.status === 'reserved');
+      const r = (plan.reservations || []).find((x: any) => String(x.merchantOrderId || '').trim() === merchantOrderId && isReservedRow(x));
       if (r) changed = true;
       if (outcome === 'consumed' && !countedPlan) {
         const alreadyCounted = capSoldOrderIds(plan.soldOrderIds).includes(merchantOrderId);
@@ -561,9 +751,16 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
           // poll recounted its sale.
           plan.soldOrderIds = capSoldOrderIds([...capSoldOrderIds(plan.soldOrderIds)
             .filter((x: string) => x !== merchantOrderId), merchantOrderId]);
+        } else if (alreadyCounted && !snapshotPlanId) {
+          // Legacy transaction without planId and no live reservation:
+          // nothing to count or move, but the paid order's marker still
+          // ages out of the cap unless this finalize refreshes it.
+          plan.soldOrderIds = capSoldOrderIds([...capSoldOrderIds(plan.soldOrderIds)
+            .filter((x: string) => x !== merchantOrderId), merchantOrderId]);
+          changed = true;
         }
       }
-      plan.reservations = (plan.reservations || []).filter((x: any) => x.merchantOrderId !== merchantOrderId);
+      plan.reservations = (plan.reservations || []).filter((x: any) => String(x.merchantOrderId || '').trim() !== merchantOrderId);
     }
     // Late SUCCESS for a custom plan admin deleted while its hold was
     // released (delete guard only sees sold/reserved = 0 then): keep a
@@ -577,7 +774,7 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
       changed = true;
     }
     for (const coupon of coupons) {
-      const r = (coupon.reservations || []).find((x: any) => x.merchantOrderId === merchantOrderId && x.status === 'reserved');
+      const r = (coupon.reservations || []).find((x: any) => String(x.merchantOrderId || '').trim() === merchantOrderId && isReservedRow(x));
       if (r) changed = true;
       if (outcome === 'consumed' && !countedCoupon) {
         const isTargetCoupon = snapshotCouponCode ? coupon.code === snapshotCouponCode : Boolean(r);
@@ -597,7 +794,7 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
           }
         }
       }
-      coupon.reservations = (coupon.reservations || []).filter((x: any) => x.merchantOrderId !== merchantOrderId);
+      coupon.reservations = (coupon.reservations || []).filter((x: any) => String(x.merchantOrderId || '').trim() !== merchantOrderId);
     }
     // Same tombstone rule for a coupon deleted after its hold was
     // released: the late paid redemption stays counted, so recreating
@@ -608,7 +805,7 @@ async function settleReservation(pool: any, merchantOrderId: string, outcome: 'c
       // normalizeCoupon's 80-char id cap and truncate, so two long codes
       // differing only at the end shared one id and admin save/delete by
       // id hit the wrong row.
-      coupons.push(normalizeCoupon({ id: `coupon-tombstone-${snapshotCouponCode.toLowerCase().slice(0, 40)}-${crypto.createHash('sha256').update(snapshotCouponCode).digest('hex').slice(0, 8)}`,
+      coupons.push(normalizeCoupon({ id: `coupon-tombstone-${snapshotCouponCode.toLowerCase().slice(0, 40)}-${crypto.createHash('sha256').update(snapshotCouponCode).digest('hex').slice(0, 16)}`,
         code: snapshotCouponCode, discountType: 'percentage', discountValue: 0,
         isActive: false, maxUses: 0, maxUsesPerEmail: 0, usedCount: 1, reservations: [],
         redemptions: [{ email: canonicalEmail(snapshot?.email || snapshot?.userId || movedRedemption?.email),

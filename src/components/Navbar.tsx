@@ -40,6 +40,17 @@ import {
   Home,
 } from 'lucide-react';
 
+// Alias type-ahead tema: shortName yang terlihat di sheet ("Brutal",
+// "Sand") + sinonim ID, agar bisa diketik selain nama utuh EN.
+const THEME_TYPEAHEAD_NAMES: Record<string, string> = {
+  clean: 'Bersih|Putih|Utama|Rekomendasi|Recommended|Default|Bawaan|Light|Terang|Siang|Cerah|Bright|Day|Daylight|Ruang Lega|Mudah Dibaca|Readable|Spacious',
+  neobrutalism: 'Brutal|Berani|Neo|Tegas|Light|Terang|Siang|Cerah|Bright|Day|Garis Tepi|Lega|Mudah Dibaca|Bold',
+  fintech_light: 'Kabut|Abu|Mist|Biru Keabuan|Light|Terang|Siang|Cerah|Bright|Day|Tidak Menyilaukan|Lembut|Soft',
+  wealth_elite: 'Hangat|Krem|Cream|Pasir|Light|Terang|Siang|Cerah|Bright|Day|Nyaman|Cozy',
+  fintech_dark: 'Gelap|Biru Tua|Dark|Malam|Night|Redup|Kontras Jelas',
+  aurora_finance: 'Zamrud|Hijau|Green|Aurora|Dark|Gelap|Malam|Night|Redup|Tenang|Calm|Mudah Dibaca',
+};
+
 // Pola radio standar untuk grup pilihan tunggal (tema): satu Tab-stop
 // (pilihan terpilih), panah/Home/End berpindah melingkar. Grup dengan
 // data-manual-activation (popover tema yang menutup saat klik) hanya
@@ -49,10 +60,21 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   // Type-ahead huruf: lompat ke opsi berikutnya yang namanya diawali
   // huruf itu (mis. "m" -> Midnight/Merah Muda), melingkar. Space tetap
   // aktivasi tombol native, modifier tetap pintasan browser/OS.
-  const typeAhead = e.key.length === 1 && e.key !== ' ' && !e.altKey && !e.ctrlKey && !e.metaKey;
-  if (!keys.includes(e.key) && !typeAhead) return;
-  // Jangan bajak pintasan browser/OS: Ctrl/Alt/Meta+panah bukan navigasi radio.
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+  const typeAhead = e.key.length === 1 && e.key !== ' ' && (altGraph || (!e.altKey && !e.ctrlKey && !e.metaKey)) && !e.nativeEvent.isComposing;
+  if (!keys.includes(e.key) && !typeAhead) {
+    // Aktivasi/keluar grup/Backspace membatalkan buffer: buka lagi popover tema
+    // lalu ketik huruf tidak boleh menyambung buffer sebelum Enter.
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape' || e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Delete') {
+      const g = e.currentTarget.closest('[role="radiogroup"]') as HTMLElement | null;
+      if (g) { delete g.dataset.typeAheadBuffer; delete g.dataset.typeAheadAt; delete g.dataset.typeAheadTarget; delete g.dataset.typeAheadTargetKey; }
+    }
+    return;
+  }
+  // Jangan bajak pintasan browser/OS: modifier+panah/Home/End bukan
+  // navigasi radio (Shift+huruf tetap type-ahead huruf kapital;
+  // AltGr yang menghasilkan huruf tercetak juga type-ahead, bukan pintasan).
+  if (((e.altKey || e.ctrlKey || e.metaKey) && !(altGraph && typeAhead)) || (e.shiftKey && !typeAhead)) return;
   const group = e.currentTarget.closest('[role="radiogroup"]');
   if (!group) return;
   // Lewati opsi nonaktif/tersembunyi: fokus tidak boleh mendarat di
@@ -61,7 +83,6 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     .filter((item) => !item.disabled && item.getClientRects().length > 0);
   const idx = items.indexOf(e.currentTarget);
   if (idx < 0 || items.length === 0) return;
-  e.preventDefault();
   // Grid sadar baris + posisi visual: Atas/Bawah pindah ke baris
   // atas/bawah pada kolom yang pusat X-nya paling dekat (aksen
   // flex-wrap lebarnya beda-beda, indeks kolom saja bisa miring),
@@ -82,15 +103,79 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
   rows.sort((a, b) => rectOf.get(a[0])!.top - rectOf.get(b[0])!.top);
   let target: number;
   if (typeAhead) {
-    const needle = e.key.toLowerCase();
-    const nameOf = (item: HTMLButtonElement) => (item.getAttribute('aria-label') || item.textContent || '')
-      .replace(/^[^:]*:\s*/, '').replace(/^(Tema|Warna aksen)\s+/i, '').trim().toLowerCase();
-    target = -1;
-    for (let step = 1; step <= items.length; step++) {
-      const cand = (idx + step) % items.length;
-      if (nameOf(items[cand]).startsWith(needle)) { target = cand; break; }
+    // Buffer multi-huruf 800ms: "wa" -> Warm Sand, "em" -> Emerald.
+    // Huruf sama berulang ("m","m") melingkar antar opsi berawalan m.
+    const g = group as HTMLElement;
+    const now = Date.now();
+    // Normalisasi: huruf beraksen jadi huruf dasar, spasi/tanda baca
+    // dibuang — nama dua kata bisa diketik tanpa spasi ("warmsand",
+    // "darkyellow", "slateblack") karena Space adalah aktivasi tombol.
+    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/ß/g, 'ss').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+      .replace(/ø/g, 'o').replace(/đ/g, 'd').replace(/ł/g, 'l')
+      .replace(/þ/g, 'th').replace(/ð/g, 'd').replace(/[^a-z0-9]/g, '');
+    const typed = normalize(e.key);
+    if (!typed) return; // tanda baca: bukan type-ahead, jangan racuni buffer
+    // Buffer hanya sah bila fokus masih di opsi tujuan ketikan terakhir.
+    // Pindah fokus via panah/klik mouse lalu ketik huruf = ketikan baru,
+    // bukan sambungan buffer lama ("e" Emerald, klik Clean, "m" harus
+    // ke Midnight, bukan tetap "em" di Emerald).
+    // Awalan label ID+EN dibuang: mode EN aria-label Pengaturan menjadi
+    // "Theme Clean..."/"Accent color Blue", tanpa ini semua opsi cocok
+    // huruf t/a dan type-ahead EN selalu lompat ke opsi berikutnya.
+    // Deskripsi sesudah titik pertama tidak ikut dicocokkan. Alias
+    // data-typeahead-names (dipisah |) membuat nama EN/ID sama-sama
+    // bisa diketik di mode bahasa mana pun (Pink/Rose, Indonesia).
+    const namesOf = (item: HTMLButtonElement) => {
+      const label = (item.getAttribute('aria-label') || item.textContent || '')
+        .replace(/^[^:]*:\s*/, '').replace(/^(Tema|Theme|Warna aksen|Accent color)\s+/i, '').split('.')[0];
+      // Kata kedua ikut bisa diketik: "sand"/"navy"/"mist"/"yellow"/
+      // "black"/"muda" harus ketemu, bukan hanya awalan nama utuh
+      // ("Warm Sand" hanya cocok "warm..." sebelum ini).
+      const full = [label, ...(item.dataset.typeaheadNames || '').split('|')];
+      return [...full, ...full.flatMap((n) => n.split(/\s+/))]
+        .map(normalize).filter(Boolean);
+    };
+    // Indeks saja tidak cukup: opsi terlihat bisa berubah karena resize/
+    // breakpoint <800ms, indeks sama lalu menunjuk opsi lain. Buffer hanya
+    // sah bila identitas nama opsi saat ini sama dengan tujuan terakhir.
+    const prev = now - Number(g.dataset.typeAheadAt || 0) < 800
+      && Number(g.dataset.typeAheadTarget) === idx
+      && (!g.dataset.typeAheadTargetKey || namesOf(e.currentTarget).includes(g.dataset.typeAheadTargetKey))
+      ? (g.dataset.typeAheadBuffer || '') : '';
+    let buffer = prev + typed;
+    const findTarget = (needle: string, start: number) => {
+      for (let step = start; step < start + items.length; step++) {
+        const cand = (idx + step) % items.length;
+        if (namesOf(items[cand]).some((n) => n.startsWith(needle))) return cand;
+      }
+      return -1;
+    };
+    const repeated = buffer.split('').every((c) => c === buffer[0]);
+    // Multi-huruf mulai dari opsi saat ini (tetap di Warm saat "wa"
+    // selesai diketik), satu huruf/repeat mulai dari opsi berikutnya.
+    target = findTarget(repeated ? buffer[0] : buffer, repeated ? 1 : 0);
+    if (target < 0 && buffer.length > 1 && !repeated) {
+      // Salah ketik / awalan basi tidak boleh meracuni buffer: "x" lalu
+      // "w" harus tetap sampai Warm, bukan buntu di "xw" sampai timeout.
+      // Coba ulang sebagai ketikan baru dari huruf terakhir saja.
+      target = findTarget(typed, 1);
+      if (target >= 0) buffer = typed;
     }
-    if (target < 0) return;
+    if (target < 0) {
+      // Huruf tanpa padanan: buffer dibersihkan dan jangan
+      // preventDefault, biar pintasan browser (quick-find) tetap jalan.
+      delete g.dataset.typeAheadBuffer;
+      delete g.dataset.typeAheadAt;
+      delete g.dataset.typeAheadTarget;
+      delete g.dataset.typeAheadTargetKey;
+      return;
+    }
+    g.dataset.typeAheadBuffer = buffer;
+    g.dataset.typeAheadAt = String(now);
+    g.dataset.typeAheadTarget = String(target);
+    g.dataset.typeAheadTargetKey = namesOf(items[target])[0] || '';
   } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length > 1) {
     const rowIdx = rows.findIndex((r) => r.includes(e.currentTarget));
     const src = rectOf.get(e.currentTarget)!;
@@ -113,6 +198,16 @@ const handleRadioGroupKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
         ? (idx + 1) % items.length
         : (idx - 1 + items.length) % items.length;
   }
+  if (!typeAhead) {
+    // Navigasi panah/Home/End membatalkan buffer: panah pergi lalu
+    // kembali ke opsi sama <800ms tidak boleh menyambung buffer lama.
+    const g = group as HTMLElement;
+    delete g.dataset.typeAheadBuffer;
+    delete g.dataset.typeAheadAt;
+    delete g.dataset.typeAheadTarget;
+    delete g.dataset.typeAheadTargetKey;
+  }
+  e.preventDefault();
   items[target].focus({ preventScroll: true });
   items[target].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
   if (!(group as HTMLElement).dataset.manualActivation) items[target].click();
@@ -461,6 +556,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onClick={() => setThemeMode(theme.id)}
                     title={`${theme.name} — ${theme.description}`}
                     aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
+                    data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                     role="radio"
                     aria-checked={selected} aria-posinset={themeIdx + 1} aria-setsize={CURATED_THEMES.length}
                     tabIndex={selected ? 0 : -1}
@@ -624,6 +720,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             tabIndex={selected ? 0 : -1}
                             onKeyDown={handleRadioGroupKeyDown}
                             aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
+                    data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                             onClick={() => {
                               setThemeMode(theme.id);
                               setIsThemeMenuOpen(false);
@@ -836,6 +933,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       tabIndex={selected ? 0 : -1}
                       onKeyDown={handleRadioGroupKeyDown}
                       aria-label={`${t('menu.themeMode')}: ${theme.name}. ${theme.description}`}
+                    data-typeahead-names={THEME_TYPEAHEAD_NAMES[theme.id]}
                       onClick={() => setThemeMode(theme.id)}
                       className={`min-h-[44px] px-2 py-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
                         selected
