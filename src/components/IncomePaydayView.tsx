@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PaydayConfig, formatRupiah } from '../types';
 import { formatRpInput, parseRpInput } from '../utils/format';
 import { DollarSign, Play, CheckCircle2, ArrowRight } from 'lucide-react';
@@ -18,8 +18,22 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
   const [nextDate, setNextDate] = useState<string>(paydayConfig.nextDate);
   const [frequency, setFrequency] = useState(paydayConfig.frequency);
   const [executedSuccess, setExecutedSuccess] = useState(false);
+  const [formError, setFormError] = useState('');
+  const executingRef = useRef(false);
+
+  // Ikuti data terbaru dari server/import, jangan timpa dengan form basi.
+  useEffect(() => {
+    setExpectedIncome(paydayConfig.expectedIncome);
+    setNextDate(paydayConfig.nextDate);
+    setFrequency(paydayConfig.frequency);
+  }, [paydayConfig.expectedIncome, paydayConfig.nextDate, paydayConfig.frequency]);
 
   const handleSaveConfig = () => {
+    if (!Number.isFinite(expectedIncome) || expectedIncome <= 0 || !nextDate) {
+      setFormError('Nominal gaji harus lebih dari Rp 0 dan tanggal gajian wajib diisi.');
+      return;
+    }
+    setFormError('');
     onUpdatePaydayConfig({
       ...paydayConfig,
       expectedIncome,
@@ -29,9 +43,26 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
   };
 
   const handleRunDistribution = () => {
+    if (executingRef.current) return;
+    if (!Number.isFinite(expectedIncome) || expectedIncome <= 0) {
+      setFormError('Nominal gaji harus lebih dari Rp 0 sebelum dieksekusi.');
+      return;
+    }
+    if (!window.confirm(`Catat gaji ${formatRupiah(expectedIncome)} sekarang? Klik ulang akan mencatat gaji lagi, jadi pastikan gaji memang sudah cair.`)) return;
+    executingRef.current = true;
+    setFormError('');
     onExecutePayday(expectedIncome);
+    // Majukan jadwal ke periode berikutnya agar tombol yang sama tidak
+    // terasa seperti gaji yang belum dieksekusi.
+    const base = nextDate ? new Date(`${nextDate}T00:00:00`) : new Date();
+    if (frequency === 'monthly') base.setMonth(base.getMonth() + 1);
+    else if (frequency === 'weekly') base.setDate(base.getDate() + 7);
+    else base.setDate(base.getDate() + 14);
+    const advanced = base.toISOString().slice(0, 10);
+    setNextDate(advanced);
+    onUpdatePaydayConfig({ ...paydayConfig, expectedIncome, nextDate: advanced, frequency });
     setExecutedSuccess(true);
-    setTimeout(() => setExecutedSuccess(false), 4000);
+    setTimeout(() => { setExecutedSuccess(false); executingRef.current = false; }, 4000);
   };
 
   const totalAllocatedFromRules = paydayConfig.rules.reduce((sum, r) => {
@@ -66,6 +97,9 @@ export const IncomePaydayView: React.FC<IncomePaydayViewProps> = ({
           </button>
         </div>
 
+        {formError && (
+          <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold" role="alert">{formError}</div>
+        )}
         {executedSuccess && (
           <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-semibold flex items-center gap-2 animate-fadeIn">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />

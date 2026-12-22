@@ -674,16 +674,18 @@ export const ZeroBasedBudgetView: React.FC<ZeroBasedBudgetViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openEditModal(cat)}
-                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
+                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
                             title="Edit Jenis Anggaran"
+                            aria-label={`Ubah pos ${cat.name}`}
                           >
                             <PenLine className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => onDeleteCategory(cat.id)}
-                            className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
                             title="Hapus Jenis Anggaran"
+                            aria-label={`Hapus pos ${cat.name}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Investment, InvestmentCategory, Account, Transaction, formatRupiah, generateId } from '../types';
-import { formatRpInput, parseRpInput } from '../utils/format';
+import { formatRpInput, parseRpInput, jakartaTodayStr } from '../utils/format';
 import { safeParseJson } from '../utils/safeFetch';
 import { TickerBadge } from './FinanceIcon';
 import { UserFeedbackHost, userConfirm } from './UserFeedback';
@@ -197,7 +197,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       showToast(ruleError);
       return;
     }
-    const totalValue = qty * px * mult;
+    const totalValue = Math.round(qty * px * mult);
 
     if (totalValue > 0 && !addAccountId) {
       showToast('Pilih rekening sumber dana untuk pembelian awal ini');
@@ -206,7 +206,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
     if (totalValue > 0) {
       const account = accounts.find((a) => a.id === addAccountId);
-      if (account && totalValue > account.balance) {
+      if (!account) {
+        showToast('Rekening sumber dana tidak ditemukan, pilih rekening yang masih ada');
+        return;
+      }
+      if (totalValue > account.balance) {
         showToast('Saldo rekening tidak mencukupi');
         return;
       }
@@ -233,7 +237,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     if (totalValue > 0 && addAccountId) {
       // Balance is deducted once by onAddTransaction; do not deduct here too.
       onAddTransaction({
-        date: new Date().toISOString().substring(0, 10),
+        date: jakartaTodayStr(),
         amount: totalValue,
         type: 'expense',
         category: 'Investasi',
@@ -284,7 +288,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     }
 
     const mult = getMultiplier(inv.category);
-    const totalTransactionValue = qty * px * mult;
+    const totalTransactionValue = Math.round(qty * px * mult);
 
     if (txType === 'buy') {
       if (totalTransactionValue > account.balance) {
@@ -303,7 +307,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     }
 
     onAddTransaction({
-      date: new Date().toISOString().substring(0, 10),
+      date: jakartaTodayStr(),
       amount: totalTransactionValue,
       type: txType === 'buy' ? 'expense' : 'income',
       category: 'Investasi',
@@ -337,7 +341,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
     if (txType === 'sell') {
       const remainingQty = Math.max(0, inv.quantity - qty);
-      if (remainingQty === 0) {
+      if (remainingQty <= 1e-9) {
         showToast(
           `Penjualan berhasil. Seluruh aset ${inv.name} telah terjual (Kuantitas & Valuasi Rp 0). Kamu dapat menghapus aset ini jika diinginkan.`
         );
@@ -364,7 +368,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     const mult = getMultiplier(target.category);
     const marketValuation = target.quantity * currentPrice * mult;
 
-    if (target.quantity > 0 || marketValuation > 0) {
+    if (target.quantity > 1e-9 || marketValuation > 1) {
       showToast(
         `Aset "${target.name}" tidak dapat dihapus karena masih memiliki valuasi (${formatRupiah(marketValuation)}). Silakan lakukan 'Jual / Tarik' seluruh unit hingga Rp 0 terlebih dahulu.`
       );

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Account, AccountCategory, AccountType, Transaction, formatRupiah } from '../types';
-import { formatRpInput, parseRpInput } from '../utils/format';
+import { formatRpInput, parseRpInput, jakartaTodayStr } from '../utils/format';
 import { AccountIcon, BankBadge, DebtIcon } from './FinanceIcon';
 import {
   CreditCard,
@@ -67,7 +67,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   const handleReconcile = (acc: Account, legacy: Transaction[], total: number) => {
     if (!onAddTransaction) return;
     onAddTransaction({
-      date: new Date().toISOString().substring(0, 10),
+      date: jakartaTodayStr(),
       amount: total,
       type: 'income',
       category: 'Koreksi Saldo',
@@ -95,7 +95,8 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
   const handleSaveBalance = (e: React.FormEvent) => {
     e.preventDefault();
     if (editingBalanceId) {
-      onUpdateAccountBalance(editingBalanceId, parseRpInput(editBalanceValue) || 0);
+      if (!editBalanceValue.trim()) return;
+      onUpdateAccountBalance(editingBalanceId, parseRpInput(editBalanceValue));
       setEditingBalanceId(null);
     }
   };
@@ -122,7 +123,7 @@ export const AccountsAndDebtView: React.FC<AccountsAndDebtViewProps> = ({
       category,
       type,
       balance: parseRpInput(balance) || 0,
-      apr: parseFloat(apr) || undefined,
+      apr: Math.min(100, Math.max(0, parseFloat(apr) || 0)) || undefined,
       minPayment: parseRpInput(minPayment) || undefined,
     });
 

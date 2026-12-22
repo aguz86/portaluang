@@ -46,13 +46,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || (parseRpInput(amount) || 0) <= 0) return;
+    const chosenAccountId = accounts.some((a) => a.id === accountId) ? accountId : accounts[0]?.id;
+    if (!chosenAccountId) return;
     onAddBill({
       name: name.trim(),
-      amount: parseRpInput(amount) || 0,
-      dueDate: parseInt(dueDate, 10) || 1,
+      amount: parseRpInput(amount),
+      dueDate: Math.min(31, Math.max(1, parseInt(dueDate, 10) || 1)),
       category,
-      accountId: accountId || accounts[0]?.id || 'acc-1',
+      accountId: chosenAccountId,
       isPaid: false,
       autoPay,
       recurringFrequency: 'monthly',

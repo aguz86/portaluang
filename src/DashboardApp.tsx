@@ -397,6 +397,7 @@ export default function DashboardApp() {
 
   // Modals state
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   useEffect(() => {
     // /app/transactions/new dan shortcut PWA ?action=new membuka Catat Cepat.
@@ -407,6 +408,7 @@ export default function DashboardApp() {
 
   const handleQuickAddClose = () => {
     setIsQuickAddOpen(false);
+    setEditingTransaction(null);
     if (location.pathname === "/app/transactions/new"
       || new URLSearchParams(location.search).get("action") === "new") {
       navigate("/app/transactions");
@@ -625,6 +627,10 @@ export default function DashboardApp() {
   };
 
   const handleEditCategoryDetail = (id: string, group: BudgetGroup, name: string, planned: number) => {
+    if (!name.trim() || !Number.isFinite(planned) || planned < 0) {
+      showToast('Gagal menyimpan: nama pos wajib diisi dan rencana tidak boleh negatif.');
+      return;
+    }
     const cat = budgetCategories.find((c) => c.id === id);
     if (!cat) return;
     
@@ -649,6 +655,10 @@ export default function DashboardApp() {
   };
 
   const handleAddCategory = (group: BudgetGroup, name: string, planned: number) => {
+    if (!name.trim() || !Number.isFinite(planned) || planned < 0) {
+      showToast('Gagal menyimpan: nama pos wajib diisi dan rencana tidak boleh negatif.');
+      return;
+    }
     if (group !== 'Pemasukan' && unassignedCash < planned) {
       showToast(`Gagal menambah: saldo yang belum dialokasikan kurang Rp ${formatRupiah(planned - unassignedCash)}, naikkan rencana pemasukanmu atau kurangi nominal anggaran ini.`);
       return;
@@ -682,36 +692,67 @@ export default function DashboardApp() {
   };
 
   // Handlers for Transactions
-  const handleAddTransaction = (tx: Omit<Transaction, 'id'>) => {
-    const newTx: Transaction = {
-      ...tx,
-      id: generateId('tx'),
-    };
-    setTransactions((prev) => [newTx, ...prev]);
-
-    // Update corresponding account balance if expense/income
+  // Satu jalur penyesuaian saldo: direction 1 = terapkan transaksi,
+  // -1 = balikkan (hapus/edit). Expense mengurangi aset & menambah utang,
+  // income sebaliknya. Transfer/tabungan tidak mengubah saldo di sini
+  // (deposit tabungan ditangani handler tabungan sendiri).
+  const applyTransactionBalance = (tx: Pick<Transaction, 'type' | 'amount' | 'accountId'>, direction: 1 | -1) => {
+    if (tx.type !== 'expense' && tx.type !== 'income') return;
     setAccounts((prev) =>
       prev.map((acc) => {
-        if (acc.id === tx.accountId) {
-          if (tx.type === 'expense') {
-            return { ...acc, balance: acc.category === 'asset' ? acc.balance - tx.amount : acc.balance + tx.amount };
-          } else if (tx.type === 'income') {
-            return { ...acc, balance: acc.category === 'asset' ? acc.balance + tx.amount : acc.balance - tx.amount };
-          }
-        }
-        return acc;
+        if (acc.id !== tx.accountId) return acc;
+        const sign = (tx.type === 'expense') === (acc.category === 'asset') ? -1 : 1;
+        return { ...acc, balance: acc.balance + sign * direction * tx.amount, updatedAt: jakartaTodayStr() };
       })
     );
+  };
+
+  const isValidAmount = (amount: number) => Number.isFinite(amount) && amount > 0;
+
+  const handleAddTransaction = (tx: Omit<Transaction, 'id'>) => {
+    if (!isValidAmount(tx.amount)) {
+      showToast('Gagal menyimpan: nominal transaksi harus lebih dari Rp 0.');
+      return;
+    }
+    if (!accounts.some((a) => a.id === tx.accountId)) {
+      showToast('Gagal menyimpan: rekening tidak ditemukan, pilih rekening yang masih ada.');
+      return;
+    }
+    const newTx: Transaction = { ...tx, id: generateId('tx') };
+    setTransactions((prev) => [newTx, ...prev]);
+    applyTransactionBalance(newTx, 1);
     showToast("Transaksi berhasil disimpan!");
   };
 
+  const handleEditTransaction = (id: string, tx: Omit<Transaction, 'id'>) => {
+    const old = transactions.find((t) => t.id === id);
+    if (!old) return;
+    if (!isValidAmount(tx.amount)) {
+      showToast('Gagal menyimpan: nominal transaksi harus lebih dari Rp 0.');
+      return;
+    }
+    if (!accounts.some((a) => a.id === tx.accountId)) {
+      showToast('Gagal menyimpan: rekening tidak ditemukan, pilih rekening yang masih ada.');
+      return;
+    }
+    // Balikkan dampak saldo transaksi lama, lalu terapkan yang baru,
+    // supaya edit nominal/jenis/rekening tidak menggeser saldo diam-diam.
+    applyTransactionBalance(old, -1);
+    applyTransactionBalance(tx, 1);
+    setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...tx } : t)));
+    showToast("Perubahan transaksi berhasil disimpan!");
+  };
+
   const handleDeleteTransaction = (id: string) => {
+    const target = transactions.find((t) => t.id === id);
+    if (!target) return;
     requestConfirm(
       "Hapus Transaksi",
-      "Apakah kamu yakin ingin menghapus transaksi ini? Saldo rekening tidak akan dikembalikan secara otomatis.",
+      "Apakah kamu yakin ingin menghapus transaksi ini? Saldo rekening akan dikembalikan seperti sebelum transaksi ini dicatat.",
       () => {
+        applyTransactionBalance(target, -1);
         setTransactions((prev) => prev.filter((t) => t.id !== id));
-        showToast("Transaksi berhasil dihapus");
+        showToast("Transaksi berhasil dihapus, saldo rekening dikembalikan");
       }
     );
   };
@@ -826,67 +867,121 @@ export default function DashboardApp() {
   };
 
   const handleAddBill = (bill: Omit<Bill, 'id'>) => {
+    if (!bill.name.trim() || !isValidAmount(bill.amount)) {
+      showToast('Gagal menyimpan: nama dan nominal tagihan harus diisi lebih dari Rp 0.');
+      return;
+    }
+    if (!accounts.some((a) => a.id === bill.accountId)) {
+      showToast('Gagal menyimpan: rekening tagihan tidak ditemukan.');
+      return;
+    }
     const newBill: Bill = {
       ...bill,
+      dueDate: Math.min(31, Math.max(1, Math.round(bill.dueDate) || 1)),
       id: generateId('bill'),
     };
     setBills((prev) => [...prev, newBill]);
   };
 
   const handleDeleteBill = (id: string) => {
+    const target = bills.find((b) => b.id === id);
+    if (!target) return;
     requestConfirm(
       "Hapus Tagihan",
-      "Apakah kamu yakin ingin menghapus tagihan ini?",
+      target.isPaid
+        ? `Tagihan ini sudah lunas. Menghapusnya akan mengembalikan Rp ${formatRupiah(target.amount)} ke rekening sumber dan menghapus catatan pembayarannya. Lanjutkan?`
+        : "Apakah kamu yakin ingin menghapus tagihan ini?",
       () => {
+        if (target.isPaid) {
+          // Jangan tinggalkan potongan saldo tanpa tagihan: refund dulu.
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === target.accountId
+                ? { ...acc, balance: acc.category === 'asset' ? acc.balance + target.amount : acc.balance - target.amount, updatedAt: jakartaTodayStr() }
+                : acc
+            )
+          );
+          if (target.paidTransactionId) {
+            setTransactions((prev) => prev.filter((t) => t.id !== target.paidTransactionId));
+          }
+        }
         setBills((prev) => prev.filter((b) => b.id !== id));
-        showToast("Tagihan berhasil dihapus");
+        showToast(target.isPaid ? "Tagihan dihapus, dana pembayaran dikembalikan" : "Tagihan berhasil dihapus");
       }
     );
   };
 
   // Handlers for Sinking Funds
   const handleAddSinkingFund = (fund: Omit<SinkingFund, 'id'>) => {
-    const newFund: SinkingFund = {
-      ...fund,
-      id: generateId('sf'),
-    };
+    if (!fund.name.trim() || !isValidAmount(fund.targetAmount) || !Number.isFinite(fund.currentAmount) || fund.currentAmount < 0) {
+      showToast('Gagal menyimpan: nama dan target tabungan harus lebih dari Rp 0.');
+      return;
+    }
+    const newFund: SinkingFund = { ...fund, id: generateId('sf') };
     setSinkingFunds((prev) => [...prev, newFund]);
+    showToast('Target tabungan berhasil disimpan');
   };
 
   const handleDepositSinkingFund = (id: string, amount: number, accountId: string) => {
+    const targetFund = sinkingFunds.find((f) => f.id === id);
+    const account = accounts.find((a) => a.id === accountId);
+    if (!targetFund || !account || !isValidAmount(amount)) {
+      showToast('Gagal menabung: target, rekening, atau nominal tidak valid.');
+      return;
+    }
+    if (amount > account.balance) {
+      showToast(`Gagal menabung: saldo ${account.name} hanya Rp ${formatRupiah(account.balance)}.`);
+      return;
+    }
     setSinkingFunds((prev) =>
       prev.map((f) => (f.id === id ? { ...f, currentAmount: f.currentAmount + amount } : f))
     );
-    // Decrease account balance
-    setAccounts((prev) => 
-      prev.map(a => a.id === accountId ? { ...a, balance: a.balance - amount } : a)
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === accountId ? { ...a, balance: a.balance - amount, updatedAt: jakartaTodayStr() } : a))
     );
-    const targetFund = sinkingFunds.find((f) => f.id === id);
-    if (targetFund) {
-      handleAddTransaction({
-        date: jakartaTodayStr(),
-        amount,
-        type: 'sinking_fund',
-        category: targetFund.category,
-        accountId: accountId,
-        payee: `Sinking Deposit: ${targetFund.name}`,
-        notes: `Deposited into ${targetFund.name}`,
-        status: 'cleared',
-      });
-    }
+    setTransactions((prev) => [{
+      id: generateId('tx'),
+      date: jakartaTodayStr(),
+      amount,
+      type: 'sinking_fund' as const,
+      category: targetFund.category,
+      accountId,
+      payee: `Tabungan: ${targetFund.name}`,
+      notes: `Setoran tabungan untuk ${targetFund.name}`,
+      status: 'cleared' as const,
+    }, ...prev]);
+    showToast(`Berhasil menabung Rp ${formatRupiah(amount)} untuk ${targetFund.name}`);
   };
 
   const handleWithdrawSinkingFund = (id: string, amount: number, accountId: string) => {
+    const targetFund = sinkingFunds.find((f) => f.id === id);
+    const account = accounts.find((a) => a.id === accountId);
+    if (!targetFund || !account || !isValidAmount(amount)) {
+      showToast('Gagal menarik: target, rekening, atau nominal tidak valid.');
+      return;
+    }
+    if (amount > targetFund.currentAmount) {
+      // Dulu nominal penuh tetap masuk rekening walau isi target kurang
+      // (uang tercipta dari nol). Sekarang ditolak jujur.
+      showToast(`Gagal menarik: isi tabungan ${targetFund.name} hanya Rp ${formatRupiah(targetFund.currentAmount)}.`);
+      return;
+    }
     setSinkingFunds((prev) =>
-      prev.map((f) => (f.id === id ? { ...f, currentAmount: Math.max(0, f.currentAmount - amount) } : f))
+      prev.map((f) => (f.id === id ? { ...f, currentAmount: f.currentAmount - amount } : f))
     );
-    // Increase account balance
-    setAccounts((prev) => 
-      prev.map(a => a.id === accountId ? { ...a, balance: a.balance + amount } : a)
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === accountId ? { ...a, balance: a.balance + amount, updatedAt: jakartaTodayStr() } : a))
     );
+    showToast(`Berhasil menarik Rp ${formatRupiah(amount)} dari ${targetFund.name}`);
   };
 
   const handleDeleteSinkingFund = (id: string) => {
+    const target = sinkingFunds.find((f) => f.id === id);
+    if (!target) return;
+    if (target.currentAmount > 0) {
+      showToast(`Gagal menghapus: tabungan ${target.name} masih berisi Rp ${formatRupiah(target.currentAmount)}. Tarik dulu dananya ke rekening.`);
+      return;
+    }
     requestConfirm(
       "Hapus Pos Target",
       "Apakah kamu yakin ingin menghapus pos target ini?",
@@ -899,6 +994,10 @@ export default function DashboardApp() {
 
   // Handlers for Accounts
   const handleAddAccount = (acc: Omit<Account, 'id' | 'updatedAt'>) => {
+    if (!acc.name.trim() || !Number.isFinite(acc.balance) || acc.balance < 0) {
+      showToast('Gagal menyimpan: nama rekening wajib diisi dan saldo tidak boleh negatif.');
+      return;
+    }
     const newAcc: Account = {
       ...acc,
       id: generateId('acc'),
@@ -908,6 +1007,10 @@ export default function DashboardApp() {
   };
 
   const handleUpdateAccountBalance = (id: string, newBalance: number) => {
+    if (!Number.isFinite(newBalance) || newBalance < 0) {
+      showToast('Gagal menyimpan: saldo harus angka Rp 0 atau lebih.');
+      return;
+    }
     setAccounts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, balance: newBalance, updatedAt: jakartaTodayStr() } : a))
     );
@@ -917,6 +1020,12 @@ export default function DashboardApp() {
   const handleDeleteAccount = (id: string) => {
     const acc = accounts.find(a => a.id === id);
     if (!acc) return;
+    const usedByTx = transactions.some((t) => t.accountId === id);
+    const usedByBill = bills.some((b) => b.accountId === id);
+    if (usedByTx || usedByBill) {
+      showToast(`Gagal menghapus: ${acc.name} masih dipakai ${usedByTx ? 'riwayat transaksi' : 'tagihan'}. Hapus/pindahkan dulu catatannya agar riwayat tidak yatim.`);
+      return;
+    }
     
     const isLiability = acc.category === 'liability';
     const title = isLiability ? "Hapus Pinjaman/Kewajiban" : "Hapus Rekening";
@@ -940,7 +1049,15 @@ export default function DashboardApp() {
       ...snapshot,
       id: generateId('nw'),
     };
-    setNetWorthSnapshots((prev) => [...prev, newSnapshot]);
+    // Satu catatan per bulan: klik berulang memperbarui bulan yang sama,
+    // bukan menumpuk snapshot dobel di grafik.
+    setNetWorthSnapshots((prev) => {
+      const month = snapshot.date.slice(0, 7);
+      const existing = prev.find((s) => s.date.slice(0, 7) === month);
+      if (existing) return prev.map((s) => (s.id === existing.id ? { ...newSnapshot, id: existing.id } : s));
+      return [...prev, newSnapshot];
+    });
+    showToast('Catatan kekayaan bulan ini berhasil disimpan');
   };
 
   const handleDeleteSnapshot = (id: string) => {
@@ -956,6 +1073,14 @@ export default function DashboardApp() {
 
   // Payday Execution
   const handleExecutePayday = (totalIncome: number) => {
+    if (!isValidAmount(totalIncome)) {
+      showToast('Gagal menjalankan gajian: nominal gaji harus lebih dari Rp 0.');
+      return;
+    }
+    if (!accounts.some((a) => a.category === 'asset')) {
+      showToast('Gagal menjalankan gajian: buat dulu rekening aset untuk menerima gaji.');
+      return;
+    }
     const today = jakartaTodayStr();
     // Log income deposit
     handleAddTransaction({
@@ -963,7 +1088,7 @@ export default function DashboardApp() {
       amount: totalIncome,
       type: 'income',
       category: 'Primary Salary',
-      accountId: accounts[0]?.id || 'acc-1',
+      accountId: accounts.find((a) => a.category === 'asset')!.id,
       payee: 'Gajian Masuk',
       notes: 'Automated payday distribution execution',
       status: 'cleared',
@@ -977,7 +1102,7 @@ export default function DashboardApp() {
         amount: ruleAmt,
         type: 'transfer',
         category: rule.categoryName,
-        accountId: accounts[0]?.id || 'acc-1',
+        accountId: accounts.find((a) => a.category === 'asset')!.id,
         payee: `Pembagian Gajian: ${rule.categoryName}`,
         notes: `Pembagian gaji otomatis`,
         status: 'cleared',
@@ -1152,8 +1277,9 @@ export default function DashboardApp() {
             accounts={accounts}
             onAddTransaction={handleAddTransaction}
             onDeleteTransaction={handleDeleteTransaction}
+            onEditTransaction={(tx) => { setEditingTransaction(tx); setIsQuickAddOpen(true); }}
             onToggleStatus={handleToggleTransactionStatus}
-            onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+            onOpenQuickAdd={() => { setEditingTransaction(null); setIsQuickAddOpen(true); }}
           />
         } />
 
@@ -1165,8 +1291,9 @@ export default function DashboardApp() {
             accounts={accounts}
             onAddTransaction={handleAddTransaction}
             onDeleteTransaction={handleDeleteTransaction}
+            onEditTransaction={(tx) => { setEditingTransaction(tx); setIsQuickAddOpen(true); }}
             onToggleStatus={handleToggleTransactionStatus}
-            onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+            onOpenQuickAdd={() => { setEditingTransaction(null); setIsQuickAddOpen(true); }}
           />
         } />
 
@@ -1350,6 +1477,8 @@ export default function DashboardApp() {
         accounts={accounts}
         budgetCategories={budgetCategories}
         onAddTransaction={handleAddTransaction}
+        editingTransaction={editingTransaction}
+        onEditTransaction={handleEditTransaction}
       />
 
       {isAiAdvisorOpen && (

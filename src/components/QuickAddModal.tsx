@@ -11,6 +11,8 @@ interface QuickAddModalProps {
   accounts: Account[];
   budgetCategories: BudgetCategory[];
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
+  editingTransaction?: Transaction | null;
+  onEditTransaction?: (id: string, tx: Omit<Transaction, 'id'>) => void;
 }
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({
@@ -19,6 +21,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   accounts,
   budgetCategories,
   onAddTransaction,
+  editingTransaction,
+  onEditTransaction,
 }) => {
   const [payee, setPayee] = useState('');
   const [amount, setAmount] = useState('50.000');
@@ -28,9 +32,31 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [date, setDate] = useState(jakartaTodayStr());
   const [notes, setNotes] = useState('');
   const [pauseConfirmed, setPauseConfirmed] = useState(false);
+  const [formError, setFormError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    // Isi form dari transaksi yang diedit, atau reset bersih untuk catat baru
+    // (dulu sisa isian lama bisa ikut tersimpan sebagai transaksi baru).
+    setFormError('');
+    setPauseConfirmed(false);
+    if (editingTransaction) {
+      setPayee(editingTransaction.payee);
+      setAmount(formatRpInput(editingTransaction.amount));
+      setType(editingTransaction.type);
+      setCategory(editingTransaction.category);
+      setAccountId(editingTransaction.accountId);
+      setDate(editingTransaction.date);
+      setNotes(editingTransaction.notes || '');
+    } else {
+      setPayee('');
+      setAmount('50.000');
+      setType('expense');
+      setCategory(budgetCategories[0]?.name || 'Kebutuhan Dapur & Rumah');
+      setAccountId(accounts[0]?.id || '');
+      setDate(jakartaTodayStr());
+      setNotes('');
+    }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -42,26 +68,35 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const selectedBudget = budgetCategories.find((c) => c.name === category);
   const isLargeExpense = type === 'expense' && numericAmount >= 500000;
   const exceedsCategoryPlan = type === 'expense' && !!selectedBudget && selectedBudget.planned > 0 && numericAmount > selectedBudget.planned;
-  const needsPause = isLargeExpense || exceedsCategoryPlan;
+  const needsPause = !editingTransaction && (isLargeExpense || exceedsCategoryPlan);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payee.trim()) return;
+    if (!payee.trim()) { setFormError('Isi dulu penerima / deskripsi transaksinya.'); return; }
+    if (numericAmount <= 0) { setFormError('Nominal harus lebih dari Rp 0.'); return; }
+    if (!accounts.some((a) => a.id === accountId)) { setFormError('Pilih rekening yang masih ada dulu.'); return; }
+    if (!date) { setFormError('Tanggal transaksi wajib diisi.'); return; }
+    setFormError('');
     if (needsPause && !pauseConfirmed) {
       setPauseConfirmed(true);
       return;
     }
 
-    onAddTransaction({
+    const payload = {
       date,
-      amount: parseRpInput(amount) || 0,
+      amount: numericAmount,
       type,
       category,
-      accountId: accountId || accounts[0]?.id || 'acc-1',
+      accountId,
       payee: payee.trim(),
       notes: notes.trim() || undefined,
-      status: 'cleared',
-    });
+      status: editingTransaction?.status || ('cleared' as const),
+    };
+    if (editingTransaction && onEditTransaction) {
+      onEditTransaction(editingTransaction.id, payload);
+    } else {
+      onAddTransaction(payload);
+    }
 
     setPayee('');
     setPauseConfirmed(false);
@@ -72,7 +107,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-fadeIn" onClick={onClose}>
       <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="bg-slate-50/80 border-b border-slate-100 px-5 py-4 flex items-center justify-between shrink-0">
-          <h3 className="font-bold text-slate-900 text-lg">Catat Transaksi Cepat</h3>
+          <h3 className="font-bold text-slate-900 text-lg">{editingTransaction ? 'Ubah Transaksi' : 'Catat Transaksi Cepat'}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -209,6 +244,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
           )}
 
+          {formError && (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700" role="alert">{formError}</div>
+          )}
+
           <div className="sheet-actions sticky bottom-0 bg-white border-t border-slate-100 flex justify-end gap-2.5 pt-3 pb-1 -mx-1 px-1">
             <button
               type="button"
@@ -221,7 +260,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               type="submit"
               className="flex-1 min-h-[52px] px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-base font-bold shadow-sm shadow-blue-600/20 transition-colors"
             >
-              {needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
+              {editingTransaction ? 'Simpan Perubahan' : needsPause && pauseConfirmed ? 'Sudah kupikir, simpan' : needsPause ? 'Periksa dulu' : 'Simpan Transaksi'}
             </button>
           </div>
         </form>

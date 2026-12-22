@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 interface ConfirmModalProps {
@@ -16,6 +16,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const confirmedRef = useRef(false);
+  useEffect(() => { if (isOpen) confirmedRef.current = false; }, [isOpen]);
   if (!isOpen) return null;
 
   return (
@@ -32,19 +34,21 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-100 transition-colors"
+            className="flex-1 min-h-[48px] py-2.5 px-4 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-100 transition-colors"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={() => {
+              if (confirmedRef.current) return;
+              confirmedRef.current = true;
               onConfirm();
               onCancel();
             }}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold transition-colors shadow-sm"
+            className="flex-1 min-h-[48px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold transition-colors shadow-sm"
           >
-            Hapus
+            Ya, lanjutkan
           </button>
         </div>
       </div>

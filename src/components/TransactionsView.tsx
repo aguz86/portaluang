@@ -7,6 +7,7 @@ import {
   Search,
   Plus,
   Trash2,
+  Pencil,
   ArrowUpDown,
   FileSpreadsheet,
   Printer,
@@ -23,7 +24,7 @@ const HighlightText = ({ text, highlight }: { text: string; highlight: string })
   return (
     <>
       {parts.map((part, i) =>
-        regex.test(part) ? (
+        part.toLowerCase() === highlight.trim().toLowerCase() ? (
           <span key={i} className="bg-blue-100 text-[#1D4ED8] rounded px-0.5 font-semibold">
             {part}
           </span>
@@ -40,6 +41,7 @@ interface TransactionsViewProps {
   accounts: Account[];
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   onDeleteTransaction: (id: string) => void;
+  onEditTransaction?: (tx: Transaction) => void;
   onToggleStatus: (id: string) => void;
   onOpenQuickAdd: () => void;
 }
@@ -48,6 +50,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   transactions,
   accounts,
   onDeleteTransaction,
+  onEditTransaction,
   onOpenQuickAdd,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -330,13 +333,24 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                         {isIncome ? '+' : isTransfer ? '' : '-'}
                         {formatRupiah(Math.abs(tx.amount))}
                       </td>
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {onEditTransaction && (
+                          <button
+                            type="button"
+                            onClick={() => onEditTransaction(tx)}
+                            className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
+                            title="Ubah Transaksi"
+                            aria-label={`Ubah transaksi ${tx.payee}`}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onDeleteTransaction(tx.id)}
-                          className="w-9 h-9 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
+                          className="w-11 h-11 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors"
                           title="Hapus Transaksi"
-                          aria-label="Hapus Transaksi"
+                          aria-label={`Hapus transaksi ${tx.payee}`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

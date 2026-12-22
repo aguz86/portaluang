@@ -44,8 +44,9 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
-    const tAmt = parseRpInput(targetAmount) || 1000000;
+    const tAmt = parseRpInput(targetAmount) || 0;
     const cAmt = parseRpInput(currentAmount) || 0;
+    if (tAmt <= 0 || cAmt < 0) return;
 
     const months = Math.max(1, Math.round((new Date(targetDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30)));
     const monthlyContrib = Math.round((tAmt - cAmt) / months);
@@ -79,6 +80,7 @@ export const SinkingFundsView: React.FC<SinkingFundsViewProps> = ({
       if (finalAmount > fund.currentAmount) finalAmount = fund.currentAmount;
     }
 
+    if (finalAmount <= 0) return;
     if (selectedFundForAction.mode === 'deposit') {
       onDeposit(selectedFundForAction.id, finalAmount, selectedAccountId);
     } else {

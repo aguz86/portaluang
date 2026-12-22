@@ -99,7 +99,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   }, []);
 
   const handleDownloadInvoicePdf = async (invoiceId: string, pinOverride?: string) => {
-    if (!hasPin) {
+    if (!hasPin && !pinOverride) {
       showToast('Buat PIN invoice 6 digit dulu, file invoice hanya terbuka dengan PIN kamu.');
       setPendingInvoiceId(invoiceId);
       setActiveModal('add_pin');
@@ -153,6 +153,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
   const handleSavePin = async () => {
     if (!/^\d{6}$/.test(newPin)) {
       setPinError('PIN harus 6 digit angka.');
+      return;
+    }
+    if (/^(\d)\1{5}$/.test(newPin) || newPin === '123456' || newPin === '654321') {
+      setPinError('PIN terlalu mudah ditebak, pilih kombinasi lain.');
+      return;
+    }
+    if (hasPin && newPin === currentPin) {
+      setPinError('PIN baru harus berbeda dari PIN saat ini.');
       return;
     }
     if (hasPin && !/^\d{6}$/.test(currentPin)) {
@@ -630,6 +638,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                 onClick={() => {
                   setActiveModal(null);
                   setPasswordError('');
+                  setOldPassword('');
+                  setNewPassword('');
+                  setConfirmPassword('');
                 }}
                 className="text-slate-400 hover:text-slate-700"
               >
@@ -674,30 +685,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-900 focus:outline-none focus:bg-white focus:border-[#2563EB]"
                 />
               </div>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Demi keamanan, kata sandi hanya bisa diganti lewat kode OTP yang dikirim ke email kamu.
+                Tombol di bawah membuka halaman lupa kata sandi, bukan mengganti sandi diam-diam di sini.
+              </p>
               <button
                 type="button"
                 onClick={() => {
-                  if (!oldPassword || !newPassword || !confirmPassword) {
-                    setPasswordError('Semua kolom harus diisi.');
-                    return;
-                  }
-                  const passwordRegex = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]).{1,8}$/;
-                  if (!passwordRegex.test(newPassword)) {
-                    setPasswordError(
-                      'Kata sandi maksimal 8 karakter, harus mengandung angka, huruf kapital, dan karakter spesial.'
-                    );
-                    return;
-                  }
-                  if (newPassword !== confirmPassword) {
-                    setPasswordError('Konfirmasi kata sandi tidak cocok.');
-                    return;
-                  }
-                  showToast('Kata sandi berhasil diperbarui!');
+                  setOldPassword('');
+                  setNewPassword('');
+                  setConfirmPassword('');
+                  setPasswordError('');
                   setActiveModal(null);
+                  window.location.assign('/forgot-password');
                 }}
-                className="w-full py-3 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-xs transition-colors"
+                className="w-full min-h-[48px] py-3 mt-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold rounded-xl text-sm transition-colors"
               >
-                Simpan Kata Sandi
+                Ganti Kata Sandi via OTP Email
               </button>
             </div>
           </div>
