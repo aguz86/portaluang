@@ -2670,3 +2670,51 @@ td a:focus-visible, th a:focus-visible { text-decoration-color: #1D4ED8; text-de
 .landing-shell main :is(.text-rose-100, .text-red-100, .text-pink-100, .text-fuchsia-100) { color: #BE123C; }
 .user-theme-scope:not([data-theme-dark="true"]) :is(.bg-white, .bg-slate-50, .bg-indigo-50, .bg-violet-50, .bg-purple-50) :is(.text-indigo-100, .text-violet-100, .text-purple-100),
 .landing-shell main :is(.text-indigo-100, .text-violet-100, .text-purple-100) { color: #6D28D9; }
+
+/* ===== UI/UX Design Pro v9: redesign dashboard member + afiliator + admin =====
+   Arah: Sophistication & Trust (fintech) + Precision & Density (admin).
+   Aturan Sam menang: biru bawaan #2563EB/#1D4ED8, YaHei saja, hero/landing
+   TIDAK disentuh (scope hanya .member-portal-shell + .admin-shell).
+   Intent: member cek uang tenang di HP; afiliator cek komisi; admin kerja padat.
+   Depth: satu strategi — bayangan biru sangat tipis (member) / border saja (admin gelap). */
+:root{
+  --pu-dash-blue:#2563EB; --pu-dash-blue-deep:#1D4ED8;
+  --pu-dash-card-shadow:0 1px 2px rgba(37,99,235,.05),0 4px 16px -8px rgba(37,99,235,.12);
+  --pu-dash-radius:16px;
+}
+/* Kartu member/afiliator: elevasi seragam, sudut konsisten */
+.member-portal-shell :is(.rounded-2xl,.rounded-3xl).bg-white,
+.member-portal-shell .bg-white.shadow-sm{box-shadow:var(--pu-dash-card-shadow)}
+.member-portal-shell main :is(section,article).bg-white{border-radius:var(--pu-dash-radius)}
+/* Angka keuangan: tabular, tidak goyang saat berubah */
+.member-portal-shell :is(td,th,[class*="text-2xl"],[class*="text-3xl"]){font-variant-numeric:tabular-nums}
+/* Tabel dashboard: header lengket + baris hover lembut, scroll halus */
+.member-portal-shell table thead th{position:sticky;top:0;background:#EFF6FF;z-index:1}
+.member-portal-shell table tbody tr{transition:background-color .15s ease}
+.member-portal-shell table tbody tr:hover{background:rgba(37,99,235,.04)}
+/* Fokus keyboard jelas biru bawaan di semua shell dashboard */
+:is(.member-portal-shell,.admin-shell) :focus-visible{outline:2px solid var(--pu-dash-blue);outline-offset:2px;border-radius:6px}
+/* Input inset: sinyal "ketik di sini" */
+.member-portal-shell :is(input,select,textarea):not([type="checkbox"]):not([type="radio"]){background-color:#F8FAFF}
+.member-portal-shell :is(input,select,textarea):focus{background-color:#fff;border-color:var(--pu-dash-blue)}
+/* Target sentuh >=44px perangkat sentuh, semua menu dashboard */
+@media (pointer:coarse){
+  :is(.member-portal-shell,.admin-shell) :is(button,a,[role="button"]){min-height:44px}
+  :is(.member-portal-shell,.admin-shell) nav a{display:flex;align-items:center}
+}
+/* Admin gelap: kepadatan presisi, border berbisik, aksen biru bawaan (bukan rose) */
+.admin-shell ::selection{background:var(--pu-dash-blue);color:#fff}
+.admin-shell table thead th{position:sticky;top:0;background:#1C1917;z-index:1}
+.admin-shell table tbody tr:hover{background:rgba(37,99,235,.08)}
+.admin-shell :is(input,select,textarea):focus{border-color:var(--pu-dash-blue)}
+/* Scrollbar ramping dashboard, tidak makan layout */
+:is(.member-portal-shell,.admin-shell) *{scrollbar-width:thin;scrollbar-color:rgba(37,99,235,.35) transparent}
+/* Gerak: hormati reduced-motion */
+@media (prefers-reduced-motion:reduce){
+  :is(.member-portal-shell,.admin-shell) *{transition-duration:.01ms!important;animation-duration:.01ms!important}
+}
+/* HP kecil: padding konten rapat ala e-wallet, tidak overflow */
+@media (max-width:430px){
+  .member-portal-shell main{padding-left:12px;padding-right:12px}
+  .member-portal-shell table{font-size:13px}
+}
