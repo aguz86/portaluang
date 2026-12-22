@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, CheckCircle2, Clock, AlertCircle, RefreshCw, ShieldCheck, Search, Download, Gift } from 'lucide-react';
+import { CreditCard, RefreshCw, ShieldCheck, Search, Download, Gift } from 'lucide-react';
 import { formatRupiah } from '../../types';
+import { PaymentStatusBadge } from '../../components/PaymentStatusBadge';
 
 interface DuitkuTransactionRecord {
   merchantOrderId: string;
@@ -169,8 +170,8 @@ export const AdminPayments: React.FC = () => {
 
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5">
           <div className="text-xs font-bold text-stone-400 uppercase tracking-wider">Menunggu Pembayaran</div>
-          <div className="text-2xl font-bold text-amber-400 mt-2">{pendingCount}</div>
-          <div className="text-[11px] text-stone-500 mt-1">Status Pending</div>
+          <div className="text-2xl font-bold text-yellow-300 mt-2">{pendingCount}</div>
+          <div className="text-[11px] text-stone-500 mt-1">Menunggu pembayaran masuk</div>
         </div>
 
         <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5">
@@ -219,9 +220,10 @@ export const AdminPayments: React.FC = () => {
           className="bg-stone-900 border border-stone-800 rounded-xl px-4 py-2.5 text-stone-200 text-sm font-semibold focus:border-amber-500 focus:outline-none"
         >
           <option value="ALL">Semua Status</option>
-          <option value="SUCCESS">SUCCESS (Lunas)</option>
-          <option value="PENDING">PENDING</option>
-          <option value="FAILED">FAILED / Gagal</option>
+          <option value="SUCCESS">Lunas</option>
+          <option value="PENDING">Menunggu</option>
+          <option value="EXPIRED">Kedaluwarsa</option>
+          <option value="FAILED">Gagal</option>
         </select>
       </div>
 
@@ -286,26 +288,19 @@ export const AdminPayments: React.FC = () => {
                         ) : null}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        {tx.status === 'SUCCESS' && (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> {isComp ? 'Kompensasi Aktif' : 'Lunas / Aktif'}
-                          </span>
-                        )}
-                        {tx.status === 'PENDING' && (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                            <Clock className="w-3.5 h-3.5" /> Menunggu Bayar
-                          </span>
-                        )}
-                        {tx.status === 'FAILED' && (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20">
-                            <AlertCircle className="w-3.5 h-3.5" /> Gagal
-                          </span>
-                        )}
-                        {tx.status === 'EXPIRED' && (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-stone-500/10 text-stone-400 border border-stone-500/20">
-                            Kadaluarsa
-                          </span>
-                        )}
+                        <PaymentStatusBadge
+                          status={tx.status}
+                          variant="dark"
+                          label={
+                            tx.status === 'SUCCESS'
+                              ? isComp
+                                ? 'Kompensasi Aktif'
+                                : 'Lunas / Aktif'
+                              : tx.status === 'PENDING'
+                              ? 'Menunggu Bayar'
+                              : undefined
+                          }
+                        />
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                         <div className="flex items-center justify-end gap-2">

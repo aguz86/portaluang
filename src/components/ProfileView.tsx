@@ -21,6 +21,7 @@ import {
   Gift,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { PaymentStatusBadge } from './PaymentStatusBadge';
 import { clearUserAuthSession } from '../utils/auth';
 import {
   getUserProfile,
@@ -342,19 +343,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ showToast }) => {
                             : `Rp ${payment.amount.toLocaleString('id-ID')}`}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          {isComp ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200 text-[10px] font-bold uppercase">
-                              Kompensasi
-                            </span>
-                          ) : (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
-                              {payment.status === 'free_trial'
-                                ? 'Uji Coba Gratis'
-                                : payment.status === 'pending'
-                                ? 'Menunggu'
-                                : 'Lunas'}
-                            </span>
-                          )}
+                          <PaymentStatusBadge
+                            status={isComp ? 'compensation' : payment.status}
+                            className="uppercase"
+                          />
                         </td>
                         <td className="py-3 px-3 text-right">
                           <button

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PaymentStatusBadge } from '../../components/PaymentStatusBadge';
 
 const rp = (n: number) => 'Rp' + Math.round(n || 0).toLocaleString('id-ID');
 
@@ -40,7 +41,7 @@ export const AdminAffiliate: React.FC = () => {
         {data.payouts.length === 0 ? <p className="text-sm text-slate-500">Belum ada pencairan.</p> :
           data.payouts.map((p: any) => (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
-              <span>{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} · {p.status}</span>
+              <span className="flex flex-wrap items-center gap-2">{p.payoutId} · {p.affiliateEmail} · {rp(p.amount)} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span>
               {p.status === 'pending' && <span className="flex gap-2">
                 <button className="px-3 py-2 rounded-lg bg-emerald-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'approved' })}>Approve</button>
                 <button className="px-3 py-2 rounded-lg bg-red-600 text-white" onClick={() => act(`/api/admin/affiliate/payout/${p.id}/decision`, { decision: 'rejected' })}>Tolak</button>

@@ -1,0 +1,92 @@
+import React from 'react';
+import { CheckCircle2, Clock, Gift, Sparkles, TimerOff, XCircle } from 'lucide-react';
+
+/**
+ * Badge status pembayaran bersama: warna sama di checkout/invoice,
+ * riwayat pembayaran user, dan admin pembayaran.
+ * - Lunas: hijau
+ * - Menunggu: kuning
+ * - Kedaluwarsa: merah
+ * - Gagal: merah tua (teks putih)
+ * Label bahasa Indonesia awam; mode EN diterjemahkan kamus i18n.
+ */
+export type PaymentStatusKind = 'paid' | 'pending' | 'expired' | 'failed' | 'free_trial' | 'compensation' | 'unknown';
+
+export function paymentStatusKind(status?: string | null): PaymentStatusKind {
+  const s = String(status || '').trim().toUpperCase();
+  if (['SUCCESS', 'PAID', 'LUNAS', 'SETTLEMENT', 'CAPTURE', 'APPROVED', 'DISETUJUI', 'AVAILABLE', 'TERSEDIA'].includes(s)) return 'paid';
+  if (['PENDING', 'MENUNGGU', 'WAITING', 'UNPAID', 'FLAGGED', 'DITINJAU'].includes(s)) return 'pending';
+  if (['EXPIRED', 'KEDALUWARSA', 'KADALUARSA'].includes(s)) return 'expired';
+  if (['FAILED', 'FAILURE', 'GAGAL', 'CANCELLED', 'CANCELED', 'DENY', 'REJECTED', 'DITOLAK'].includes(s)) return 'failed';
+  if (['FREE_TRIAL', 'TRIAL'].includes(s)) return 'free_trial';
+  if (['COMPENSATION', 'KOMPENSASI'].includes(s)) return 'compensation';
+  return 'unknown';
+}
+
+const LABELS: Record<PaymentStatusKind, string> = {
+  paid: 'Lunas',
+  pending: 'Menunggu',
+  expired: 'Kedaluwarsa',
+  failed: 'Gagal',
+  free_trial: 'Uji Coba Gratis',
+  compensation: 'Kompensasi',
+  unknown: 'Menunggu',
+};
+
+const LIGHT: Record<PaymentStatusKind, string> = {
+  paid: 'bg-green-100 text-green-800 border-green-300',
+  pending: 'bg-yellow-100 text-yellow-900 border-yellow-400',
+  expired: 'bg-red-100 text-red-800 border-red-300',
+  failed: 'bg-red-700 text-white border-red-800',
+  free_trial: 'bg-blue-100 text-blue-800 border-blue-300',
+  compensation: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+  unknown: 'bg-yellow-100 text-yellow-900 border-yellow-400',
+};
+
+const DARK: Record<PaymentStatusKind, string> = {
+  paid: 'bg-green-500/20 text-green-300 border-green-400/50',
+  pending: 'bg-yellow-400/20 text-yellow-200 border-yellow-400/60',
+  expired: 'bg-red-500/20 text-red-300 border-red-400/50',
+  failed: 'bg-red-800 text-red-50 border-red-600',
+  free_trial: 'bg-blue-500/20 text-blue-300 border-blue-400/50',
+  compensation: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50',
+  unknown: 'bg-yellow-400/20 text-yellow-200 border-yellow-400/60',
+};
+
+const ICONS: Record<PaymentStatusKind, React.ComponentType<{ className?: string }>> = {
+  paid: CheckCircle2,
+  pending: Clock,
+  expired: TimerOff,
+  failed: XCircle,
+  free_trial: Sparkles,
+  compensation: Gift,
+  unknown: Clock,
+};
+
+interface PaymentStatusBadgeProps {
+  status?: string | null;
+  /** Teks pengganti, misalnya "Menunggu Pembayaran" atau "Lunas / Aktif". */
+  label?: string;
+  /** dark untuk dashboard admin berlatar gelap. */
+  variant?: 'light' | 'dark';
+  className?: string;
+}
+
+export const PaymentStatusBadge: React.FC<PaymentStatusBadgeProps> = ({
+  status,
+  label,
+  variant = 'light',
+  className = '',
+}) => {
+  const kind = paymentStatusKind(status);
+  const Icon = ICONS[kind];
+  const colors = variant === 'dark' ? DARK[kind] : LIGHT[kind];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold whitespace-nowrap ${colors} ${className}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{label || LABELS[kind]}</span>
+    </span>
+  );
+};

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import AffiliateFlowchart from '../components/AffiliateFlowchart';
+import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
 import { LanguageToggle, useLanguage } from '../i18n';
 
 const rp = (n: number, lang: string = 'id') => 'Rp' + Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 'id-ID');
@@ -191,11 +192,11 @@ export default function Affiliate() {
               {data.commissions.length === 0 ? <p className="text-sm text-slate-500">Belum ada komisi. Komisi muncul setelah referral membayar langganan dan pemberitahuan pembayaran otomatis terverifikasi.</p> :
                 data.commissions.map((c: any) => (
                   <div key={c.id} className="flex justify-between border-b py-2 text-sm">
-                    <span>{c.buyerEmail} · {c.planId} · {c.status}{c.isRenewal ? ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (recurring)` : ' · pembayaran pertama'}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
+                    <span className="flex flex-wrap items-center gap-2">{c.buyerEmail} · {c.planId} <PaymentStatusBadge status={c.status} label={c.status === 'available' ? 'Tersedia' : c.status === 'flagged' ? 'Ditinjau' : c.status === 'cancelled' ? 'Dibatalkan' : c.status === 'pending' ? 'Masa Tahan' : undefined} />{c.isRenewal ? ` · perpanjangan ke-${(c.recurringCount || 2) - 1} (recurring)` : ' · pembayaran pertama'}</span><strong className="tabular-nums">{rp(c.commission, lang)}</strong>
                   </div>))}
               {data.payouts.map((p: any) => (
                 <div key={p.id} className="flex justify-between border-b py-2 text-sm">
-                  <span>Pencairan {p.payoutId} · {p.status}</span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
+                  <span className="flex flex-wrap items-center gap-2">Pencairan {p.payoutId} <PaymentStatusBadge status={p.status} label={p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : undefined} /></span><strong className="tabular-nums">{rp(p.amount, lang)}</strong>
                 </div>))}
             </section>
           </>
