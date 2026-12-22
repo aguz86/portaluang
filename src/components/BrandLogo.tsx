@@ -35,15 +35,14 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         <svg viewBox="0 0 48 48" className="w-6 h-6 sm:w-7 sm:h-7" role="img" aria-hidden="true">
           {/* Lengkung portal */}
           <path
-            d="M13 38 V22 C13 13.5 35 13.5 35 22 V38"
+            d="M15.5 37.5 V24 C15.5 16.5 32.5 16.5 32.5 24 V37.5"
             fill="none"
             stroke="#FFFFFF"
             strokeWidth="4.5"
             strokeLinecap="round"
           />
           {/* Koin di dalam portal */}
-          <circle cx="24" cy="29" r="6" fill="#FBBF24" />
-          <circle cx="24" cy="29" r="2.4" fill="#B45309" />
+          <circle cx="24" cy="30.5" r="4.6" fill="#FBBF24" />
         </svg>
       </span>
       <span className="flex flex-col min-w-0 leading-tight">
